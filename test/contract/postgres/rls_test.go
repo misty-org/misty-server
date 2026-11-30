@@ -40,6 +40,17 @@ func TestTablesHaveRowLevelSecurityEnabled(t *testing.T) {
 		"space_creation_requests",
 		"account_controls",
 		"account_setup_keys",
+		"account_devices",
+		"space_artifacts",
+		"space_artifact_versions",
+		"space_agent_memory",
+		"space_projects",
+		"space_tasks",
+		"space_task_labels",
+		"space_task_label_links",
+		"space_task_comments",
+		"space_task_activity",
+		"space_task_pull_requests",
 	}
 
 	for _, table := range tables {

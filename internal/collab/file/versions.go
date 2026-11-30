@@ -16,7 +16,7 @@ const (
 	ClaimOutside Claim = "outside"
 )
 
-var ErrRefused = errors.New("file: the drive refused")
+var ErrRefused = errors.New("file: the artifact refused")
 
 type Stale struct{ Version int64 }
 
@@ -28,7 +28,7 @@ type Versions struct {
 	ModifiedBy     string
 }
 
-type Drive struct {
+type Content struct {
 	Versions func(ctx context.Context, spaceID, itemID, userID string) (Versions, error)
 	SaveText func(ctx context.Context, spaceID, itemID, userID, text string, base int64) (int64, error)
 	KeepCopy func(ctx context.Context, spaceID, itemID, userID, text string) (string, error)
@@ -55,7 +55,7 @@ func BaseClaimantHolds(drive Versions, userID string, fromWriter bool) bool {
 	return userID != "" && userID == drive.ModifiedBy
 }
 
-func readVersions(drive Drive, spaceID, itemID, userID string) (Versions, bool, error) {
+func readVersions(drive Content, spaceID, itemID, userID string) (Versions, bool, error) {
 	if drive.Versions == nil || spaceID == "" || itemID == "" || userID == "" {
 		return Versions{}, false, errors.New("file: no drive")
 	}

@@ -24,13 +24,13 @@ func TestBrowserServerDoesNotMountRetiredProducts(t *testing.T) {
 		normalized := strings.TrimPrefix(path, "/v1/")
 		normalized = "/" + strings.TrimLeft(normalized, "/")
 		for _, retired := range []string{"/stripe/webhook", "/billing", "/me/referral", "/internal/voice/live/settle", "/apps", "/me/apps", "/app-runtime", "/me/routines", "/me/routine-runs", "/automations", "/waitlist", "/activepieces", "/capabilities", "/me/sdk-targets", "/me/sdk-runs", "/me/capability-approvals", "/me/agent-approvals", "/me/agent-invocations", "/mcp/connections", "/studio", "/self-host", "/internal/self-host", "/billing/self-host-entitlement", "/ai/inbound-channels", "/sync", "/devices", "/auth/handoff", "/instance", "/me/device", "/me/telemetry",
-			"/spaces/{spaceID}/tasks", "/spaces/{spaceID}/calendar", "/spaces/{spaceID}/drawings",
+			"/spaces/{spaceID}/calendar", "/spaces/{spaceID}/drawings",
 			"/spaces/{spaceID}/decks", "/spaces/{spaceID}/workbooks",
 			"/internal/journal", "/spaces/{spaceID}/code-sessions",
 			"/spaces/{spaceID}/library/items", "/spaces/{spaceID}/library/facets",
 			"/spaces/{spaceID}/attachments/{attachmentID}/promote", "/spaces/{spaceID}/agent-artifacts",
 			"/me/voice/transcribe",
-			"/spaces/{spaceID}/apps"} {
+			"/spaces/{spaceID}/apps", "/spaces/{spaceID}/drive"} {
 			if normalized == retired || strings.HasPrefix(normalized, retired+"/") {
 				t.Errorf("retired route remains: %s %s", method, path)
 			}

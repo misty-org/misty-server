@@ -210,8 +210,8 @@ func claimJournalAssetTx(
 		       WHERE e.export_blob_id=b.id AND e.state<>'deleted'
 		   )
 		   AND NOT EXISTS (
-		       SELECT 1 FROM space_drive_items di
-		       WHERE di.blob_key=b.r2_object_key
+		       SELECT 1 FROM space_artifact_versions av
+		       WHERE av.blob_key=b.r2_object_key
 		   )`,
 		claim.BlobID, fileID,
 	)

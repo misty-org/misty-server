@@ -88,12 +88,6 @@ func retentionTasks(server *Server) []retentionTask {
 			return server.Spaces.PurgeDeletedSpaces(ctx, 25)
 		}})
 	}
-	if server.Drive != nil {
-		tasks = append(tasks,
-			retentionTask{"drive-trash", 25, func(ctx context.Context) (int, error) { return server.Drive.PurgeExpiredTrash(ctx, 25) }},
-			retentionTask{"drive-tombstones", 1000, func(ctx context.Context) (int, error) { return server.Drive.PruneTombstones(ctx, 1000) }},
-		)
-	}
 	if server.Library != nil {
 		tasks = append(tasks,
 			retentionTask{"library-objects", 0, func(ctx context.Context) (int, error) {

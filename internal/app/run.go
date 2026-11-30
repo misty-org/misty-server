@@ -40,6 +40,10 @@ func Run() {
 	if err != nil {
 		panic(err)
 	}
+	relay, err := irohRelayFromEnv(server.Database)
+	if err != nil {
+		panic(err)
+	}
 	workerContext, stopWorkers := context.WithCancel(context.Background())
 	defer stopWorkers()
 	if err := rooms.Start(workerContext); err != nil {
@@ -65,7 +69,7 @@ func Run() {
 	}
 
 	log.Printf("Misty server running on :%s", runtimeConfig.Port)
-	handler := edgeHandler(server.Router, rooms.Router, liveKit)
+	handler := edgeHandler(server.Router, rooms.Router, liveKit, relay)
 	if err := runHTTPServer(NewHTTPServer(":"+runtimeConfig.Port, handler), stopWorkers, rooms.Stop); err != nil {
 		panic(err)
 	}

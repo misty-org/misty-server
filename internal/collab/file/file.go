@@ -83,7 +83,7 @@ type textRun struct {
 
 type File struct {
 	host  collab.Host
-	drive Drive
+	drive Content
 	store Store
 	text  string
 
@@ -119,7 +119,7 @@ type File struct {
 	stateClosed  bool
 }
 
-func Factory(drive Drive, store Store) collab.BindingFactory {
+func Factory(drive Content, store Store) collab.BindingFactory {
 	return func(ctx context.Context, host collab.Host) (collab.Binding, error) {
 		options := host.Options()
 		if options.File == "" {

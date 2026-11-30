@@ -38,9 +38,10 @@ var privateFiles = map[string]string{
 }
 
 var sharedFiles = map[string]string{
-	"DB_PASSWORD":          "postgres/app-password",
-	"MISTY_OPERATOR_TOKEN": "operator/token",
-	"LIVEKIT_API_SECRET":   "livekit/api-secret",
+	"DB_PASSWORD":             "postgres/app-password",
+	"MISTY_OPERATOR_TOKEN":    "operator/token",
+	"LIVEKIT_API_SECRET":      "livekit/api-secret",
+	"IROH_RELAY_ACCESS_TOKEN": "iroh-relay/access-token",
 }
 
 var renderedValues = []string{serverenv.APISecretName, serverenv.VersionsName}

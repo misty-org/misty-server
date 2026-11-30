@@ -129,8 +129,15 @@ services:
       # person, and its signalling, which the API forwards from /v1/calls/rtc. It is used only
       # while calls are on (MISTY_CALLS=1 and the calls profile).
       LIVEKIT_ADMIN_URL: http://livekit:7880
+      # The API forwards https://MISTY_HOSTNAME/v1/relay/ to the iroh relay on the Docker network, and
+      # answers the relay's question of who may use it at /v1/relay-access. It is used only while the
+      # relay is on (MISTY_RELAY=1 and the relay profile).
+      IROH_RELAY_ADMIN_URL: http://iroh-relay:3340
+      # Where files are kept when R2 isn't configured: the blobs volume.
+      MISTY_BLOB_DIR: /var/lib/misty/library
     volumes:
       - secrets:/run/misty/secrets:ro
+      - blobs:/var/lib/misty/library
     ports:
       - "127.0.0.1:${MISTY_HOST_PORT:-8081}:8080"
     depends_on:
@@ -199,6 +206,47 @@ services:
     restart: unless-stopped
     networks: [edge]
 
+  # The iroh relay carries the person's own computers to each other when they can't connect directly,
+  # so each reaches the others' files peer to peer, only with MISTY_RELAY=1 in misty.env and
+  # `docker compose --profile relay up`. It is n0's iroh-relay (MIT or Apache-2.0); Misty never uses
+  # n0's public relays. Computers reach it through the API at https://MISTY_HOSTNAME/v1/relay/, behind
+  # the API's own TLS, so nothing else is published and no port opens. It lets in only the endpoints of
+  # computers signed in to an account on this server, asking the API at /v1/relay-access with the token
+  # setup derives from the root (iroh-relay/access-token). It carries only the computers' end-to-end
+  # encrypted QUIC, so it can't read what they send, and connections that reach each other directly
+  # skip it.
+  iroh-relay:
+    image: n0computer/iroh-relay:v1.5.0
+    profiles: [relay]
+    logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        IROH_RELAY_HTTP_BEARER_TOKEN="$$(cat /run/misty/secrets/iroh-relay/access-token)"
+        export IROH_RELAY_HTTP_BEARER_TOKEN
+        printf '%s' "$$IROH_RELAY_CONFIG" > /tmp/iroh-relay.toml
+        exec /iroh-relay --config-path /tmp/iroh-relay.toml
+    environment:
+      RUST_LOG: warn
+      # Plain HTTP on the Docker network: the tunnel and the API hold the TLS. No QUIC address
+      # discovery, which needs TLS and a UDP port of its own.
+      IROH_RELAY_CONFIG: |
+        enable_relay = true
+        http_bind_addr = "[::]:3340"
+        enable_quic_addr_discovery = false
+        enable_metrics = false
+
+        [access.http]
+        url = "http://api:8080/v1/relay-access"
+    volumes:
+      - secrets:/run/misty/secrets:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks: [edge]
+
   # Publishes the API at https://MISTY_HOSTNAME through the tunnel setup made.
   cloudflared:
     <<: [*tools, *config]
@@ -261,6 +309,7 @@ services:
 volumes:
   pgdata:
   secrets:
+  blobs:
 
 networks:
   edge:

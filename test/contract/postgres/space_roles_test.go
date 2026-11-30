@@ -116,7 +116,7 @@ func TestRolesMigrationSeedsTheDefaultEveryoneGrant(t *testing.T) {
 	for _, item := range strings.Split(string(seed[1]), ",") {
 		seeded = append(seeded, strings.Trim(strings.TrimSpace(item), "'"))
 	}
-	for _, later := range []string{"20271225000000_space_drive.sql"} {
+	for _, later := range []string{"20271225000000_space_drive.sql", "20280701000000_space_artifacts.sql"} {
 		raw, err := os.ReadFile("../../../internal/platform/db/migrations/" + later)
 		if err != nil {
 			t.Fatal(err)
@@ -126,7 +126,7 @@ func TestRolesMigrationSeedsTheDefaultEveryoneGrant(t *testing.T) {
 			seeded = append(seeded, added[1])
 		}
 	}
-	for _, later := range []string{"20280125000000_remove_library_items.sql"} {
+	for _, later := range []string{"20280125000000_remove_library_items.sql", "20280701000200_drop_space_drive.sql"} {
 		raw, err := os.ReadFile("../../../internal/platform/db/migrations/" + later)
 		if err != nil {
 			t.Fatal(err)

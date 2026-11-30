@@ -94,6 +94,10 @@ services:
       # The API reaches LiveKit on the Docker network: its admin API, to end calls left with one
       # person, and its signalling, which it forwards from /v1/calls/rtc.
       LIVEKIT_ADMIN_URL: http://livekit:7880
+      # The person's computers reach each other through the iroh relay below, which the API forwards
+      # from /v1/relay/.
+      IROH_RELAY_URL: "${MISTY_DEV_API_ORIGIN:?run misty setup cloudflare}/v1/relay/"
+      IROH_RELAY_ADMIN_URL: http://iroh-relay:3340
       # The API stays publicly reachable for callbacks, while the development
       # website runs only on localhost through Vite.
       MISTY_PUBLIC_API_URL: "${MISTY_DEV_API_ORIGIN:?run misty setup cloudflare}/v1"
@@ -106,6 +110,10 @@ services:
       DB_MIGRATION_USER: ""
       DB_MIGRATION_PASSWORD: ""
       CLOUDFLARE_API_TOKEN: ""
+      # Where files are kept when R2 isn't configured: the blobs volume.
+      MISTY_BLOB_DIR: /var/lib/misty/library
+    volumes:
+      - blobs:/var/lib/misty/library
     depends_on:
       setup:
         condition: service_completed_successfully
@@ -170,6 +178,27 @@ services:
       - "7882:7882/udp"
     networks: [edge]
 
+  # The iroh relay carries the person's computers to each other when they can't connect directly, as on
+  # a deployed server (compose.yml), always on here. Its traffic comes through the API at /v1/relay/.
+  # A development stack has no relay token, so it lets any endpoint in.
+  iroh-relay:
+    image: n0computer/iroh-relay:v1.5.0
+    logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
+    restart: unless-stopped
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - 'printf "%s" "$$IROH_RELAY_CONFIG" > /tmp/iroh-relay.toml; exec /iroh-relay --config-path /tmp/iroh-relay.toml'
+    environment:
+      RUST_LOG: warn
+      IROH_RELAY_CONFIG: |
+        enable_relay = true
+        http_bind_addr = "[::]:3340"
+        enable_quic_addr_discovery = false
+        enable_metrics = false
+        access = "everyone"
+    networks: [edge]
+
   tunnel:
     image: misty-cloudflared-dev:local
     build:
@@ -222,6 +251,7 @@ services:
 
 volumes:
   pgdata:
+  blobs:
 
 networks:
   edge:

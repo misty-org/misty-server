@@ -13,6 +13,8 @@ func (s *Server) mountSignInRoutes(prefix string) {
 	s.Router.Post(prefix+"/auth/integration", api.ExchangeIntegrationToken(s.Database))
 	s.Router.Get(prefix+"/me/sessions", api.ListSessions(s.Database))
 	s.Router.Delete(prefix+"/me/sessions/{sessionID}", api.SignOutSession(s.Database))
+	s.Router.Get(prefix+"/me/devices", api.ListDevices(s.Database, s.Realtime))
+	s.Router.Delete(prefix+"/me/devices/{deviceID}", api.RemoveDevice(s.Database, s.Realtime))
 }
 
 func (s *Server) mountSpaceIntegrationRoutes(prefix string, spaces *api.SpacesService) {

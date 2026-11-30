@@ -4,12 +4,12 @@ import { fileItem, fileRoom, heard, loadApp, loadText, writerOf, writerSays } fr
 import { CLOSE_CODES, VIAS } from "../harness/sdk.js";
 import { suite } from "../harness/suite.js";
 import { fingerprint, onDoc, pause, until } from "../harness/wait.js";
-import { driveUntil, sha256 } from "../harness/world.js";
+import { artifactsUntil, sha256 } from "../harness/world.js";
 
 describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) => {
   const s = suite(via, "File writer");
 
-  test("a text room saves a delete-only edit to the drive when its last editor leaves", async () => {
+  test("a text room saves a delete-only edit as a new version when its last editor leaves", async () => {
     const { ada } = s.world.people;
     const item = await fileItem(s, "delete-only", "text", 3);
     const a = await fileRoom(s, ada, item, "text");
@@ -23,11 +23,10 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     a.doc.getText("text").delete(0, 6);
     await writerSays(a, (said) => said.dirty === true, "dirty");
     a.close();
-    await driveUntil(async () => (await s.world.item(item.id)).sha256 === sha256("world"), 20_000, "the drive to hold world");
-    const saved = await s.world.item(item.id);
-    expect(saved.version).toBe(4);
-    expect(saved.size).toBe(5);
-    expect(saved.modified_by).toBe(ada.id);
+    await artifactsUntil(async () => (await s.world.artifact(item.id)).sha256 === sha256("world"), 20_000, "the artifact to hold world");
+    const saved = await s.world.artifact(item.id);
+    expect(saved).toMatchObject({ revision: 4, current_version: 2, size: 5, updated_by: ada.id });
+    expect((await s.world.versions(item.id)).map((version) => version.version)).toEqual([1, 2]);
   });
 
   test("the writer is handed over when it leaves before loading, in the same generation", async () => {
@@ -59,7 +58,7 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     await writerSays(older, (said) => said.writer === false, "the older to stop writing");
   });
 
-  test("a clean room reloads from the drive when its writer asks, a dirty one never does, and every connection moves", async () => {
+  test("a clean room reloads from the artifact when its writer asks, a dirty one never does, and every connection moves", async () => {
     const { ada } = s.world.people;
     const item = await fileItem(s, "reload", "app", 4);
     const a = await fileRoom(s, ada, item, "app");
@@ -76,7 +75,7 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     expect(writerOf(a)?.generation).toBe(generation);
     expect(a.doc.getMap("content").get("value")).toBe(2);
 
-    await s.world.setVersions(item.id, 5, 5, ada);
+    await s.world.setRevision(item.id, 5, ada);
     a.send({ type: "file_saved", fingerprint: fingerprint(a.doc), version: 5 });
     await writerSays(a, (said) => said.dirty === false && said.base === 5, "clean at 5");
     a.send({ type: "file_reload", version: 5 });
@@ -122,7 +121,7 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     expect(writer.opens.items[1]).toBe(s.instance.url);
   });
 
-  test("a text room reloaded from the drive with two people in it comes back with the drive's text once", async () => {
+  test("a text room reloaded from the artifact with two people in it comes back with the artifact's text once", async () => {
     const { ada, ben } = s.world.people;
     const item = await fileItem(s, "reload-two", "text", 3);
     const a = await fileRoom(s, ada, item, "text");
@@ -133,8 +132,8 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     const b = await fileRoom(s, ben, item, "text");
     await textIs(b, "text", "hello");
     const generation = writerOf(a)?.generation;
-    const changed = await s.world.write(item.id, "hello from the drive", ben);
-    b.send({ type: "file_reload", version: changed.version });
+    const changed = await s.world.write(item.id, "hello from the artifact", ben);
+    b.send({ type: "file_reload", version: changed.revision });
     await closedWith(a, CLOSE_CODES.moved);
     await closedWith(b, CLOSE_CODES.moved);
     await until(() => a.opens.items.length === 2 && b.opens.items.length === 2, [a.opens.source, b.opens.source], 10_000, "both to rejoin");
@@ -147,12 +146,12 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     );
     const writer = writerOf(a)?.writer === true ? a : b;
     expect(writer.doc.getText("text").toString()).toBe("");
-    loadText(writer, "hello from the drive", changed.version);
-    await textIs(a, "text", "hello from the drive");
-    await textIs(b, "text", "hello from the drive");
+    loadText(writer, "hello from the artifact", changed.revision);
+    await textIs(a, "text", "hello from the artifact");
+    await textIs(b, "text", "hello from the artifact");
     await pause(500);
-    expect(a.doc.getText("text").toString()).toBe("hello from the drive");
-    expect(b.doc.getText("text").toString()).toBe("hello from the drive");
+    expect(a.doc.getText("text").toString()).toBe("hello from the artifact");
+    expect(b.doc.getText("text").toString()).toBe("hello from the artifact");
   });
 
   test("the writer moves on release, and only the writer tells the others the file changed outside", async () => {
@@ -179,7 +178,7 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     expect(writerOf(a)?.writer).toBe(false);
   });
 
-  test("the base moves for a save by the person who wrote the drive's content, and the room is clean only when it matches", async () => {
+  test("the base moves for a save by the person who saved the artifact's current content, and the room is clean only when it matches", async () => {
     const { ada, ben } = s.world.people;
     const item = await fileItem(s, "saved-elsewhere", "app", 4);
     const a = await fileRoom(s, ada, item, "app");
@@ -191,7 +190,7 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     await until(() => b.doc.getMap("content").get("value") === 1, [onDoc(b.doc)], 10_000, "the content");
     b.doc.getMap("content").set("value", 2);
     await writerSays(b, (said) => said.dirty === true, "dirty");
-    await s.world.setVersions(item.id, 6, 6, ben);
+    await s.world.setRevision(item.id, 6, ben);
     b.send({ type: "file_saved", fingerprint: "not-this-room", version: 6 });
     await writerSays(b, (said) => said.base === 6, "the base at 6");
     expect(writerOf(b)?.dirty).toBe(true);
@@ -200,7 +199,7 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     expect(writerOf(b)).toMatchObject({ base: 6, writer: false });
   });
 
-  test("a dirty room reloads once its writer kept the room's content beside the file, and only then", async () => {
+  test("a dirty room reloads once its writer kept the room's content as a version, and only then", async () => {
     const { ada, ben } = s.world.people;
     const item = await fileItem(s, "kept", "app", 4);
     const writer = await fileRoom(s, ada, item, "app");
@@ -214,7 +213,7 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     writer.doc.getMap("content").set("value", 2);
     await writerSays(writer, (said) => said.dirty === true, "dirty");
     await until(() => other.doc.getMap("content").get("value") === 2, [onDoc(other.doc)], 10_000, "the edit");
-    await s.world.setVersions(item.id, 9, 9, ada);
+    await s.world.setRevision(item.id, 9, ada);
     other.send({ type: "file_reload", version: 9, kept: true, fingerprint: fingerprint(other.doc) });
     writer.send({ type: "file_reload", version: 9, kept: true, fingerprint: "not-this-room" });
     writer.send({ type: "file_reload", version: 9 });
@@ -285,5 +284,18 @@ describe.each(VIAS)("file rooms: the writer, saves and reloads over %s", (via) =
     writer.send({ type: "file_reload", version: 6 });
     await closedWith(other, CLOSE_CODES.moved);
     expect(writerOf(writer)?.generation).not.toBe(generation);
+  });
+
+  test("a deleted artifact's room can't be joined again, and its versions go with it", async () => {
+    const { ada, ben } = s.world.people;
+    const item = await fileItem(s, "deleted", "text", 3);
+    const a = await fileRoom(s, ada, item, "text");
+    await writerSays(a, (said) => said.writer === true, "the writer");
+    a.close();
+    await s.world.remove(item.id, ada);
+    const b = await fileRoom(s, ben, item, "text");
+    await closedWith(b, CLOSE_CODES.not_found);
+    await expect(s.world.artifact(item.id)).rejects.toThrow();
+    expect(await s.world.versions(item.id)).toEqual([]);
   });
 });

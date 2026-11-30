@@ -134,6 +134,8 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_limit_reached"})
 	case errors.Is(err, db.ErrSpaceAgentLimit):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_agent_limit_reached"})
+	case errors.Is(err, db.ErrSpaceTaskLimit):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_task_limit_reached"})
 	case errors.Is(err, db.ErrSpaceUploadLimit):
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"code": "space_upload_limit_reached"})
 	case errors.Is(err, db.ErrSpaceStorageLimit):
@@ -156,6 +158,10 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "owner_storage_quota_exceeded"})
 	case errors.Is(err, db.ErrSpaceConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "version_conflict"})
+	case errors.Is(err, db.ErrDeviceLimit):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "device_limit_reached"})
+	case errors.Is(err, db.ErrDeviceNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
 	case errors.Is(err, db.ErrSpaceInviteExpired):
 		writeJSON(w, http.StatusGone, map[string]string{"code": "invite_expired"})
 	case errors.Is(err, db.ErrSpaceInvalid), errors.Is(err, db.ErrLibraryInvalid):

@@ -18,7 +18,7 @@ const (
 	maxAgentThreadEmoji     = 32
 )
 
-var agentThreadStates = map[string]bool{"working": true, "needs-you": true, "landing": true, "resting": true}
+var agentThreadStates = map[string]bool{"working": true, "needs-you": true, "resting": true}
 
 var agentThreadKinds = map[string]bool{"ask": true, "reply": true, "step": true, "output": true}
 

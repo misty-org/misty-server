@@ -16,7 +16,7 @@ type Server struct {
 	Database      *db.Database
 	LibraryStore  api.LibraryObjectStore
 	Library       *api.SpaceLibraryService
-	Drive         *api.SpaceDriveService
+	Artifacts     *api.SpaceArtifactService
 	Spaces        *api.SpacesService
 	Realtime      *api.RealtimeService
 	WebsiteURL    string
@@ -46,9 +46,9 @@ func CreateServer() (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.Drive, err = api.NewSpaceDriveService(s.Database, s.LibraryStore)
+	s.Artifacts, err = api.NewSpaceArtifactService(s.Database, s.LibraryStore)
 	if err != nil {
-		return nil, fmt.Errorf("configure Space drive: %w", err)
+		return nil, fmt.Errorf("configure Space artifacts: %w", err)
 	}
 	s.Library, err = api.NewSpaceLibraryService(s.Database, s.LibraryStore, api.UploadLimitsFromEnv())
 	if err != nil {
@@ -67,6 +67,11 @@ func CreateServer() (*Server, error) {
 	s.Spaces.SetLibraryProvider(s.Library)
 	s.Spaces.SetAvatarStore(s.LibraryStore)
 	s.Realtime = api.NewRealtimeService(s.Database, s.Database.GetDSN())
+	relayURL, err := irohRelayURLFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	s.Realtime.SetIrohRelayURL(relayURL)
 	api.SetCallRemoval(s.LiveKitRooms, s.Realtime, s.Database)
 
 	s.HealthMonitor = NewHealthMonitor(s)

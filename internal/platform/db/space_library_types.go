@@ -17,12 +17,15 @@ const (
 	PermissionStorageViewOwn   = spaces.PermissionStorageViewOwn
 	PermissionStudioView       = spaces.PermissionStudioView
 	PermissionAskRun           = spaces.PermissionAskRun
+	PermissionArtifactsWrite   = spaces.PermissionArtifactsWrite
+	PermissionArtifactsManage  = spaces.PermissionArtifactsManage
+	PermissionTasksManage      = spaces.PermissionTasksManage
 )
 
 const (
 	UploadPurposeChatAttachment = spaces.UploadPurposeChatAttachment
 	UploadPurposeNoteAttachment = spaces.UploadPurposeNoteAttachment
-	UploadPurposeDrive          = spaces.UploadPurposeDrive
+	UploadPurposeArtifact       = spaces.UploadPurposeArtifact
 )
 
 const (

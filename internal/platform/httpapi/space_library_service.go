@@ -11,7 +11,7 @@ func (s *SpaceLibraryService) transferPurposeEnabled(purpose UploadPurpose) bool
 	if purpose == UploadPurposeNoteAttachment {
 		return s.NoteAssetsEnabled
 	}
-	if purpose == UploadPurposeDrive {
+	if purpose == UploadPurposeArtifact {
 		return false
 	}
 	return s.UploadPurposeEnabled(purpose)

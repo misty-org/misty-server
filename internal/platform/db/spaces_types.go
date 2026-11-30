@@ -108,7 +108,8 @@ type SpaceMessage struct {
 	SenderKind             string                 `json:"sender_kind"`
 	Sender                 SpaceMessageSender     `json:"sender"`
 	Content                []MessageSpan          `json:"content"`
-	FileNodeIDs            []string               `json:"file_node_ids"`
+	ArtifactIDs            []string               `json:"-"`
+	Artifacts              []MessageArtifact      `json:"artifacts"`
 	Attachments            []MessageAttachment    `json:"attachments"`
 	Reactions              []SpaceMessageReaction `json:"reactions"`
 	ReplyToMessageID       string                 `json:"reply_to_message_id,omitempty"`

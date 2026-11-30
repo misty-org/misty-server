@@ -1,6 +1,8 @@
 package app
 
 import (
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -21,8 +23,8 @@ func libraryR2Configured() bool {
 }
 
 func LibraryStoreFromEnv() (api.LibraryObjectStore, error) {
-	if !libraryR2Configured() && !productionEnvironment() {
-		return api.NewMemoryLibraryObjectStore(), nil
+	if !libraryR2Configured() {
+		return diskLibraryStoreFromEnv()
 	}
 	for _, name := range libraryR2Names {
 		if strings.TrimSpace(envconfig.Getenv(name)) == "" {
@@ -37,6 +39,30 @@ func LibraryStoreFromEnv() (api.LibraryObjectStore, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("configure R2 Library store: %w", err)
+	}
+	return store, nil
+}
+
+const defaultBlobDir = "data/blobs"
+
+func diskLibraryStoreFromEnv() (api.LibraryObjectStore, error) {
+	dir := strings.TrimSpace(envconfig.Getenv("MISTY_BLOB_DIR"))
+	if dir == "" {
+		dir = defaultBlobDir
+	}
+	var key []byte
+	if raw := strings.TrimSpace(envconfig.Getenv("MISTY_BLOB_SIGNING_KEY")); raw != "" {
+		decoded, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil || len(decoded) < 32 {
+			return nil, errors.New("MISTY_BLOB_SIGNING_KEY must be at least 32 base64-encoded random bytes")
+		}
+		key = decoded
+	} else if productionEnvironment() {
+		return nil, errors.New("MISTY_BLOB_SIGNING_KEY is required in production when R2 is not configured")
+	}
+	store, err := api.NewDiskLibraryObjectStore(dir, envconfig.Getenv("MISTY_PUBLIC_API_URL"), key)
+	if err != nil {
+		return nil, fmt.Errorf("configure the blob folder: %w", err)
 	}
 	return store, nil
 }

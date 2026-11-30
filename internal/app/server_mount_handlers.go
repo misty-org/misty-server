@@ -56,6 +56,7 @@ func (s *Server) mountRequestMiddleware() error {
 		MaxAge:           300,
 	}))
 	s.Router.Use(minimumAppVersion)
+	s.Router.Use(api.RequestOriginMiddleware)
 	s.Router.Use(api.CookieCSRFProtection(IsAllowedCORSOrigin))
 	s.Router.Use(RequestObservabilityMiddleware)
 	s.Router.Use(middleware.Recoverer)

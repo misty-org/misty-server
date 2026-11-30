@@ -17,12 +17,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
 	"github.com/misty-org/misty-server/internal/spaces"
 )
-
-var device = db.DriveDevice{ID: "dev_00000000-0000-4000-8000-0000000c011a", Name: "Collab runtime tests"}
 
 type fixture struct {
 	database *db.Database
@@ -53,6 +53,7 @@ func main() {
 		"/roles/everyone":      f.everyone,
 		"/files":               f.file,
 		"/files/write":         f.write,
+		"/files/delete":        f.deleteFile,
 		"/tokens/person":       f.personToken,
 		"/tokens/integration":  f.integrationToken,
 		"/integrations":        f.integration,
@@ -180,9 +181,9 @@ func (f *fixture) removeMember(ctx context.Context, body json.RawMessage) (any, 
 
 func (f *fixture) everyone(ctx context.Context, body json.RawMessage) (any, error) {
 	in, err := read[struct {
-		Owner      string `json:"owner"`
-		Space      string `json:"space"`
-		DriveWrite bool   `json:"drive_write"`
+		Owner          string `json:"owner"`
+		Space          string `json:"space"`
+		ArtifactsWrite bool   `json:"artifacts_write"`
 	}](body)
 	if err != nil {
 		return nil, err
@@ -197,12 +198,12 @@ func (f *fixture) everyone(ctx context.Context, body json.RawMessage) (any, erro
 		}
 		permissions := []string{}
 		for _, permission := range role.Permissions {
-			if permission != spaces.PermissionDriveWrite {
+			if permission != spaces.PermissionArtifactsWrite {
 				permissions = append(permissions, permission)
 			}
 		}
-		if in.DriveWrite {
-			permissions = append(permissions, spaces.PermissionDriveWrite)
+		if in.ArtifactsWrite {
+			permissions = append(permissions, spaces.PermissionArtifactsWrite)
 		}
 		_, err := f.database.UpdateSpaceRole(ctx, in.Owner, in.Space, role.ID, db.SpaceRoleInput{Permissions: &permissions})
 		return map[string]bool{"ok": true}, err
@@ -215,13 +216,10 @@ func contentOf(text string) (string, int64) {
 	return hex.EncodeToString(sum[:]), int64(len(text))
 }
 
-func (f *fixture) blob(ctx context.Context, spaceID, text string) (string, int64, error) {
+func (f *fixture) blob(ctx context.Context, spaceID, text string) (string, string, int64, error) {
 	sha, size := contentOf(text)
-	if size == 0 {
-		return sha, size, nil
-	}
-	_, err := f.database.EnsureDriveBlob(ctx, spaceID, db.NewDriveObjectKey(), sha, size)
-	return sha, size, err
+	key, err := f.database.EnsureArtifactBlob(ctx, spaceID, db.NewArtifactObjectKey(), sha, size)
+	return key, sha, size, err
 }
 
 func (f *fixture) file(ctx context.Context, body json.RawMessage) (any, error) {
@@ -234,48 +232,67 @@ func (f *fixture) file(ctx context.Context, body json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	sha, size, err := f.blob(ctx, in.Space, in.Text)
+	key, sha, size, err := f.blob(ctx, in.Space, in.Text)
 	if err != nil {
 		return nil, err
 	}
-	result, err := f.database.CreateDriveItem(ctx, db.DriveCreateInput{UserID: in.User, SpaceID: in.Space, Device: device,
-		Name: in.Name, Kind: "file", SHA256: sha, Size: size, MTimeMS: time.Now().UnixMilli()})
+	result, err := f.database.CreateArtifactFromBlob(ctx, db.ArtifactCreateInput{UserID: in.User, SpaceID: in.Space,
+		ID: "art_" + uuid.NewString(), Name: in.Name, MIME: "text/plain"}, key, sha, size)
 	if err != nil {
 		return nil, err
 	}
-	return result.Item, nil
+	return result.Artifact, nil
 }
 
 func (f *fixture) write(ctx context.Context, body json.RawMessage) (any, error) {
 	in, err := read[struct {
-		User  string  `json:"user"`
-		Space string  `json:"space"`
-		Item  string  `json:"item"`
-		Text  *string `json:"text"`
-		Name  *string `json:"name"`
+		User     string  `json:"user"`
+		Space    string  `json:"space"`
+		Artifact string  `json:"artifact"`
+		Text     *string `json:"text"`
+		Name     *string `json:"name"`
+		Keep     bool    `json:"keep"`
 	}](body)
 	if err != nil {
 		return nil, err
 	}
-	item, err := f.database.DriveItem(ctx, in.User, in.Space, in.Item)
+	artifact, err := f.database.Artifact(ctx, in.User, in.Space, in.Artifact)
 	if err != nil {
 		return nil, err
 	}
-	mtime := time.Now().UnixMilli()
-	patch := db.DrivePatchInput{UserID: in.User, SpaceID: in.Space, ItemID: in.Item, Device: device,
-		IfMatch: item.Version, BaseVersion: item.Version, Name: in.Name, MTimeMS: &mtime}
+	if in.Name != nil {
+		if artifact, err = f.database.RenameArtifact(ctx, in.User, in.Space, in.Artifact, *in.Name); err != nil {
+			return nil, err
+		}
+	}
 	if in.Text != nil {
-		sha, size, err := f.blob(ctx, in.Space, *in.Text)
+		key, sha, size, err := f.blob(ctx, in.Space, *in.Text)
 		if err != nil {
 			return nil, err
 		}
-		patch.Content, patch.SHA256, patch.Size = true, sha, size
+		saved, version, err := f.database.SaveArtifactBlob(ctx, in.User, in.Space, in.Artifact, key, sha, size, artifact.Revision, !in.Keep)
+		if err != nil {
+			return nil, err
+		}
+		if in.Keep {
+			return map[string]any{"artifact": saved, "version": version}, nil
+		}
+		artifact = saved
 	}
-	result, err := f.database.PatchDriveItem(ctx, patch)
+	return artifact, nil
+}
+
+func (f *fixture) deleteFile(ctx context.Context, body json.RawMessage) (any, error) {
+	in, err := read[struct {
+		User     string `json:"user"`
+		Space    string `json:"space"`
+		Artifact string `json:"artifact"`
+	}](body)
 	if err != nil {
 		return nil, err
 	}
-	return result.Item, nil
+	_, err = f.database.DeleteArtifact(ctx, in.User, in.Space, in.Artifact)
+	return map[string]bool{"ok": true}, err
 }
 
 func (f *fixture) personToken(_ context.Context, body json.RawMessage) (any, error) {

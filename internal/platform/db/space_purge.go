@@ -83,7 +83,7 @@ func (db *Database) DeleteSpaceData(ctx context.Context, spaceID string) error {
 		if _, err := tx.ExecContext(ctx, `SET CONSTRAINTS security_domains_space_fk, spaces_security_domain_fk DEFERRED`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM space_drive_items WHERE space_id=$1`, spaceID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM space_artifacts WHERE space_id=$1`, spaceID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM spaces WHERE id=$1`, spaceID); err != nil {

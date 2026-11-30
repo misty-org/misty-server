@@ -46,9 +46,9 @@ func NewCollabService(database *db.Database) (*CollabService, error) {
 	if err != nil {
 		return nil, err
 	}
-	drive, err := api.NewSpaceDriveService(database, library)
+	artifacts, err := api.NewSpaceArtifactService(database, library)
 	if err != nil {
-		return nil, fmt.Errorf("configure Space drive: %w", err)
+		return nil, fmt.Errorf("configure Space artifacts: %w", err)
 	}
 	store := database.CollabStore()
 	public := collabURLFromEnv()
@@ -56,7 +56,7 @@ func NewCollabService(database *db.Database) (*CollabService, error) {
 	rooms := collab.New(collab.Config{
 		Store:     store,
 		Gate:      collabGate(database, signer, publicAPIOrigin()),
-		Bindings:  []collab.BindingFactory{history.Factory(store, store.HistoryDays), file.Factory(drive.CollabDrive(), store)},
+		Bindings:  []collab.BindingFactory{history.Factory(store, store.HistoryDays), file.Factory(artifacts.CollabArtifacts(), store)},
 		SelfURL:   self,
 		PublicURL: public,
 	})
@@ -113,7 +113,7 @@ func collabAccessError(err error) error {
 		return admit.ErrSpaceMissing
 	case errors.Is(err, db.ErrSpaceForbidden):
 		return admit.ErrNotMember
-	case errors.Is(err, db.ErrDriveNotFound):
+	case errors.Is(err, db.ErrArtifactNotFound):
 		return admit.ErrFileMissing
 	}
 	return err

@@ -39,10 +39,10 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 			return
 		}
 		client := &RealtimeClient{UserID: userID, SessionID: sessionID, conn: conn, Send: make(chan []byte, 256), Done: make(chan struct{})}
-		if only := r.URL.Query().Get("only"); only == "drive." {
+		if only := r.URL.Query().Get("only"); only == "artifact." {
 			client.eventPrefix = only
 		}
-		s.register(client)
+		s.Register(client)
 		events, recent, resync, newest := []db.SpaceEvent{}, []db.SpaceEvent{}, false, int64(0)
 		if after >= 0 && r.URL.Query().Get("live") != "1" {
 			var replay db.SpaceReplay
@@ -68,6 +68,9 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 			events = append(recent, events...)
 		}
 		replayMessage := map[string]any{"type": "replay", "events": events, "resync_required": resync}
+		if s.irohRelayURL != "" {
+			replayMessage["iroh_relay_url"] = s.irohRelayURL
+		}
 		if resync && newest > 0 {
 			replayMessage["newest_event_id"] = newest
 		}
@@ -82,7 +85,7 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 	}
 }
 
-func (s *RealtimeService) register(client *RealtimeClient) {
+func (s *RealtimeService) Register(client *RealtimeClient) {
 	s.Mu.Lock()
 	s.clients[client] = struct{}{}
 	if s.clientsByUser[client.UserID] == nil {
@@ -108,8 +111,8 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 		s.removeViewerLocked(previousSpaceID, client)
 		client.viewingSpaceID = ""
 	}
-	holds := client.driveHolds
-	client.driveHolds = nil
+	hadDevice := client.device != nil
+	client.device = nil
 	typing := make([]string, 0, len(client.typingScopes))
 	for scope := range client.typingScopes {
 		typing = append(typing, scope)
@@ -125,11 +128,11 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 	if len(typing) > 0 || len(agentSpaces) > 0 {
 		go s.clearLeftovers(client, typing, agentSpaces)
 	}
-	if len(holds) > 0 {
-		go s.releaseDriveHolds(client.UserID, holds)
-	}
 	if previousSpaceID != "" {
 		s.broadcastPresence(previousSpaceID)
+	}
+	if hadDevice {
+		go s.PublishDevicePeers(client.UserID)
 	}
 	go s.leaveVoice(client)
 	go s.PublishStatus(client.UserID)
@@ -201,7 +204,7 @@ func (s *RealtimeService) readLoop(client *RealtimeClient) {
 		if err != nil {
 			return
 		}
-		s.handleClientMessage(client, payload)
+		s.HandleClientMessage(client, payload)
 	}
 }
 

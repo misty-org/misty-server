@@ -21,8 +21,8 @@ func (s *SpaceLibraryService) finalizeUpload(w http.ResponseWriter, r *http.Requ
 		writeLibraryError(w, err)
 		return
 	}
-	if upload.Purpose == UploadPurposeDrive {
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "drive_item_required"})
+	if upload.Purpose == UploadPurposeArtifact {
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "artifact_required"})
 		return
 	}
 	if !s.transferPurposeEnabled(upload.Purpose) {

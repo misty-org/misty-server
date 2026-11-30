@@ -10,8 +10,9 @@ const (
 	PermissionStudioView         = "studio.view"
 	PermissionAskRun             = "ask.run"
 	PermissionIntegrationsManage = "integrations.manage"
-	PermissionDriveWrite         = "drive.write"
-	PermissionDrivePurge         = "drive.purge"
+	PermissionArtifactsWrite     = "artifacts.write"
+	PermissionArtifactsManage    = "artifacts.manage"
+	PermissionTasksManage        = "tasks.manage"
 	PermissionSpaceInvite        = "space.invite"
 	PermissionSpaceRename        = "space.rename"
 	PermissionSpaceTransfer      = "space.transfer"
@@ -28,7 +29,7 @@ const (
 var retiredPermissions = map[string]bool{
 	"library.view": true, "library.upload": true, "library.add": true,
 	"library.edit": true, "library.download": true, "library.import": true,
-	"apps.manage": true,
+	"apps.manage": true, "drive.write": true, "drive.purge": true,
 }
 
 func IsRetiredPermission(permission string) bool { return retiredPermissions[permission] }
@@ -36,7 +37,7 @@ func IsRetiredPermission(permission string) bool { return retiredPermissions[per
 const (
 	UploadPurposeChatAttachment = "attachment"
 	UploadPurposeNoteAttachment = "note_attachment"
-	UploadPurposeDrive          = "drive"
+	UploadPurposeArtifact       = "artifact"
 )
 
 const (
@@ -50,7 +51,7 @@ func MaxUploadBytesForPurpose(purpose string) int64 {
 		return DefaultChatAttachmentMaxFileBytes
 	case UploadPurposeNoteAttachment:
 		return DefaultNoteAttachmentMaxFileBytes
-	case UploadPurposeDrive:
+	case UploadPurposeArtifact:
 		return math.MaxInt64
 	default:
 		return 0
@@ -61,8 +62,8 @@ func UploadPurposePermission(purpose string) (string, bool) {
 	switch purpose {
 	case UploadPurposeChatAttachment:
 		return PermissionAttachmentUpload, true
-	case UploadPurposeDrive:
-		return PermissionDriveWrite, true
+	case UploadPurposeArtifact:
+		return PermissionArtifactsWrite, true
 	default:
 		return "", false
 	}

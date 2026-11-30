@@ -32,7 +32,6 @@ const overflowRouteKey = "{overflow}"
 var accountKeyedRoutes = map[string]bool{
 	"/spaces/{spaceID}/notes/{id}/collaboration-ticket":           true,
 	"/spaces/{spaceID}/code-sessions/{id}/collaboration-ticket":   true,
-	"/spaces/{spaceID}/drive/items/{id}/collaboration-ticket":     true,
 	"/spaces/{spaceID}/apps/{id}/rooms/{id}/collaboration-ticket": true,
 }
 

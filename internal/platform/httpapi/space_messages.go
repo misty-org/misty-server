@@ -29,7 +29,7 @@ func (s *SpacesService) Messages() http.HandlerFunc {
 		}
 		var body struct {
 			Content          []db.MessageSpan `json:"content"`
-			FileNodeIDs      []string         `json:"file_node_ids"`
+			ArtifactIDs      []string         `json:"artifact_ids"`
 			AttachmentIDs    []string         `json:"attachment_ids"`
 			LibraryItemIDs   []string         `json:"library_item_ids"`
 			ReplyToMessageID string           `json:"reply_to_message_id"`
@@ -43,9 +43,9 @@ func (s *SpacesService) Messages() http.HandlerFunc {
 		var message *db.SpaceMessage
 		var err error
 		if body.ThreadRootID != "" {
-			message, _, err = s.database.CreateSpaceThreadReplyWithClientNonce(r.Context(), userID, spaceID, "", body.Content, body.FileNodeIDs, body.AttachmentIDs, body.ThreadRootID, body.ClientNonce)
+			message, _, err = s.database.CreateSpaceThreadReplyWithClientNonce(r.Context(), userID, spaceID, "", body.Content, body.ArtifactIDs, body.AttachmentIDs, body.ThreadRootID, body.ClientNonce)
 		} else {
-			message, _, err = s.database.CreateSpaceMessageWithReferencesAndClientNonce(r.Context(), userID, spaceID, body.Content, body.FileNodeIDs, body.AttachmentIDs, body.ReplyToMessageID, body.ClientNonce)
+			message, _, err = s.database.CreateSpaceMessageWithReferencesAndClientNonce(r.Context(), userID, spaceID, body.Content, body.ArtifactIDs, body.AttachmentIDs, body.ReplyToMessageID, body.ClientNonce)
 		}
 		if err != nil {
 			writeSpaceError(w, err)
@@ -72,12 +72,12 @@ func (s *SpacesService) Message() http.HandlerFunc {
 		}
 		var body struct {
 			Content     []db.MessageSpan `json:"content"`
-			FileNodeIDs []string         `json:"file_node_ids"`
+			ArtifactIDs []string         `json:"artifact_ids"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
-		message, err := s.database.UpdateSpaceMessage(r.Context(), userID, spaceID, messageID, body.Content, body.FileNodeIDs)
+		message, err := s.database.UpdateSpaceMessage(r.Context(), userID, spaceID, messageID, body.Content, body.ArtifactIDs)
 		if err != nil {
 			writeSpaceError(w, err)
 			return

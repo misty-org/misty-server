@@ -27,7 +27,6 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"space_conversation_members", "user_id"},
 	{"space_conversation_agents", "owner_user_id"},
 	{"space_thread_reads", "user_id"},
-	{"space_drive_in_use", "user_id"},
 	{"space_invitations", "invited_user_id"},
 	{"space_invitations", "invited_by_user_id"},
 	{"space_creation_requests", "user_id"},
@@ -48,8 +47,10 @@ var accountPurgeKept = map[string]string{
 	"space_nodes.uploader_user_id":               "files in those Spaces",
 	"space_item_aliases.created_by_user_id":      "links in those Spaces",
 	"space_library_uploads.user_id":              "uploads that became those files",
-	"space_drive_items.modified_by":              "files in those Spaces' drives",
-	"space_drive_items.trashed_by":               "files in those Spaces' trash",
+	"space_artifacts.created_by":                 "artifacts in those Spaces",
+	"space_artifacts.updated_by":                 "artifacts in those Spaces",
+	"space_artifact_versions.saved_by_user_id":   "the versions of those artifacts",
+	"space_agent_memory.updated_by":              "the memory of those Spaces' agents",
 	"space_storage_contributions.user_id":        "the storage those items count against",
 	"space_upload_reservations.user_id":          "reservations in those Spaces",
 	"library_files.uploader_user_id":             "those attachments' and notes' files",
@@ -59,6 +60,11 @@ var accountPurgeKept = map[string]string{
 	"space_library_audit_events.actor_user_id":   "the Library audit trail of those Spaces",
 	"space_agents.owner_user_id":                 "the agent's name in those Spaces",
 	"space_integrations.created_by":              "integrations made in those Spaces",
+	"space_projects.created_by_user_id":          "projects in those Spaces",
+	"space_tasks.created_by_user_id":             "tasks in those Spaces",
+	"space_tasks.assignee_user_id":               "who those tasks were given to",
+	"space_task_comments.author_user_id":         "comments on those tasks",
+	"space_task_activity.actor_user_id":          "the history of those tasks",
 }
 
 func AccountPurgeKept() map[string]string { return accountPurgeKept }

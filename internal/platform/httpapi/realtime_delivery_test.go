@@ -15,7 +15,7 @@ import (
 
 func testRealtimeClient(s *RealtimeService, user string, capacity int) *RealtimeClient {
 	c := &RealtimeClient{UserID: user, Send: make(chan []byte, capacity), Done: make(chan struct{})}
-	s.register(c)
+	s.Register(c)
 	return c
 }
 

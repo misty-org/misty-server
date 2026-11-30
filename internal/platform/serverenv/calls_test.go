@@ -44,3 +44,39 @@ func TestDefaultsTurnCallsOnOnlyWithMistyCalls(t *testing.T) {
 		t.Fatal("the LiveKit secret changed with MISTY_CALLS")
 	}
 }
+
+func TestDefaultsPointTheRelayAtTheAPIsOwnHostnameOnlyWithMistyRelay(t *testing.T) {
+	secret := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))
+	values := map[string]string{
+		APISecretName:       secret,
+		"MISTY_HOSTNAME":    "Misty.Example.com",
+		"MISTY_ENVIRONMENT": "production",
+	}
+	env := func(name string) string { return values[name] }
+	off, err := Defaults(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off["IROH_RELAY_URL"] != "" {
+		t.Fatalf("IROH_RELAY_URL without MISTY_RELAY = %q", off["IROH_RELAY_URL"])
+	}
+	if len(off["IROH_RELAY_ACCESS_TOKEN"]) != 64 {
+		t.Fatalf("IROH_RELAY_ACCESS_TOKEN = %q", off["IROH_RELAY_ACCESS_TOKEN"])
+	}
+	values["MISTY_RELAY"] = "1"
+	on, err := Defaults(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if on["IROH_RELAY_URL"] != "https://misty.example.com/v1/relay/" {
+		t.Fatalf("IROH_RELAY_URL = %q", on["IROH_RELAY_URL"])
+	}
+	values["IROH_RELAY_URL"] = "https://relay.example.org/"
+	chosen, err := Defaults(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, set := chosen["IROH_RELAY_URL"]; set {
+		t.Fatal("a relay the operator chose was replaced")
+	}
+}

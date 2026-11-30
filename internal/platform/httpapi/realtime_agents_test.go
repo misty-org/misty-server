@@ -25,14 +25,13 @@ func TestCleanAgentStatusesKeepsOnlyFixedCodesAndClaimPaths(t *testing.T) {
 	}
 }
 
-func TestCleanAgentStatusesBoundsWhatIsWaiting(t *testing.T) {
+func TestCleanAgentStatusesDropsUnknownStates(t *testing.T) {
 	clean := cleanAgentStatuses([]agentStatus{
-		{ID: "a1", Name: "Ada", State: "landing", Doing: "files", Waiting: 3},
-		{ID: "a2", Name: "Bo", State: "landing", Doing: "files", Waiting: 5000},
-		{ID: "a3", Name: "Cy", State: "working", Doing: "files", Waiting: -2},
+		{ID: "a1", Name: "Ada", State: "landing", Doing: "files"},
+		{ID: "a2", Name: "Bo", State: "working", Doing: "files"},
 	})
-	if len(clean) != 3 || clean[0].Waiting != 3 || clean[1].Waiting != maxAgentWaiting || clean[2].Waiting != 0 {
-		t.Fatalf("waiting = %+v", clean)
+	if len(clean) != 1 || clean[0].ID != "a2" {
+		t.Fatalf("kept %+v, want only the working agent", clean)
 	}
 }
 

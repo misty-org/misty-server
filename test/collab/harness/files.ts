@@ -2,7 +2,7 @@ import type { Person } from "./global_setup.js";
 import type { Client } from "./sdk.js";
 import type { Suite } from "./suite.js";
 import { until } from "./wait.js";
-import type { DriveItem } from "./world.js";
+import type { Artifact } from "./world.js";
 
 export type Kind = "text" | "app";
 
@@ -35,14 +35,15 @@ export const writerSays = (c: Client, check: (said: Writer) => boolean, what: st
 export const heard = (c: Client, type: string, check: (message: Record<string, unknown>) => boolean = () => true, timeoutMs = 10_000) =>
   until(() => c.file.some((message) => message.type === type && check(message)), [c.file.source], timeoutMs, `a ${type} message`);
 
-export async function fileItem(s: Suite, label: string, kind: Kind, version?: number, by?: Person): Promise<DriveItem> {
-  const item = await s.world.file(`${s.key(label)}.${kind === "text" ? "md" : "bin"}`);
-  if (version !== undefined) await s.world.setVersions(item.id, version, version, by ?? s.world.people.ada);
-  return item;
+export async function fileItem(s: Suite, label: string, kind: Kind, revision?: number, by?: Person): Promise<Artifact> {
+  const made = await s.world.file(`${s.key(label)}.${kind === "text" ? "md" : "bin"}`);
+  if (revision === undefined) return made;
+  await s.world.setRevision(made.id, revision, by ?? s.world.people.ada);
+  return s.world.artifact(made.id);
 }
 
-export function fileRoom(s: Suite, person: Person, item: DriveItem, kind: Kind, extra: Record<string, unknown> = {}) {
-  return s.open(person, item.id, { options: kind === "app" ? { file: item.id, text: null } : { file: item.id }, ...extra });
+export function fileRoom(s: Suite, person: Person, artifact: Artifact, kind: Kind, extra: Record<string, unknown> = {}) {
+  return s.open(person, artifact.id, { options: kind === "app" ? { file: artifact.id, text: null } : { file: artifact.id }, ...extra });
 }
 
 export const loadText = (c: Client, text: string, version: number) =>

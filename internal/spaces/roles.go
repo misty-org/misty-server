@@ -61,7 +61,7 @@ var allPermissions = []string{
 	PermissionAdministrator,
 	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesManage,
 	PermissionStorageViewOwn, PermissionStudioView,
-	PermissionDriveWrite, PermissionDrivePurge,
+	PermissionArtifactsWrite, PermissionArtifactsManage, PermissionTasksManage,
 	PermissionAskRun, PermissionIntegrationsManage, PermissionChannelsManage, PermissionRolesManage,
 	PermissionMembersRemove, PermissionSpaceInvite, PermissionSpaceRename, PermissionSpaceLeave,
 	PermissionSpaceTransfer, PermissionSpaceDelete,
@@ -74,7 +74,7 @@ var channelPermissions = []string{
 var defaultEveryonePermissions = []string{
 	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload,
 	PermissionStorageViewOwn, PermissionStudioView, PermissionAskRun,
-	PermissionDriveWrite,
+	PermissionArtifactsWrite,
 }
 
 func AllPermissions() []string { return append([]string(nil), allPermissions...) }

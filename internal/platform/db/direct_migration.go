@@ -148,7 +148,7 @@ func moveSpaceDirectTx(ctx context.Context, tx *sql.Tx, conversationID string) e
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE space_messages SET content=$2,file_node_ids='{}' WHERE id=$1`, messageID, updated); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE space_messages SET content=$2,artifact_ids='{}' WHERE id=$1`, messageID, updated); err != nil {
 			return err
 		}
 	}

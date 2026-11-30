@@ -10,15 +10,16 @@ import (
 	"github.com/google/uuid"
 )
 
-func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, fileNodeIDs, attachmentIDs []string, replyToMessageID, threadRootID, clientNonce string) (*SpaceMessage, []string, error) {
-	if err := validateMessageWithReferences(content, len(fileNodeIDs)+len(attachmentIDs)); err != nil {
+func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID, threadRootID, clientNonce string) (*SpaceMessage, []string, error) {
+	artifactIDs = uniqueSpaceIDs(artifactIDs)
+	if err := validateMessageWithReferences(content, len(artifactIDs)+len(attachmentIDs)); err != nil {
 		return nil, nil, err
 	}
 	clientNonce = strings.TrimSpace(clientNonce)
 	if len(clientNonce) > 128 {
 		return nil, nil, ErrSpaceInvalid
 	}
-	out := &SpaceMessage{ID: "msg_" + uuid.NewString(), ClientNonce: clientNonce, SpaceID: spaceID, ConversationID: conversationID, SenderUserID: userID, SenderKind: "person", Content: content, FileNodeIDs: fileNodeIDs, Attachments: []MessageAttachment{}, Reactions: []SpaceMessageReaction{}, ReplyToMessageID: replyToMessageID, ThreadRootID: threadRootID}
+	out := &SpaceMessage{ID: "msg_" + uuid.NewString(), ClientNonce: clientNonce, SpaceID: spaceID, ConversationID: conversationID, SenderUserID: userID, SenderKind: "person", Content: content, ArtifactIDs: artifactIDs, Artifacts: []MessageArtifact{}, Attachments: []MessageAttachment{}, Reactions: []SpaceMessageReaction{}, ReplyToMessageID: replyToMessageID, ThreadRootID: threadRootID}
 	attachmentIDs = uniqueSpaceIDs(attachmentIDs)
 	agentMentions := []string{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
@@ -48,12 +49,11 @@ func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID
 				return nil
 			}
 		}
-		for _, nodeID := range fileNodeIDs {
-			var ok bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_nodes WHERE id=$1 AND space_id=$2 AND kind='link')`, nodeID, spaceID).Scan(&ok); err != nil || !ok {
-				return ErrSpaceInvalid
-			}
+		artifacts, err := requireMessageArtifactsTx(ctx, tx, spaceID, artifactIDs)
+		if err != nil {
+			return err
 		}
+		out.Artifacts = artifacts
 		if threadRootID != "" {
 			var exists bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_messages WHERE id=$1 AND space_id=$2 AND COALESCE(conversation_id,'')=$3 AND thread_root_id IS NULL)`, threadRootID, spaceID, conversationID).Scan(&exists); err != nil || !exists {
@@ -98,8 +98,8 @@ func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID
 			}
 		}
 		raw, _ := json.Marshal(content)
-		if err := tx.QueryRowContext(ctx, `INSERT INTO space_messages(id,space_id,conversation_id,sender_user_id,content,file_node_ids,reply_to_message_id,thread_root_id,expires_at,client_nonce)
-			VALUES($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($9,''),NULL,NULLIF($8,'')) RETURNING seq,created_at`, out.ID, spaceID, conversationID, userID, raw, pqStringArray(fileNodeIDs), replyToMessageID, clientNonce, threadRootID).Scan(&out.Seq, &out.CreatedAt); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO space_messages(id,space_id,conversation_id,sender_user_id,content,artifact_ids,reply_to_message_id,thread_root_id,expires_at,client_nonce)
+			VALUES($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($9,''),NULL,NULLIF($8,'')) RETURNING seq,created_at`, out.ID, spaceID, conversationID, userID, raw, pqStringArray(artifactIDs), replyToMessageID, clientNonce, threadRootID).Scan(&out.Seq, &out.CreatedAt); err != nil {
 			return err
 		}
 		if conversationID != "" {
@@ -182,13 +182,14 @@ func scanSpaceMessage(scanner interface{ Scan(...any) error }, out *SpaceMessage
 	return decodeScannedSpaceMessage(out, raw, files)
 }
 
-func decodeScannedSpaceMessage(out *SpaceMessage, raw []byte, files string) error {
+func decodeScannedSpaceMessage(out *SpaceMessage, raw []byte, artifactIDs string) error {
 	out.SenderKind = "person"
 	out.Sender = SpaceMessageSender{Kind: out.SenderKind, UserID: out.SenderUserID, DisplayName: out.SenderName, AvatarVersion: out.SenderAvatarVersion, AvatarDecoration: out.SenderAvatarDecoration}
 	if err := json.Unmarshal(raw, &out.Content); err != nil {
 		return err
 	}
-	out.FileNodeIDs = parsePGTextArray(files)
+	out.ArtifactIDs = parsePGTextArray(artifactIDs)
+	out.Artifacts = []MessageArtifact{}
 	return nil
 }
 
@@ -200,7 +201,7 @@ func parsePGTextArray(raw string) []string {
 	return strings.Split(strings.TrimSuffix(strings.TrimPrefix(raw, "{"), "}"), ",")
 }
 
-const spaceMessageColumns = `m.seq,m.id,m.space_id,COALESCE(m.conversation_id,''),m.sender_user_id,COALESCE(u.username,'System'),COALESCE(u.avatar_version,0),COALESCE(u.avatar_decoration,'{}'::jsonb),m.content,m.file_node_ids::text,m.edited_at,m.created_at,COALESCE(m.reply_to_message_id,''),COALESCE(m.thread_root_id,'')`
+const spaceMessageColumns = `m.seq,m.id,m.space_id,COALESCE(m.conversation_id,''),m.sender_user_id,COALESCE(u.username,'System'),COALESCE(u.avatar_version,0),COALESCE(u.avatar_decoration,'{}'::jsonb),m.content,m.artifact_ids::text,m.edited_at,m.created_at,COALESCE(m.reply_to_message_id,''),COALESCE(m.thread_root_id,'')`
 
 func (db *Database) SpaceMessages(ctx context.Context, userID, spaceID string, before int64, limit int) ([]SpaceMessage, error) {
 	if limit < 1 || limit > 100 {

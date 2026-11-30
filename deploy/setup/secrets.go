@@ -21,6 +21,8 @@ var secretSpecs = []secretSpec{
 	{Key: key("MISTY_OPERATOR_TOKEN")},
 	{Key: key("MISTY_METRICS_TOKEN"), Rotatable: true},
 	{Key: key("LIVEKIT_API_SECRET"), Rotatable: true},
+	{Key: key("IROH_RELAY_ACCESS_TOKEN"), Rotatable: true},
+	{Key: key("MISTY_BLOB_SIGNING_KEY"), Rotatable: true},
 	{Key: key("SPACE_LINK_ENCRYPTION_KEY"), DataBound: true},
 	{Key: key("MISTY_BACKUP_AGE_IDENTITY"), DataBound: true},
 }

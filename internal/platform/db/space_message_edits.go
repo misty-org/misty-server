@@ -12,6 +12,11 @@ import (
 func loadSpaceMessageReferencesTx(ctx context.Context, tx *sql.Tx, message *SpaceMessage, userID string) error {
 	message.Attachments = []MessageAttachment{}
 	message.Reactions = []SpaceMessageReaction{}
+	artifacts, err := messageArtifactsTx(ctx, tx, message.SpaceID, message.ArtifactIDs)
+	if err != nil {
+		return err
+	}
+	message.Artifacts = artifacts
 	rows, err := tx.QueryContext(ctx, `SELECT id,space_id,COALESCE(message_id,''),file_id,upload_id,uploader_user_id,display_name,lifecycle_state,created_at,deleted_at,recover_until FROM space_message_attachments WHERE message_id=$1 AND lifecycle_state='ready' ORDER BY created_at`, message.ID)
 	if err != nil {
 		return err
@@ -43,16 +48,17 @@ func loadSpaceMessageReferencesTx(ctx context.Context, tx *sql.Tx, message *Spac
 	return reactionRows.Err()
 }
 
-func (db *Database) UpdateSpaceMessage(ctx context.Context, userID, spaceID, messageID string, content []MessageSpan, fileNodeIDs []string) (*SpaceMessage, error) {
-	return db.updateSpaceMessage(ctx, userID, spaceID, "", messageID, content, fileNodeIDs)
+func (db *Database) UpdateSpaceMessage(ctx context.Context, userID, spaceID, messageID string, content []MessageSpan, artifactIDs []string) (*SpaceMessage, error) {
+	return db.updateSpaceMessage(ctx, userID, spaceID, "", messageID, content, artifactIDs)
 }
 
-func (db *Database) UpdateSpaceConversationMessage(ctx context.Context, userID, spaceID, conversationID, messageID string, content []MessageSpan, fileNodeIDs []string) (*SpaceMessage, error) {
-	return db.updateSpaceMessage(ctx, userID, spaceID, conversationID, messageID, content, fileNodeIDs)
+func (db *Database) UpdateSpaceConversationMessage(ctx context.Context, userID, spaceID, conversationID, messageID string, content []MessageSpan, artifactIDs []string) (*SpaceMessage, error) {
+	return db.updateSpaceMessage(ctx, userID, spaceID, conversationID, messageID, content, artifactIDs)
 }
 
-func (db *Database) updateSpaceMessage(ctx context.Context, userID, spaceID, conversationID, messageID string, content []MessageSpan, fileNodeIDs []string) (*SpaceMessage, error) {
-	if err := ValidateMessage(content, fileNodeIDs); err != nil {
+func (db *Database) updateSpaceMessage(ctx context.Context, userID, spaceID, conversationID, messageID string, content []MessageSpan, artifactIDs []string) (*SpaceMessage, error) {
+	artifactIDs = uniqueSpaceIDs(artifactIDs)
+	if err := ValidateMessage(content, artifactIDs); err != nil {
 		return nil, err
 	}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
@@ -89,15 +95,13 @@ func (db *Database) updateSpaceMessage(ctx context.Context, userID, spaceID, con
 			}
 			mentionedAgents[span.AgentID] = true
 		}
-		for _, nodeID := range fileNodeIDs {
-			var ok bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_nodes WHERE id=$1 AND space_id=$2 AND kind='link')`, nodeID, spaceID).Scan(&ok); err != nil || !ok {
-				return ErrSpaceInvalid
-			}
+		artifacts, err := requireMessageArtifactsTx(ctx, tx, spaceID, artifactIDs)
+		if err != nil {
+			return err
 		}
 		raw, _ := json.Marshal(content)
 		var editedAt sql.NullTime
-		if err := tx.QueryRowContext(ctx, `UPDATE space_messages SET content=$1,file_node_ids=$2,edited_at=NOW() WHERE id=$3 RETURNING edited_at`, raw, pqStringArray(fileNodeIDs), messageID).Scan(&editedAt); err != nil {
+		if err := tx.QueryRowContext(ctx, `UPDATE space_messages SET content=$1,artifact_ids=$2,edited_at=NOW() WHERE id=$3 RETURNING edited_at`, raw, pqStringArray(artifactIDs), messageID).Scan(&editedAt); err != nil {
 			return err
 		}
 		for _, span := range content {
@@ -123,7 +127,7 @@ func (db *Database) updateSpaceMessage(ctx context.Context, userID, spaceID, con
 		}
 		payload := map[string]any{
 			"conversation_id": conversationID, "message_id": messageID, "content": content,
-			"file_node_ids": fileNodeIDs, "sender_user_id": sender, "sender_name": senderName,
+			"artifacts": artifacts, "sender_user_id": sender, "sender_name": senderName,
 		}
 		if editedAt.Valid {
 			payload["edited_at"] = editedAt.Time

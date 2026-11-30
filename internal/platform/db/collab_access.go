@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-
-	"github.com/misty-org/misty-server/internal/spaces"
 )
 
 type CollabMember struct {
@@ -52,7 +50,7 @@ func (db *Database) CollabMember(ctx context.Context, spaceID, userID string) (C
 	return member, err
 }
 
-func (db *Database) CollabFileAccess(ctx context.Context, spaceID, itemID, userID string) (bool, bool, error) {
+func (db *Database) CollabFileAccess(ctx context.Context, spaceID, artifactID, userID string) (bool, bool, error) {
 	read, write := false, false
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		active, err := collabSpaceActiveTx(ctx, tx, spaceID)
@@ -65,15 +63,11 @@ func (db *Database) CollabFileAccess(ctx context.Context, spaceID, itemID, userI
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		item, err := liveDriveItemTx(ctx, tx, spaceID, itemID, false)
-		if err != nil {
+		if _, err := artifactTx(ctx, tx, spaceID, artifactID, false); err != nil {
 			return err
 		}
-		if item.Kind != driveKindFile {
-			return ErrDriveNotFound
-		}
 		read = true
-		write, err = hasSpacePermissionTx(ctx, tx, userID, spaceID, spaces.PermissionDriveWrite)
+		write, err = hasSpacePermissionTx(ctx, tx, userID, spaceID, PermissionArtifactsWrite)
 		return err
 	})
 	return read, write, err

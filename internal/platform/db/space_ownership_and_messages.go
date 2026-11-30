@@ -57,8 +57,8 @@ func (db *Database) TransferSpaceOwnership(ctx context.Context, ownerID, spaceID
 	})
 }
 
-func ValidateMessage(content []MessageSpan, fileNodeIDs []string) error {
-	return validateMessageWithReferences(content, len(fileNodeIDs))
+func ValidateMessage(content []MessageSpan, artifactIDs []string) error {
+	return validateMessageWithReferences(content, len(artifactIDs))
 }
 
 func requireSpaceMessageWriteTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) error {
@@ -103,14 +103,14 @@ func validateMessageWithReferences(content []MessageSpan, referenceCount int) er
 	return nil
 }
 
-func (db *Database) CreateSpaceMessageWithReferencesAndClientNonce(ctx context.Context, userID, spaceID string, content []MessageSpan, fileNodeIDs, attachmentIDs []string, replyToMessageID, clientNonce string) (*SpaceMessage, []string, error) {
-	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, "", content, fileNodeIDs, attachmentIDs, replyToMessageID, "", clientNonce)
+func (db *Database) CreateSpaceMessageWithReferencesAndClientNonce(ctx context.Context, userID, spaceID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID, clientNonce string) (*SpaceMessage, []string, error) {
+	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, "", content, artifactIDs, attachmentIDs, replyToMessageID, "", clientNonce)
 }
 
-func (db *Database) CreateSpaceConversationMessageWithReferencesAndClientNonce(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, fileNodeIDs, attachmentIDs []string, replyToMessageID, clientNonce string) (*SpaceMessage, []string, error) {
-	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, conversationID, content, fileNodeIDs, attachmentIDs, replyToMessageID, "", clientNonce)
+func (db *Database) CreateSpaceConversationMessageWithReferencesAndClientNonce(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID, clientNonce string) (*SpaceMessage, []string, error) {
+	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, conversationID, content, artifactIDs, attachmentIDs, replyToMessageID, "", clientNonce)
 }
 
-func (db *Database) CreateSpaceThreadReplyWithClientNonce(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, fileNodeIDs, attachmentIDs []string, threadRootID, clientNonce string) (*SpaceMessage, []string, error) {
-	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, conversationID, content, fileNodeIDs, attachmentIDs, "", threadRootID, clientNonce)
+func (db *Database) CreateSpaceThreadReplyWithClientNonce(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, artifactIDs, attachmentIDs []string, threadRootID, clientNonce string) (*SpaceMessage, []string, error) {
+	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, conversationID, content, artifactIDs, attachmentIDs, "", threadRootID, clientNonce)
 }

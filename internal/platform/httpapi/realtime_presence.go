@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func (s *RealtimeService) handleClientMessage(client *RealtimeClient, payload []byte) {
+func (s *RealtimeService) HandleClientMessage(client *RealtimeClient, payload []byte) {
 	if s.handleVoiceMessage(client, payload) {
 		return
 	}
@@ -21,9 +21,6 @@ func (s *RealtimeService) handleClientMessage(client *RealtimeClient, payload []
 		ItemID         string        `json:"item_id"`
 		Agents         []agentStatus `json:"agents"`
 		Idle           bool          `json:"idle"`
-		Editing        bool          `json:"editing"`
-		DeviceID       string        `json:"device_id"`
-		DeviceName     string        `json:"device_name"`
 	}
 	if json.Unmarshal(payload, &msg) != nil {
 		return
@@ -39,8 +36,8 @@ func (s *RealtimeService) handleClientMessage(client *RealtimeClient, payload []
 		s.broadcastAgents(client, msg.SpaceID, msg.Agents)
 	} else if msg.Type == "activity" {
 		s.setIdle(client, msg.Idle)
-	} else if msg.Type == "drive.hold" {
-		s.holdDrive(client, msg.SpaceID, msg.ItemID, msg.DeviceID, msg.DeviceName, msg.Active, msg.Editing)
+	} else if msg.Type == "device.hello" {
+		s.helloDevice(client, payload)
 	}
 }
 

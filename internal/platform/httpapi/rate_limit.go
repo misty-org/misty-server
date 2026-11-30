@@ -86,9 +86,6 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"POST /me/deletion":                                      {Limit: 3, Window: time.Hour},
 			"POST /friends/requests":                                 {Limit: 10, Window: time.Minute},
 			"POST /spaces/{spaceID}/notes/{id}/collaboration-ticket": {Limit: collaborationTicketLimit, Window: time.Minute},
-			"POST /spaces/{spaceID}/drive/items/{id}/collaboration-ticket": {
-				Limit: collaborationTicketLimit, Window: time.Minute,
-			},
 			"POST /spaces/{spaceID}/apps/{id}/rooms/{id}/collaboration-ticket": {
 				Limit: collaborationTicketLimit, Window: time.Minute,
 			},

@@ -189,7 +189,7 @@ func (db *Database) ConsumeResolveTicket(ctx context.Context, tokenHash string) 
 	return userID, spaceID, nodeID, err
 }
 
-var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "drive."}
+var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "artifact.", "project.", "task.", "task_comment.", "task_label."}
 
 func spaceWideEvent(eventType string) bool {
 	for _, family := range spaceWideEventFamilies {

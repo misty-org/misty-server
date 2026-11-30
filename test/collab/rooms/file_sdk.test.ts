@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "vitest";
 import { direct, VIAS, type FileRoom, type MistyClient } from "../harness/sdk.js";
-import { driveStore, type DriveStore } from "../harness/store.js";
+import { artifactStore, type ArtifactStore } from "../harness/store.js";
 import { suite } from "../harness/suite.js";
 import { onDoc, pause, until } from "../harness/wait.js";
-import { driveUntil, sha256, type DriveItem } from "../harness/world.js";
+import { artifactsUntil, sha256, type Artifact } from "../harness/world.js";
 import type { Person } from "../harness/global_setup.js";
 
 const textOf = (room: FileRoom) => room.text.toString();
@@ -20,7 +20,7 @@ const lostWith = (room: FileRoom, timeoutMs = 45_000) =>
 describe.each(VIAS)("file rooms through the SDK over %s", (via) => {
   const s = suite(via, "File SDK");
   const contents = new Map<string, Uint8Array>();
-  const opened: { misty: MistyClient; store: DriveStore }[] = [];
+  const opened: { misty: MistyClient; store: ArtifactStore }[] = [];
 
   afterEach(() => {
     for (const { misty, store } of opened.splice(0)) {
@@ -30,13 +30,13 @@ describe.each(VIAS)("file rooms through the SDK over %s", (via) => {
   });
 
   const connectAs = async (person: Person) => {
-    const store = driveStore(s.world, person, contents);
+    const store = artifactStore(s.world, person, contents);
     const misty = await direct({ via, url: s.instance.url, space: s.world.space, token: (await s.world.token(person)).token, person, files: store });
     opened.push({ misty, store });
     return { misty, store };
   };
 
-  const openFile = async (person: Person, item: DriveItem) => {
+  const openFile = async (person: Person, item: Artifact) => {
     const { misty, store } = await connectAs(person);
     const room = misty.room.forFile(item.id);
     await room.ready;
@@ -49,7 +49,7 @@ describe.each(VIAS)("file rooms through the SDK over %s", (via) => {
     return item;
   };
 
-  test("the server saves a text file room's text into the drive", async () => {
+  test("the server saves a text file room's text as new versions of the artifact", async () => {
     const { ada, ben } = s.world.people;
     const item = await textFile("server-saved", "hello");
     const a = await openFile(ada, item);
@@ -59,15 +59,20 @@ describe.each(VIAS)("file rooms through the SDK over %s", (via) => {
     expect(textOf(b.room)).toBe("hello");
     a.room.text.insert(5, " world");
     await until(() => textOf(b.room) === "hello world", [onDoc(b.room.doc)], 10_000, "the edit");
-    await driveUntil(async () => (await s.world.item(item.id)).sha256 === sha256("hello world"), 20_000, "the drive to hold the text");
-    const saved = await s.world.item(item.id);
-    expect(saved).toMatchObject({ version: 2, content_version: 2, size: 11, modified_by: ada.id });
+    await artifactsUntil(async () => (await s.world.artifact(item.id)).sha256 === sha256("hello world"), 20_000, "the artifact to hold the text");
+    const saved = await s.world.artifact(item.id);
+    expect(saved).toMatchObject({ current_version: 2, revision: 2, size: 11, updated_by: ada.id });
     b.room.text.insert(0, "> ");
-    await driveUntil(async () => (await s.world.item(item.id)).sha256 === sha256("> hello world"), 20_000, "the second save");
-    expect((await s.world.item(item.id)).version).toBe(3);
+    await artifactsUntil(async () => (await s.world.artifact(item.id)).sha256 === sha256("> hello world"), 20_000, "the second save");
+    expect(await s.world.artifact(item.id)).toMatchObject({ current_version: 3, revision: 3 });
+    expect((await s.world.versions(item.id)).map((version) => version.sha256)).toEqual([
+      sha256("hello"),
+      sha256("hello world"),
+      sha256("> hello world"),
+    ]);
   });
 
-  test("a text file changed outside reloads both people's rooms, and reopening shows the drive's text once", async () => {
+  test("a text artifact changed outside reloads both people's rooms, and reopening shows its new text once", async () => {
     const { ada, ben, cyd } = s.world.people;
     const item = await textFile("reload-two", "hello");
     const a = await openFile(ada, item);
@@ -75,46 +80,47 @@ describe.each(VIAS)("file rooms through the SDK over %s", (via) => {
     expect([textOf(a.room), textOf(b.room)]).toEqual(["hello", "hello"]);
     const lostA = lostWith(a.room);
     const lostB = lostWith(b.room);
-    const drive = "hello from the drive";
-    contents.set(sha256(drive), new TextEncoder().encode(drive));
-    await s.world.write(item.id, drive, cyd);
+    const outside = "hello from outside";
+    contents.set(sha256(outside), new TextEncoder().encode(outside));
+    await s.world.write(item.id, outside, cyd);
     expect(await lostA).toBe("reloaded");
     expect(await lostB).toBe("reloaded");
     expect(a.misty.closes.items.every((close) => close.code === 4010 || close.code === 1000)).toBe(true);
 
     const again = await openFile(ada, item);
     const other = await openFile(ben, item);
-    expect(textOf(again.room)).toBe(drive);
-    expect(textOf(other.room)).toBe(drive);
+    expect(textOf(again.room)).toBe(outside);
+    expect(textOf(other.room)).toBe(outside);
     await pause(500);
-    expect(textOf(again.room)).toBe(drive);
-    expect(textOf(other.room)).toBe(drive);
-    expect(await again.misty.read(item.id, { as: "json" })).toMatchObject({ text: drive });
+    expect(textOf(again.room)).toBe(outside);
+    expect(textOf(other.room)).toBe(outside);
+    expect(await again.misty.read(item.id, { as: "json" })).toMatchObject({ text: outside });
   }, 90_000);
 
-  test("a text file changed outside while someone typed keeps their text beside it, then both reopen to the drive's text once", async () => {
+  test("a text artifact changed outside while someone typed keeps their text as an earlier version, then both reopen to the new text once", async () => {
     const { ada, ben, cyd } = s.world.people;
     const item = await textFile("resolve-two", "hello");
     const a = await openFile(ada, item);
     const b = await openFile(ben, item);
     const lostA = lostWith(a.room);
     const lostB = lostWith(b.room);
-    const drive = "theirs";
-    contents.set(sha256(drive), new TextEncoder().encode(drive));
-    await s.world.write(item.id, drive, cyd);
+    const outside = "theirs";
+    contents.set(sha256(outside), new TextEncoder().encode(outside));
+    await s.world.write(item.id, outside, cyd);
     a.room.text.insert(5, " mine");
     expect(await lostA).toBe("reloaded");
     expect(await lostB).toBe("reloaded");
-    const copies = await s.world.copies(item);
-    expect(copies.map((copy) => copy.sha256)).toContain(sha256("hello mine"));
+    const kept = await s.world.kept(item, "hello mine");
+    expect(kept).toBeDefined();
+    expect(kept?.version).toBeGreaterThan((await s.world.artifact(item.id)).current_version);
 
     const again = await openFile(ada, item);
     const other = await openFile(ben, item);
-    expect(textOf(again.room)).toBe(drive);
-    expect(textOf(other.room)).toBe(drive);
+    expect(textOf(again.room)).toBe(outside);
+    expect(textOf(other.room)).toBe(outside);
     await pause(500);
-    expect(textOf(again.room)).toBe(drive);
-    expect(textOf(other.room)).toBe(drive);
-    expect((await s.world.item(item.id)).sha256).toBe(sha256(drive));
+    expect(textOf(again.room)).toBe(outside);
+    expect(textOf(other.room)).toBe(outside);
+    expect((await s.world.artifact(item.id)).sha256).toBe(sha256(outside));
   }, 90_000);
 });

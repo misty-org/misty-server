@@ -83,7 +83,7 @@ type UploadPurpose = string
 const (
 	UploadPurposeChatAttachment UploadPurpose = db.UploadPurposeChatAttachment
 	UploadPurposeNoteAttachment UploadPurpose = db.UploadPurposeNoteAttachment
-	UploadPurposeDrive          UploadPurpose = db.UploadPurposeDrive
+	UploadPurposeArtifact       UploadPurpose = db.UploadPurposeArtifact
 )
 
 type UploadLimits struct {
@@ -142,7 +142,7 @@ func (s *SpaceLibraryService) UploadPurposeEnabled(purpose UploadPurpose) bool {
 		return s.AttachmentsEnabled
 	case UploadPurposeNoteAttachment:
 		return false
-	case UploadPurposeDrive:
+	case UploadPurposeArtifact:
 		return false
 	default:
 		return false

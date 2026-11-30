@@ -38,6 +38,18 @@ func LiveKitURL(hostname string) string {
 	return "wss://" + strings.ToLower(strings.TrimSpace(hostname)) + "/v1/calls"
 }
 
+func RelayOn(getenv func(string) string) bool {
+	switch strings.ToLower(strings.TrimSpace(getenv("MISTY_RELAY"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+func IrohRelayURL(hostname string) string {
+	return "https://" + strings.ToLower(strings.TrimSpace(hostname)) + "/v1/relay/"
+}
+
 func PublicAPIURL(hostname string) string {
 	return "https://" + strings.ToLower(strings.TrimSpace(hostname)) + "/v1"
 }
@@ -84,6 +96,9 @@ func Defaults(getenv func(string) string) (map[string]string, error) {
 		}
 		if CallsOn(getenv) && unset("LIVEKIT_URL") {
 			values["LIVEKIT_URL"] = LiveKitURL(hostname)
+		}
+		if RelayOn(getenv) && unset("IROH_RELAY_URL") {
+			values["IROH_RELAY_URL"] = IrohRelayURL(hostname)
 		}
 	}
 	return values, nil

@@ -75,7 +75,7 @@ func releaseMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, spaceID string
 		if _, err := tx.ExecContext(ctx, `UPDATE library_blobs b SET lifecycle_state='deleted',deleted_at=NOW(),version=version+1,updated_at=NOW()
 			WHERE b.id=(SELECT blob_id FROM library_files WHERE id=$1)
 			  AND NOT EXISTS(SELECT 1 FROM library_files f WHERE f.blob_id=b.id AND f.lifecycle_state<>'deleted')
-			  AND NOT EXISTS(SELECT 1 FROM space_drive_items di WHERE di.blob_key=b.r2_object_key)`, item.fileID); err != nil {
+			  AND NOT EXISTS(SELECT 1 FROM space_artifact_versions av WHERE av.blob_key=b.r2_object_key)`, item.fileID); err != nil {
 			return err
 		}
 		released += item.bytes

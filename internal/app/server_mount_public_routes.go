@@ -65,8 +65,11 @@ func (s *Server) mountPublicFeatureRoutes(prefix string, deps *mountDeps) {
 	if s.Library != nil {
 		s.mountLibraryRoutes(prefix, s.Library)
 	}
-	if s.Drive != nil {
-		s.mountDriveRoutes(prefix, s.Drive)
+	if s.Artifacts != nil {
+		s.mountArtifactRoutes(prefix, s.Artifacts)
+	}
+	if disk, ok := s.LibraryStore.(*api.DiskLibraryObjectStore); ok {
+		s.mountBlobRoutes(prefix, disk)
 	}
 }
 

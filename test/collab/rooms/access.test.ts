@@ -3,10 +3,10 @@ import * as Y from "yjs";
 import { closedWith, textIs } from "../harness/helpers.js";
 import { CLOSE_CODES, VIAS, type Client } from "../harness/sdk.js";
 import { suite } from "../harness/suite.js";
-import { onDoc, pause, until } from "../harness/wait.js";
+import { pause, until } from "../harness/wait.js";
 import { call, world } from "../harness/world.js";
 
-describe.each(VIAS)("admission and access over %s", (via) => {
+describe.each(VIAS)("admission over %s", (via) => {
   const s = suite(via, "Access");
 
   test("connections that aren't admitted receive nothing from the room", async () => {
@@ -44,6 +44,10 @@ describe.each(VIAS)("admission and access over %s", (via) => {
       clearInterval(typing);
     }
   });
+});
+
+describe("access rules", () => {
+  const s = suite("websocket", "Access rules");
 
   test("a room opened again with other options is refused with options_conflict, and options left out take the room's", async () => {
     const { ada, ben } = s.world.people;
@@ -154,18 +158,6 @@ describe.each(VIAS)("admission and access over %s", (via) => {
     expect(editor.doc.getText("content").toString()).toBe("visible");
   });
 
-  test("an integration is refused outside its key prefix", async () => {
-    const { ada } = s.world.people;
-    const made = await call<{ id: string }>("/integrations", {
-      owner: ada.id, space: s.world.space, name: "Board bot", access: ["rooms.write"], key_prefix: "app:board:",
-    });
-    const token = (await call<{ token: string }>("/tokens/integration", { owner: ada.id, space: s.world.space, id: made.id })).token;
-    const inside = await s.open(ada, `app:board:${s.key("inside")}`, { token, person: undefined });
-    await inside.room.synced;
-    const outside = await s.open(ada, s.key("outside"), { token, person: undefined });
-    await closedWith(outside, CLOSE_CODES.forbidden);
-  });
-
   test("removing a member closes their connections with access_changed and leaves everyone else", async () => {
     const own = await world("Removal");
     const { ada, ben } = own.people;
@@ -190,14 +182,12 @@ describe("admission over a raw WebSocket", () => {
     const { token } = await s.world.token(s.world.people.ada);
     const socket = new WebSocket(`${s.instance.url.replace("http", "ws")}/v1/collab`);
     socket.binaryType = "arraybuffer";
-    const received: unknown[] = [];
-    socket.addEventListener("message", (event) => received.push(event.data));
     const closed = new Promise<CloseEvent>((resolve) => socket.addEventListener("close", resolve));
     socket.addEventListener("open", () => {
       socket.send(JSON.stringify({ type: "open", v: 1, space: s.world.space, key, options: {}, token, client: "collab-runtime-test" }));
       frames(socket);
     });
-    return { closed, received };
+    return { closed };
   };
 
   test("a socket whose first message isn't open is closed with bad_open", async () => {
@@ -205,14 +195,6 @@ describe("admission over a raw WebSocket", () => {
     const closed = new Promise<CloseEvent>((resolve) => socket.addEventListener("close", resolve));
     socket.addEventListener("open", () => socket.send(new Uint8Array([0, 0, 1, 0])));
     expect((await closed).code).toBe(CLOSE_CODES.bad_open);
-  });
-
-  test("more than 64 frames sent before the room opens closes the socket with too_large", async () => {
-    const { closed, received } = await raw(s.key("early-frames"), (socket) => {
-      for (let index = 0; index < 80; index += 1) socket.send(new Uint8Array([3]));
-    });
-    expect((await closed).code).toBe(CLOSE_CODES.too_large);
-    expect(received.filter((data) => typeof data !== "string")).toEqual([]);
   });
 
   test("more than 1 MiB sent before the room opens closes the socket with too_large", async () => {

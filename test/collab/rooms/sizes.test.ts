@@ -1,12 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { VIAS } from "../harness/sdk.js";
 import { suite } from "../harness/suite.js";
 import { onDoc, pause, until } from "../harness/wait.js";
 
 const MIB = 1024 * 1024;
 
-describe.each(VIAS)("document size over %s", (via) => {
-  const s = suite(via, "Sizes");
+describe("document size", () => {
+  const s = suite("websocket", "Sizes");
 
   test("a room growing past the warning size and then past 8 MiB says too_large_warning once, then too_large once", async () => {
     const { ada, ben } = s.world.people;

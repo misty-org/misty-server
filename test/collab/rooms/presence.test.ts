@@ -5,26 +5,8 @@ import { VIAS } from "../harness/sdk.js";
 import { suite } from "../harness/suite.js";
 import { onDoc, pause, until } from "../harness/wait.js";
 
-describe.each(VIAS)("rooms and presence over %s", (via) => {
+describe.each(VIAS)("connections and presence over %s", (via) => {
   const s = suite(via, "Presence");
-
-  test("two people edit one room and each carries the identity the server gave them", async () => {
-    const { ada, ben } = s.world.people;
-    const key = s.key("shared");
-    const a = await s.open(ada, key);
-    const b = await s.open(ben, key);
-    await Promise.all([a.room.synced, b.room.synced]);
-    a.room.awareness.setLocalStateField("user", { name: "Ada" });
-    a.doc.getText("content").insert(0, "hello");
-    await textIs(b, "content", "hello");
-    b.doc.getText("content").insert(5, " there");
-    await textIs(a, "content", "hello there");
-    await presence(b, () => sees(b, ada.id, "Ada"), "Ada's presence");
-    expect(a.room.latest?.identity).toMatchObject({ kind: "person", id: ada.id, name: ada.username });
-    expect(a.room.latest?.role).toBe("edit");
-    expect(a.room.latest?.seats).toBe(40);
-    expect(a.room.latest?.max_bytes).toBe(8 * 1024 * 1024);
-  });
 
   test("a person who comes back with a fresh token shows up once, with no ghost of the old connection", async () => {
     const { ada, ben } = s.world.people;
@@ -59,6 +41,56 @@ describe.each(VIAS)("rooms and presence over %s", (via) => {
     await pause(200);
     other.doc.getText("content").insert(0, "still live");
     await textIs(second, "content", "still live");
+  });
+
+  test("an idle connection keeps its presence for as long as it is connected", async () => {
+    const { ada, ben } = s.world.people;
+    const key = s.key("idle-presence");
+    const watcher = await s.open(ben, key);
+    await watcher.room.synced;
+    const idle = await s.open(ada, key);
+    idle.room.awareness.setLocalStateField("user", { name: "Ada" });
+    await idle.room.synced;
+    await presence(watcher, () => sees(watcher, ada.id, "Ada"), "Ada");
+    await pause(35_000);
+    expect(sees(watcher, ada.id, "Ada")).toBe(true);
+    const late = await s.open(ben, key);
+    await late.room.synced;
+    await presence(late, () => sees(late, ada.id, "Ada"), "Ada for someone who joins later");
+  }, 60_000);
+
+  test("an update larger than the old 512 KB ceiling is accepted", async () => {
+    const { ada, ben } = s.world.people;
+    const key = s.key("large");
+    const a = await s.open(ada, key);
+    const b = await s.open(ben, key);
+    await Promise.all([a.room.synced, b.room.synced]);
+    const large = "x".repeat(600 * 1024);
+    a.doc.getText("content").insert(0, large);
+    await until(() => b.doc.getText("content").length === large.length, [onDoc(b.doc)], 20_000, "the large update");
+    expect(a.closes.items).toEqual([]);
+  });
+});
+
+describe("presence identity", () => {
+  const s = suite("websocket", "Identity");
+
+  test("two people edit one room and each carries the identity the server gave them", async () => {
+    const { ada, ben } = s.world.people;
+    const key = s.key("shared");
+    const a = await s.open(ada, key);
+    const b = await s.open(ben, key);
+    await Promise.all([a.room.synced, b.room.synced]);
+    a.room.awareness.setLocalStateField("user", { name: "Ada" });
+    a.doc.getText("content").insert(0, "hello");
+    await textIs(b, "content", "hello");
+    b.doc.getText("content").insert(5, " there");
+    await textIs(a, "content", "hello there");
+    await presence(b, () => sees(b, ada.id, "Ada"), "Ada's presence");
+    expect(a.room.latest?.identity).toMatchObject({ kind: "person", id: ada.id, name: ada.username });
+    expect(a.room.latest?.role).toBe("edit");
+    expect(a.room.latest?.seats).toBe(40);
+    expect(a.room.latest?.max_bytes).toBe(8 * 1024 * 1024);
   });
 
   test("presence sent again from a new connection leaves with that connection, and someone else can't take it over", async () => {
@@ -110,33 +142,5 @@ describe.each(VIAS)("rooms and presence over %s", (via) => {
     await presence(watcher, () => sees(watcher, ada.id), "the corrected identity");
     const claimed = states(watcher).filter((state) => state.misty?.id === ben.id);
     expect(claimed).toHaveLength(0);
-  });
-
-  test("an idle connection keeps its presence for as long as it is connected", async () => {
-    const { ada, ben } = s.world.people;
-    const key = s.key("idle-presence");
-    const watcher = await s.open(ben, key);
-    await watcher.room.synced;
-    const idle = await s.open(ada, key);
-    idle.room.awareness.setLocalStateField("user", { name: "Ada" });
-    await idle.room.synced;
-    await presence(watcher, () => sees(watcher, ada.id, "Ada"), "Ada");
-    await pause(35_000);
-    expect(sees(watcher, ada.id, "Ada")).toBe(true);
-    const late = await s.open(ben, key);
-    await late.room.synced;
-    await presence(late, () => sees(late, ada.id, "Ada"), "Ada for someone who joins later");
-  }, 60_000);
-
-  test("an update larger than the old 512 KB ceiling is accepted", async () => {
-    const { ada, ben } = s.world.people;
-    const key = s.key("large");
-    const a = await s.open(ada, key);
-    const b = await s.open(ben, key);
-    await Promise.all([a.room.synced, b.room.synced]);
-    const large = "x".repeat(600 * 1024);
-    a.doc.getText("content").insert(0, large);
-    await until(() => b.doc.getText("content").length === large.length, [onDoc(b.doc)], 20_000, "the large update");
-    expect(a.closes.items).toEqual([]);
   });
 });

@@ -2,18 +2,38 @@ package api
 
 import "testing"
 
-func TestOnlyAnAppsOwnIdsAndRoomsFoldIntoOneRoute(t *testing.T) {
-	cases := map[string]string{
-		"/spaces/space_abcdefabcdefabcdef/apps/sketch":                                  "/spaces/{spaceID}/apps/{id}",
-		"/spaces/space_abcdefabcdefabcdef/apps/sketch/rooms/board/collaboration-ticket": "/spaces/{spaceID}/apps/{id}/rooms/{id}/collaboration-ticket",
-		"/spaces/space_abcdefabcdefabcdef/apps":                                         "/spaces/{spaceID}/apps",
-		"/spaces/space_abcdefabcdefabcdef/voice/rooms/lobby":                            "/spaces/{spaceID}/voice/rooms/lobby",
-		"/spaces/space_abcdefabcdefabcdef/rooms/lobby":                                  "/spaces/{spaceID}/rooms/lobby",
-		"/spaces/space_abcdefabcdefabcdef/drive/apps/sketch":                            "/spaces/{spaceID}/drive/apps/sketch",
+func TestRateLimitRoutesFoldIntoOneKeyPerRoute(t *testing.T) {
+	cases := []struct{ path, want string }{
+		{"/v1/login", "/login"},
+		{"/v1/auth/reset", "/auth/reset"},
+		{"/login", "/login"},
+		{"/v1", "/"},
+		{"", "/"},
+		{"   /v1/auth/forgot   ", "/auth/forgot"},
+		{"/v1/auth/device/dsi_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG", "/auth/device/{id}"},
+		{"/v1/auth/device/lookup", "/auth/device/lookup"},
+		{"/v1/auth/device/approve", "/auth/device/approve"},
+		{"/v1/auth/device", "/auth/device"},
+		{"/v1/me/sessions/ses_0123456789abcdef0123456789abcdef", "/me/sessions/{id}"},
+		{"/v1/me/sessions", "/me/sessions"},
+		{"/v1/spaces/space_abcdefabcdefabcdef/integrations/int_abcdefghijklmnopqrstuvwxyz/token", "/spaces/{spaceID}/integrations/{id}/token"},
+		{"/v1/spaces/space_abcdefabcdefabcdef/notes/note_abcdefabcdefabcdef/collaboration-ticket", "/spaces/{spaceID}/notes/{id}/collaboration-ticket"},
+		{"/v1/dms/space_abcdefabcdefabcdef/attachments/att_abcdefabcdefabcdef/download", "/dms/{dmID}/attachments/{id}/download"},
+		{"/v1/dms/space_abcdefabcdefabcdef/attachments/uploads/upload_abcdefabcdefabcdef/abort", "/dms/{dmID}/attachments/uploads/{id}/abort"},
+		{"/v1/dms/space_abcdefabcdefabcdef/call", "/dms/{dmID}/call"},
 	}
-	for input, want := range cases {
-		if got := NormalizeRateLimitPath(input); got != want {
-			t.Fatalf("NormalizeRateLimitPath(%q) = %q, want %q", input, got, want)
+	for _, c := range cases {
+		if got := normalizeSignInRateLimitPath(NormalizeRateLimitPath(c.path)); got != c.want {
+			t.Errorf("%q normalized to %q, want %q", c.path, got, c.want)
+		}
+	}
+}
+
+func TestSignInRoutesHaveRateLimits(t *testing.T) {
+	limiter := NewAPIRateLimiter()
+	for route := range signInRoutePolicies {
+		if _, ok := limiter.RoutePolicies[route]; !ok {
+			t.Fatalf("%s has no rate limit", route)
 		}
 	}
 }

@@ -1,8 +1,6 @@
 package db
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -131,14 +129,4 @@ type LibraryDownload struct {
 type ExpiredLibraryUpload struct {
 	ID        string
 	ObjectKey string
-}
-
-func (db *Database) HasSpacePermission(ctx context.Context, userID, spaceID, permission string) (bool, error) {
-	allowed := false
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		allowed, err = hasSpacePermissionTx(ctx, tx, userID, spaceID, permission)
-		return err
-	})
-	return allowed, err
 }

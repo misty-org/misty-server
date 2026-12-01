@@ -117,26 +117,13 @@ func (s *RealtimeService) broadcastTyping(client *RealtimeClient, spaceID, conve
 	}
 }
 
-var presencePlaces = map[string]bool{"": true, "studio": true, "lab": true, "app": true}
-
 var presenceAppID = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 
-var presenceItemID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-
-var presenceRooms = map[string]bool{
-	"desk": true, "office": true, "meeting": true, "lounge": true,
-	"library": true, "arcade": true, "door": true,
-}
-
 func cleanPresencePlace(place, itemID string) (string, string) {
-	if !presencePlaces[place] {
-		place = ""
+	if place != "app" {
+		return "", ""
 	}
-	switch {
-	case place == "lab" && presenceItemID.MatchString(itemID):
-	case place == "app" && presenceAppID.MatchString(itemID):
-	case place == "studio" && presenceRooms[itemID]:
-	default:
+	if !presenceAppID.MatchString(itemID) {
 		itemID = ""
 	}
 	return place, itemID

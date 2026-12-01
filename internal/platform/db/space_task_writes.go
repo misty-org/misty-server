@@ -13,21 +13,25 @@ import (
 )
 
 type SpaceTaskInput struct {
-	ProjectID       *string   `json:"project_id"`
-	Title           *string   `json:"title"`
-	Description     *string   `json:"description"`
-	Status          *string   `json:"status"`
-	Priority        *string   `json:"priority"`
-	AssigneeUserID  *string   `json:"assignee_user_id"`
-	AssigneeAgentID *string   `json:"assignee_agent_id"`
-	AgentThreadID   *string   `json:"agent_thread_id"`
-	DueOn           *string   `json:"due_on"`
-	ParentTaskID    *string   `json:"parent_task_id"`
-	LabelIDs        *[]string `json:"label_ids"`
-	After           *string   `json:"after"`
-	Archived        *bool     `json:"archived"`
-	AsAgent         string    `json:"as_agent"`
-	Revision        int64     `json:"revision"`
+	ProjectID       *string            `json:"project_id"`
+	Title           *string            `json:"title"`
+	Description     *string            `json:"description"`
+	Status          *string            `json:"status"`
+	Priority        *string            `json:"priority"`
+	AssigneeUserID  *string            `json:"assignee_user_id"`
+	AssigneeAgentID *string            `json:"assignee_agent_id"`
+	AgentThreadID   *string            `json:"agent_thread_id"`
+	ColumnID        *string            `json:"column_id"`
+	Recurrence      *json.RawMessage   `json:"recurrence"`
+	Fields          *map[string]string `json:"fields"`
+	StartOn         *string            `json:"start_on"`
+	DueOn           *string            `json:"due_on"`
+	ParentTaskID    *string            `json:"parent_task_id"`
+	LabelIDs        *[]string          `json:"label_ids"`
+	After           *string            `json:"after"`
+	Archived        *bool              `json:"archived"`
+	AsAgent         string             `json:"as_agent"`
+	Revision        int64              `json:"revision"`
 }
 
 var ErrSpaceTaskLimit = errors.New("space task limit reached")
@@ -172,6 +176,9 @@ func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string,
 		if err != nil {
 			return err
 		}
+		if err := requireProjectVisibleTx(ctx, tx, access, userID, *input.ProjectID); err != nil {
+			return err
+		}
 		if err := requireSpaceTaskRoomTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
@@ -198,8 +205,12 @@ func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string,
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, id, spaceID, *input.ProjectID, number, title, status, rank, userID, actor.agentID, completed); err != nil {
 			return err
 		}
+		projectID := *input.ProjectID
 		input.Title, input.Status, input.ProjectID = nil, nil, nil
 		if err := applySpaceTaskInputTx(ctx, tx, spaceID, id, actor, input, false); err != nil {
+			return err
+		}
+		if err := fillRequiredFieldsTx(ctx, tx, projectID, []string{id}); err != nil {
 			return err
 		}
 		if err := recordTaskActivityTx(ctx, tx, spaceID, id, actor, "created", nil); err != nil {

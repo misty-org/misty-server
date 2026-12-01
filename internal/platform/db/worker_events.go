@@ -19,7 +19,7 @@ type workerEventHub struct {
 
 func workerQueue(kind string) bool {
 	switch kind {
-	case "library-ai", "abuse-blocks", "abuse-retention", "account-deletion":
+	case "abuse-blocks", "abuse-retention", "account-deletion":
 		return true
 	}
 	return false

@@ -93,7 +93,7 @@ const unsentAttachmentQuery = `SELECT a.id,a.file_id,a.upload_id,
 		FROM space_message_attachments a
 		LEFT JOIN space_storage_contributions c ON c.space_id=a.space_id AND c.source_kind='attachment'
 			AND c.source_id=a.id AND c.state IN ('active','recovery')
-		WHERE a.space_id=$1 AND a.message_id IS NULL AND a.lifecycle_state='ready'`
+		WHERE a.space_id=$1 AND a.message_id IS NULL AND a.task_id IS NULL AND a.lifecycle_state='ready'`
 
 func (db *Database) DiscardUnsentAttachment(ctx context.Context, userID, spaceID, uploadID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
@@ -113,7 +113,7 @@ func (db *Database) DiscardStaleUnsentAttachments(ctx context.Context, olderThan
 	found := []stale{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT space_id,id FROM space_message_attachments
-			WHERE message_id IS NULL AND lifecycle_state='ready' AND created_at<NOW()-$1::interval
+			WHERE message_id IS NULL AND task_id IS NULL AND lifecycle_state='ready' AND created_at<NOW()-$1::interval
 			ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED`, fmt.Sprintf("%d seconds", int64(olderThan.Seconds())), limit)
 		if err != nil {
 			return err

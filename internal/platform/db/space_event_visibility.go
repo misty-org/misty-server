@@ -85,6 +85,8 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 		permission = PermissionStudioView
 	case strings.HasPrefix(event.EventType, "agent_thread."):
 		permission = PermissionStudioView
+	case strings.HasPrefix(event.EventType, "task."), strings.HasPrefix(event.EventType, "task_comment."), strings.HasPrefix(event.EventType, "project."):
+		return taskEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case spaceWideEvent(event.EventType):
 		return true, nil
 	default:

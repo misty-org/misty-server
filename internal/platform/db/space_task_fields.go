@@ -12,14 +12,14 @@ import (
 )
 
 type taskRow struct {
-	projectID, title, description, status, priority, assigneeUser, assigneeAgent, dueOn, parent string
+	projectID, title, description, status, priority, assigneeUser, assigneeAgent, startOn, dueOn, parent string
 }
 
 func taskRowTx(ctx context.Context, tx *sql.Tx, taskID string) (taskRow, error) {
 	var row taskRow
 	err := tx.QueryRowContext(ctx, `SELECT project_id,title,description,status,priority,COALESCE(assignee_user_id,''),assignee_agent_id,
-		COALESCE(to_char(due_on,'YYYY-MM-DD'),''),COALESCE(parent_task_id,'') FROM space_tasks WHERE id=$1`, taskID).Scan(
-		&row.projectID, &row.title, &row.description, &row.status, &row.priority, &row.assigneeUser, &row.assigneeAgent, &row.dueOn, &row.parent)
+		COALESCE(to_char(start_on,'YYYY-MM-DD'),''),COALESCE(to_char(due_on,'YYYY-MM-DD'),''),COALESCE(parent_task_id,'') FROM space_tasks WHERE id=$1`, taskID).Scan(
+		&row.projectID, &row.title, &row.description, &row.status, &row.priority, &row.assigneeUser, &row.assigneeAgent, &row.startOn, &row.dueOn, &row.parent)
 	return row, err
 }
 
@@ -78,6 +78,27 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 		}
 	}
 	status := before.status
+	if input.ColumnID != nil {
+		column := strings.TrimSpace(*input.ColumnID)
+		kind, name, err := taskColumnTx(ctx, tx, before.projectID, column)
+		if err != nil {
+			return err
+		}
+		if kind != "" && input.Status != nil && *input.Status != kind {
+			return ErrSpaceInvalid
+		}
+		if kind != "" && input.Status == nil {
+			input.Status = &kind
+		}
+		if err := set(`column_id=NULLIF($2,'')`, column); err != nil {
+			return err
+		}
+		if name != "" && (kind == before.status) {
+			if err := note("column", map[string]any{"to": name}); err != nil {
+				return err
+			}
+		}
+	}
 	if input.Status != nil && *input.Status != before.status {
 		if !taskStatuses[*input.Status] {
 			return ErrSpaceInvalid
@@ -86,8 +107,18 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 		if err := set(`status=$2,completed_at=CASE WHEN $3 THEN COALESCE(completed_at,now()) END`, status, taskClosed(status)); err != nil {
 			return err
 		}
+		if input.ColumnID == nil {
+			if err := set(`column_id=(SELECT id FROM space_project_columns WHERE project_id=$2 AND kind=$3 ORDER BY position,id LIMIT 1)`, before.projectID, status); err != nil {
+				return err
+			}
+		}
 		if err := note("status", map[string]any{"from": before.status, "to": status}); err != nil {
 			return err
+		}
+		if status == "done" {
+			if err := repeatTaskTx(ctx, tx, spaceID, taskID, actor); err != nil {
+				return err
+			}
 		}
 	}
 	if input.After != nil || (input.Status != nil && status != before.status) {
@@ -116,18 +147,35 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 			return err
 		}
 	}
-	if input.DueOn != nil && *input.DueOn != before.dueOn {
-		var due any
-		if *input.DueOn != "" {
-			if _, err := time.Parse("2006-01-02", *input.DueOn); err != nil {
+	start, due := before.startOn, before.dueOn
+	if input.StartOn != nil {
+		start = *input.StartOn
+	}
+	if input.DueOn != nil {
+		due = *input.DueOn
+	}
+	for _, day := range []string{start, due} {
+		if day != "" {
+			if _, err := time.Parse("2006-01-02", day); err != nil {
 				return ErrSpaceInvalid
 			}
-			due = *input.DueOn
 		}
-		if err := set(`due_on=$2::date`, due); err != nil {
+	}
+	if start != "" && due != "" && start > due {
+		return ErrSpaceInvalid
+	}
+	if start != before.startOn || due != before.dueOn {
+		if err := set(`start_on=NULLIF($2,'')::date,due_on=NULLIF($3,'')::date`, start, due); err != nil {
 			return err
 		}
-		if err := note("due", map[string]any{"to": *input.DueOn}); err != nil {
+	}
+	if start != before.startOn {
+		if err := note("start", map[string]any{"from": before.startOn, "to": start}); err != nil {
+			return err
+		}
+	}
+	if due != before.dueOn {
+		if err := note("due", map[string]any{"from": before.dueOn, "to": due}); err != nil {
 			return err
 		}
 	}
@@ -136,6 +184,16 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 			return err
 		}
 		if err := note("parent", map[string]any{"to": *input.ParentTaskID}); err != nil {
+			return err
+		}
+	}
+	if input.Recurrence != nil {
+		if err := applyTaskRecurrenceTx(ctx, tx, taskID, *input.Recurrence, note); err != nil {
+			return err
+		}
+	}
+	if input.Fields != nil {
+		if err := applyTaskFieldValuesTx(ctx, tx, spaceID, taskID, before.projectID, *input.Fields, note); err != nil {
 			return err
 		}
 	}
@@ -181,6 +239,13 @@ func applyTaskAssigneeTx(ctx context.Context, tx *sql.Tx, spaceID string, actor 
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, user); err != nil {
 			return ErrSpaceInvalid
 		}
+		sees, err := userSeesProjectTx(ctx, tx, spaceID, user, before.projectID)
+		if err != nil {
+			return err
+		}
+		if !sees {
+			return ErrSpaceInvalid
+		}
 	}
 	if agent != "" {
 		visible, err := agentVisibleTx(ctx, tx, actor.userID, spaceID, agent)
@@ -204,25 +269,35 @@ func applyTaskParentTx(ctx context.Context, tx *sql.Tx, taskID, projectID, paren
 	if parentID == taskID {
 		return ErrSpaceInvalid
 	}
-	var parentProject, grandparent string
-	err := tx.QueryRowContext(ctx, `SELECT project_id,COALESCE(parent_task_id,'') FROM space_tasks WHERE id=$1`, parentID).Scan(&parentProject, &grandparent)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && (parentProject != projectID || grandparent != "")) {
+	var parentProject string
+	err := tx.QueryRowContext(ctx, `SELECT project_id FROM space_tasks WHERE id=$1`, parentID).Scan(&parentProject)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && parentProject != projectID) {
 		return ErrSpaceInvalid
 	}
 	if err != nil {
 		return err
 	}
-	var hasChildren bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_tasks WHERE parent_task_id=$1)`, taskID).Scan(&hasChildren); err != nil {
+	var above, below int
+	var loops bool
+	if err := tx.QueryRowContext(ctx, `WITH RECURSIVE up(id,depth) AS (
+			SELECT $1::text,1 UNION ALL SELECT t.parent_task_id,u.depth+1 FROM space_tasks t JOIN up u ON t.id=u.id
+			WHERE t.parent_task_id IS NOT NULL AND u.depth<64)
+		SELECT max(depth),bool_or(id=$2) FROM up`, parentID, taskID).Scan(&above, &loops); err != nil {
 		return err
 	}
-	if hasChildren {
+	if err := tx.QueryRowContext(ctx, `WITH RECURSIVE down(id,depth) AS (
+			SELECT $1::text,0 UNION ALL SELECT t.id,d.depth+1 FROM space_tasks t JOIN down d ON t.parent_task_id=d.id WHERE d.depth<64)
+		SELECT max(depth) FROM down`, taskID).Scan(&below); err != nil {
+		return err
+	}
+	if loops || above+below > maxTaskDepth {
 		return ErrSpaceInvalid
 	}
 	return set(`parent_task_id=$2`, parentID)
 }
 
 const maxTaskLabels = 20
+const maxTaskDepth = 6
 
 func applyTaskLabelsTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, labelIDs []string, note func(string, map[string]any) error) error {
 	seen := map[string]bool{}

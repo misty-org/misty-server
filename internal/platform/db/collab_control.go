@@ -16,7 +16,3 @@ func notifyCollabAccessTx(ctx context.Context, tx *sql.Tx, spaceID string) error
 	}
 	return notifySpaceControlTx(ctx, tx, map[string]any{"type": CollabControlAccessChanged, "space_id": spaceID})
 }
-
-func notifyCollabPurgedTx(ctx context.Context, tx *sql.Tx, spaceID, roomID string) error {
-	return notifySpaceControlTx(ctx, tx, map[string]any{"type": CollabControlPurged, "space_id": spaceID, "room_id": roomID})
-}

@@ -65,6 +65,9 @@ var accountPurgeKept = map[string]string{
 	"space_tasks.assignee_user_id":               "who those tasks were given to",
 	"space_task_comments.author_user_id":         "comments on those tasks",
 	"space_task_activity.actor_user_id":          "the history of those tasks",
+	"space_task_relations.created_by_user_id":    "links between those tasks",
+	"space_task_links.created_by_user_id":        "links on those tasks",
+	"space_task_time_entries.user_id":            "time logged on those tasks",
 }
 
 func AccountPurgeKept() map[string]string { return accountPurgeKept }

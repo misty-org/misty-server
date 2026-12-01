@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -60,6 +61,25 @@ type artifactFixture struct {
 	base, otherBase, agentID string
 }
 
+type artifactPresigner struct{}
+
+func (artifactPresigner) PresignPut(_ context.Context, key string, metadata LibraryObjectMetadata, ttl time.Duration) (PresignedTransfer, error) {
+	return PresignedTransfer{
+		URL:       "https://account.r2.cloudflarestorage.com/misty/" + key + "?X-Amz-Signature=abc",
+		Method:    http.MethodPut,
+		Headers:   map[string]string{"Content-Type": metadata.MIMEType},
+		ExpiresAt: time.Now().Add(ttl).UTC(),
+	}, nil
+}
+
+func (artifactPresigner) PresignGet(_ context.Context, key, filename string, ttl time.Duration) (PresignedDownload, error) {
+	return PresignedDownload{
+		URL:       "https://account.r2.cloudflarestorage.com/misty/" + key + "?X-Amz-Signature=def",
+		ExpiresAt: time.Now().Add(ttl).UTC(),
+		Filename:  filename,
+	}, nil
+}
+
 func newArtifactTestRouter(artifacts *SpaceArtifactService, spaces *SpacesService) *chi.Mux {
 	router := chi.NewRouter()
 	base := "/spaces/{spaceID}/artifacts"
@@ -93,7 +113,7 @@ func newArtifactFixture(t *testing.T, label string) *artifactFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifacts.Presigner = &stubPresigner{}
+	artifacts.Presigner = artifactPresigner{}
 	spaces, err := NewSpacesService(f.database, base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
 	if err != nil {
 		t.Fatal(err)

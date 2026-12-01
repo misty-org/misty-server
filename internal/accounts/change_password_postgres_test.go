@@ -1,122 +1,103 @@
-package accounts
+package accounts_test
 
 import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
-	_ "github.com/lib/pq"
+	"github.com/misty-org/misty-server/internal/accounts"
+	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 	"golang.org/x/crypto/bcrypt"
 )
 
 func TestChangePasswordAgainstPostgres(t *testing.T) {
-	dsn := os.Getenv("MISTY_KEY_TRANSITION_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set MISTY_KEY_TRANSITION_TEST_DSN to an empty throwaway database to run this")
-	}
-	conn, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	var name string
-	if err = conn.QueryRow(`SELECT current_database()`).Scan(&name); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(name, "test") && !strings.Contains(name, "check") {
-		t.Fatalf("refusing to create a table in %q: not a throwaway database", name)
-	}
-	for _, statement := range []string{
-		`DROP TABLE IF EXISTS public.users, public.sessions`,
-		`CREATE TABLE public.sessions (token_hash text PRIMARY KEY, user_id text NOT NULL)`,
-		`CREATE TABLE public.users (id text PRIMARY KEY, password_hash text NOT NULL, provider text NOT NULL, lifecycle_state text NOT NULL DEFAULT 'active')`,
-	} {
-		if _, err = conn.Exec(statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	defer conn.Exec(`DROP TABLE IF EXISTS public.users, public.sessions`)
-	store := Store{Transaction: func(ctx context.Context, _ map[string]string, work func(*sql.Tx) error) error {
-		tx, err := conn.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		if err = work(tx); err != nil {
-			return err
-		}
-		return tx.Commit()
+	database := testkit.OpenDatabase(t)
+	ctx := context.Background()
+	store := accounts.Store{Transaction: func(ctx context.Context, _ map[string]string, work func(*sql.Tx) error) error {
+		return database.SpaceTx(ctx, work)
 	}}
-	hash := func(password string) string {
-		out, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
-		if err != nil {
+	query := func(work func(*sql.Tx) error) {
+		t.Helper()
+		if err := database.SpaceTx(ctx, work); err != nil {
 			t.Fatal(err)
 		}
-		return string(out)
 	}
 	stored := func(id string) string {
 		var value string
-		if err := conn.QueryRow(`SELECT password_hash FROM users WHERE id=$1`, id).Scan(&value); err != nil {
-			t.Fatal(err)
-		}
+		query(func(tx *sql.Tx) error {
+			return tx.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id=$1`, id).Scan(&value)
+		})
 		return value
 	}
-	for id, row := range map[string][2]string{"password-account": {"misty", "typed password"}, "google-account": {"google", "unused"}} {
-		if _, err = conn.Exec(`INSERT INTO users(id,password_hash,provider) VALUES($1,$2,$3)`, id, hash(row[1]), row[0]); err != nil {
-			t.Fatal(err)
-		}
+	passwordUser, err := database.CreateUser("password-account@example.test", "typed password")
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	for _, row := range [][2]string{{"this-session", "password-account"}, {"stolen-session", "password-account"}, {"someone-elses", "google-account"}} {
-		if _, err = conn.Exec(`INSERT INTO sessions(token_hash,user_id) VALUES($1,$2)`, row[0], row[1]); err != nil {
+	googleUser, err := database.GoogleUser("google-account@example.test", "google-subject")
+	if err != nil {
+		t.Fatal(err)
+	}
+	password, google := passwordUser.ID, googleUser.ID
+	thisSession, stolenSession, otherSession := security.HashToken("this"), security.HashToken("stolen"), security.HashToken("other")
+	for _, row := range [][2]string{{thisSession, password}, {stolenSession, password}, {otherSession, google}} {
+		if err = database.CreateSession(row[0], row[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
 	sessions := func() []string {
-		rows, err := conn.Query(`SELECT token_hash FROM sessions ORDER BY token_hash`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
 		var out []string
-		for rows.Next() {
-			var hash string
-			if err := rows.Scan(&hash); err != nil {
-				t.Fatal(err)
+		query(func(tx *sql.Tx) error {
+			rows, err := tx.QueryContext(ctx, `SELECT token_hash FROM sessions WHERE user_id IN ($1,$2) ORDER BY token_hash`, password, google)
+			if err != nil {
+				return err
 			}
-			out = append(out, hash)
-		}
+			defer rows.Close()
+			for rows.Next() {
+				var hash string
+				if err := rows.Scan(&hash); err != nil {
+					return err
+				}
+				out = append(out, hash)
+			}
+			return rows.Err()
+		})
 		return out
 	}
+	sorted := func(hashes ...string) string {
+		if hashes[0] > hashes[1] {
+			hashes[0], hashes[1] = hashes[1], hashes[0]
+		}
+		return strings.Join(hashes, ",")
+	}
 
-	if err = store.ChangePassword("password-account", "not it", "next-password", "this-session"); !errors.Is(err, ErrWrongCurrentPassword) {
+	if err = store.ChangePassword(password, "not it", "next-password", thisSession); !errors.Is(err, accounts.ErrWrongCurrentPassword) {
 		t.Fatalf("a wrong current password was accepted: %v", err)
 	}
-	if bcrypt.CompareHashAndPassword([]byte(stored("password-account")), []byte("typed password")) != nil {
+	if bcrypt.CompareHashAndPassword([]byte(stored(password)), []byte("typed password")) != nil {
 		t.Fatal("a refused change altered the password")
 	}
 	if len(sessions()) != 3 {
 		t.Fatal("a refused change ended a session")
 	}
-	if err = store.ChangePassword("password-account", "typed password", "next-password", "this-session"); err != nil {
+	if err = store.ChangePassword(password, "typed password", "next-password", thisSession); err != nil {
 		t.Fatalf("the change was refused: %v", err)
 	}
-	if bcrypt.CompareHashAndPassword([]byte(stored("password-account")), []byte("next-password")) != nil {
+	if bcrypt.CompareHashAndPassword([]byte(stored(password)), []byte("next-password")) != nil {
 		t.Fatal("the new value does not open the account")
 	}
-	if bcrypt.CompareHashAndPassword([]byte(stored("password-account")), []byte("typed password")) == nil {
+	if bcrypt.CompareHashAndPassword([]byte(stored(password)), []byte("typed password")) == nil {
 		t.Fatal("the old password still opens the account")
 	}
-	if got := strings.Join(sessions(), ","); got != "someone-elses,this-session" {
+	if got := strings.Join(sessions(), ","); got != sorted(otherSession, thisSession) {
 		t.Fatalf("sessions after the change: %s", got)
 	}
-	if err = store.ChangePassword("password-account", "next-password", "newer-password", "this-session"); err != nil {
+	if err = store.ChangePassword(password, "next-password", "newer-password", thisSession); err != nil {
 		t.Fatalf("changing from the new password failed: %v", err)
 	}
-	if err = store.ChangePassword("google-account", "unused", "next-password", "x"); !errors.Is(err, ErrNoPasswordAccount) {
+	if err = store.ChangePassword(google, "unused", "next-password", "x"); !errors.Is(err, accounts.ErrNoPasswordAccount) {
 		t.Fatalf("a Google account got a password: %v", err)
 	}
 	if err = store.ChangePassword("nobody", "x", "y", "x"); !errors.Is(err, sql.ErrNoRows) {

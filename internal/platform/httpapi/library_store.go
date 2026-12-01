@@ -10,7 +10,7 @@ import (
 
 var (
 	ErrLibraryObjectNotFound = errors.New("library object not found")
-	libraryObjectKeyPattern  = regexp.MustCompile(`^(?:library|avatars)/[a-zA-Z0-9_-]{8,160}$`)
+	libraryObjectKeyPattern  = regexp.MustCompile(`^(?:library|avatars|banners)/[a-zA-Z0-9_-]{8,160}$`)
 	sha256Pattern            = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 

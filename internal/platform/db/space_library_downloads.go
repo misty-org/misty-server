@@ -34,12 +34,26 @@ func (db *Database) messageAttachmentDownload(ctx context.Context, userID, space
 		} else if err := requireSpacePermissionTx(ctx, tx, userID, spaceID, PermissionMessagesRead); err != nil {
 			return ErrLibraryForbidden
 		}
+		var taskProject string
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(t.project_id,'') FROM space_message_attachments a
+			LEFT JOIN space_tasks t ON t.id=a.task_id WHERE a.id=$1 AND a.space_id=$2`, attachmentID, spaceID).Scan(&taskProject); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if taskProject != "" {
+			sees, err := userSeesProjectTx(ctx, tx, spaceID, userID, taskProject)
+			if err != nil {
+				return err
+			}
+			if !sees {
+				return sql.ErrNoRows
+			}
+		}
 		return tx.QueryRowContext(ctx, `SELECT b.r2_object_key,a.display_name,b.server_detected_mime_type,b.byte_size,b.sha256
 			FROM space_message_attachments a
 			JOIN library_files f ON f.id=a.file_id JOIN library_blobs b ON b.id=f.blob_id
 			LEFT JOIN space_messages m ON m.id=a.message_id
 			WHERE a.id=$1 AND a.space_id=$2 AND a.lifecycle_state='ready' AND f.lifecycle_state='ready' AND b.lifecycle_state='ready'
-			  AND ((a.message_id IS NULL AND a.uploader_user_id=$3) OR `+spaceMessageVisibleTo("$3")+`)`, attachmentID, spaceID, userID).
+			  AND ((a.message_id IS NULL AND a.task_id IS NULL AND a.uploader_user_id=$3) OR a.task_id IS NOT NULL OR (m.id IS NOT NULL AND `+spaceMessageVisibleTo("$3")+`))`, attachmentID, spaceID, userID).
 			Scan(&out.ObjectKey, &out.Filename, &out.MIMEType, &out.ByteSize, &out.SHA256)
 	})
 	if errors.Is(err, sql.ErrNoRows) {

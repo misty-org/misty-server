@@ -25,6 +25,10 @@ type SpaceTask struct {
 	AssigneeUserID   string                 `json:"assignee_user_id,omitempty"`
 	AssigneeAgentID  string                 `json:"assignee_agent_id,omitempty"`
 	AgentThreadID    string                 `json:"agent_thread_id,omitempty"`
+	ColumnID         string                 `json:"column_id,omitempty"`
+	Recurrence       json.RawMessage        `json:"recurrence,omitempty"`
+	Fields           map[string]string      `json:"fields"`
+	StartOn          string                 `json:"start_on,omitempty"`
 	DueOn            string                 `json:"due_on,omitempty"`
 	ParentTaskID     string                 `json:"parent_task_id,omitempty"`
 	CreatedByUserID  string                 `json:"created_by_user_id,omitempty"`
@@ -55,15 +59,21 @@ type SpaceTaskPullRequest struct {
 }
 
 type SpaceTaskDetail struct {
-	Task     SpaceTask           `json:"task"`
-	Subtasks []SpaceTask         `json:"subtasks"`
-	Comments []SpaceTaskComment  `json:"comments"`
-	Activity []SpaceTaskActivity `json:"activity"`
+	Task        SpaceTask             `json:"task"`
+	Subtasks    []SpaceTask           `json:"subtasks"`
+	Comments    []SpaceTaskComment    `json:"comments"`
+	Activity    []SpaceTaskActivity   `json:"activity"`
+	Relations   []SpaceTaskRelation   `json:"relations"`
+	Links       []SpaceTaskLink       `json:"links"`
+	Attachments []SpaceTaskAttachment `json:"attachments"`
+	Ancestors   []SpaceTaskSummary    `json:"ancestors"`
+	TimeEntries []SpaceTaskTimeEntry  `json:"time_entries"`
 }
 
 type SpaceTaskQuery struct {
 	ProjectID string
 	Closed    bool
+	Archived  bool
 	Before    string
 	Limit     int
 }
@@ -79,7 +89,7 @@ var taskPriorities = map[string]bool{"none": true, "low": true, "medium": true, 
 func taskClosed(status string) bool { return status == "done" || status == "canceled" }
 
 const spaceTaskColumns = `t.id,t.space_id,t.project_id,t.number,p.key,t.title,t.description,t.status,t.priority,t.rank,
-	COALESCE(t.assignee_user_id,''),t.assignee_agent_id,t.agent_thread_id,COALESCE(to_char(t.due_on,'YYYY-MM-DD'),''),
+	COALESCE(t.assignee_user_id,''),t.assignee_agent_id,t.agent_thread_id,COALESCE(to_char(t.start_on,'YYYY-MM-DD'),''),COALESCE(to_char(t.due_on,'YYYY-MM-DD'),''),
 	COALESCE(t.parent_task_id,''),COALESCE(t.created_by_user_id,''),t.created_by_agent_id,
 	COALESCE((SELECT array_agg(l.label_id ORDER BY l.label_id) FROM space_task_label_links l WHERE l.task_id=t.id),'{}'),
 	(SELECT count(*) FROM space_tasks s WHERE s.parent_task_id=t.id AND s.archived_at IS NULL AND s.status<>'canceled'),
@@ -87,16 +97,24 @@ const spaceTaskColumns = `t.id,t.space_id,t.project_id,t.number,p.key,t.title,t.
 	COALESCE((SELECT json_agg(json_build_object('repo',r.repo,'number',r.number,'url',r.url,'title',r.title,'state',r.state,
 		'draft',r.draft,'branch',r.branch,'author_login',r.author_login,'closes',r.closes,'merged_at',r.merged_at) ORDER BY r.updated_at DESC)
 		FROM space_task_pull_requests r WHERE r.task_id=t.id),'[]'),
-	t.revision,t.completed_at,t.archived_at,t.created_at,t.updated_at`
+	t.revision,t.completed_at,t.archived_at,t.created_at,t.updated_at,COALESCE(t.column_id,''),t.recurrence,
+	COALESCE((SELECT json_object_agg(v.field_id,v.value) FROM space_task_field_values v WHERE v.task_id=t.id),'{}')`
 
 const spaceTaskJoins = ` FROM space_tasks t JOIN space_projects p ON p.id=t.project_id`
 
 func scanSpaceTask(row interface{ Scan(...any) error }, out *SpaceTask) error {
-	var prs []byte
+	var prs, recurrence, fields []byte
 	if err := row.Scan(&out.ID, &out.SpaceID, &out.ProjectID, &out.Number, &out.Key, &out.Title, &out.Description, &out.Status,
-		&out.Priority, &out.Rank, &out.AssigneeUserID, &out.AssigneeAgentID, &out.AgentThreadID, &out.DueOn, &out.ParentTaskID,
+		&out.Priority, &out.Rank, &out.AssigneeUserID, &out.AssigneeAgentID, &out.AgentThreadID, &out.StartOn, &out.DueOn, &out.ParentTaskID,
 		&out.CreatedByUserID, &out.CreatedByAgentID, pq.Array(&out.LabelIDs), &out.SubtaskCount, &out.SubtasksDone, &prs,
-		&out.Revision, &out.CompletedAt, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt); err != nil {
+		&out.Revision, &out.CompletedAt, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt, &out.ColumnID, &recurrence, &fields); err != nil {
+		return err
+	}
+	if len(recurrence) > 0 && string(recurrence) != "null" {
+		out.Recurrence = json.RawMessage(recurrence)
+	}
+	out.Fields = map[string]string{}
+	if err := json.Unmarshal(fields, &out.Fields); err != nil {
 		return err
 	}
 	out.Key = out.Key + "-" + strconv.FormatInt(out.Number, 10)
@@ -144,12 +162,23 @@ func (db *Database) SpaceTasks(ctx context.Context, userID, spaceID string, quer
 		if err != nil {
 			return err
 		}
+		hidden, err := hiddenProjectsTx(ctx, tx, access, userID, spaceID)
+		if err != nil {
+			return err
+		}
+		if hidden[query.ProjectID] {
+			return ErrSpaceNotFound
+		}
 		var rows *sql.Rows
-		if !query.Closed {
+		if query.Archived {
+			rows, err = tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+`
+				WHERE t.space_id=$1 AND ($2='' OR t.project_id=$2) AND t.archived_at IS NOT NULL AND p.archived_at IS NULL AND NOT (t.project_id=ANY($4))
+				ORDER BY t.archived_at DESC,t.id LIMIT $3`, spaceID, query.ProjectID, maxOpenSpaceTasks, pq.Array(hiddenList(hidden)))
+		} else if !query.Closed {
 			rows, err = tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+`
 				WHERE t.space_id=$1 AND ($2='' OR t.project_id=$2) AND t.archived_at IS NULL AND p.archived_at IS NULL
-				AND t.status NOT IN ('done','canceled')
-				ORDER BY t.status,t.rank,t.id LIMIT $3`, spaceID, query.ProjectID, maxOpenSpaceTasks)
+				AND t.status NOT IN ('done','canceled') AND NOT (t.project_id=ANY($4))
+				ORDER BY t.status,t.rank,t.id LIMIT $3`, spaceID, query.ProjectID, maxOpenSpaceTasks, pq.Array(hiddenList(hidden)))
 		} else {
 			limit := query.Limit
 			if limit <= 0 || limit > closedTaskPage {
@@ -166,7 +195,8 @@ func (db *Database) SpaceTasks(ctx context.Context, userID, spaceID string, quer
 			rows, err = tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+`
 				WHERE t.space_id=$1 AND ($2='' OR t.project_id=$2) AND t.archived_at IS NULL AND p.archived_at IS NULL
 				AND t.status IN ('done','canceled') AND ($3::timestamptz IS NULL OR COALESCE(t.completed_at,t.updated_at) < $3)
-				ORDER BY COALESCE(t.completed_at,t.updated_at) DESC,t.id LIMIT $4`, spaceID, query.ProjectID, before, limit+1)
+				AND NOT (t.project_id=ANY($5))
+				ORDER BY COALESCE(t.completed_at,t.updated_at) DESC,t.id LIMIT $4`, spaceID, query.ProjectID, before, limit+1, pq.Array(hiddenList(hidden)))
 			if err == nil {
 				page.Tasks, err = scanSpaceTasks(rows, access, userID)
 				if err != nil {
@@ -197,7 +227,8 @@ func (db *Database) SpaceTasks(ctx context.Context, userID, spaceID string, quer
 }
 
 func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID string) (*SpaceTaskDetail, error) {
-	out := &SpaceTaskDetail{Subtasks: []SpaceTask{}, Comments: []SpaceTaskComment{}, Activity: []SpaceTaskActivity{}}
+	out := &SpaceTaskDetail{Subtasks: []SpaceTask{}, Comments: []SpaceTaskComment{}, Activity: []SpaceTaskActivity{},
+		Relations: []SpaceTaskRelation{}, Links: []SpaceTaskLink{}, Attachments: []SpaceTaskAttachment{}, Ancestors: []SpaceTaskSummary{}, TimeEntries: []SpaceTaskTimeEntry{}}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
@@ -206,6 +237,13 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 		task, err := spaceTaskTx(ctx, tx, access, userID, spaceID, taskID)
 		if err != nil {
 			return err
+		}
+		hidden, err := hiddenProjectsTx(ctx, tx, access, userID, spaceID)
+		if err != nil {
+			return err
+		}
+		if hidden[task.ProjectID] {
+			return ErrSpaceNotFound
 		}
 		out.Task = *task
 		rows, err := tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+`
@@ -219,7 +257,18 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 		if out.Comments, err = spaceTaskCommentsTx(ctx, tx, access, userID, taskID); err != nil {
 			return err
 		}
-		out.Activity, err = spaceTaskActivityTx(ctx, tx, taskID)
+		if out.Activity, err = spaceTaskActivityTx(ctx, tx, taskID); err != nil {
+			return err
+		}
+		if err := spaceTaskExtrasTx(ctx, tx, spaceID, taskID, out); err != nil {
+			return err
+		}
+		if len(hidden) > 0 {
+			if out.Relations, err = visibleRelationsTx(ctx, tx, out.Relations, hidden); err != nil {
+				return err
+			}
+		}
+		out.TimeEntries, err = spaceTaskTimeTx(ctx, tx, taskID)
 		return err
 	})
 	if err != nil {

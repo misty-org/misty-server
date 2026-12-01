@@ -91,9 +91,6 @@ func (db *Database) UpdateUserSettings(id string, s UserSettings) error {
 	return db.accountStore().UpdateUserSettings(id, s)
 }
 func normalizeEmail(email string) string { return accounts.NormalizeEmail(email) }
-func TestingNormalizeUsername(username string) (string, error) {
-	return accounts.NormalizeUsername(username)
-}
 
 func (db *Database) AnyAccount(ctx context.Context) (bool, error) {
 	var exists bool

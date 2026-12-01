@@ -156,6 +156,12 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_people_limit_reached"})
 	case errors.Is(err, db.ErrLibraryQuota):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "owner_storage_quota_exceeded"})
+	case errors.Is(err, db.ErrProjectHasOutsideLinks):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "project_linked_elsewhere"})
+	case errors.Is(err, db.ErrProjectHasFiles):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "project_has_files"})
+	case errors.Is(err, db.ErrProjectKeyTaken):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "project_key_taken"})
 	case errors.Is(err, db.ErrSpaceConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "version_conflict"})
 	case errors.Is(err, db.ErrDeviceLimit):

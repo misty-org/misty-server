@@ -70,7 +70,7 @@ func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID
 			var attachment MessageAttachment
 			if err := scanMessageAttachment(tx.QueryRowContext(ctx, `SELECT a.id,a.space_id,COALESCE(a.message_id,''),a.file_id,a.upload_id,a.uploader_user_id,a.display_name,a.lifecycle_state,a.created_at,a.deleted_at,a.recover_until
 				FROM space_message_attachments a JOIN space_library_uploads u ON u.id=a.upload_id
-				WHERE a.id=$1 AND a.space_id=$2 AND a.uploader_user_id=$3 AND a.message_id IS NULL AND a.lifecycle_state='ready'
+				WHERE a.id=$1 AND a.space_id=$2 AND a.uploader_user_id=$3 AND a.message_id IS NULL AND a.task_id IS NULL AND a.lifecycle_state='ready'
 				  AND (u.conversation_id IS NULL OR u.conversation_id=NULLIF($4,''))
 				FOR UPDATE OF a`, attachmentID, spaceID, userID, conversationID), &attachment); err != nil {
 				return ErrSpaceInvalid

@@ -33,3 +33,5 @@ __pycache__/
 *.tmp
 **/.cache/
 **/.venv
+
+coverage/

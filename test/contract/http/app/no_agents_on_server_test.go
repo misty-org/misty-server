@@ -20,11 +20,28 @@ import (
 
 var removedRoutePrefixes = []string{
 	"/mcp", "/internal/agent-runtime", "/ai", "/misty", "/integrations",
-	"/agent-runs", "/agent-mentions", "/agent-requests",
+	"/agent-runs", "/agent-mentions", "/agent-requests", "/agent-conversations", "/agents", "/mika",
 	"/me/agent-", "/me/conversations", "/me/app-requests", "/me/memory",
+	"/stripe/webhook", "/billing", "/me/referral", "/internal/voice/live/settle", "/apps", "/me/apps",
+	"/app-runtime", "/me/routines", "/me/routine-runs", "/automations", "/waitlist", "/activepieces",
+	"/capabilities", "/me/sdk-targets", "/me/sdk-runs", "/me/capability-approvals", "/studio", "/self-host",
+	"/internal/self-host", "/sync", "/devices", "/auth/handoff", "/instance", "/me/device", "/me/telemetry",
+	"/internal/journal", "/me/voice/transcribe", "/settings", "/provider-sources", "/webhooks/provider-sources",
+	"/spaces/{spaceID}/calendar", "/spaces/{spaceID}/drawings", "/spaces/{spaceID}/decks",
+	"/spaces/{spaceID}/workbooks", "/spaces/{spaceID}/code-sessions", "/spaces/{spaceID}/library/items",
+	"/spaces/{spaceID}/library/facets", "/spaces/{spaceID}/attachments/{attachmentID}/promote",
+	"/spaces/{spaceID}/agent-artifacts", "/spaces/{spaceID}/apps", "/spaces/{spaceID}/drive",
+	"/spaces/{spaceID}/chat-agents", "/spaces/{spaceID}/agents/{agentID}/runs", "/spaces/{spaceID}/sources",
+	"/spaces/{spaceID}/provider-resources", "/spaces/{spaceID}/integrations/{integrationID}/resources",
+	"/spaces/{spaceID}/conversations/direct",
 }
 
-var removedRouteParts = []string{"/agent-runtime", "/embeddings", "/workflow-node-jobs", "/agent-execution"}
+var removedRoutePaths = []string{"/spaces/{spaceID}/library"}
+
+var removedRouteParts = []string{
+	"/agent-runtime", "/embeddings", "/workflow-node-jobs", "/agent-execution",
+	"/routine-agent", "/routine-wait", "/automation-rules",
+}
 
 var forbiddenRouteWord = regexp.MustCompile(`(?i)(^|[-_])(prompt|prompts|completion|completions|invocation|invocations|mcp|toolbox|tool-result|tool-results|tool-output|model-output)($|[-_])`)
 
@@ -32,7 +49,7 @@ var forbiddenRequestField = regexp.MustCompile(`^(systemprompt|prompt|prompts|to
 
 var agentDefinitionFields = map[string]bool{
 	"space_id": true, "space_name": true, "agent_id": true, "agent_name": true, "owner_user_id": true, "owner_name": true,
-	"added_at": true, "visibility": true, "name": true, "role": true, "description": true, "instructions": true, "soul": true,
+	"added_at": true, "visibility": true, "name": true, "role": true, "description": true, "instructions": true,
 	"icon": true, "avatar": true, "voice_id": true, "engine_id": true, "engine_model": true, "reasoning_effort": true,
 	"origin": true, "revision": true, "updated_at": true, "updated_by_user_id": true, "can_edit": true,
 }
@@ -44,6 +61,11 @@ func routeProblem(path string) string {
 		trimmed := strings.TrimSuffix(prefix, "-")
 		if normalized == trimmed || strings.HasPrefix(normalized, trimmed+"/") || (prefix != trimmed && strings.HasPrefix(normalized, prefix)) {
 			return "removed prefix " + prefix
+		}
+	}
+	for _, removed := range removedRoutePaths {
+		if normalized == removed {
+			return "removed path " + removed
 		}
 	}
 	for _, part := range removedRouteParts {
@@ -70,13 +92,15 @@ func TestNoAgentsChecksCatchWhatTheyClaimTo(t *testing.T) {
 		"/misty/conversations", "/me/agent-grants", "/v1/me/memory/tree", "/integrations/apps",
 		"/agent-runs/{runID}", "/devices/{deviceID}/agent-runtime/deliveries/claim", "/devices/{deviceID}/embeddings/claim",
 		"/devices/{deviceID}/workflow-node-jobs/claim", "/spaces/{spaceID}/prompts", "/runs/{id}/tool-results",
+		"/v1/spaces/{spaceID}/library", "/v1/me/apps/inbox/personal-connections", "/spaces/{spaceID}/automation-rules",
 	} {
 		if routeProblem(path) == "" {
 			t.Errorf("%s passed the route check", path)
 		}
 	}
 	for _, path := range []string{
-		"/spaces/{spaceID}/agents/{agentID}", "/me/space-agents", "/me/settings", "/spaces/{spaceID}/agent-artifacts",
+		"/spaces/{spaceID}/agents/{agentID}", "/me/space-agents", "/me/settings", "/spaces/{spaceID}/agent-threads",
+		"/spaces/{spaceID}/library/usage", "/me/devices", "/me/voice/transcripts/{transcriptID}",
 		"/api/spaces/{spaceID}/messages", "/me/voice/transcripts", "/server/alerts", "/auth/google",
 	} {
 		if problem := routeProblem(path); problem != "" {
@@ -93,7 +117,7 @@ func TestNoAgentsChecksCatchWhatTheyClaimTo(t *testing.T) {
 	}
 	for _, field := range []string{
 		"name", "text", "result", "content", "agent_id", "agent_name",
-		"instructions", "soul", "voice_id", "engine_id", "engine_model", "reasoning_effort", "avatar", "revision",
+		"instructions", "voice_id", "engine_id", "engine_model", "reasoning_effort", "avatar", "revision",
 	} {
 		if jsonFieldProblem(field) {
 			t.Errorf("%s failed the field check", field)
@@ -133,6 +157,9 @@ func TestRouteGoldenHasNoRemovedRoutes(t *testing.T) {
 		}
 		if problem := routeProblem(path); problem != "" {
 			t.Errorf("routes.golden has %s: %s", line, problem)
+		}
+		if !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/operator/v1/") && path != "/health" && path != "/metrics" {
+			t.Errorf("routes.golden has a route outside /v1: %s", line)
 		}
 	}
 }

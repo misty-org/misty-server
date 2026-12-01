@@ -1,0 +1,106 @@
+package db
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	. "github.com/misty-org/misty-server/internal/platform/db"
+)
+
+type artifactsFixture struct {
+	rolesFixture
+	stranger *User
+}
+
+func newArtifactsFixture(t *testing.T, prefix string) artifactsFixture {
+	t.Helper()
+	f := newRolesFixture(t, "artifacts-"+prefix)
+	stranger, err := f.database.CreateUser("artifacts-"+prefix+"-stranger@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return artifactsFixture{rolesFixture: f, stranger: stranger}
+}
+
+func artifactDigest(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
+func newArtifactID() string { return "art_" + uuid.NewString() }
+
+func (f artifactsFixture) landedUpload(t *testing.T, userID, content string) string {
+	t.Helper()
+	start, err := f.database.StartArtifactUpload(f.ctx, userID, f.space.ID, artifactDigest(content), int64(len(content)), time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("StartArtifactUpload() error = %v", err)
+	}
+	if start.Upload.State != "ready" {
+		if err := f.database.MarkArtifactUploadLanded(f.ctx, userID, f.space.ID, start.Upload.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return start.Upload.ID
+}
+
+func (f artifactsFixture) create(t *testing.T, userID, name, content string) Artifact {
+	t.Helper()
+	written, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{
+		UserID: userID, SpaceID: f.space.ID, ID: newArtifactID(), Name: name, MIME: "text/markdown",
+		UploadID: f.landedUpload(t, userID, content),
+	})
+	if err != nil {
+		t.Fatalf("CreateArtifact(%s) error = %v", name, err)
+	}
+	if !written.Created {
+		t.Fatalf("CreateArtifact(%s) did not create", name)
+	}
+	return written.Artifact
+}
+
+func (f artifactsFixture) save(t *testing.T, userID, artifactID, content string) Artifact {
+	t.Helper()
+	written, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{
+		UserID: userID, SpaceID: f.space.ID, ArtifactID: artifactID, UploadID: f.landedUpload(t, userID, content),
+	})
+	if err != nil {
+		t.Fatalf("AddArtifactVersion() error = %v", err)
+	}
+	return written.Artifact
+}
+
+func (f artifactsFixture) versions(t *testing.T, artifactID string) []ArtifactVersion {
+	t.Helper()
+	versions, err := f.database.ArtifactVersions(f.ctx, f.crew.ID, f.space.ID, artifactID)
+	if err != nil {
+		t.Fatalf("ArtifactVersions() error = %v", err)
+	}
+	return versions
+}
+
+func (f artifactsFixture) usage(t *testing.T) *SpaceStorageUsage {
+	t.Helper()
+	usage, err := f.database.SpaceStorageUsage(f.ctx, f.owner.ID, f.space.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return usage
+}
+
+func (f artifactsFixture) artifactEvents(t *testing.T, userID string, after int64) []SpaceEvent {
+	t.Helper()
+	events, _, err := f.database.SpaceEventsAfter(f.ctx, userID, after, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []SpaceEvent{}
+	for _, event := range events {
+		if event.SpaceID == f.space.ID && (event.EventType == "artifact.changed" || event.EventType == "artifact.deleted") {
+			out = append(out, event)
+		}
+	}
+	return out
+}

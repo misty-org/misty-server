@@ -4,12 +4,8 @@ import "testing"
 
 func TestCleanPresencePlaceKeepsOnlyKnownItems(t *testing.T) {
 	cases := []struct{ place, item, wantPlace, wantItem string }{
-		{"lab", "note_0123-abc", "lab", "note_0123-abc"},
-		{"lab", "not an id / ../x", "lab", ""},
-		{"studio", "lounge", "studio", "lounge"},
-		{"studio", "desk", "studio", "desk"},
-		{"studio", "note_0123-abc", "studio", ""},
-		{"studio", "my secret plans", "studio", ""},
+		{"lab", "note_0123-abc", "", ""},
+		{"studio", "lounge", "", ""},
 		{"app", "deckcraft", "app", "deckcraft"},
 		{"app", "My Secret App", "app", ""},
 		{"app", "note_0123-abc", "app", ""},

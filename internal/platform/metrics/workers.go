@@ -13,8 +13,7 @@ func (m *Registry) RecordWorkerWake(queue, reason string) {
 		return
 	}
 	switch queue {
-	case "library-ai",
-		"social", "abuse-blocks", "abuse-retention", "account-deletion", "retention":
+	case "abuse-blocks", "abuse-retention", "account-deletion", "retention":
 	default:
 		return
 	}

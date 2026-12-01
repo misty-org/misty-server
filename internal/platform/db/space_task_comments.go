@@ -99,8 +99,12 @@ func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, taskID string) ([]Spac
 }
 
 func commentEventTx(ctx context.Context, tx *sql.Tx, spaceID, userID, event string, comment *SpaceTaskComment) error {
+	var projectID string
+	if err := tx.QueryRowContext(ctx, `SELECT project_id FROM space_tasks WHERE id=$1`, comment.TaskID).Scan(&projectID); err != nil {
+		return err
+	}
 	_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, event, comment.ID, map[string]any{
-		"task_id": comment.TaskID, "comment_id": comment.ID, "comment": comment,
+		"task_id": comment.TaskID, "project_id": projectID, "comment_id": comment.ID, "comment": comment,
 	})
 	return err
 }

@@ -22,15 +22,6 @@ func (db *Database) SignalCollabSessionEnded(ctx context.Context, sessionID stri
 	})
 }
 
-func (db *Database) SignalCollabIntegrationEnded(ctx context.Context, integrationID string) error {
-	if integrationID == "" {
-		return errors.New("integration id required")
-	}
-	return db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		return signalCollabIntegrationEndedTx(ctx, tx, integrationID)
-	})
-}
-
 func signalCollabSessionEndedTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
 	return emitCollabSignalTx(ctx, tx, map[string]string{"kind": CollabSignalSessionEnded, "session_id": sessionID})
 }

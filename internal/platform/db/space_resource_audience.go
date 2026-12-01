@@ -76,7 +76,3 @@ func itemAudienceReadableTx(ctx context.Context, tx *sql.Tx, userID, spaceID, ki
 	}
 	return conversationReadableTx(ctx, tx, userID, spaceID, conversationID)
 }
-
-func resourceAudienceSQL(alias, viewerPlaceholder string) string {
-	return "(" + alias + ".audience_kind='space' OR " + conversationReadableSQL(alias+".audience_conversation_id", viewerPlaceholder) + ")"
-}

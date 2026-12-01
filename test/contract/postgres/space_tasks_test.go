@@ -16,8 +16,8 @@ func TestSpaceTasksAreNumberedPerProjectAndMovedInOrder(t *testing.T) {
 	if err != nil || project.Key != "WEB" || project.GitHubRepo != "acme/site" {
 		t.Fatalf("CreateSpaceProject() = %#v, %v", project, err)
 	}
-	if _, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("No repository")}); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a project was made without a repository: %v", err)
+	if _, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("  "), GitHubRepo: words(" ")}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("a project was made with neither a repository nor a name: %v", err)
 	}
 	second, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Website launch"), GitHubRepo: words("acme/site")})
 	if err != nil || second.Key != "WEB2" {
@@ -73,8 +73,12 @@ func TestSpaceTaskDetailCarriesSubtasksCommentsAndActivity(t *testing.T) {
 	if err != nil || child.ParentTaskID != parent.ID {
 		t.Fatalf("CreateSpaceTask(child) = %#v, %v", child, err)
 	}
-	if _, err := f.database.CreateSpaceTask(f.ctx, f.owner.ID, f.space.ID, SpaceTaskInput{ProjectID: &project.ID, Title: words("Too deep"), ParentTaskID: &child.ID}); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a subtask got a subtask: %v", err)
+	grandchild, err := f.database.CreateSpaceTask(f.ctx, f.owner.ID, f.space.ID, SpaceTaskInput{ProjectID: &project.ID, Title: words("Nested"), ParentTaskID: &child.ID})
+	if err != nil || grandchild.ParentTaskID != child.ID {
+		t.Fatalf("a subtask couldn't have a subtask: %#v, %v", grandchild, err)
+	}
+	if _, err := f.database.UpdateSpaceTask(f.ctx, f.owner.ID, f.space.ID, parent.ID, SpaceTaskInput{ParentTaskID: &grandchild.ID}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("a task became its own grandchild's subtask: %v", err)
 	}
 	label, err := f.database.CreateSpaceTaskLabel(f.ctx, f.crew.ID, f.space.ID, SpaceTaskLabelInput{Name: words("Bug"), Tone: toneOf(6)})
 	if err != nil {
@@ -133,6 +137,53 @@ func TestReportedPullRequestsMoveTheTasksTheyName(t *testing.T) {
 	detail, err = f.database.SpaceTaskDetail(f.ctx, f.owner.ID, f.space.ID, task.ID)
 	if err != nil || detail.Task.Status != "done" || detail.Task.PullRequests[0].State != "merged" {
 		t.Fatalf("after merging = %#v, %v", detail.Task, err)
+	}
+}
+
+func TestSpaceProjectsMayStartWithoutARepository(t *testing.T) {
+	f := newRolesFixture(t, "task-no-repo")
+	if _, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("a project was made with neither a repository nor a name: %v", err)
+	}
+	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Name: words("Launch plan")})
+	if err != nil || project.GitHubRepo != "" || project.Name != "Launch plan" || project.Key != "LAU" {
+		t.Fatalf("CreateSpaceProject(no repository) = %#v, %v", project, err)
+	}
+	task, err := f.database.CreateSpaceTask(f.ctx, f.owner.ID, f.space.ID, SpaceTaskInput{ProjectID: &project.ID, Title: words("Write the announcement")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened := GitHubPullRequestEvent{Number: 3, Title: "Announcement", Body: "Fixes LAU-1", Branch: "scout/lau-1"}
+	if _, err := f.database.ApplyProjectPullRequests(f.ctx, f.owner.ID, f.space.ID, project.ID, []GitHubPullRequestEvent{opened}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("pull requests were reported for a project without a repository: %v", err)
+	}
+	linked := GitHubPullRequestEvent{Repo: "acme/launch", Number: 3, URL: "https://github.com/acme/launch/pull/3"}
+	if _, err := f.database.LinkSpaceTaskPullRequest(f.ctx, f.owner.ID, f.space.ID, task.ID, "", linked); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("a pull request was linked to a task whose project has no repository: %v", err)
+	}
+	if _, err := f.database.UpdateSpaceProject(f.ctx, f.rest.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("acme/launch")}); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("a member set the repository of someone else's project: %v", err)
+	}
+	if _, err := f.database.UpdateSpaceProject(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("not a repository")}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("a malformed repository was set: %v", err)
+	}
+	linkedLater, err := f.database.UpdateSpaceProject(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("https://github.com/acme/launch.git")})
+	if err != nil || linkedLater.GitHubRepo != "acme/launch" || linkedLater.Revision != project.Revision+1 {
+		t.Fatalf("UpdateSpaceProject(repository) = %#v, %v", linkedLater, err)
+	}
+	same, err := f.database.UpdateSpaceProject(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("acme/launch")})
+	if err != nil || same.GitHubRepo != "acme/launch" {
+		t.Fatalf("setting the same repository again = %#v, %v", same, err)
+	}
+	if _, err := f.database.UpdateSpaceProject(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("acme/other")}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("a project's repository was changed: %v", err)
+	}
+	if _, err := f.database.UpdateSpaceProject(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("")}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("a project's repository was cleared: %v", err)
+	}
+	changed, err := f.database.ApplyProjectPullRequests(f.ctx, f.crew.ID, f.space.ID, project.ID, []GitHubPullRequestEvent{opened})
+	if err != nil || changed != 1 {
+		t.Fatalf("ApplyProjectPullRequests(after the repository was set) = %d, %v", changed, err)
 	}
 }
 

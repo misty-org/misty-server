@@ -45,6 +45,9 @@ func (db Store) GoogleUser(email, subject string) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
+	if sameGoogleIdentity(existing, subject) {
+		return existing, nil
+	}
 	if existing != nil {
 		return nil, emailTakenBy(existing)
 	}
@@ -62,7 +65,7 @@ func (db Store) GoogleUser(email, subject string) (*User, error) {
 		if lookupErr != nil {
 			return nil, lookupErr
 		}
-		if existing != nil && existing.Provider == "google" && existing.ProviderSubject == subject {
+		if sameGoogleIdentity(existing, subject) {
 			return existing, nil
 		}
 		if existing != nil {
@@ -78,6 +81,10 @@ func (db Store) GoogleUser(email, subject string) (*User, error) {
 
 func usernameWithSuffix(username string) string {
 	return username[:min(len(username), 20)] + "_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+}
+
+func sameGoogleIdentity(existing *User, subject string) bool {
+	return existing != nil && existing.Provider == "google" && existing.ProviderSubject == subject
 }
 
 func emailTakenBy(existing *User) error {

@@ -76,6 +76,9 @@ func (db *Database) ApplyProjectPullRequests(ctx context.Context, userID, spaceI
 		if err != nil {
 			return err
 		}
+		if repo == "" {
+			return ErrSpaceInvalid
+		}
 		for _, event := range events {
 			if event.Number < 1 {
 				return ErrSpaceInvalid
@@ -144,8 +147,15 @@ func applyPullRequestToTaskTx(ctx context.Context, tx *sql.Tx, userID string, ta
 	case state == "open" && !event.Draft && existed && oldDraft && (task.status == "backlog" || task.status == "todo"):
 		next = "in_progress"
 	}
+	ruleColumn, ruleKind, err := pullRequestRuleTx(ctx, tx, task.id, event, state, existed, oldState)
+	if err != nil {
+		return false, err
+	}
+	if ruleColumn != "" {
+		next = ruleKind
+	}
 	same := existed && oldState == state && oldTitle == title && oldBranch == branch && oldDraft == event.Draft && oldCloses == task.closes
-	if same && next == task.status {
+	if same && next == task.status && ruleColumn == "" {
 		return false, nil
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_pull_requests(space_id,task_id,repo,number,url,title,state,draft,branch,author_login,closes,merged_at,updated_at)
@@ -167,6 +177,11 @@ func applyPullRequestToTaskTx(ctx context.Context, tx *sql.Tx, userID string, ta
 			return false, err
 		}
 	}
+	if ruleColumn != "" {
+		if _, err := tx.ExecContext(ctx, `UPDATE space_tasks SET column_id=$2 WHERE id=$1`, task.id, ruleColumn); err != nil {
+			return false, err
+		}
+	}
 	if next != task.status {
 		var projectID string
 		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM space_tasks WHERE id=$1`, task.id).Scan(&projectID); err != nil {
@@ -176,8 +191,9 @@ func applyPullRequestToTaskTx(ctx context.Context, tx *sql.Tx, userID string, ta
 		if err != nil {
 			return false, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE space_tasks SET status=$2,rank=$3,completed_at=CASE WHEN $4 THEN COALESCE(completed_at,now()) END WHERE id=$1`,
-			task.id, next, rank, taskClosed(next)); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE space_tasks SET status=$2,rank=$3,completed_at=CASE WHEN $4 THEN COALESCE(completed_at,now()) END,
+			column_id=CASE WHEN $5<>'' THEN $5 ELSE (SELECT c.id FROM space_project_columns c WHERE c.project_id=space_tasks.project_id AND c.kind=$2 ORDER BY c.position,c.id LIMIT 1) END
+			WHERE id=$1`, task.id, next, rank, taskClosed(next), ruleColumn); err != nil {
 			return false, err
 		}
 		if err := recordTaskActivityTx(ctx, tx, task.spaceID, task.id, actor, "status", map[string]any{"from": task.status, "to": next, "by_pr": event.Number}); err != nil {
@@ -222,6 +238,13 @@ func (db *Database) LinkSpaceTaskPullRequest(ctx context.Context, userID, spaceI
 		task, err := spaceTaskTx(ctx, tx, access, userID, spaceID, taskID)
 		if err != nil {
 			return err
+		}
+		var repo string
+		if err := tx.QueryRowContext(ctx, `SELECT github_repo FROM space_projects WHERE space_id=$1 AND id=$2`, spaceID, task.ProjectID).Scan(&repo); err != nil {
+			return err
+		}
+		if repo == "" {
+			return ErrSpaceInvalid
 		}
 		state := pullRequestState(event)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_pull_requests(space_id,task_id,repo,number,url,title,state,draft,branch,author_login,merged_at)

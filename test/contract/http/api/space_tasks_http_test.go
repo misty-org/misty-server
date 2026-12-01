@@ -169,9 +169,9 @@ func expectNoContent(t *testing.T, response *httptest.ResponseRecorder) {
 
 func TestTaskRoutesMakeProjectsAndTasks(t *testing.T) {
 	f := newTaskFixture(t, "make")
-	if code := artifactCode(t, f.call(f.owner, http.MethodPost, f.tasks+"/projects", map[string]any{"name": "No repository"}),
+	if code := artifactCode(t, f.call(f.owner, http.MethodPost, f.tasks+"/projects", map[string]any{"github_repo": ""}),
 		http.StatusBadRequest); code != "invalid_request" {
-		t.Fatalf("a project with no repository = %q", code)
+		t.Fatalf("a project with neither a repository nor a name = %q", code)
 	}
 	project := f.project(f.owner)
 	if project.Key != "WEB" || project.GitHubRepo != "acme/website" || !project.CanManage {
@@ -357,5 +357,28 @@ func TestTaskRoutesFollowPullRequests(t *testing.T) {
 		map[string]any{"url": "https://github.com/acme/website/pull/7", "title": "Pricing page"}), http.StatusOK)
 	if len(linked.PullRequests) != 1 || linked.PullRequests[0].Number != 7 || linked.PullRequests[0].Repo != "acme/website" {
 		t.Fatalf("linked pull requests = %#v", linked.PullRequests)
+	}
+}
+
+func TestTaskRoutesLetAProjectStartWithoutARepository(t *testing.T) {
+	f := newTaskFixture(t, "no-repo")
+	project := artifactJSON[taskTestProject](t, f.call(f.owner, http.MethodPost, f.tasks+"/projects",
+		map[string]any{"name": "Launch plan"}), http.StatusCreated)
+	if project.Name != "Launch plan" || project.GitHubRepo != "" || project.Key != "LAU" {
+		t.Fatalf("project = %#v", project)
+	}
+	pullRequests := map[string]any{"pull_requests": []any{map[string]any{"number": 3, "title": "Announcement", "body": "Fixes LAU-1"}}}
+	if code := artifactCode(t, f.call(f.member, http.MethodPost, f.tasks+"/projects/"+project.ID+"/pull-requests", pullRequests),
+		http.StatusBadRequest); code != "invalid_request" {
+		t.Fatalf("pull requests reported for a project without a repository = %q", code)
+	}
+	linked := artifactJSON[taskTestProject](t, f.call(f.owner, http.MethodPatch, f.tasks+"/projects/"+project.ID,
+		map[string]any{"github_repo": "https://github.com/acme/launch"}), http.StatusOK)
+	if linked.GitHubRepo != "acme/launch" {
+		t.Fatalf("project after setting its repository = %#v", linked)
+	}
+	if code := artifactCode(t, f.call(f.owner, http.MethodPatch, f.tasks+"/projects/"+project.ID,
+		map[string]any{"github_repo": "acme/other"}), http.StatusBadRequest); code != "invalid_request" {
+		t.Fatalf("changing a project's repository = %q", code)
 	}
 }

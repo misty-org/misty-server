@@ -22,6 +22,7 @@ func (db *Database) SpaceNoteBacklinks(ctx context.Context, userID, targetNoteID
 			FROM space_note_links links
 			JOIN space_notes source ON source.id=links.source_note_id
 			WHERE links.target_note_id=$1 AND source.lifecycle_state='active'
+			  AND (source.visibility='public' OR source.creator_user_id=$2)
 			  AND (source.audience_kind='space' OR public.misty_can_read_space_conversation(source.audience_conversation_id,$2))
 			ORDER BY source.updated_at DESC`, targetNoteID, userID)
 		if err != nil {

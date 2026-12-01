@@ -113,7 +113,7 @@ func spaceMemberNamesTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []s
 }
 
 func directConversationSizeTx(ctx context.Context, tx *sql.Tx, spaceID, conversationID string) (kind string, people int, err error) {
-	err = tx.QueryRowContext(ctx, `SELECT c.kind,(SELECT count(*) FROM space_conversation_members cm WHERE cm.conversation_id=c.id AND cm.actor_kind='person')
+	err = tx.QueryRowContext(ctx, `SELECT c.kind,(SELECT count(*) FROM space_conversation_members cm WHERE cm.conversation_id=c.id)
 		FROM space_conversations c WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID).Scan(&kind, &people)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, ErrSpaceNotFound

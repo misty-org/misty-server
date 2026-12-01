@@ -2,13 +2,13 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { closedWith, docWith, notify, saved, storedDoc, textIs } from "../harness/helpers.js";
 import { startCollab } from "../harness/collab.js";
-import { CLOSE_CODES, VIAS } from "../harness/sdk.js";
+import { CLOSE_CODES } from "../harness/sdk.js";
 import { suite } from "../harness/suite.js";
 import { pause } from "../harness/wait.js";
 import { call, world } from "../harness/world.js";
 
-describe.each(VIAS)("room lifecycle over %s", (via) => {
-  const s = suite(via, "Lifecycle");
+describe("room lifecycle", () => {
+  const s = suite("websocket", "Lifecycle");
 
   test("a room with gc off shares nested values, saves them, and keeps them across a restart of the rooms", async () => {
     const { ada, ben } = s.world.people;

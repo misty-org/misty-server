@@ -22,6 +22,21 @@ func sampleValue(t *testing.T, m *Registry, name string) float64 {
 	return 0
 }
 
+func sampleCounter(t *testing.T, m *Registry, name string) float64 {
+	t.Helper()
+	families, err := m.registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() == name {
+			return family.Metric[0].GetCounter().GetValue()
+		}
+	}
+	t.Fatalf("missing %s", name)
+	return 0
+}
+
 func TestSamplingSharesQueriesAndDoesNotRefreshFailedAge(t *testing.T) {
 	m := New()
 	reads, failing := 0, false
@@ -44,6 +59,9 @@ func TestSamplingSharesQueriesAndDoesNotRefreshFailedAge(t *testing.T) {
 	}
 	if sampleValue(t, m, "test_b") != 5 {
 		t.Fatal("failure erased last successful sample")
+	}
+	if failures := sampleCounter(t, m, "misty_metrics_sample_failures_total"); failures != 1 {
+		t.Fatalf("failed samples counted %v, want 1", failures)
 	}
 	failing = false
 	m.sampleOnce(context.Background())

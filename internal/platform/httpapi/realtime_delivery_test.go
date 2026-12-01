@@ -1,22 +1,37 @@
 package api
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/lib/pq"
-	"github.com/misty-org/misty-server/internal/platform/db"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 func testRealtimeClient(s *RealtimeService, user string, capacity int) *RealtimeClient {
 	c := &RealtimeClient{UserID: user, Send: make(chan []byte, capacity), Done: make(chan struct{})}
 	s.Register(c)
 	return c
+}
+
+func realtimeEvents(c *RealtimeClient) [][]byte {
+	var events [][]byte
+	for {
+		select {
+		case message := <-c.Send:
+			var envelope struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(message, &envelope) == nil && envelope.Type == "status" {
+				continue
+			}
+			events = append(events, message)
+		default:
+			return events
+		}
+	}
 }
 
 func TestRealtimeResetAndOverflow(t *testing.T) {
@@ -43,47 +58,62 @@ func TestRealtimeResetAndOverflow(t *testing.T) {
 }
 
 func TestRealtimeFanoutPreservesAccountAndResourceBoundaries(t *testing.T) {
-	dsn := os.Getenv("MISTY_TRAFFIC_TEST_DSN")
-	if dsn == "" {
-		t.Skip("requires disposable misty_traffic_test PostgreSQL")
+	database := testkit.OpenDatabase(t)
+	ctx := t.Context()
+	user := func(name string) string {
+		created, err := database.CreateUser(name+"@example.test", "password123")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return created.ID
 	}
-	conn, err := sql.Open("postgres", dsn)
+	owner, member, participant, outsider := user("owner"), user("member"), user("participant"), user("outsider")
+	space, err := database.TestingCreateSpace(ctx, owner, "Work")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	conn.SetMaxOpenConns(1)
-	var name string
-	if err := conn.QueryRow("SELECT current_database()").Scan(&name); err != nil || name != "misty_traffic_test" {
-		t.Fatal("refusing non-test database", err)
-	}
-	schema := "traffic_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	if _, err = conn.Exec("CREATE SCHEMA " + pq.QuoteIdentifier(schema) + "; SET search_path TO " + pq.QuoteIdentifier(schema)); err != nil {
+	if _, err := database.TestingCreateSpace(ctx, outsider, "Elsewhere"); err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Exec("DROP SCHEMA " + pq.QuoteIdentifier(schema) + " CASCADE")
-	_, err = conn.Exec(`
- CREATE TABLE space_members (space_id text, user_id text, role text DEFAULT 'member');
- CREATE TABLE space_member_permission_overrides (space_id text, user_id text, permission text, effect text);
- CREATE TABLE spaces (id text, lifecycle_state text DEFAULT 'active');
- INSERT INTO spaces(id) VALUES ('s'), ('elsewhere');
- CREATE TABLE space_events (id bigint, space_id text, event_type text, actor_user_id text, entity_id text, payload jsonb, created_at timestamptz);
- CREATE TABLE space_conversations (id text, space_id text);
- CREATE TABLE space_conversation_members (conversation_id text, user_id text);
- INSERT INTO space_members(space_id,user_id) VALUES ('s','member'), ('elsewhere','outsider');
- INSERT INTO space_events VALUES (1,'s','space.updated',NULL,NULL,'{}',now()),
-  (2,'s','message.created',NULL,NULL,'{"conversation_id":"private"}',now());
- INSERT INTO space_conversations VALUES ('private','s');`)
-	if err != nil {
-		t.Fatal(err)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if err := database.SpaceTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, query, args...)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	database := &db.Database{Conn: conn}
+	event := func(eventType, payload string) int64 {
+		t.Helper()
+		var id int64
+		if err := database.SpaceTx(ctx, func(tx *sql.Tx) error {
+			return tx.QueryRowContext(ctx, `INSERT INTO space_events(space_id,event_type,payload) VALUES($1,$2,$3::jsonb) RETURNING id`,
+				space.ID, eventType, payload).Scan(&id)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	private := "space_conversation_" + uuid.NewString()
+	exec(`INSERT INTO space_members(space_id,user_id,role) VALUES($1,$2,'member')`, space.ID, member)
+	exec(`INSERT INTO space_conversations(id,space_id,title,created_by_user_id,visible_to_space) VALUES($1,$2,'Private',$3,FALSE)`, private, space.ID, owner)
+	updated := event("space.updated", `{}`)
+	message := event("message.created", `{"conversation_id":"`+private+`"}`)
+
 	s := NewRealtimeService(database, "")
-	first := testRealtimeClient(s, "member", 4)
-	second := testRealtimeClient(s, "member", 4)
-	outsider := testRealtimeClient(s, "outsider", 4)
-	s.BroadcastEvent(1)
-	one, two := <-first.Send, <-second.Send
+	first := testRealtimeClient(s, member, 4)
+	second := testRealtimeClient(s, member, 4)
+	away := testRealtimeClient(s, outsider, 4)
+	s.BroadcastEvent(updated)
+	if len(realtimeEvents(away)) != 0 {
+		t.Fatal("event delivered outside its Space")
+	}
+	firstEvents, secondEvents := realtimeEvents(first), realtimeEvents(second)
+	if len(firstEvents) != 1 || len(secondEvents) != 1 {
+		t.Fatalf("each device should get the event once: %d %d", len(firstEvents), len(secondEvents))
+	}
+	one, two := firstEvents[0], secondEvents[0]
 	if string(one) != string(two) || &one[0] != &two[0] {
 		t.Fatal("devices should share the authorized encoded event")
 	}
@@ -93,26 +123,29 @@ func TestRealtimeFanoutPreservesAccountAndResourceBoundaries(t *testing.T) {
 	if json.Unmarshal(one, &envelope) != nil || envelope.Type != "event" {
 		t.Fatalf("not an event: %s", one)
 	}
-	if _, err := conn.Exec(`INSERT INTO space_members(space_id,user_id) VALUES ('s','participant'); INSERT INTO space_conversation_members VALUES ('private','participant')`); err != nil {
-		t.Fatal(err)
-	}
-	participant := testRealtimeClient(s, "participant", 4)
-	s.BroadcastEvent(2)
-	if len(first.Send) != 0 || len(second.Send) != 0 || len(outsider.Send) != 0 {
+	exec(`INSERT INTO space_members(space_id,user_id,role) VALUES($1,$2,'member')`, space.ID, participant)
+	exec(`INSERT INTO space_conversation_members(conversation_id,user_id) VALUES($1,$2)`, private, participant)
+	joined := testRealtimeClient(s, participant, 4)
+	s.BroadcastEvent(message)
+	if len(realtimeEvents(first)) != 0 || len(realtimeEvents(second)) != 0 || len(realtimeEvents(away)) != 0 {
 		t.Fatal("unauthorized event delivered")
 	}
-	if got := <-participant.Send; !strings.Contains(string(got), `"type":"event"`) {
-		t.Fatalf("participant did not receive the private event: %s", got)
+	if got := realtimeEvents(joined); len(got) != 1 || !strings.Contains(string(got[0]), `"type":"event"`) {
+		t.Fatalf("participant did not receive the private event: %q", got)
 	}
-	if _, err := conn.Exec(`DELETE FROM space_members WHERE user_id IN ('member','participant')`); err != nil {
+	exec(`DELETE FROM space_conversation_members WHERE conversation_id=$1`, private)
+	exec(`DELETE FROM space_members WHERE space_id=$1 AND user_id IN ($2,$3)`, space.ID, member, participant)
+	candidates, err := database.SpaceEventCandidateUsers(ctx, updated)
+	if err != nil {
 		t.Fatal(err)
 	}
-	candidates, err := database.SpaceEventCandidateUsers(context.Background(), 1)
-	if err != nil || len(candidates) != 0 {
-		t.Fatal("candidate membership was cached", candidates, err)
+	for _, candidate := range candidates {
+		if candidate == member || candidate == participant {
+			t.Fatal("candidate membership was cached", candidates)
+		}
 	}
-	s.BroadcastEvent(1)
-	if len(first.Send) != 0 || len(second.Send) != 0 || len(participant.Send) != 0 {
+	s.BroadcastEvent(updated)
+	if len(realtimeEvents(first)) != 0 || len(realtimeEvents(second)) != 0 || len(realtimeEvents(joined)) != 0 {
 		t.Fatal("revoked member received event")
 	}
 }

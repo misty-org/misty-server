@@ -1,0 +1,98 @@
+package app
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func startedServer(t *testing.T) *Server {
+	t.Helper()
+	if os.Getenv("TEST_DB_HOST") == "" {
+		t.Skip("requires the disposable PostgreSQL from misty server test --isolated")
+	}
+	t.Setenv("MISTY_BLOB_DIR", t.TempDir())
+	t.Setenv("MISTY_METRICS_TOKEN", "worker-metrics-token")
+	server, err := CreateServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.MountHandlers(); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Database.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Database.Conn.Close() })
+	return server
+}
+
+func TestEveryRetentionTaskRunsAgainstTheRealSchema(t *testing.T) {
+	server := startedServer(t)
+	tasks := retentionTasks(server)
+	names := map[string]bool{}
+	for _, task := range tasks {
+		names[task.name] = true
+	}
+	for _, want := range []string{"library-expired", "notes", "space-data", "device-sign-in", "deleted-spaces", "library-objects"} {
+		if !names[want] {
+			t.Errorf("retention has no %s task", want)
+		}
+	}
+	if err := runRetentionPass(context.Background(), tasks); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheWorkersStopWhenTheServerStops(t *testing.T) {
+	server := startedServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{})
+	startWorkers(ctx, WorkerFunc(func(context.Context) { close(started) }))
+	<-started
+	var running sync.WaitGroup
+	for _, worker := range []Worker{
+		WorkerFunc(func(ctx context.Context) { runLifecycleQueues(ctx, server) }),
+		WorkerFunc(func(ctx context.Context) { runRetention(ctx, server) }),
+	} {
+		running.Add(1)
+		go func() {
+			defer running.Done()
+			worker.Run(ctx)
+		}()
+	}
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the workers kept running after the server stopped")
+	}
+}
+
+func TestTheMetricsScrapeReportsTheDatabaseAndRealtimeGauges(t *testing.T) {
+	server := startedServer(t)
+	request := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	request.Header.Set("Authorization", "Bearer worker-metrics-token")
+	recorder := httptest.NewRecorder()
+	server.Router.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("scrape = %d", recorder.Code)
+	}
+	for _, gauge := range []string{"misty_db_connections_open", "misty_db_connections_max", "misty_active_users",
+		"misty_upload_reservations_active", "misty_realtime_viewed_spaces", "misty_db_pool_wait_seconds"} {
+		if !strings.Contains(recorder.Body.String(), gauge) {
+			t.Errorf("the scrape has no %s", gauge)
+		}
+	}
+}

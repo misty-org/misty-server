@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/hex"
@@ -112,9 +113,14 @@ func (s *CollabStore) lockConnLocked(ctx context.Context) (*sql.Conn, error) {
 	return conn, nil
 }
 
+func discardLockConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	_ = conn.Close()
+}
+
 func (s *CollabStore) lostLocked() {
 	if s.lockConn != nil {
-		_ = s.lockConn.Close()
+		discardLockConn(s.lockConn)
 		s.lockConn = nil
 	}
 	hadLocks := len(s.held) > 0
@@ -163,7 +169,7 @@ func (s *CollabStore) Close() {
 	s.lockMu.Lock()
 	defer s.lockMu.Unlock()
 	if s.lockConn != nil {
-		_ = s.lockConn.Close()
+		discardLockConn(s.lockConn)
 		s.lockConn = nil
 	}
 	s.held = map[string]int{}

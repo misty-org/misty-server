@@ -16,33 +16,9 @@ import (
 	"github.com/misty-org/misty-server/test/testkit"
 )
 
-const testDatabaseLockID int64 = 621042
-
 func openPresenceTestDatabase(t *testing.T) *db.Database {
 	t.Helper()
-
-	testkit.ApplyDatabaseEnvironment(t)
-
-	database := &db.Database{}
-	if err := database.Start(); err != nil {
-		t.Fatalf("database.Start() error = %v", err)
-	}
-	lockConnection, err := database.Conn.Conn(t.Context())
-	if err != nil {
-		database.Stop()
-		t.Fatalf("reserve test database lock connection: %v", err)
-	}
-	if _, err := lockConnection.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, testDatabaseLockID); err != nil {
-		_ = lockConnection.Close()
-		database.Stop()
-		t.Fatalf("acquire test database lock: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = lockConnection.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, testDatabaseLockID)
-		_ = lockConnection.Close()
-		database.Stop()
-	})
-	return database
+	return testkit.OpenDatabase(t)
 }
 
 func uniqueTestEmail(label string) string {
@@ -202,23 +178,20 @@ func TestRealtimePresenceCarriesOnlyKnownPlaces(t *testing.T) {
 	service := NewRealtimeService(database, "")
 	client := newTestRealtimeClient(owner.ID)
 
-	service.SetViewingPlace(client, space.ID, true, "lab", "note_0123-abc")
+	service.SetViewingPlace(client, space.ID, true, "app", "deckcraft")
 	msg := readPresenceMessage(t, client)
-	if len(msg.Viewers) != 1 || msg.Viewers[0].Place != "lab" || msg.Viewers[0].ItemID != "note_0123-abc" {
-		t.Fatalf("presence in a Lab notebook = %#v, want place lab and its id", msg)
+	if len(msg.Viewers) != 1 || msg.Viewers[0].Place != "app" || msg.Viewers[0].ItemID != "deckcraft" {
+		t.Fatalf("presence in an app = %#v, want place app and its id", msg)
 	}
 
-	service.SetViewingPlace(client, space.ID, true, "studio", "note_0123-abc")
+	service.SetViewingPlace(client, space.ID, true, "lab", "note_0123-abc")
 	msg = readPresenceMessage(t, client)
-	if msg.Viewers[0].Place != "studio" || msg.Viewers[0].ItemID != "" {
-		t.Fatalf("presence in the Studio = %#v, want place studio and no item", msg)
+	if msg.Viewers[0].Place != "" || msg.Viewers[0].ItemID != "" {
+		t.Fatalf("presence in a dropped place = %#v, want no place", msg)
 	}
 
-	service.SetViewingPlace(client, space.ID, true, "studio", "lounge")
-	msg = readPresenceMessage(t, client)
-	if msg.Viewers[0].Place != "studio" || msg.Viewers[0].ItemID != "lounge" {
-		t.Fatalf("presence in the Studio's lounge = %#v, want place studio and its room", msg)
-	}
+	service.SetViewingPlace(client, space.ID, true, "app", "deckcraft")
+	readPresenceMessage(t, client)
 
 	service.SetViewingPlace(client, space.ID, true, "my secret plans", "")
 	msg = readPresenceMessage(t, client)
@@ -226,9 +199,9 @@ func TestRealtimePresenceCarriesOnlyKnownPlaces(t *testing.T) {
 		t.Fatalf("presence with an unknown place = %#v, want no place", msg)
 	}
 
-	service.SetViewingPlace(client, space.ID, true, "lab", "not an id / ../x")
+	service.SetViewingPlace(client, space.ID, true, "app", "not an id / ../x")
 	msg = readPresenceMessage(t, client)
-	if msg.Viewers[0].Place != "lab" || msg.Viewers[0].ItemID != "" {
-		t.Fatalf("presence with a malformed item = %#v, want place lab and no item", msg)
+	if msg.Viewers[0].Place != "app" || msg.Viewers[0].ItemID != "" {
+		t.Fatalf("presence with a malformed item = %#v, want place app and no item", msg)
 	}
 }

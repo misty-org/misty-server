@@ -108,8 +108,15 @@ func serveAvatarObject(
 		http.Error(w, "avatar not found", http.StatusNotFound)
 		return
 	}
+	setAvatarHeaders(w, r, version)
+	if r.Header.Get("If-None-Match") == w.Header().Get("ETag") {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	reader, _, err := store.Open(r.Context(), objectKey)
 	if err != nil {
+		w.Header().Del("ETag")
+		w.Header().Set("Cache-Control", "no-store")
 		if errors.Is(err, ErrLibraryObjectNotFound) {
 			http.Error(w, "avatar not found", http.StatusNotFound)
 			return
@@ -118,11 +125,6 @@ func serveAvatarObject(
 		return
 	}
 	defer reader.Close()
-	setAvatarHeaders(w, version)
-	if r.Header.Get("If-None-Match") == w.Header().Get("ETag") {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, reader)
 }
@@ -142,9 +144,15 @@ func ReadAvatarPNG(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return data, true
 }
 
-func setAvatarHeaders(w http.ResponseWriter, version int64) {
+const avatarReadLimit = 600
+
+func setAvatarHeaders(w http.ResponseWriter, r *http.Request, version int64) {
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "private, no-cache")
+	if r.URL.Query().Get("v") == strconv.FormatInt(version, 10) {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "private, no-cache")
+	}
 	w.Header().Set("ETag", `"avatar-`+strconv.FormatInt(version, 10)+`"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 }

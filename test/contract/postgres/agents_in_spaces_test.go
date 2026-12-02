@@ -102,7 +102,7 @@ func TestSpacesKeepTheAgentsDefinedInThem(t *testing.T) {
 	for _, bad := range []SpaceAgentDefinition{
 		{Name: ""}, {Name: "   "}, {Name: strings.Repeat("n", 81)}, {Name: "Voice", VoiceID: "Not A Voice"},
 		{Name: "Engine", EngineID: "../claude"}, {Name: "Avatar", Avatar: []byte(`[1]`)},
-		{Name: "Nested", Avatar: []byte(`{"key":{"secret":"x"}}`)}, {Name: "Long", Instructions: strings.Repeat("i", 16001)},
+		{Name: "Nested", Avatar: []byte(`{"key":{"secret":"x"}}`)}, {Name: "Long", Instructions: strings.Repeat("i", 100001)},
 	} {
 		if _, err := f.database.PutSpaceAgent(ctx, f.bob.ID, f.space.ID, "agent-bad", bad); !errors.Is(err, ErrSpaceInvalid) {
 			t.Fatalf("defining %#v = %v", bad, err)

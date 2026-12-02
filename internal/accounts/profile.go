@@ -9,8 +9,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const PasswordCost = 12
-
 var ErrInvalidUsername = errors.New("username must be 3-30 lowercase letters, numbers, or underscores")
 var ErrInvalidPassword = errors.New("password must be at least 8 characters and at most 72 bytes, with a lowercase letter and a special character")
 

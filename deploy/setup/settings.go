@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/misty-org/misty-server/internal/platform/config"
 )
 
 const (
@@ -230,7 +232,7 @@ func loadSettings() error {
 		return nil
 	}
 	for name, value := range parseEnv(string(data)) {
-		if _, set := os.LookupEnv(name); !set {
+		if _, set := config.LookupEnv(name); !set {
 			if err := os.Setenv(name, value); err != nil {
 				return err
 			}

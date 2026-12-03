@@ -33,7 +33,7 @@ func newHarnessWith(t *testing.T, extra map[string]string) *harness {
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 	values := map[string]string{
-		"MISTY_HOSTNAME": "cloud.misty.example", "CLOUDFLARE_API_TOKEN": "cf-token",
+		"MISTY_HOSTNAME": "cloud.misty.example", "MISTY_PORT": "8080", "CLOUDFLARE_API_TOKEN": "cf-token",
 		"MISTY_CLOUDFLARE_API_URL": server.URL + "/client/v4",
 	}
 	for name, value := range extra {
@@ -68,6 +68,34 @@ func (h *harness) provision(t *testing.T) error {
 	return provisionR2(ctx, cf, inputs, names, h.store)
 }
 
+func TestProvisionRoutesBillingThroughTheSameTunnel(t *testing.T) {
+	h := newHarnessWith(t, map[string]string{"BILLING_HOSTNAME": "billing.misty.example"})
+	if err := h.provision(t); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.fake.Tunnels) != 1 || len(h.fake.DNS) != 2 {
+		t.Fatalf("resources: tunnels=%d dns=%d", len(h.fake.Tunnels), len(h.fake.DNS))
+	}
+	for _, host := range []string{"cloud.misty.example", "billing.misty.example"} {
+		if record := h.fake.Record(host); record["type"] != "CNAME" || record["proxied"] != true {
+			t.Fatalf("dns record for %s: %v", host, record)
+		}
+	}
+	for _, config := range h.fake.Configs {
+		ingress := config.(map[string]any)["ingress"].([]any)
+		if len(ingress) != 3 {
+			t.Fatalf("ingress %v", ingress)
+		}
+		routes := map[string]any{}
+		for _, rule := range ingress[:2] {
+			routes[rule.(map[string]any)["hostname"].(string)] = rule.(map[string]any)["service"]
+		}
+		if routes["cloud.misty.example"] != apiService("8080") || routes["billing.misty.example"] != billingService {
+			t.Fatalf("ingress %v", ingress)
+		}
+	}
+}
+
 func TestProvisionCreatesEverythingOnce(t *testing.T) {
 	h := newHarness(t)
 	if err := h.provision(t); err != nil {
@@ -85,7 +113,7 @@ func TestProvisionCreatesEverythingOnce(t *testing.T) {
 		if len(ingress) != 2 {
 			t.Fatalf("ingress %v", ingress)
 		}
-		if first := ingress[0].(map[string]any); first["hostname"] != "cloud.misty.example" || first["path"] != nil || first["service"] != apiService {
+		if first := ingress[0].(map[string]any); first["hostname"] != "cloud.misty.example" || first["path"] != nil || first["service"] != apiService("8080") {
 			t.Fatalf("ingress %v", ingress)
 		}
 	}

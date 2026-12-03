@@ -2,11 +2,14 @@ package config
 
 import (
 	"os"
+	"strings"
 
 	"github.com/misty-org/misty-server/internal/platform/serverenv"
 )
 
-const Port = "8080"
+func Port() string {
+	return strings.TrimSpace(os.Getenv("MISTY_PORT"))
+}
 
 func Getenv(name string) string {
 	return os.Getenv(name)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/mail"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/misty-org/misty-server/internal/platform/config"
@@ -27,6 +28,7 @@ var requiredSettings = []struct{ Name, Where string }{
 	{"MISTY_SIGNUP_LIMITS", inStack},
 	{"MISTY_SPACE_LEVELS", inStack},
 	{"MISTY_MIN_APP_VERSION", inMistyConf},
+	{"MISTY_PORT", inMistyConf},
 	{"GOOGLE_CLIENT_ID", inOAuthEnv},
 	{"GOOGLE_CLIENT_SECRET", inOAuthEnv},
 	{"MISTY_ENVIRONMENT", inStack},
@@ -81,6 +83,9 @@ func ValidateSettings() error {
 		if value := setting(name); value != "on" && value != "off" {
 			return fmt.Errorf("%s must be on or off, not %q: %s", name, value, inMistyConf)
 		}
+	}
+	if port, err := strconv.Atoi(setting("MISTY_PORT")); err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("MISTY_PORT must be a port number such as 8080: %s", inMistyConf)
 	}
 	owner := setting("MISTY_OWNER_EMAIL")
 	if address, err := mail.ParseAddress(owner); err != nil || address.Address != owner {

@@ -54,7 +54,7 @@ func runWatch(ctx context.Context) error {
 		return err
 	}
 	defer book.close()
-	api := watchedAPI
+	api := apiService(strings.TrimSpace(config.Getenv("MISTY_PORT")))
 	client := &http.Client{Timeout: 10 * time.Second}
 	errors := &errorShare{}
 	started := time.Now()

@@ -20,7 +20,6 @@ const (
 	dbHost          = "postgres"
 	dataDir         = "/var/lib/misty/pgdata"
 	secretsDir      = "/run/misty/secrets"
-	watchedAPI      = "http://api:8080"
 	migrationsDir   = "/opt/misty/migrations"
 	databaseTimeout = 2 * time.Minute
 )

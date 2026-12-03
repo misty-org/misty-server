@@ -8,7 +8,9 @@ import (
 	"strings"
 )
 
-const apiService = "http://api:8080"
+const billingService = "http://billing:8091"
+
+func apiService(port string) string { return "http://api:" + port }
 
 type tunnel struct {
 	ID        string `json:"id"`
@@ -100,16 +102,21 @@ func provisionTunnel(ctx context.Context, cf *cloudflare, inputs Inputs, names N
 		return errors.New("Cloudflare returned a tunnel without an ID")
 	}
 
-	ingress := []map[string]any{
-		{"hostname": inputs.Hostname, "service": apiService},
-		{"service": "http_status:404"},
+	hostnames := []string{inputs.Hostname}
+	ingress := []map[string]any{{"hostname": inputs.Hostname, "service": apiService(inputs.Port)}}
+	if inputs.BillingHostname != "" {
+		hostnames = append(hostnames, inputs.BillingHostname)
+		ingress = append(ingress, map[string]any{"hostname": inputs.BillingHostname, "service": billingService})
 	}
+	ingress = append(ingress, map[string]any{"service": "http_status:404"})
 	config := map[string]any{"config": map[string]any{"ingress": ingress}}
 	if err := cf.call(ctx, "PUT", cf.accountPath("cfd_tunnel/%s/configurations", current.ID), config, nil); err != nil {
 		return err
 	}
-	if err := ensureDNS(ctx, cf, inputs.ZoneID, inputs.Hostname, current.ID); err != nil {
-		return err
+	for _, hostname := range hostnames {
+		if err := ensureDNS(ctx, cf, inputs.ZoneID, hostname, current.ID); err != nil {
+			return err
+		}
 	}
 	var token string
 	if err := cf.call(ctx, "GET", cf.accountPath("cfd_tunnel/%s/token", current.ID), nil, &token); err != nil {

@@ -4,7 +4,8 @@ name: misty
 # every setting is required:
 # - the [server] section of ~/.misty/misty.conf, which you load into the shell
 #   before running Compose, for what Misty itself decides: MISTY_API_IMAGE,
-#   MISTY_TOOLS_IMAGE, MISTY_HOSTNAME, MISTY_OWNER_EMAIL, MISTY_EMAIL and
+#   MISTY_TOOLS_IMAGE, MISTY_HOSTNAME, MISTY_PORT (the API's port on the Docker
+#   network, which billing's URL uses too), MISTY_OWNER_EMAIL, MISTY_EMAIL and
 #   MISTY_MIN_APP_VERSION;
 # - one file per provider in MISTY_ENV_DIR, the .env/server folder of the root
 #   misty.conf names, holding everything about that provider: oauth.env
@@ -14,7 +15,10 @@ name: misty
 #   MISTY_LIVEKIT_TURN_UDP_PORT) and, while MISTY_EMAIL is on, mailjet.env
 #   (MAILJET_API_KEY, MAILJET_SECRET_KEY, MISTY_EMAIL_FROM).
 # The setup service generates one root secret into the secrets volume, derives
-# every key from it, and provisions Cloudflare on each start.
+# every key from it, provisions Cloudflare on each start, and publishes the
+# operator token alone to the operator-token volume, which billing mounts
+# read-only. BILLING_HOSTNAME, when set, adds billing's route and DNS record to
+# the one tunnel.
 # Data lives in the pgdata volume and in R2, and is removed only when the
 # whole stack is (docker compose down --volumes).
 #
@@ -58,6 +62,7 @@ x-server-environment: &server-environment
   MISTY_SPACE_LEVELS: unlimited
   MISTY_MIN_APP_VERSION: ${MISTY_MIN_APP_VERSION:?set MISTY_MIN_APP_VERSION in misty.conf [server]}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in oauth.env in MISTY_ENV_DIR}
+  MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}
   MISTY_ENVIRONMENT: production
   DB_HOST: postgres
   DB_PORT: "5432"
@@ -74,8 +79,11 @@ services:
     restart: "no"
     environment:
       MISTY_HOSTNAME: ${MISTY_HOSTNAME:?set MISTY_HOSTNAME in misty.conf [server]}
+      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}
+      BILLING_HOSTNAME: ${BILLING_HOSTNAME:-}
     volumes:
       - secrets:/run/misty/secrets
+      - operator-token:/run/misty/operator-token
       - pgdata:/var/lib/misty/pgdata:ro
     networks: [edge]
 
@@ -137,13 +145,13 @@ services:
     volumes:
       - secrets:/run/misty/secrets:ro
     ports:
-      - "127.0.0.1:8081:8080"
+      - "127.0.0.1:8081:${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}"
     depends_on:
       migrate:
         condition: service_completed_successfully
         restart: true
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:8080/health >/dev/null"]
+      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:$${MISTY_PORT}/health >/dev/null"]
       # Quick checks only while starting, so dependents come up fast; then every 15 minutes.
       start_period: 90s
       start_interval: 3s
@@ -184,7 +192,7 @@ services:
         webhook:
           api_key: misty
           urls:
-            - http://api:8080/v1/calls/livekit-events
+            - http://api:${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}/v1/calls/livekit-events
         rtc:
           tcp_port: ${MISTY_LIVEKIT_TCP_PORT:?set MISTY_LIVEKIT_TCP_PORT in livekit.env in MISTY_ENV_DIR}
           udp_port: ${MISTY_LIVEKIT_UDP_PORT:?set MISTY_LIVEKIT_UDP_PORT in livekit.env in MISTY_ENV_DIR}
@@ -203,7 +211,8 @@ services:
     restart: unless-stopped
     networks: [edge]
 
-  # Publishes the API at https://MISTY_HOSTNAME through the tunnel setup made.
+  # Publishes the API at https://MISTY_HOSTNAME, and billing at BILLING_HOSTNAME when it is set,
+  # through the one tunnel setup made. Billing joins the edge network to be reached here.
   cloudflared:
     <<: [*tools, *config]
     restart: unless-stopped
@@ -257,6 +266,7 @@ services:
       <<: *database-names
       CLOUDFLARE_API_TOKEN: ""
       MISTY_HOSTNAME: ${MISTY_HOSTNAME:?set MISTY_HOSTNAME in misty.conf [server]}
+      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}
     volumes:
       - secrets:/run/misty/secrets:ro
       - pgdata:/var/lib/misty/pgdata:ro
@@ -268,6 +278,8 @@ services:
 volumes:
   pgdata:
   secrets:
+  operator-token:
+    name: misty_operator_token
 
 networks:
   edge:

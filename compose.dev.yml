@@ -89,6 +89,7 @@ services:
       MISTY_SPACE_LEVELS: unlimited
       MISTY_MIN_APP_VERSION: ${MISTY_MIN_APP_VERSION:?set MISTY_MIN_APP_VERSION in misty.conf [server]}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in oauth.env in MISTY_ENV_DIR}
+      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}
       # The development bucket; its keys are in storage.env.
       R2_ENDPOINT: ${R2_ENDPOINT:?set R2_ENDPOINT in storage.env in MISTY_ENV_DIR}
       R2_BUCKET: ${R2_BUCKET:?set R2_BUCKET in storage.env in MISTY_ENV_DIR}
@@ -112,7 +113,7 @@ services:
         condition: service_completed_successfully
         restart: true
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:8080/health >/dev/null"]
+      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:$${MISTY_PORT}/health >/dev/null"]
       # Quick checks only while starting, so dependents come up fast; then every 15 minutes.
       start_period: 90s
       start_interval: 3s
@@ -120,8 +121,30 @@ services:
       timeout: 5s
       retries: 3
     ports:
-      - "127.0.0.1:8081:8080"
-    networks: [edge, database]
+      - "127.0.0.1:8081:${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}"
+    # Billing and the tunnel reach the API as api on the edge network, as on a deployed server.
+    networks:
+      edge:
+        aliases: [api]
+      database:
+
+  # One-shot: publishes the operator token alone to the operator-token volume, which billing
+  # mounts read-only, as the setup service does on a deployed server (compose.yml).
+  operator-token:
+    <<: *api-image
+    user: "0:0"
+    restart: "no"
+    logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
+    env_file:
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/misty.env
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 022
+        printf '%s\n' "$${MISTY_OPERATOR_TOKEN:?set MISTY_OPERATOR_TOKEN in misty.env in MISTY_ENV_DIR}" > /run/misty/operator-token/token
+    volumes:
+      - operator-token:/run/misty/operator-token
 
   # LiveKit carries calls (DMs and Space voice channels), as on a deployed server (compose.yml),
   # always on here. Calls are end-to-end encrypted between the people's computers, so neither the
@@ -156,7 +179,7 @@ services:
         webhook:
           api_key: misty
           urls:
-            - http://misty-api:8080/v1/calls/livekit-events
+            - http://api:${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}/v1/calls/livekit-events
         rtc:
           tcp_port: ${MISTY_LIVEKIT_TCP_PORT:?set MISTY_LIVEKIT_TCP_PORT in livekit.env in MISTY_ENV_DIR}
           udp_port: ${MISTY_LIVEKIT_UDP_PORT:?set MISTY_LIVEKIT_UDP_PORT in livekit.env in MISTY_ENV_DIR}
@@ -223,6 +246,8 @@ services:
 
 volumes:
   pgdata:
+  operator-token:
+    name: misty_operator_token
 
 networks:
   edge:

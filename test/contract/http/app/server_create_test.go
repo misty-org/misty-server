@@ -107,6 +107,7 @@ func TestSettingsTakeOnlyTheirOwnValues(t *testing.T) {
 		"MISTY_SIGNUP_LIMITS":   {"none", `{"storage":1}`},
 		"MISTY_SPACE_LEVELS":    {"none", `{"thresholds":[0],"levels":[{},{}]}`},
 		"MISTY_MIN_APP_VERSION": {"latest", "1.0"},
+		"MISTY_PORT":            {"0", "http", "70000"},
 		"LIVEKIT_ADMIN_URL":     {"livekit"},
 	} {
 		for _, value := range values {

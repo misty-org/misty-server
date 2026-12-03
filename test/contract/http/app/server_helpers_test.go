@@ -31,6 +31,7 @@ func productionSettings() map[string]string {
 		"MISTY_SIGNUP_LIMITS":       "unlimited",
 		"MISTY_SPACE_LEVELS":        "unlimited",
 		"MISTY_MIN_APP_VERSION":     "0.1.0",
+		"MISTY_PORT":                "8080",
 		"GOOGLE_CLIENT_ID":          "configured",
 		"GOOGLE_CLIENT_SECRET":      "configured",
 		"DB_HOST":                   "database.internal",

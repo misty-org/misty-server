@@ -20,7 +20,7 @@ person's computer, so the server holds no model or search keys.
 
 You need a Linux or macOS machine with Docker, a domain on Cloudflare and a Google Cloud account. Every setting is
 required. What Misty itself decides goes in the `[server]` section of `~/.misty/misty.conf`: the published images to
-run (`MISTY_API_IMAGE`, `MISTY_TOOLS_IMAGE`), `MISTY_HOSTNAME`, `MISTY_OWNER_EMAIL`, `MISTY_EMAIL` and
+run (`MISTY_API_IMAGE`, `MISTY_TOOLS_IMAGE`), `MISTY_HOSTNAME`, `MISTY_PORT` (the API's port inside Docker), `MISTY_OWNER_EMAIL`, `MISTY_EMAIL` and
 `MISTY_MIN_APP_VERSION`. Everything about a provider goes in its file in `.env/server`: `oauth.env` (the Google
 client's ID and secret), `cloudflare.env`, `database.env` (`DB_NAME`, `DB_USER`, `DB_MIGRATION_USER`), `livekit.env`
 (the three call ports) and `mailjet.env` while `MISTY_EMAIL` is on. Anyone who can reach the server's address can sign up.

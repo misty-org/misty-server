@@ -37,7 +37,6 @@ COPY --from=builder --chown=10001:10001 /out/goose /usr/local/bin/goose
 COPY --chown=10001:10001 internal/platform/db/migrations /app/migrations
 
 USER 10001:10001
-EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD curl --fail --silent --show-error http://127.0.0.1:8080/health >/dev/null || exit 1
+    CMD curl --fail --silent --show-error http://127.0.0.1:${MISTY_PORT}/health >/dev/null || exit 1
 ENTRYPOINT ["/usr/local/bin/misty-server"]

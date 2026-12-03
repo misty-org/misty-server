@@ -88,7 +88,10 @@ func runInit(ctx context.Context) error {
 	if stored := storedKeys(store); len(stored) > 0 {
 		log.Printf("%d keys keep values stored before %s (%s); adopt-root moves them onto it", len(stored), serverenv.RootName, strings.Join(stored, ", "))
 	}
-	return provision(ctx, inputs, store)
+	if err := provision(ctx, inputs, store); err != nil {
+		return err
+	}
+	return publishOperatorToken(store)
 }
 
 const (
@@ -127,8 +130,12 @@ func recordedZone(inputs Inputs, store *Store) Inputs {
 func provisionCloudflare(ctx context.Context, inputs *Inputs, store *Store) error {
 	cf := newCloudflare(*inputs)
 	names := resourceNames(inputs.Hostname)
-	if _, err := resolveZone(ctx, cf, inputs); err != nil {
+	found, err := resolveZone(ctx, cf, inputs)
+	if err != nil {
 		return err
+	}
+	if inputs.BillingHostname != "" && !inZone(inputs.BillingHostname, found.Name) {
+		return fmt.Errorf("BILLING_HOSTNAME %s is not in the zone %s", inputs.BillingHostname, found.Name)
 	}
 	if err := provisionTunnel(ctx, cf, *inputs, names, store); err != nil {
 		return err
@@ -143,7 +150,7 @@ func provisionCloudflare(ctx context.Context, inputs *Inputs, store *Store) erro
 }
 
 func inputsFingerprint(inputs Inputs) string {
-	parts := []string{inputs.Hostname, inputs.AccountID, inputs.ZoneID, inputs.APIURL}
+	parts := []string{inputs.Hostname, inputs.BillingHostname, inputs.Port, inputs.AccountID, inputs.ZoneID, inputs.APIURL}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	return hex.EncodeToString(sum[:])
 }
@@ -201,5 +208,8 @@ func runRotate(ctx context.Context, command string, names []string) error {
 	if err != nil {
 		return err
 	}
-	return provision(ctx, inputs, store)
+	if err := provision(ctx, inputs, store); err != nil {
+		return err
+	}
+	return publishOperatorToken(store)
 }

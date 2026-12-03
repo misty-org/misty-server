@@ -62,9 +62,9 @@ func Run() {
 		server.Metrics.StartSampling(workerContext, 15*time.Second)
 	}
 
-	log.Printf("Misty server running on :%s", config.Port)
+	log.Printf("Misty server running on :%s", config.Port())
 	handler := edgeHandler(server.Router, rooms.Router, liveKit)
-	if err := runHTTPServer(NewHTTPServer(":"+config.Port, handler), stopWorkers, rooms.Stop); err != nil {
+	if err := runHTTPServer(NewHTTPServer(":"+config.Port(), handler), stopWorkers, rooms.Stop); err != nil {
 		panic(err)
 	}
 	log.Println("Misty server stopped")

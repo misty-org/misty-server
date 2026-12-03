@@ -69,11 +69,11 @@ async function migrate(owner: DatabaseAccess, appPassword: string) {
     env: baseEnv({
       PGHOST: owner.host,
       PGPORT: String(owner.port),
-      PGUSER: owner.user,
-      PGPASSWORD: owner.password,
-      PGDATABASE: owner.name,
-      MISTY_APP_DB_USER: "misty_app",
-      MISTY_APP_DB_PASSWORD: appPassword,
+      DB_NAME: owner.name,
+      DB_MIGRATION_USER: owner.user,
+      DB_MIGRATION_PASSWORD: owner.password,
+      DB_USER: "misty_app",
+      DB_PASSWORD: appPassword,
     }),
   });
 }

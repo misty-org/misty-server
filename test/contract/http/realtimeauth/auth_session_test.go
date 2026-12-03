@@ -65,19 +65,6 @@ func TestAGoogleAccountIsToldToUseGoogle(t *testing.T) {
 	s.Anonymous().Do(http.MethodPost, "/v1/register", map[string]string{"username": "googler", "email": email, "password": apitest.Password}).Want(http.StatusConflict)
 }
 
-func TestAnEmailOffTheAllowedListCannotSignInOrRefresh(t *testing.T) {
-	s := apitest.Start(t)
-	ana, bo := s.Person("ana"), s.Person("bo")
-	t.Setenv("MISTY_ALLOWED_EMAILS", ana.Email+", someone@else.test")
-	s.Anonymous().Do(http.MethodPost, "/v1/login", map[string]string{"email": ana.Email, "password": apitest.Password}).Want(http.StatusOK)
-	got := s.Anonymous().Do(http.MethodPost, "/v1/login", map[string]string{"email": bo.Email, "password": apitest.Password}).Want(http.StatusForbidden)
-	if got.Map()["code"] != "email_not_allowed" {
-		t.Fatalf("got %s", got.Body.String())
-	}
-	bo.Do(http.MethodPost, "/v1/auth/refresh", nil).Want(http.StatusForbidden)
-	ana.Do(http.MethodPost, "/v1/auth/refresh", nil).Want(http.StatusNoContent)
-}
-
 func TestRefreshRotatesAndAnOldTokenRevokesTheSession(t *testing.T) {
 	s := apitest.Start(t)
 	ana := s.Person("ana")

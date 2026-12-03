@@ -2,8 +2,9 @@
 # target platform, so an amd64 image builds at full speed on Apple Silicon.
 FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS builder
 ARG TARGETOS TARGETARCH
-# The commit or release /health reports; the image workflow passes the commit.
-ARG MISTY_SERVER_VERSION=development
+# The commit or release /health reports, required: the image workflow passes the commit, and a
+# development build MISTY_SERVER_VERSION from misty.conf [server].
+ARG MISTY_SERVER_VERSION
 ENV GOOSE_TAGS="no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no_ydb"
 
 WORKDIR /src
@@ -18,7 +19,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
          || cp "$(go env GOPATH)/bin/goose" /out/goose; }
 COPY . .
 RUN /host/goose -dir internal/platform/db/migrations validate
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build GOMAXPROCS=2 CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -p 2 \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    test -n "$MISTY_SERVER_VERSION" && GOMAXPROCS=2 CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -p 2 \
     -trimpath \
     -ldflags="-s -w -X github.com/misty-org/misty-server/internal/app.serverVersion=${MISTY_SERVER_VERSION}" \
     -o /out/misty-server ./cmd/misty-server
@@ -28,9 +30,7 @@ FROM debian:bookworm-slim@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bb
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin misty \
-    && mkdir -p /var/lib/misty/library \
-    && chown -R 10001:10001 /var/lib/misty
+    && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin misty
 
 COPY --from=builder --chown=10001:10001 /out/misty-server /usr/local/bin/misty-server
 COPY --from=builder --chown=10001:10001 /out/goose /usr/local/bin/goose
@@ -39,5 +39,5 @@ COPY --chown=10001:10001 internal/platform/db/migrations /app/migrations
 USER 10001:10001
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD curl --fail --silent --show-error http://127.0.0.1:${PORT:-8080}/health >/dev/null || exit 1
+    CMD curl --fail --silent --show-error http://127.0.0.1:8080/health >/dev/null || exit 1
 ENTRYPOINT ["/usr/local/bin/misty-server"]

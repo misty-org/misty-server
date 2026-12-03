@@ -68,23 +68,15 @@ func (s *Server) mountPublicFeatureRoutes(prefix string, deps *mountDeps) {
 	if s.Artifacts != nil {
 		s.mountArtifactRoutes(prefix, s.Artifacts)
 	}
-	if disk, ok := s.LibraryStore.(*api.DiskLibraryObjectStore); ok {
-		s.mountBlobRoutes(prefix, disk)
-	}
 }
 
 func (s *Server) mountOperationalRoutes(deps *mountDeps) {
-	if token := metricsToken(); token != "" {
-		s.Router.Get("/metrics", s.Metrics.Handler(token))
-	}
+	s.Router.Get("/metrics", s.Metrics.Handler(metricsToken()))
 	s.mountOperatorRoutes()
 }
 
 func (s *Server) mountOperatorRoutes() {
 	token := api.OperatorToken()
-	if token == "" {
-		return
-	}
 	operator := api.NewOperatorAccounts(s.Database, s.Suspensions)
 	s.Router.Route("/operator/v1", func(r chi.Router) {
 		r.Use(api.RequireOperator(token))

@@ -9,6 +9,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	api "github.com/misty-org/misty-server/internal/platform/httpapi"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 func startedServer(t *testing.T) *Server {
@@ -16,9 +19,9 @@ func startedServer(t *testing.T) *Server {
 	if os.Getenv("TEST_DB_HOST") == "" {
 		t.Skip("requires the disposable PostgreSQL from misty server test --isolated")
 	}
-	t.Setenv("MISTY_BLOB_DIR", t.TempDir())
 	t.Setenv("MISTY_METRICS_TOKEN", "worker-metrics-token")
-	server, err := CreateServer()
+	testkit.ApplySettings(t)
+	server, err := CreateServerWithStore(api.NewMemoryLibraryObjectStore())
 	if err != nil {
 		t.Fatal(err)
 	}

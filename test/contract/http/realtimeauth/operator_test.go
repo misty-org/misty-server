@@ -39,14 +39,6 @@ func TestTheOperatorAPIOnlyAnswersTheOperatorToken(t *testing.T) {
 	operator.Do(http.MethodGet, "/operator/v1/accounts/"+ana.ID, nil).Want(http.StatusOK)
 }
 
-func TestWithoutAnOperatorTokenThereIsNoOperatorAPI(t *testing.T) {
-	t.Setenv("MISTY_OPERATOR_TOKEN", "")
-	s := apitest.Start(t)
-	operator := s.Anonymous()
-	operator.Bearer = "anything"
-	operator.Do(http.MethodGet, "/operator/v1/accounts", nil).Want(http.StatusNotFound)
-}
-
 func TestTheOperatorFindsAndCreatesAccounts(t *testing.T) {
 	s, operator := operatorServer(t)
 	ana := s.Person("ana")

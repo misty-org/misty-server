@@ -2,24 +2,11 @@ package config
 
 import (
 	"os"
-	"strings"
 
 	"github.com/misty-org/misty-server/internal/platform/serverenv"
 )
 
-const defaultPort = "8080"
-
-type Runtime struct {
-	Port string
-}
-
-func LoadRuntime() Runtime {
-	port := strings.TrimSpace(Getenv("PORT"))
-	if port == "" {
-		port = defaultPort
-	}
-	return Runtime{Port: port}
-}
+const Port = "8080"
 
 func Getenv(name string) string {
 	return os.Getenv(name)

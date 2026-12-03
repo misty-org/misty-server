@@ -13,7 +13,7 @@ const (
 	r2WritePermission   = "Workers R2 Storage Bucket Item Write"
 )
 
-var desktopOrigins = []string{"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"}
+var libraryOrigins = []string{"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "https://mistysys.com"}
 
 func provisionR2(ctx context.Context, cf *cloudflare, inputs Inputs, names Names, store *Store) error {
 	for _, bucket := range []string{names.LibraryBucket, names.BackupBucket} {
@@ -21,10 +21,9 @@ func provisionR2(ctx context.Context, cf *cloudflare, inputs Inputs, names Names
 			return err
 		}
 	}
-	origins := append(append([]string{}, desktopOrigins...), inputs.Origins...)
 	cors := map[string]any{"rules": []map[string]any{{
 		"allowed": map[string]any{
-			"origins": origins,
+			"origins": libraryOrigins,
 			"methods": []string{"GET", "HEAD", "PUT"},
 			"headers": []string{"content-type", "x-amz-checksum-sha256", "x-amz-meta-misty-library-sha256"},
 		},

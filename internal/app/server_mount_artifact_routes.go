@@ -28,9 +28,3 @@ func (s *Server) mountArtifactRoutes(prefix string, artifacts *api.SpaceArtifact
 	s.Router.MethodFunc(http.MethodPut, memory+"/{name}", artifacts.PutAgentMemory())
 	s.Router.MethodFunc(http.MethodDelete, memory+"/{name}", artifacts.DeleteAgentMemory())
 }
-
-func (s *Server) mountBlobRoutes(prefix string, store *api.DiskLibraryObjectStore) {
-	s.Router.MethodFunc(http.MethodGet, prefix+api.BlobRoutePattern, store.ServeBlob())
-	s.Router.MethodFunc(http.MethodHead, prefix+api.BlobRoutePattern, store.ServeBlob())
-	s.Router.MethodFunc(http.MethodPut, prefix+api.BlobRoutePattern, store.ServeBlob())
-}

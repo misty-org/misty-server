@@ -101,7 +101,7 @@ func nextBackup(now time.Time) time.Time {
 }
 
 func backupOnce(ctx context.Context) error {
-	store, err := openStore(secretsDir())
+	store, err := openStore(secretsDir)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func backupOnce(ctx context.Context) error {
 	defer os.Remove(file.Name())
 	defer file.Close()
 
-	dump := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--host="+envOr("MISTY_DB_HOST", dbHost), "--username="+dbSuperuser, "--dbname="+dbName)
+	dump := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--host="+dbHost, "--username="+dbSuperuser(), "--dbname="+dbName())
 	dump.Env = append(os.Environ(), "PGPASSWORD="+store.Get("DB_MIGRATION_PASSWORD"))
 	dump.Stderr = os.Stderr
 	encrypt := exec.CommandContext(ctx, "age", "--encrypt", "--recipient", recipient)
@@ -215,7 +215,7 @@ func (reader *backupChecksumReader) Read(p []byte) (int, error) {
 }
 
 func listBackups(ctx context.Context) error {
-	store, err := openStore(secretsDir())
+	store, err := openStore(secretsDir)
 	if err != nil {
 		return err
 	}
@@ -234,7 +234,7 @@ func listBackups(ctx context.Context) error {
 }
 
 func restoreBackup(ctx context.Context, name string) error {
-	store, err := openStore(secretsDir())
+	store, err := openStore(secretsDir)
 	if err != nil {
 		return err
 	}
@@ -260,11 +260,11 @@ func restoreBackup(ctx context.Context, name string) error {
 		return fmt.Errorf("download %s: %w", key, err)
 	}
 	defer body.Close()
-	identity := secretsDir() + "/" + privateFiles["MISTY_BACKUP_AGE_IDENTITY"]
+	identity := secretsDir + "/" + privateFiles["MISTY_BACKUP_AGE_IDENTITY"]
 	decrypt := exec.CommandContext(ctx, "age", "--decrypt", "--identity", identity)
 	decrypt.Stdin, decrypt.Stderr = verifiedBackupBody(body, header), os.Stderr
 	restore := exec.CommandContext(ctx, "pg_restore", "--clean", "--if-exists", "--no-owner", "--single-transaction",
-		"--host="+envOr("MISTY_DB_HOST", dbHost), "--username="+dbSuperuser, "--dbname="+dbName)
+		"--host="+dbHost, "--username="+dbSuperuser(), "--dbname="+dbName())
 	restore.Env = append(os.Environ(), "PGPASSWORD="+store.Get("DB_MIGRATION_PASSWORD"))
 	restore.Stdout, restore.Stderr = os.Stdout, os.Stderr
 	pipe, err := decrypt.StdoutPipe()
@@ -289,7 +289,7 @@ func restoreBackup(ctx context.Context, name string) error {
 func printBackupKey() error { return printSecret("MISTY_BACKUP_AGE_IDENTITY") }
 
 func printSecret(name string) error {
-	store, err := openStore(secretsDir())
+	store, err := openStore(secretsDir)
 	if err != nil {
 		return err
 	}

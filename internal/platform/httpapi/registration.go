@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"unicode"
 
 	"github.com/misty-org/misty-server/internal/platform/config"
 	"github.com/misty-org/misty-server/internal/platform/db"
@@ -21,49 +20,7 @@ type accountCounter interface {
 }
 
 func openSignup() bool {
-	switch strings.ToLower(strings.TrimSpace(config.Getenv("MISTY_OPEN_SIGNUP"))) {
-	case "1", "true", "on", "yes":
-		return true
-	}
-	return false
-}
-
-func allowedEmails() map[string]struct{} {
-	if openSignup() {
-		return nil
-	}
-	listed := strings.FieldsFunc(config.Getenv("MISTY_ALLOWED_EMAILS"), func(r rune) bool {
-		return r == ',' || unicode.IsSpace(r)
-	})
-	if len(listed) == 0 {
-		return nil
-	}
-	allowed := make(map[string]struct{}, len(listed))
-	for _, email := range listed {
-		allowed[normalizedEmail(email)] = struct{}{}
-	}
-	return allowed
-}
-
-func normalizedEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
-}
-
-func signInAllowed(ctx context.Context, store interface {
-	IsServerOwner(context.Context, string) (bool, error)
-}, user *db.User) (bool, error) {
-	allowed := allowedEmails()
-	if allowed == nil {
-		return true, nil
-	}
-	if _, listed := allowed[normalizedEmail(user.Email)]; listed {
-		return true, nil
-	}
-	return store.IsServerOwner(ctx, user.ID)
-}
-
-func writeEmailNotAllowed(w http.ResponseWriter) {
-	writeJSON(w, http.StatusForbidden, map[string]string{"code": "email_not_allowed", "message": "This email isn't on this server's list. Ask whoever runs it to add you."})
+	return strings.TrimSpace(config.Getenv("MISTY_OPEN_SIGNUP")) == "on"
 }
 
 func openSignupLimits(ctx context.Context, store interface {
@@ -76,16 +33,21 @@ func openSignupLimits(ctx context.Context, store interface {
 	return store.SetAccountLimits(ctx, userID, limits)
 }
 
+func ValidateSignupLimits() error {
+	_, err := signupLimits()
+	return err
+}
+
 func signupLimits() (db.AccountLimits, error) {
+	raw := strings.TrimSpace(config.Getenv("MISTY_SIGNUP_LIMITS"))
+	if raw == "unlimited" {
+		return db.AccountLimits{}, nil
+	}
 	var storage, devices int64
 	base := db.AccountLimits{StorageBytes: &storage, Devices: &devices}
-	raw := strings.TrimSpace(config.Getenv("MISTY_SIGNUP_LIMITS"))
-	if raw == "" {
-		return base, nil
-	}
 	var parsed operatorLimits
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return base, fmt.Errorf("MISTY_SIGNUP_LIMITS is not a limits object: %w", err)
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || parsed.fields == nil {
+		return base, fmt.Errorf("MISTY_SIGNUP_LIMITS must be a limits object or unlimited: set it in misty.conf [server]")
 	}
 	limits, err := parsed.apply(base)
 	if err != nil {
@@ -102,17 +64,9 @@ func registrationAllowed(ctx context.Context, store accountCounter, email string
 	if openSignup() {
 		return true, nil
 	}
-	if allowed := allowedEmails(); allowed != nil {
-		_, listed := allowed[normalizedEmail(email)]
-		return listed, nil
-	}
 	return store.PendingAccountInvitation(ctx, email)
 }
 
 func writeRegistrationClosed(w http.ResponseWriter) {
-	if allowedEmails() != nil {
-		writeEmailNotAllowed(w)
-		return
-	}
 	writeJSON(w, http.StatusForbidden, map[string]string{"code": "registration_closed", "message": "This server takes new accounts by invitation. Ask someone who uses it to invite you."})
 }

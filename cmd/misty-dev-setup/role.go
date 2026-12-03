@@ -6,26 +6,29 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
 
 	"github.com/lib/pq"
 )
 
 func grantAppRole(ctx context.Context) error {
-	values, err := required("MISTY_APP_DB_USER", "MISTY_APP_DB_PASSWORD")
+	values, err := required("DB_USER", "DB_PASSWORD")
 	if err != nil {
 		return err
 	}
-	database, err := sql.Open("postgres", connection())
+	dsn, err := connection()
+	if err != nil {
+		return err
+	}
+	database, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return err
 	}
 	defer database.Close()
-	role := pq.QuoteIdentifier(values["MISTY_APP_DB_USER"])
-	password := pq.QuoteLiteral(values["MISTY_APP_DB_PASSWORD"])
+	role := pq.QuoteIdentifier(values["DB_USER"])
+	password := pq.QuoteLiteral(values["DB_PASSWORD"])
 	attributes := " LOGIN PASSWORD " + password + " NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
 	var exists bool
-	if err := database.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, values["MISTY_APP_DB_USER"]).Scan(&exists); err != nil {
+	if err := database.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = $1)`, values["DB_USER"]).Scan(&exists); err != nil {
 		return fmt.Errorf("read database roles: %w", err)
 	}
 	var current string
@@ -52,21 +55,17 @@ func grantAppRole(ctx context.Context) error {
 	return nil
 }
 
-func connection() string {
-	host := envOr("PGHOST", "localhost")
+func connection() (string, error) {
+	values, err := required("PGHOST", "PGPORT", "DB_NAME", "DB_MIGRATION_USER", "DB_MIGRATION_PASSWORD")
+	if err != nil {
+		return "", err
+	}
 	address := url.URL{
 		Scheme: "postgres",
-		User:   url.UserPassword(os.Getenv("PGUSER"), os.Getenv("PGPASSWORD")),
-		Host:   net.JoinHostPort(host, envOr("PGPORT", "5432")),
-		Path:   "/" + os.Getenv("PGDATABASE"),
+		User:   url.UserPassword(values["DB_MIGRATION_USER"], values["DB_MIGRATION_PASSWORD"]),
+		Host:   net.JoinHostPort(values["PGHOST"], values["PGPORT"]),
+		Path:   "/" + values["DB_NAME"],
 	}
-	address.RawQuery = url.Values{"sslmode": {envOr("PGSSLMODE", "disable")}}.Encode()
-	return address.String()
-}
-
-func envOr(name, fallback string) string {
-	if value := os.Getenv(name); value != "" {
-		return value
-	}
-	return fallback
+	address.RawQuery = url.Values{"sslmode": {"disable"}}.Encode()
+	return address.String(), nil
 }

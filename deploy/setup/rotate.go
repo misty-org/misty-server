@@ -10,11 +10,8 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/serverenv"
 )
 
-func databaseHasData(dataDir string) bool {
-	if dataDir == "" {
-		return false
-	}
-	_, err := os.Stat(filepath.Join(dataDir, "PG_VERSION"))
+func databaseHasData(folder string) bool {
+	_, err := os.Stat(filepath.Join(folder, "PG_VERSION"))
 	return err == nil
 }
 

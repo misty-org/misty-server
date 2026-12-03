@@ -10,8 +10,6 @@ import (
 )
 
 func Run() {
-	runtimeConfig := config.LoadRuntime()
-
 	server, err := CreateServer()
 	if err != nil {
 		panic(err)
@@ -31,16 +29,12 @@ func Run() {
 		panic(err)
 	}
 	defer server.Realtime.Close()
-	rooms, err := NewCollabService(server.Database)
+	rooms, err := NewCollabService(server.Database, server.LibraryStore)
 	if err != nil {
 		panic(err)
 	}
 	defer rooms.Close()
 	liveKit, err := liveKitProxyFromEnv()
-	if err != nil {
-		panic(err)
-	}
-	relay, err := irohRelayFromEnv(server.Database)
 	if err != nil {
 		panic(err)
 	}
@@ -68,9 +62,9 @@ func Run() {
 		server.Metrics.StartSampling(workerContext, 15*time.Second)
 	}
 
-	log.Printf("Misty server running on :%s", runtimeConfig.Port)
-	handler := edgeHandler(server.Router, rooms.Router, liveKit, relay)
-	if err := runHTTPServer(NewHTTPServer(":"+runtimeConfig.Port, handler), stopWorkers, rooms.Stop); err != nil {
+	log.Printf("Misty server running on :%s", config.Port)
+	handler := edgeHandler(server.Router, rooms.Router, liveKit)
+	if err := runHTTPServer(NewHTTPServer(":"+config.Port, handler), stopWorkers, rooms.Stop); err != nil {
 		panic(err)
 	}
 	log.Println("Misty server stopped")

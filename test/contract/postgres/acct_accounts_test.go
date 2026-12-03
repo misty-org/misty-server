@@ -173,9 +173,9 @@ func TestAcctTranscriptSpeakerNamesHaveALimit(t *testing.T) {
 	}
 }
 
-func TestAcctTheDatabaseAddressDefaultsItsPort(t *testing.T) {
+func TestAcctTheDatabaseAddressQuotesItsParts(t *testing.T) {
 	t.Setenv("DB_HOST", "localhost")
-	t.Setenv("DB_PORT", "")
+	t.Setenv("DB_PORT", "5432")
 	t.Setenv("DB_USER", "misty")
 	t.Setenv("DB_PASSWORD", "it's")
 	t.Setenv("DB_NAME", "misty")

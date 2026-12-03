@@ -34,7 +34,6 @@ func newHarnessWith(t *testing.T, extra map[string]string) *harness {
 	t.Cleanup(server.Close)
 	values := map[string]string{
 		"MISTY_HOSTNAME": "cloud.misty.example", "CLOUDFLARE_API_TOKEN": "cf-token",
-		"GOOGLE_CLIENT_ID": "g", "GOOGLE_CLIENT_SECRET": "g",
 		"MISTY_CLOUDFLARE_API_URL": server.URL + "/client/v4",
 	}
 	for name, value := range extra {
@@ -60,11 +59,10 @@ func (h *harness) provision(t *testing.T) error {
 	names := resourceNames(h.inputs.Hostname)
 	ctx := context.Background()
 	inputs := h.inputs
-	zone, err := resolveZone(ctx, cf, &inputs)
-	if err != nil {
+	if _, err := resolveZone(ctx, cf, &inputs); err != nil {
 		return err
 	}
-	if err := provisionTunnel(ctx, cf, inputs, zone, names, h.store); err != nil {
+	if err := provisionTunnel(ctx, cf, inputs, names, h.store); err != nil {
 		return err
 	}
 	return provisionR2(ctx, cf, inputs, names, h.store)
@@ -79,10 +77,8 @@ func TestProvisionCreatesEverythingOnce(t *testing.T) {
 	if len(fake.Tunnels) != 1 || len(fake.DNS) != 1 || len(fake.Tokens) != 2 || len(fake.Buckets) != 2 {
 		t.Fatalf("resources: tunnels=%d dns=%d tokens=%d buckets=%d", len(fake.Tunnels), len(fake.DNS), len(fake.Tokens), len(fake.Buckets))
 	}
-	for _, record := range fake.DNS {
-		if record["type"] != "CNAME" || record["proxied"] != true || !strings.HasSuffix(record["content"].(string), ".cfargotunnel.com") {
-			t.Fatalf("dns record %v", record)
-		}
+	if record := fake.Record("cloud.misty.example"); record["type"] != "CNAME" || record["proxied"] != true || !strings.HasSuffix(record["content"].(string), ".cfargotunnel.com") {
+		t.Fatalf("dns record %v", record)
 	}
 	for _, config := range fake.Configs {
 		ingress := config.(map[string]any)["ingress"].([]any)
@@ -171,26 +167,6 @@ func TestWrongZoneStopsSetup(t *testing.T) {
 	if err := h.provision(t); err == nil || !strings.Contains(err.Error(), "no zone that holds") {
 		t.Fatalf("expected a zone error, got %v", err)
 	}
-	pinned := newHarnessWith(t, map[string]string{"CLOUDFLARE_ZONE_ID": testZone})
-	pinned.fake.ZoneName = "other.example"
-	if err := pinned.provision(t); err == nil || !strings.Contains(err.Error(), "not in the zone") {
-		t.Fatalf("expected a zone error, got %v", err)
-	}
-}
-
-func TestZoneAndAccountSetByTheOperatorMustMatch(t *testing.T) {
-	h := newHarnessWith(t, map[string]string{"CLOUDFLARE_ACCOUNT_ID": testAccount, "CLOUDFLARE_ZONE_ID": testZone})
-	if err := h.provision(t); err != nil {
-		t.Fatalf("the old cloudflare.env keys still work: %v", err)
-	}
-	other := newHarnessWith(t, map[string]string{"CLOUDFLARE_ACCOUNT_ID": "11111111111111111111111111111111", "CLOUDFLARE_ZONE_ID": testZone})
-	if err := other.provision(t); err == nil || !strings.Contains(err.Error(), "another account") {
-		t.Fatalf("expected an account mismatch, got %v", err)
-	}
-	filtered := newHarnessWith(t, map[string]string{"CLOUDFLARE_ACCOUNT_ID": "11111111111111111111111111111111"})
-	if err := filtered.provision(t); err == nil || !strings.Contains(err.Error(), "no zone that holds") {
-		t.Fatalf("an account without the zone must fail, got %v", err)
-	}
 }
 
 func TestOutageAfterASuccessfulRunKeepsTheStackStarting(t *testing.T) {
@@ -206,19 +182,6 @@ func TestOutageAfterASuccessfulRunKeepsTheStackStarting(t *testing.T) {
 	fresh.fake.Fail = true
 	if err := provision(context.Background(), fresh.inputs, fresh.store); err == nil {
 		t.Fatal("a first run must fail while Cloudflare is down")
-	}
-}
-
-func TestDroppingTheZoneFromCloudflareEnvKeepsTheOutageFallback(t *testing.T) {
-	h := newHarnessWith(t, map[string]string{"CLOUDFLARE_ACCOUNT_ID": testAccount, "CLOUDFLARE_ZONE_ID": testZone})
-	if err := provision(context.Background(), h.inputs, h.store); err != nil {
-		t.Fatal(err)
-	}
-	h.fake.Fail = true
-	tokenOnly := h.inputs
-	tokenOnly.AccountID, tokenOnly.ZoneID = "", ""
-	if err := provision(context.Background(), tokenOnly, h.store); err != nil {
-		t.Fatalf("the recorded zone and account stand in for the removed lines: %v", err)
 	}
 }
 

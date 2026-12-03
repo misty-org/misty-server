@@ -42,6 +42,7 @@ DELETE /v1/spaces/{spaceID}/tasks/{taskID}/links/{linkID}
 DELETE /v1/spaces/{spaceID}/tasks/{taskID}/relations/{relationID}
 DELETE /v1/spaces/{spaceID}/tasks/{taskID}/time/{entryID}
 GET /health
+GET /metrics
 GET /operator/v1/accounts
 GET /operator/v1/accounts/{id}
 GET /operator/v1/spaces/{spaceID}
@@ -50,7 +51,6 @@ GET /v1/auth/device/{deviceID}
 GET /v1/auth/google
 GET /v1/auth/google/callback
 GET /v1/auth/google/start
-GET /v1/blobs/{token}
 GET /v1/calls/config
 GET /v1/dms
 GET /v1/dms/{dmID}
@@ -127,7 +127,6 @@ GET /v1/spaces/{spaceID}/tasks/search
 GET /v1/spaces/{spaceID}/tasks/{taskID}
 GET /v1/spaces/{spaceID}/threads
 GET /v1/statuses
-HEAD /v1/blobs/{token}
 PATCH /operator/v1/accounts/{id}
 PATCH /v1/dms/{dmID}
 PATCH /v1/me/voice/transcripts/{transcriptID}
@@ -234,7 +233,6 @@ POST /v1/spaces/{spaceID}/tasks/{taskID}/relations
 POST /v1/spaces/{spaceID}/tasks/{taskID}/time
 POST /v1/spaces/{spaceID}/transfer
 PUT /operator/v1/spaces/{spaceID}/boosts/{id}
-PUT /v1/blobs/{token}
 PUT /v1/blocks/{userID}
 PUT /v1/me/avatar
 PUT /v1/me/avatar/decoration

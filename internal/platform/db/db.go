@@ -38,10 +38,6 @@ func (db *Database) GetDSN() string {
 	password := config.Getenv("DB_PASSWORD")
 	name := config.Getenv("DB_NAME")
 
-	if port == "" {
-		port = "5432"
-	}
-
 	sslmode := DatabaseSSLMode(host)
 
 	return fmt.Sprintf(
@@ -87,35 +83,10 @@ func (db *Database) Start() error {
 }
 
 func configureConnectionPool(conn *sql.DB) {
-	maxOpen := 50
-	if raw := config.Getenv("DB_MAX_OPEN_CONNS"); raw != "" {
-		if val, err := strconv.Atoi(raw); err == nil && val > 0 {
-			maxOpen = val
-		}
-	}
-	maxIdle := 25
-	if raw := config.Getenv("DB_MAX_IDLE_CONNS"); raw != "" {
-		if val, err := strconv.Atoi(raw); err == nil && val > 0 {
-			maxIdle = val
-		}
-	}
-	connMaxLifetime := 15 * time.Minute
-	if raw := config.Getenv("DB_CONN_MAX_LIFETIME"); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
-			connMaxLifetime = d
-		}
-	}
-	connMaxIdleTime := 5 * time.Minute
-	if raw := config.Getenv("DB_CONN_MAX_IDLE_TIME"); raw != "" {
-		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
-			connMaxIdleTime = d
-		}
-	}
-
-	conn.SetMaxOpenConns(maxOpen)
-	conn.SetMaxIdleConns(maxIdle)
-	conn.SetConnMaxLifetime(connMaxLifetime)
-	conn.SetConnMaxIdleTime(connMaxIdleTime)
+	conn.SetMaxOpenConns(50)
+	conn.SetMaxIdleConns(25)
+	conn.SetConnMaxLifetime(15 * time.Minute)
+	conn.SetConnMaxIdleTime(5 * time.Minute)
 }
 
 func (db *Database) CheckSchemaVersion() error {

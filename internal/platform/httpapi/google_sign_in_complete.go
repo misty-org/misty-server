@@ -150,10 +150,6 @@ func (s *GoogleSignInService) googleAccount(flow db.GoogleSignInFlow, payload *g
 		}); ok {
 			if existing, _, err := gate.GetUserByEmail(email); err != nil {
 				return nil, err
-			} else if existing != nil {
-				if err := s.checkSignInAllowed(existing); err != nil {
-					return nil, err
-				}
 			} else if existing == nil {
 				allowed, err := registrationAllowed(context.Background(), gate, email)
 				if err != nil {
@@ -189,22 +185,6 @@ func (s *GoogleSignInService) googleAccount(flow db.GoogleSignInFlow, payload *g
 	return user, nil
 }
 
-func (s *GoogleSignInService) checkSignInAllowed(user *db.User) error {
-	store, ok := s.store.(interface {
-		IsServerOwner(context.Context, string) (bool, error)
-	})
-	if !ok {
-		store = noOwner{}
-	}
-	allowed, err := signInAllowed(context.Background(), store, user)
-	if err == nil && !allowed {
-		return ErrRegistrationClosed
-	}
-	return err
-}
-
-type noOwner struct{}
-
 func googleSignInError(code string) string {
 	switch code {
 	case "access_denied":
@@ -239,5 +219,3 @@ func googleSignInPage(w http.ResponseWriter, status int, message string) {
 	w.WriteHeader(status)
 	fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Misty sign-in</title><style>body{background:#111;color:#fff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:28rem;margin:2rem;padding:2rem;border:1px solid #444;border-radius:12px}p{color:#ccc;line-height:1.6}</style><main><h1>Misty sign-in</h1><p>%s</p></main></html>`, html.EscapeString(message))
 }
-
-func (noOwner) IsServerOwner(context.Context, string) (bool, error) { return false, nil }

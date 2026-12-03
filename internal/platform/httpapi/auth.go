@@ -157,13 +157,6 @@ func Login(database *db.Database) http.HandlerFunc {
 		}
 		clearFailures(r, database, failures)
 		database.UpgradePasswordHash(user.ID, hash, body.Password)
-		if allowed, err := signInAllowed(r.Context(), database, user); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		} else if !allowed {
-			writeEmailNotAllowed(w)
-			return
-		}
 
 		if body.Waiting {
 			writeJSON(w, http.StatusOK, map[string]string{"status": "confirmed"})

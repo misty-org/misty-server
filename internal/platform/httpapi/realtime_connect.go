@@ -68,9 +68,6 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 			events = append(recent, events...)
 		}
 		replayMessage := map[string]any{"type": "replay", "events": events, "resync_required": resync}
-		if s.irohRelayURL != "" {
-			replayMessage["iroh_relay_url"] = s.irohRelayURL
-		}
 		if resync && newest > 0 {
 			replayMessage["newest_event_id"] = newest
 		}

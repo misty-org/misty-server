@@ -79,12 +79,7 @@ func (s *SocialService) CallConfig() http.HandlerFunc {
 		if _, ok := authenticatedUser(w, r, s.database); !ok {
 			return
 		}
-		enabled := s.liveKitURL != "" && s.liveKitKey != "" && s.liveKitSecret != ""
-		out := map[string]any{"enabled": enabled, "max_people": 8}
-		if enabled {
-			out["url"] = s.liveKitURL
-		}
-		writeJSON(w, http.StatusOK, out)
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "max_people": 8, "url": s.liveKitURL})
 	}
 }
 
@@ -92,10 +87,6 @@ func (s *SocialService) CallToken() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
 		if !ok {
-			return
-		}
-		if s.liveKitKey == "" || s.liveKitSecret == "" || s.liveKitURL == "" {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "calls_unavailable"})
 			return
 		}
 		room, err := url.PathUnescape(chi.URLParam(r, "room"))

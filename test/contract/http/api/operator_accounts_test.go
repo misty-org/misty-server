@@ -96,7 +96,7 @@ func TestOperatorCreateReturnsASetupKeyThatSignsInLikeLogin(t *testing.T) {
 		t.Fatalf("account = %v", body["account"])
 	}
 	key := issuedKey(t, body)
-	if accountField(body, "setup_link") != "https://mistysys.com/setup#server=cloud.misty.example&key="+key || !strings.HasPrefix(key, "misty_setup_") || len(key) != len("misty_setup_")+32 {
+	if accountField(body, "setup_link") != "http://localhost:5174/setup#server=cloud.misty.example&key="+key || !strings.HasPrefix(key, "misty_setup_") || len(key) != len("misty_setup_")+32 {
 		t.Fatalf("key = %q, link = %v", key, accountField(body, "setup_link"))
 	}
 	if _, emailed := body["setup_key_sent"]; emailed {

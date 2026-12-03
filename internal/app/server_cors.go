@@ -4,8 +4,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-
-	"github.com/misty-org/misty-server/internal/platform/config"
 )
 
 func AllowedCORSOrigins() []string {
@@ -13,15 +11,10 @@ func AllowedCORSOrigins() []string {
 		"tauri://localhost",
 		"http://tauri.localhost",
 		"https://tauri.localhost",
+		"https://mistysys.com",
 	}
 	if !productionEnvironment() {
-		origins = append(origins, "http://localhost:5173", "http://127.0.0.1:5173")
-	}
-	for _, origin := range strings.Split(config.Getenv("MISTY_ALLOWED_ORIGINS"), ",") {
-		origin = strings.TrimSpace(origin)
-		if origin != "" && !strings.Contains(origin, "*") {
-			origins = append(origins, origin)
-		}
+		origins = append(origins, "http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174")
 	}
 	return origins
 }
@@ -40,10 +33,6 @@ var allowedCORSRequestHeaders = []string{
 	"If-Match",
 	"X-Misty-Device",
 	"X-Misty-Device-Name",
-}
-
-func productionEnvironment() bool {
-	return strings.EqualFold(strings.TrimSpace(config.Getenv("MISTY_ENVIRONMENT")), "production")
 }
 
 func IsAllowedCORSOrigin(origin string) bool {

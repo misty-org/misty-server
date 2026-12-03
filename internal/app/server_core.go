@@ -19,7 +19,6 @@ type Server struct {
 	Artifacts     *api.SpaceArtifactService
 	Spaces        *api.SpacesService
 	Realtime      *api.RealtimeService
-	WebsiteURL    string
 	HealthMonitor *healthMonitor
 	Metrics       *metrics.Registry
 	Suspensions   *api.SuspensionGuard
@@ -27,30 +26,29 @@ type Server struct {
 }
 
 func CreateServer() (*Server, error) {
-	if err := ValidateProductionEnvironment(); err != nil {
-		return nil, fmt.Errorf("validate production environment: %w", err)
-	}
-	warnOnProxyConfiguration()
-	websiteURL, err := WebsiteURLFromEnv()
+	store, err := LibraryStoreFromEnv()
 	if err != nil {
 		return nil, err
 	}
+	return CreateServerWithStore(store)
+}
 
+func CreateServerWithStore(store api.LibraryObjectStore) (*Server, error) {
+	if err := ValidateSettings(); err != nil {
+		return nil, err
+	}
 	s := &Server{
 		Router:       chi.NewRouter(),
 		Database:     &db.Database{},
-		WebsiteURL:   websiteURL,
+		LibraryStore: store,
 		LiveKitRooms: api.NewLiveKitRoomWatcher(),
 	}
-	s.LibraryStore, err = LibraryStoreFromEnv()
-	if err != nil {
-		return nil, err
-	}
+	var err error
 	s.Artifacts, err = api.NewSpaceArtifactService(s.Database, s.LibraryStore)
 	if err != nil {
 		return nil, fmt.Errorf("configure Space artifacts: %w", err)
 	}
-	s.Library, err = api.NewSpaceLibraryService(s.Database, s.LibraryStore, api.UploadLimitsFromEnv())
+	s.Library, err = api.NewSpaceLibraryService(s.Database, s.LibraryStore, api.DefaultUploadLimits())
 	if err != nil {
 		return nil, fmt.Errorf("configure Space uploads: %w", err)
 	}
@@ -67,11 +65,6 @@ func CreateServer() (*Server, error) {
 	s.Spaces.SetLibraryProvider(s.Library)
 	s.Spaces.SetAvatarStore(s.LibraryStore)
 	s.Realtime = api.NewRealtimeService(s.Database, s.Database.GetDSN())
-	relayURL, err := irohRelayURLFromEnv()
-	if err != nil {
-		return nil, err
-	}
-	s.Realtime.SetIrohRelayURL(relayURL)
 	api.SetCallRemoval(s.LiveKitRooms, s.Realtime, s.Database)
 
 	s.HealthMonitor = NewHealthMonitor(s)

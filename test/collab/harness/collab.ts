@@ -44,12 +44,11 @@ export async function startCollab(options: { public?: string; port?: number } = 
   const setup = inject("setup");
   const port = options.port ?? (await freePort());
   const url = `http://127.0.0.1:${port}`;
-  const service = start(setup.collab, [], baseEnv({
+  const service = start(setup.collab, ["--port", String(port), "--self", url], baseEnv({
     ...databaseEnv(setup.app),
-    PORT: String(port),
     MISTY_AUTH_SIGNING_KEY: setup.signingKey,
-    MISTY_COLLAB_SELF_URL: url,
-    MISTY_COLLAB_URL: options.public ?? url,
+    MISTY_SPACE_LEVELS: "unlimited",
+    MISTY_PUBLIC_API_URL: `${options.public ?? url}/v1`,
   }));
   await service.waitFor(new RegExp(`Misty collab running on :${port}`));
   await reachable(url);

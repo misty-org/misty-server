@@ -4,61 +4,27 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"sync"
-
-	"github.com/misty-org/misty-server/internal/platform/config"
 )
 
-var defaultTrustedProxyCIDRs = []string{
-	"127.0.0.0/8", "::1/128",
-	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-	"169.254.0.0/16", "fe80::/10", "fc00::/7",
-}
-
-var (
-	trustedProxyOnce sync.Once
-	trustedProxyNets []*net.IPNet
-)
-
-func trustedProxyNetworks() []*net.IPNet {
-	trustedProxyOnce.Do(func() {
-		entries := append([]string{}, defaultTrustedProxyCIDRs...)
-		if configured := strings.TrimSpace(config.Getenv("TRUSTED_PROXY_CIDRS")); configured != "" {
-			entries = append(entries, strings.Split(configured, ",")...)
-		}
-		for _, entry := range entries {
-			entry = strings.TrimSpace(entry)
-			if entry == "" {
-				continue
-			}
-			if !strings.Contains(entry, "/") {
-				if ip := net.ParseIP(entry); ip != nil {
-					bits := 32
-					if ip.To4() == nil {
-						bits = 128
-					}
-					entry += "/" + itoa(bits)
-				}
-			}
-			if _, network, err := net.ParseCIDR(entry); err == nil {
-				trustedProxyNets = append(trustedProxyNets, network)
-			}
-		}
-	})
-	return trustedProxyNets
-}
-
-func ResetTrustedProxyCacheForTest() {
-	trustedProxyOnce = sync.Once{}
-	trustedProxyNets = nil
-}
+var trustedProxyNetworks = func() []*net.IPNet {
+	var networks []*net.IPNet
+	for _, entry := range []string{
+		"127.0.0.0/8", "::1/128",
+		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+		"169.254.0.0/16", "fe80::/10", "fc00::/7",
+	} {
+		_, network, _ := net.ParseCIDR(entry)
+		networks = append(networks, network)
+	}
+	return networks
+}()
 
 func isTrustedProxyAddress(address string) bool {
 	ip := net.ParseIP(strings.TrimSpace(address))
 	if ip == nil {
 		return false
 	}
-	for _, network := range trustedProxyNetworks() {
+	for _, network := range trustedProxyNetworks {
 		if network.Contains(ip) {
 			return true
 		}
@@ -68,9 +34,6 @@ func isTrustedProxyAddress(address string) bool {
 
 func ClientIPFromRequest(r *http.Request) string {
 	remote := remoteHostFromRequest(r)
-	if !trustProxyHeaders() {
-		return remote
-	}
 	if !isTrustedProxyAddress(remote) {
 		return remote
 	}
@@ -117,21 +80,4 @@ func remoteHostFromRequest(r *http.Request) string {
 		return remote
 	}
 	return "unknown"
-}
-
-func trustProxyHeaders() bool {
-	value := strings.ToLower(strings.TrimSpace(config.Getenv("TRUST_PROXY_HEADERS")))
-	return value == "1" || value == "true" || value == "yes"
-}
-
-func itoa(value int) string {
-	if value == 0 {
-		return "0"
-	}
-	digits := ""
-	for value > 0 {
-		digits = string(rune('0'+value%10)) + digits
-		value /= 10
-	}
-	return digits
 }

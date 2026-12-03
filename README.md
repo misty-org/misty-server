@@ -18,15 +18,23 @@ person's computer, so the server holds no model or search keys.
 
 ## Run your own
 
-You need a Linux or macOS machine with Docker, a domain on Cloudflare and a Google Cloud account. Write three env
-files, then start the stack. A setup container generates the server's secret and provisions the tunnel, DNS and R2
-buckets on first start.
+You need a Linux or macOS machine with Docker, a domain on Cloudflare and a Google Cloud account. Every setting is
+required. What Misty itself decides goes in the `[server]` section of `~/.misty/misty.conf`: the published images to
+run (`MISTY_API_IMAGE`, `MISTY_TOOLS_IMAGE`), `MISTY_HOSTNAME`, `MISTY_OWNER_EMAIL`, `MISTY_EMAIL` and
+`MISTY_MIN_APP_VERSION`. Everything about a provider goes in its file in `.env/server`: `oauth.env` (the Google
+client's ID and secret), `cloudflare.env`, `database.env` (`DB_NAME`, `DB_USER`, `DB_MIGRATION_USER`), `livekit.env`
+(the three call ports) and `mailjet.env` while `MISTY_EMAIL` is on. Anyone who can reach the server's address can sign up.
+A setup container generates the server's secret and provisions the tunnel, DNS and R2 buckets
+on first start.
 
 ```sh
 git clone https://github.com/misty-org/misty-server.git && cd misty-server
-export MISTY_ENV_DIR=~/.misty/rel/1.0.0/.env/server   # holds misty.env, cloudflare.env, google.env
-docker compose up -d --build
+export MISTY_ENV_DIR=~/.misty/rel/1.0.0/.env/server   # holds cloudflare.env, oauth.env, mailjet.env
+docker compose up -d
 ```
+
+LiveKit carries calls. In the VPS provider's firewall (Docker-published ports bypass ufw), open SSH and
+LiveKit's TCP and UDP ports from `[server]`.
 
 [Set up a server](https://mistysys.com/docs/self-hosting/set-up-a-server) walks through every value. The docs
 also cover [updates and backups](https://mistysys.com/docs/self-hosting/updates-and-backups) and

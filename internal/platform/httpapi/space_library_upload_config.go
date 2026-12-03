@@ -4,11 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/misty-org/misty-server/internal/platform/config"
 
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
@@ -41,21 +38,6 @@ type TransferTTLs struct {
 
 func DefaultTransferTTLs() TransferTTLs {
 	return TransferTTLs{UploadURLTTL: 15 * time.Minute, DownloadURLTTL: 2 * time.Minute}
-}
-
-func TransferTTLsFromEnv() TransferTTLs {
-	ttls := DefaultTransferTTLs()
-	ttls.UploadURLTTL = positiveEnvDuration("MISTY_R2_UPLOAD_URL_TTL", ttls.UploadURLTTL)
-	ttls.DownloadURLTTL = positiveEnvDuration("MISTY_R2_DOWNLOAD_URL_TTL", ttls.DownloadURLTTL)
-	return ttls
-}
-
-func positiveEnvDuration(name string, fallback time.Duration) time.Duration {
-	value, err := time.ParseDuration(strings.TrimSpace(config.Getenv(name)))
-	if err != nil || value <= 0 {
-		return fallback
-	}
-	return value
 }
 
 func (s *SpaceLibraryService) ConfigureTransfers(ttls TransferTTLs) error {
@@ -96,13 +78,6 @@ func DefaultUploadLimits() UploadLimits {
 		ChatAttachment: db.DefaultChatAttachmentMaxFileBytes,
 		NoteAttachment: db.DefaultNoteAttachmentMaxFileBytes,
 	}
-}
-
-func UploadLimitsFromEnv() UploadLimits {
-	limits := DefaultUploadLimits()
-	limits.ChatAttachment = positiveEnvBytes("MISTY_CHAT_ATTACHMENT_MAX_FILE_BYTES", limits.ChatAttachment)
-	limits.NoteAttachment = positiveEnvBytes("MISTY_NOTE_ATTACHMENT_MAX_FILE_BYTES", limits.NoteAttachment)
-	return limits
 }
 
 func (l UploadLimits) Max(purpose UploadPurpose) int64 {

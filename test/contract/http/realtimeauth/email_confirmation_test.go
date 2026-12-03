@@ -13,9 +13,9 @@ func mailjet(t *testing.T) {
 	t.Helper()
 	t.Setenv("MAILJET_API_KEY", "key")
 	t.Setenv("MAILJET_SECRET_KEY", "secret")
-	t.Setenv("MAILJET_FROM_EMAIL", "hello@example.com")
-	t.Setenv("MISTY_WEBSITE_URL", "https://site.example")
-	t.Setenv("MISTY_OPEN_SIGNUP", "1")
+	t.Setenv("MISTY_EMAIL", "on")
+	t.Setenv("MISTY_EMAIL_FROM", "hello@example.com")
+	t.Setenv("MISTY_OPEN_SIGNUP", "on")
 }
 
 func confirmationToken(t *testing.T, s *apitest.Server, email string) string {
@@ -75,10 +75,10 @@ func TestConfirmingOnTheWebsiteRedirectsWithTheResult(t *testing.T) {
 			apitest.Header{"Content-Type": "application/x-www-form-urlencoded", "X-Misty-CSRF": ""}).Want(http.StatusSeeOther)
 		return response.Header().Get("Location")
 	}
-	if location := form("wrong password here"); location != "https://site.example/confirm-email?result=wrong_password" {
+	if location := form("wrong password here"); location != "http://localhost:5174/confirm-email?result=wrong_password" {
 		t.Fatalf("location %q", location)
 	}
-	if location := form(apitest.Password); location != "https://site.example/confirm-email?result=confirmed" {
+	if location := form(apitest.Password); location != "http://localhost:5174/confirm-email?result=confirmed" {
 		t.Fatalf("location %q", location)
 	}
 }

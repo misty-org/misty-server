@@ -88,7 +88,6 @@ func TestDefaultsFillOnlyWhatIsUnset(t *testing.T) {
 		"MISTY_HOSTNAME":            "Cloud.Misty.Example",
 		"MISTY_ENVIRONMENT":         "production",
 		"MISTY_OPERATOR_TOKEN":      "misty_op_stored",
-		"R2_BUCKET":                 "my-bucket",
 		"DB_MIGRATION_PASSWORD":     "",
 		"SPACE_LINK_ENCRYPTION_KEY": "",
 	}
@@ -99,8 +98,8 @@ func TestDefaultsFillOnlyWhatIsUnset(t *testing.T) {
 	if _, ok := defaults["MISTY_OPERATOR_TOKEN"]; ok {
 		t.Fatal("a stored value must win")
 	}
-	if _, ok := defaults["R2_BUCKET"]; ok {
-		t.Fatal("a bucket the operator set must win")
+	if defaults["R2_BUCKET"] != "misty-space-drive" {
+		t.Fatalf("R2_BUCKET %q", defaults["R2_BUCKET"])
 	}
 	if defaults["MISTY_PUBLIC_API_URL"] != "https://cloud.misty.example/v1" {
 		t.Fatalf("public URL %q", defaults["MISTY_PUBLIC_API_URL"])

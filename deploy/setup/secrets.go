@@ -21,13 +21,12 @@ var secretSpecs = []secretSpec{
 	{Key: key("MISTY_OPERATOR_TOKEN")},
 	{Key: key("MISTY_METRICS_TOKEN"), Rotatable: true},
 	{Key: key("LIVEKIT_API_SECRET"), Rotatable: true},
-	{Key: key("IROH_RELAY_ACCESS_TOKEN"), Rotatable: true},
-	{Key: key("MISTY_BLOB_SIGNING_KEY"), Rotatable: true},
 	{Key: key("SPACE_LINK_ENCRYPTION_KEY"), DataBound: true},
 	{Key: key("MISTY_BACKUP_AGE_IDENTITY"), DataBound: true},
 }
 
 var retiredSecrets = []string{
+	"IROH_RELAY_ACCESS_TOKEN",
 	"DOCUMENT_SIGNING_KEY",
 	"JOURNAL_COLLAB_TICKET_PRIVATE_KEY",
 	"JOURNAL_COLLAB_TICKET_PUBLIC_KEY_PREVIOUS",
@@ -38,7 +37,7 @@ var retiredSecrets = []string{
 	"JOURNAL_COLLAB_ROOM_SALT",
 }
 
-var retiredValues = []string{"PARTYKIT_HOST", "JOURNAL_COLLAB_TICKET_PUBLIC_KEY"}
+var retiredValues = []string{"PARTYKIT_HOST", "JOURNAL_COLLAB_TICKET_PUBLIC_KEY", "MISTY_BLOB_SIGNING_KEY"}
 
 func key(name string) serverenv.Key {
 	found, ok := serverenv.Lookup(name)

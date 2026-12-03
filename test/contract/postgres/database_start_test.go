@@ -6,22 +6,14 @@ import (
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
-func TestStartingTheDatabaseSizesItsPoolFromTheEnvironment(t *testing.T) {
-	dsn := openTestDatabase(t).DSN
-	for _, tc := range []struct {
-		setting string
-		want    int
-	}{{"7", 7}, {"not a number", 50}, {"-3", 50}} {
-		t.Setenv("DB_MAX_OPEN_CONNS", tc.setting)
-		t.Setenv("DB_CONN_MAX_LIFETIME", "1m")
-		started := &Database{DSN: dsn}
-		if err := started.Start(); err != nil {
-			t.Fatalf("Start() error = %v", err)
-		}
-		if got := started.Conn.Stats().MaxOpenConnections; got != tc.want {
-			t.Errorf("DB_MAX_OPEN_CONNS=%q gives %d open connections, want %d", tc.setting, got, tc.want)
-		}
-		started.Stop()
+func TestStartingTheDatabaseSizesItsPool(t *testing.T) {
+	started := &Database{DSN: openTestDatabase(t).DSN}
+	if err := started.Start(); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	defer started.Stop()
+	if got := started.Conn.Stats().MaxOpenConnections; got != 50 {
+		t.Errorf("the pool holds %d open connections, want 50", got)
 	}
 }
 

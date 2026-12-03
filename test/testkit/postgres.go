@@ -32,6 +32,7 @@ type databaseConfig struct {
 func OpenDatabase(t testing.TB) *db.Database {
 	t.Helper()
 	LoadEnvironment()
+	ApplySettings(t)
 	config := loadDatabaseConfig(t)
 
 	connection, err := sql.Open("postgres", config.dsn())
@@ -103,6 +104,7 @@ func ApplyDatabaseEnvironment(t *testing.T) {
 	t.Setenv("DB_PASSWORD", config.password)
 	t.Setenv("DB_NAME", config.name)
 	t.Setenv("DB_SSLMODE", config.sslmode)
+	ApplySettings(t)
 }
 
 func DatabaseDSN(t testing.TB, user, password string) string {

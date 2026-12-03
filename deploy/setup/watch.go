@@ -45,7 +45,7 @@ type watcher struct {
 }
 
 func runWatch(ctx context.Context) error {
-	store, err := openStore(secretsDir())
+	store, err := openStore(secretsDir)
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func runWatch(ctx context.Context) error {
 		return err
 	}
 	defer book.close()
-	api := strings.TrimRight(envOr("MISTY_WATCH_API_URL", "http://api:8080"), "/")
+	api := watchedAPI
 	client := &http.Client{Timeout: 10 * time.Second}
 	errors := &errorShare{}
 	started := time.Now()
@@ -69,7 +69,7 @@ func runWatch(ctx context.Context) error {
 				return errors.check(ctx, client, api, store.Get("MISTY_METRICS_TOKEN"))
 			}},
 			{"disk", "The server is running out of disk", func(context.Context) string {
-				return checkDisk(envOr("MISTY_DATA_DIR", "/var/lib/misty/pgdata"))
+				return checkDisk(dataDir)
 			}},
 			{"backups", "The server has no recent backup", func(ctx context.Context) string {
 				if time.Since(lastBackupCheck) >= time.Hour {

@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	. "github.com/misty-org/misty-server/internal/app"
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
@@ -128,10 +127,7 @@ func TestNoAgentsChecksCatchWhatTheyClaimTo(t *testing.T) {
 func TestServerMountsNoRouteForAModelsWork(t *testing.T) {
 	t.Setenv("MISTY_ENVIRONMENT", "")
 	t.Setenv("MISTY_OPERATOR_TOKEN", "no-agents")
-	server, err := CreateServer()
-	if err != nil {
-		t.Fatal(err)
-	}
+	server := newServer(t)
 	if err := server.MountHandlers(); err != nil {
 		t.Fatal(err)
 	}

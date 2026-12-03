@@ -46,10 +46,14 @@ func NewSpaceLibraryService(database *db.Database, store LibraryObjectStore, lim
 	}
 	service := &SpaceLibraryService{
 		database: database, Store: store, UploadLimits: limits,
-		egress: NewEgressGuard(EgressBudgetFromEnv()),
+		egress: NewEgressGuard(DefaultEgressBudget()),
 	}
-	if err := service.ConfigureTransfers(TransferTTLsFromEnv()); err != nil {
+	if err := service.ConfigureTransfers(DefaultTransferTTLs()); err != nil {
 		return nil, err
 	}
 	return service, nil
+}
+
+func (s *SpaceLibraryService) SetEgressBudget(budget EgressBudget) {
+	s.egress = NewEgressGuard(budget)
 }

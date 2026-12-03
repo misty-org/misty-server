@@ -30,15 +30,6 @@ type DevicePeer struct {
 	Addrs  []string `json:"addrs"`
 }
 
-func (s *RealtimeService) SetIrohRelayURL(address string) { s.irohRelayURL = address }
-
-func (s *RealtimeService) IrohRelayURL() string {
-	if s == nil {
-		return ""
-	}
-	return s.irohRelayURL
-}
-
 func cleanDeviceAddrs(raw []string) []string {
 	seen := map[string]bool{}
 	out := []string{}

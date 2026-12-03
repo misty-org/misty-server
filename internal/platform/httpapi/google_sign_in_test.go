@@ -269,7 +269,7 @@ func TestGoogleSignInRoundTrip(t *testing.T) {
 }
 
 func TestGoogleSignInCanEndOnTheWebsite(t *testing.T) {
-	t.Setenv("MISTY_WEBSITE_URL", "https://site.test/")
+	t.Setenv("MISTY_ENVIRONMENT", "development")
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"access_token":"unused","token_type":"Bearer","id_token":"signed-token"}`))
@@ -300,7 +300,7 @@ func TestGoogleSignInCanEndOnTheWebsite(t *testing.T) {
 	finished := httptest.NewRecorder()
 	service.Callback()(finished, callback)
 	destination := finished.Header().Get("Location")
-	code, onSite := strings.CutPrefix(destination, "https://site.test/signin#google_code=")
+	code, onSite := strings.CutPrefix(destination, "http://localhost:5174/signin#google_code=")
 	if finished.Code != http.StatusSeeOther || !onSite || normalizeGoogleCompletionCode(code) == "" {
 		t.Fatalf("callback=%d to %q", finished.Code, destination)
 	}
@@ -348,22 +348,20 @@ func TestGoogleSignInConfiguration(t *testing.T) {
 	t.Setenv("GOOGLE_CLIENT_ID", "client")
 	t.Setenv("GOOGLE_CLIENT_SECRET", "secret")
 	t.Setenv("MISTY_PUBLIC_API_URL", "https://api.misty.test/v1")
-	t.Setenv("GOOGLE_SIGN_IN_REDIRECT_URL", "")
 	s, err := NewGoogleSignInService(nil)
 	if err != nil || s.oauth.RedirectURL != "https://api.misty.test/v1/auth/google/callback" {
 		t.Fatalf("configuration: %v", err)
 	}
-	for _, value := range []string{"http://evil.test/v1/auth/google/callback", "https://api.test/wrong", "https://user:pass@api.test/auth/google/callback", "https://api.test/auth/google/callback?next=evil"} {
-		t.Setenv("GOOGLE_SIGN_IN_REDIRECT_URL", value)
+	for _, value := range []string{"http://evil.test/v1", "https://user:pass@api.test/v1", ""} {
+		t.Setenv("MISTY_PUBLIC_API_URL", value)
 		if _, err := NewGoogleSignInService(nil); err == nil {
-			t.Fatalf("accepted %s", value)
+			t.Fatalf("accepted %q", value)
 		}
 	}
-	t.Setenv("GOOGLE_SIGN_IN_REDIRECT_URL", "")
+	t.Setenv("MISTY_PUBLIC_API_URL", "https://api.misty.test/v1")
 	t.Setenv("GOOGLE_CLIENT_SECRET", "")
-	s, err = NewGoogleSignInService(nil)
-	if err != nil || s.oauth.ClientID != "" {
-		t.Fatal("missing credentials enabled sign-in")
+	if _, err := NewGoogleSignInService(nil); err == nil {
+		t.Fatal("a server started without Google sign-in")
 	}
 }
 
@@ -388,7 +386,7 @@ func TestGoogleSaysToUseThePasswordOnAPasswordAccount(t *testing.T) {
 	if got := googleSignInError("password_account"); !strings.Contains(got, "email and password") {
 		t.Fatalf("message = %q", got)
 	}
-	t.Setenv("MISTY_WEBSITE_URL", "https://site.test/")
+	t.Setenv("MISTY_ENVIRONMENT", "development")
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"access_token":"unused","token_type":"Bearer","id_token":"signed-token"}`))
@@ -413,7 +411,7 @@ func TestGoogleSaysToUseThePasswordOnAPasswordAccount(t *testing.T) {
 	callback.AddCookie(start.Result().Cookies()[0])
 	finished := httptest.NewRecorder()
 	service.Callback()(finished, callback)
-	if finished.Code != http.StatusSeeOther || finished.Header().Get("Location") != "https://site.test/signin#google_error=password_account" {
+	if finished.Code != http.StatusSeeOther || finished.Header().Get("Location") != "http://localhost:5174/signin#google_error=password_account" {
 		t.Fatalf("callback = %d %q", finished.Code, finished.Header().Get("Location"))
 	}
 }

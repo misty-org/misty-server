@@ -35,45 +35,31 @@ type zone struct {
 
 func resolveZone(ctx context.Context, cf *cloudflare, inputs *Inputs) (zone, error) {
 	var found zone
-	if inputs.ZoneID != "" {
-		if err := cf.call(ctx, "GET", "zones/"+inputs.ZoneID, nil, &found); err != nil {
+	labels := strings.Split(inputs.Hostname, ".")
+	for start := 0; start+1 < len(labels) && found.ID == ""; start++ {
+		name := strings.Join(labels[start:], ".")
+		var zones []zone
+		if err := cf.call(ctx, "GET", "zones?"+url.Values{"name": {name}}.Encode(), nil, &zones); err != nil {
 			return zone{}, err
 		}
-		found.ID = inputs.ZoneID
-	} else {
-		labels := strings.Split(inputs.Hostname, ".")
-		for start := 0; start+1 < len(labels) && found.ID == ""; start++ {
-			name := strings.Join(labels[start:], ".")
-			query := url.Values{"name": {name}}
-			if inputs.AccountID != "" {
-				query.Set("account.id", inputs.AccountID)
-			}
-			var zones []zone
-			if err := cf.call(ctx, "GET", "zones?"+query.Encode(), nil, &zones); err != nil {
-				return zone{}, err
-			}
-			var matches []zone
-			for _, candidate := range zones {
-				if candidate.Name == name && candidate.ID != "" {
-					matches = append(matches, candidate)
-				}
-			}
-			if len(matches) > 1 {
-				return zone{}, fmt.Errorf("%d Cloudflare accounts the API token can see have the zone %s; set CLOUDFLARE_ACCOUNT_ID in cloudflare.env to pick one", len(matches), name)
-			}
-			if len(matches) == 1 {
-				found = matches[0]
+		var matches []zone
+		for _, candidate := range zones {
+			if candidate.Name == name && candidate.ID != "" {
+				matches = append(matches, candidate)
 			}
 		}
-		if found.ID == "" {
-			return zone{}, fmt.Errorf("the Cloudflare API token can see no zone that holds MISTY_HOSTNAME %s; give it Zone Read on that zone", inputs.Hostname)
+		if len(matches) > 1 {
+			return zone{}, fmt.Errorf("%d Cloudflare accounts the API token can see have the zone %s; give the token access to only the account that holds MISTY_HOSTNAME", len(matches), name)
 		}
+		if len(matches) == 1 {
+			found = matches[0]
+		}
+	}
+	if found.ID == "" {
+		return zone{}, fmt.Errorf("the Cloudflare API token can see no zone that holds MISTY_HOSTNAME %s; give it Zone Read on that zone", inputs.Hostname)
 	}
 	if found.Account.ID == "" {
 		return zone{}, fmt.Errorf("Cloudflare returned the zone %s without its account", found.Name)
-	}
-	if inputs.AccountID != "" && found.Account.ID != inputs.AccountID {
-		return zone{}, errors.New("CLOUDFLARE_ZONE_ID belongs to another account than CLOUDFLARE_ACCOUNT_ID")
 	}
 	if !inZone(inputs.Hostname, found.Name) {
 		return zone{}, fmt.Errorf("MISTY_HOSTNAME %s is not in the zone %s", inputs.Hostname, found.Name)
@@ -83,13 +69,7 @@ func resolveZone(ctx context.Context, cf *cloudflare, inputs *Inputs) (zone, err
 	return found, nil
 }
 
-func provisionTunnel(ctx context.Context, cf *cloudflare, inputs Inputs, zone zone, names Names, store *Store) error {
-	for _, rule := range inputs.ExtraIngress {
-		if !inZone(rule.Host, zone.Name) {
-			return fmt.Errorf("MISTY_TUNNEL_EXTRA_INGRESS host %s is not in the zone %s", rule.Host, zone.Name)
-		}
-	}
-
+func provisionTunnel(ctx context.Context, cf *cloudflare, inputs Inputs, names Names, store *Store) error {
 	query := url.Values{"name": {names.Tunnel}, "is_deleted": {"false"}}
 	var tunnels []tunnel
 	if err := cf.call(ctx, "GET", cf.accountPath("cfd_tunnel?%s", query.Encode()), nil, &tunnels); err != nil {
@@ -122,22 +102,14 @@ func provisionTunnel(ctx context.Context, cf *cloudflare, inputs Inputs, zone zo
 
 	ingress := []map[string]any{
 		{"hostname": inputs.Hostname, "service": apiService},
+		{"service": "http_status:404"},
 	}
-	for _, rule := range inputs.ExtraIngress {
-		ingress = append(ingress, map[string]any{"hostname": rule.Host, "service": rule.Service})
-	}
-	ingress = append(ingress, map[string]any{"service": "http_status:404"})
 	config := map[string]any{"config": map[string]any{"ingress": ingress}}
 	if err := cf.call(ctx, "PUT", cf.accountPath("cfd_tunnel/%s/configurations", current.ID), config, nil); err != nil {
 		return err
 	}
 	if err := ensureDNS(ctx, cf, inputs.ZoneID, inputs.Hostname, current.ID); err != nil {
 		return err
-	}
-	for _, rule := range inputs.ExtraIngress {
-		if err := ensureDNS(ctx, cf, inputs.ZoneID, rule.Host, current.ID); err != nil {
-			return err
-		}
 	}
 	var token string
 	if err := cf.call(ctx, "GET", cf.accountPath("cfd_tunnel/%s/token", current.ID), nil, &token); err != nil {

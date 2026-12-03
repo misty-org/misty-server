@@ -2,12 +2,8 @@ package api
 
 import (
 	"net/http"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/misty-org/misty-server/internal/platform/config"
 )
 
 type EgressBudget struct {
@@ -20,21 +16,6 @@ func DefaultEgressBudget() EgressBudget {
 		PerIdentityDailyBytes: 25 << 30,
 		GlobalDailyBytes:      200 << 30,
 	}
-}
-
-func EgressBudgetFromEnv() EgressBudget {
-	budget := DefaultEgressBudget()
-	budget.PerIdentityDailyBytes = positiveEnvBytes("MISTY_EGRESS_MAX_BYTES_PER_IDENTITY_DAY", budget.PerIdentityDailyBytes)
-	budget.GlobalDailyBytes = positiveEnvBytes("MISTY_EGRESS_MAX_BYTES_PER_DAY", budget.GlobalDailyBytes)
-	return budget
-}
-
-func positiveEnvBytes(name string, fallback int64) int64 {
-	value, err := strconv.ParseInt(strings.TrimSpace(config.Getenv(name)), 10, 64)
-	if err != nil || value <= 0 {
-		return fallback
-	}
-	return value
 }
 
 type egressRecord struct {

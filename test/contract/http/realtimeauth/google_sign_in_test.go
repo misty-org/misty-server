@@ -76,18 +76,6 @@ func googleAnswered(t *testing.T, s *apitest.Server, flow googleFlow, userID, co
 	}
 }
 
-func TestGoogleSignInSaysItIsOffWhenNotConfigured(t *testing.T) {
-	s := apitest.Start(t)
-	guest := s.Anonymous()
-	if got := guest.Do(http.MethodGet, "/v1/auth/google", nil).Want(http.StatusOK).Map(); got["enabled"] != false {
-		t.Fatalf("got %v", got)
-	}
-	guest.Do(http.MethodPost, "/v1/auth/google", map[string]any{}).Want(http.StatusServiceUnavailable)
-	guest.Do(http.MethodGet, "/v1/auth/google/start?state=x", nil).Want(http.StatusServiceUnavailable)
-	guest.Do(http.MethodGet, "/v1/auth/google/callback?state=x", nil).Want(http.StatusServiceUnavailable)
-	guest.Do(http.MethodPost, "/v1/auth/google/complete", map[string]any{"flow_token": "x"}).Want(http.StatusServiceUnavailable)
-}
-
 func TestGoogleStartAndCallbackRefuseUnboundState(t *testing.T) {
 	s := googleServer(t)
 	guest := s.Anonymous()

@@ -255,48 +255,26 @@ func TestAttackInjectionPayloadsAreInert(t *testing.T) {
 	}
 }
 
-func TestAllowlistDecidesWhoGetsIn(t *testing.T) {
+func TestInvitationsDecideWhoGetsIn(t *testing.T) {
 	server := attackServer(t)
-	registerAttackUser(t, server, "allow_first", "198.51.100.60:4000")
-	listed := registerAttackUser(t, server, "allow_listed", "198.51.100.61:4000")
-	removed := registerAttackUser(t, server, "allow_removed", "198.51.100.62:4000")
-	t.Setenv("MISTY_OPEN_SIGNUP", "")
-	t.Setenv("MISTY_ALLOWED_EMAILS", attackEmail("allow_listed")+", "+attackEmail("allow_new"))
+	member := registerAttackUser(t, server, "invite_member", "198.51.100.60:4000")
+	t.Setenv("MISTY_OPEN_SIGNUP", "off")
 	const password = "correct horse battery staple"
-	signIn := func(name, address, password string) *httptest.ResponseRecorder {
-		client := &attackClient{t: t, server: server, address: address}
-		return client.do(http.MethodPost, "/v1/login", map[string]string{"email": attackEmail(name), "password": password}, nil)
+	if response := member.do(http.MethodPost, "/v1/auth/refresh", nil, nil); response.Code >= 300 {
+		t.Fatalf("refresh = %d %s", response.Code, response.Body.String())
 	}
-
-	if response := signIn("allow_removed", "198.51.100.63:4000", "wrong password"); response.Code != http.StatusUnauthorized {
-		t.Fatalf("wrong password off the list = %d", response.Code)
-	}
-	response := signIn("allow_removed", "198.51.100.63:4000", password)
-	if response.Code != http.StatusForbidden || !strings.Contains(response.Body.String(), "email_not_allowed") {
-		t.Fatalf("sign-in off the list = %d %s", response.Code, response.Body.String())
-	}
-	if response := signIn("allow_listed", "198.51.100.64:4000", password); response.Code != http.StatusOK {
-		t.Fatalf("sign-in on the list = %d %s", response.Code, response.Body.String())
-	}
-
-	if response := removed.do(http.MethodPost, "/v1/auth/refresh", nil, nil); response.Code != http.StatusForbidden {
-		t.Fatalf("refresh off the list = %d %s", response.Code, response.Body.String())
-	}
-	if response := listed.do(http.MethodPost, "/v1/auth/refresh", nil, nil); response.Code >= 300 {
-		t.Fatalf("refresh on the list = %d %s", response.Code, response.Body.String())
-	}
-
 	register := func(name, address string) *httptest.ResponseRecorder {
 		client := &attackClient{t: t, server: server, address: address}
 		return client.do(http.MethodPost, "/v1/register", map[string]string{
 			"name": name, "username": name + "_" + attackRun, "email": attackEmail(name), "password": password,
 		}, nil)
 	}
-	stranger := register("allow_stranger", "198.51.100.65:4000")
-	if stranger.Code != http.StatusForbidden || !strings.Contains(stranger.Body.String(), "email_not_allowed") {
-		t.Fatalf("sign-up off the list = %d %s", stranger.Code, stranger.Body.String())
+	stranger := register("invite_stranger", "198.51.100.65:4000")
+	if stranger.Code != http.StatusForbidden || !strings.Contains(stranger.Body.String(), "registration_closed") {
+		t.Fatalf("sign-up without an invitation = %d %s", stranger.Code, stranger.Body.String())
 	}
-	if response := register("allow_new", "198.51.100.66:4000"); response.Code >= 300 {
-		t.Fatalf("sign-up on the list = %d %s", response.Code, response.Body.String())
+	t.Setenv("MISTY_OPEN_SIGNUP", "on")
+	if response := register("invite_open", "198.51.100.66:4000"); response.Code >= 300 {
+		t.Fatalf("open sign-up = %d %s", response.Code, response.Body.String())
 	}
 }

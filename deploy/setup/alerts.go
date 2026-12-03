@@ -13,7 +13,7 @@ func openAlertBook(store *Store) (*pgAlertBook, error) {
 		return nil, fmt.Errorf("the database password is missing; the setup service must run first")
 	}
 	database, err := sql.Open("postgres", fmt.Sprintf("host=%s port=5432 user=%s password=%s dbname=%s sslmode=disable",
-		envOr("MISTY_DB_HOST", dbHost), dbAppRole, store.Get("DB_PASSWORD"), dbName))
+		dbHost, dbAppRole(), store.Get("DB_PASSWORD"), dbName()))
 	if err != nil {
 		return nil, err
 	}

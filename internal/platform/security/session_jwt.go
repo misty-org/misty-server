@@ -1,13 +1,11 @@
 package security
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -30,24 +28,12 @@ type SessionSigner struct {
 	keys  map[string][]byte
 }
 
-var developmentKey = sync.OnceValues(func() ([]byte, error) {
-	key := make([]byte, 32)
-	_, err := rand.Read(key)
-	return key, err
-})
-
 func SessionSignerFromEnv() (*SessionSigner, error) {
 	raw := strings.TrimSpace(config.Getenv("MISTY_AUTH_SIGNING_KEY"))
-	var key []byte
-	var err error
 	if raw == "" {
-		if strings.EqualFold(strings.TrimSpace(config.Getenv("MISTY_ENVIRONMENT")), "production") {
-			return nil, errors.New("MISTY_AUTH_SIGNING_KEY is required in production")
-		}
-		key, err = developmentKey()
-	} else {
-		key, err = decodeSessionKey(raw)
+		return nil, errors.New("MISTY_AUTH_SIGNING_KEY is required")
 	}
+	key, err := decodeSessionKey(raw)
 	if err != nil {
 		return nil, err
 	}

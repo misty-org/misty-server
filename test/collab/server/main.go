@@ -3,20 +3,24 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/misty-org/misty-server/internal/app"
 	"github.com/misty-org/misty-server/internal/platform/config"
 	"github.com/misty-org/misty-server/internal/platform/db"
+	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 )
 
 func main() {
+	port := flag.String("port", "8090", "the port to listen on")
+	self := flag.String("self", "", "this instance's own address")
+	flag.Parse()
 	if err := config.ApplyServerDefaults(); err != nil {
 		log.Fatal(err)
 	}
@@ -25,7 +29,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer database.Stop()
-	service, err := app.NewCollabService(database)
+	service, err := app.NewCollabServiceAt(database, api.NewMemoryLibraryObjectStore(), *self)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -35,11 +39,7 @@ func main() {
 	if err := service.Start(ctx); err != nil {
 		log.Fatal(err)
 	}
-	port := strings.TrimSpace(config.Getenv("PORT"))
-	if port == "" {
-		port = "8090"
-	}
-	server := &http.Server{Addr: ":" + port, Handler: service.Router, ReadHeaderTimeout: 10 * time.Second}
+	server := &http.Server{Addr: ":" + *port, Handler: service.Router, ReadHeaderTimeout: 10 * time.Second}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 	serveErrors := make(chan error, 1)
@@ -50,7 +50,7 @@ func main() {
 		}
 		serveErrors <- nil
 	}()
-	log.Printf("Misty collab running on :%s", port)
+	log.Printf("Misty collab running on :%s", *port)
 	select {
 	case err := <-serveErrors:
 		if err != nil {

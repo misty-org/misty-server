@@ -14,14 +14,16 @@ import (
 
 	"github.com/misty-org/misty-server/internal/app"
 	envconfig "github.com/misty-org/misty-server/internal/platform/config"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 const Password = "correct horse battery staple"
 
 type Server struct {
 	*app.Server
-	T   *testing.T
-	run string
+	Blobs *BlobStore
+	T     *testing.T
+	run   string
 }
 
 var addresses atomic.Int64
@@ -31,21 +33,23 @@ func Start(t *testing.T) *Server {
 	if envconfig.Getenv("TEST_DB_HOST") == "" {
 		t.Skip("requires the disposable PostgreSQL from misty server test --isolated")
 	}
-	t.Setenv("MISTY_BLOB_DIR", t.TempDir())
-	server, err := app.CreateServer()
+	testkit.ApplySettings(t)
+	blobs := NewBlobStore(envconfig.Getenv("MISTY_PUBLIC_API_URL"))
+	server, err := app.CreateServerWithStore(blobs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := server.MountHandlers(); err != nil {
 		t.Fatal(err)
 	}
+	blobs.Mount(server.Router)
 	if err := server.Database.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.Database.Conn.Close() })
 	suffix := make([]byte, 4)
 	_, _ = rand.Read(suffix)
-	return &Server{Server: server, T: t, run: hex.EncodeToString(suffix)}
+	return &Server{Server: server, Blobs: blobs, T: t, run: hex.EncodeToString(suffix)}
 }
 
 func nextAddress() string {

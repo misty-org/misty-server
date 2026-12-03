@@ -26,28 +26,8 @@ func ResourceNames(hostname string) Names {
 
 const LiveKitAPIKey = "misty"
 
-func CallsOn(getenv func(string) string) bool {
-	switch strings.ToLower(strings.TrimSpace(getenv("MISTY_CALLS"))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}
-
 func LiveKitURL(hostname string) string {
 	return "wss://" + strings.ToLower(strings.TrimSpace(hostname)) + "/v1/calls"
-}
-
-func RelayOn(getenv func(string) string) bool {
-	switch strings.ToLower(strings.TrimSpace(getenv("MISTY_RELAY"))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}
-
-func IrohRelayURL(hostname string) string {
-	return "https://" + strings.ToLower(strings.TrimSpace(hostname)) + "/v1/relay/"
 }
 
 func PublicAPIURL(hostname string) string {
@@ -82,24 +62,13 @@ func Defaults(getenv func(string) string) (map[string]string, error) {
 				}
 			}
 		}
-		if unset("LIVEKIT_API_KEY") {
-			values["LIVEKIT_API_KEY"] = LiveKitAPIKey
-		}
+		values["LIVEKIT_API_KEY"] = LiveKitAPIKey
 	}
 	hostname := strings.TrimSpace(getenv("MISTY_HOSTNAME"))
-	if hostname != "" && strings.EqualFold(strings.TrimSpace(getenv("MISTY_ENVIRONMENT")), "production") {
-		if unset("MISTY_PUBLIC_API_URL") {
-			values["MISTY_PUBLIC_API_URL"] = PublicAPIURL(hostname)
-		}
-		if unset("R2_BUCKET") {
-			values["R2_BUCKET"] = ResourceNames(hostname).LibraryBucket
-		}
-		if CallsOn(getenv) && unset("LIVEKIT_URL") {
-			values["LIVEKIT_URL"] = LiveKitURL(hostname)
-		}
-		if RelayOn(getenv) && unset("IROH_RELAY_URL") {
-			values["IROH_RELAY_URL"] = IrohRelayURL(hostname)
-		}
+	if hostname != "" && strings.TrimSpace(getenv("MISTY_ENVIRONMENT")) == "production" {
+		values["MISTY_PUBLIC_API_URL"] = PublicAPIURL(hostname)
+		values["R2_BUCKET"] = ResourceNames(hostname).LibraryBucket
+		values["LIVEKIT_URL"] = LiveKitURL(hostname)
 	}
 	return values, nil
 }

@@ -123,17 +123,3 @@ func (db *Database) RemoveAccountDevice(ctx context.Context, userID, deviceID st
 	})
 	return removed, err
 }
-
-func (db *Database) RelayEndpointAllowed(ctx context.Context, endpointID string) (bool, error) {
-	if !deviceEndpointIDPattern.MatchString(endpointID) {
-		return false, nil
-	}
-	var allowed bool
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account_devices d
-			JOIN users u ON u.id=d.user_id AND u.lifecycle_state='active'
-			LEFT JOIN account_controls c ON c.user_id=d.user_id
-			WHERE d.endpoint_id=$1 AND c.suspended_at IS NULL)`, endpointID).Scan(&allowed)
-	})
-	return allowed, err
-}

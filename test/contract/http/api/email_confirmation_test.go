@@ -20,8 +20,7 @@ func confirmationServer(t *testing.T) (http.Handler, *db.Database) {
 	t.Helper()
 	t.Setenv("MISTY_PUBLIC_API_URL", "https://cloud.misty.example/v1")
 	t.Setenv("MISTY_HOSTNAME", "cloud.misty.example")
-	t.Setenv("MISTY_WEBSITE_URL", "https://site.example")
-	t.Setenv("MISTY_OPEN_SIGNUP", "1")
+	t.Setenv("MISTY_OPEN_SIGNUP", "on")
 	database := testkit.OpenDatabase(t)
 	if _, err := database.CreateUser("owner-"+uuid.NewString()+"@example.com", strongPassword); err != nil {
 		t.Fatal(err)
@@ -67,7 +66,7 @@ func confirmWith(t *testing.T, handler http.Handler, token, password string) str
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("confirm = %d", rec.Code)
 	}
-	target, ok := strings.CutPrefix(rec.Header().Get("Location"), "https://site.example/confirm-email?result=")
+	target, ok := strings.CutPrefix(rec.Header().Get("Location"), "http://localhost:5174/confirm-email?result=")
 	if !ok {
 		t.Fatalf("confirm went to %q", rec.Header().Get("Location"))
 	}
@@ -81,7 +80,7 @@ func sentToken(t *testing.T, database *db.Database, address string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wanted := "https://site.example/confirm-email#server=cloud.misty.example&token="
+	wanted := "http://localhost:5174/confirm-email#server=cloud.misty.example&token="
 	token, ok := strings.CutPrefix(link, wanted)
 	if !ok || token == "" {
 		t.Fatalf("link = %q", link)

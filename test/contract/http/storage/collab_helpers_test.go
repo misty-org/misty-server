@@ -17,7 +17,12 @@ import (
 
 func startCollab(t *testing.T, s *apitest.Server) *app.CollabService {
 	t.Helper()
-	service, err := app.NewCollabService(s.Database)
+	return startCollabAt(t, s, "")
+}
+
+func startCollabAt(t *testing.T, s *apitest.Server, self string) *app.CollabService {
+	t.Helper()
+	service, err := app.NewCollabServiceAt(s.Database, s.LibraryStore, self)
 	if err != nil {
 		t.Fatal(err)
 	}

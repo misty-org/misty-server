@@ -5,17 +5,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	. "github.com/misty-org/misty-server/internal/app"
 )
 
 func TestMetricsEndpointThroughTheRealRouter(t *testing.T) {
 	t.Setenv("MISTY_METRICS_TOKEN", "e2e-token-value")
 
-	server, err := CreateServer()
-	if err != nil {
-		t.Fatal(err)
-	}
+	server := newServer(t)
 	if err := server.MountHandlers(); err != nil {
 		t.Fatal(err)
 	}

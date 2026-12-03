@@ -15,8 +15,6 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/serverenv"
 )
 
-func secretsDir() string { return envOr("MISTY_SECRETS_DIR", "/run/misty/secrets") }
-
 func main() {
 	log.SetFlags(0)
 	log.SetPrefix("misty-setup: ")
@@ -28,6 +26,12 @@ func main() {
 		command, args = args[0], args[1:]
 	}
 	var err error
+	switch command {
+	case "migrate", "backup", "restore", "watch":
+		if err := requireDatabaseNames(); err != nil {
+			log.Fatal(err)
+		}
+	}
 	switch command {
 	case "init":
 		err = runInit(ctx)
@@ -64,11 +68,11 @@ func runInit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	store, err := openStore(secretsDir())
+	store, err := openStore(secretsDir)
 	if err != nil {
 		return err
 	}
-	if err := guardData(store, databaseHasData(config.Getenv("MISTY_DATA_DIR"))); err != nil {
+	if err := guardData(store, databaseHasData(dataDir)); err != nil {
 		return err
 	}
 	made, err := ensureRoot(store)
@@ -123,11 +127,10 @@ func recordedZone(inputs Inputs, store *Store) Inputs {
 func provisionCloudflare(ctx context.Context, inputs *Inputs, store *Store) error {
 	cf := newCloudflare(*inputs)
 	names := resourceNames(inputs.Hostname)
-	zone, err := resolveZone(ctx, cf, inputs)
-	if err != nil {
+	if _, err := resolveZone(ctx, cf, inputs); err != nil {
 		return err
 	}
-	if err := provisionTunnel(ctx, cf, *inputs, zone, names, store); err != nil {
+	if err := provisionTunnel(ctx, cf, *inputs, names, store); err != nil {
 		return err
 	}
 	if err := provisionR2(ctx, cf, *inputs, names, store); err != nil {
@@ -140,10 +143,7 @@ func provisionCloudflare(ctx context.Context, inputs *Inputs, store *Store) erro
 }
 
 func inputsFingerprint(inputs Inputs) string {
-	parts := append([]string{inputs.Hostname, inputs.AccountID, inputs.ZoneID, inputs.APIURL}, inputs.Origins...)
-	for _, rule := range inputs.ExtraIngress {
-		parts = append(parts, "ingress "+rule.Host+"="+rule.Service)
-	}
+	parts := []string{inputs.Hostname, inputs.AccountID, inputs.ZoneID, inputs.APIURL}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	return hex.EncodeToString(sum[:])
 }
@@ -160,7 +160,7 @@ func runRotate(ctx context.Context, command string, names []string) error {
 	} else if len(names) == 0 {
 		return fmt.Errorf("%s needs at least one secret name", command)
 	}
-	store, err := openStore(secretsDir())
+	store, err := openStore(secretsDir)
 	if err != nil {
 		return err
 	}

@@ -149,7 +149,7 @@ func TestSpaceLevelsRiseWithMembersBoosts(t *testing.T) {
 }
 
 func TestWithoutSpaceLevelsEverySpaceIsUnlimited(t *testing.T) {
-	t.Setenv("MISTY_SPACE_LEVELS", "")
+	t.Setenv("MISTY_SPACE_LEVELS", "unlimited")
 	database := testkit.OpenDatabase(t)
 	ctx := context.Background()
 	owner, _, err := database.CreateOperatorAccount(ctx, "selfhost@example.com", AccountLimits{})

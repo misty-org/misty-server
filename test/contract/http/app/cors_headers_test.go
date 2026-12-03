@@ -12,10 +12,7 @@ import (
 func corsTestServer(t *testing.T) *Server {
 	t.Helper()
 
-	server, err := CreateServer()
-	if err != nil {
-		t.Fatal(err)
-	}
+	server := newServer(t)
 	if err := server.MountHandlers(); err != nil {
 		t.Fatal(err)
 	}

@@ -1,9 +1,7 @@
 package api
 
 import (
-	"crypto/subtle"
 	"errors"
-	"log"
 	"net/http"
 	"strings"
 
@@ -23,12 +21,8 @@ func ListDevices(database *db.Database, realtime *RealtimeService) http.HandlerF
 			writeSpaceError(w, err)
 			return
 		}
-		body := map[string]any{"devices": peers}
-		if relay := realtime.IrohRelayURL(); relay != "" {
-			body["iroh_relay_url"] = relay
-		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, body)
+		writeJSON(w, http.StatusOK, map[string]any{"devices": peers})
 	}
 }
 
@@ -53,41 +47,5 @@ func RemoveDevice(database *db.Database, realtime *RealtimeService) http.Handler
 			clearAuthCookies(w, r)
 		}
 		w.WriteHeader(http.StatusNoContent)
-	}
-}
-
-func IrohRelayAccess(database *db.Database, token string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if token == "" {
-			http.NotFound(w, r)
-			return
-		}
-		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		given, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !found || subtle.ConstantTimeCompare([]byte(given), []byte(token)) != 1 {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		endpointID := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Iroh-Endpoint-Id")))
-		if endpointID == "" {
-			endpointID = strings.ToLower(strings.TrimSpace(r.Header.Get("X-Iroh-NodeId")))
-		}
-		allowed, err := database.RelayEndpointAllowed(r.Context(), endpointID)
-		if err != nil {
-			log.Printf("relay access check: %v", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		if allowed {
-			_, _ = w.Write([]byte("true"))
-			return
-		}
-		_, _ = w.Write([]byte("false"))
 	}
 }

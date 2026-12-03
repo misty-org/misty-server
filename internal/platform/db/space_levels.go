@@ -58,7 +58,7 @@ func SpaceLevelsConfigured() (*SpaceLevelConfig, error) {
 		return spaceLevelCache.config, spaceLevelCache.err
 	}
 	spaceLevelCache.loaded, spaceLevelCache.raw, spaceLevelCache.config, spaceLevelCache.err = true, raw, nil, nil
-	if raw == "" {
+	if raw == "unlimited" {
 		return nil, nil
 	}
 	var parsed SpaceLevelConfig
@@ -67,7 +67,7 @@ func SpaceLevelsConfigured() (*SpaceLevelConfig, error) {
 		err = parsed.validate()
 	}
 	if err != nil {
-		spaceLevelCache.err = fmt.Errorf("MISTY_SPACE_LEVELS: %w", err)
+		spaceLevelCache.err = fmt.Errorf("MISTY_SPACE_LEVELS must be a levels object or unlimited (set it in misty.conf [server]): %w", err)
 		return nil, spaceLevelCache.err
 	}
 	spaceLevelCache.config = &parsed

@@ -2,56 +2,41 @@ package main
 
 import (
 	"fmt"
-	"net/url"
 	"regexp"
 	"strings"
 
-	"github.com/misty-org/misty-server/internal/platform/config"
 	"github.com/misty-org/misty-server/internal/platform/serverenv"
 )
 
-var requiredInputs = []struct{ File, Name string }{
-	{"misty.env", "MISTY_HOSTNAME"},
-	{"cloudflare.env", "CLOUDFLARE_API_TOKEN"},
-	{"google.env", "GOOGLE_CLIENT_ID"},
-	{"google.env", "GOOGLE_CLIENT_SECRET"},
+var requiredInputs = []struct{ Name, Where string }{
+	{"MISTY_HOSTNAME", "misty.conf [server]"},
+	{"CLOUDFLARE_API_TOKEN", "<MISTY_ROOT>/.env/server/cloudflare.env"},
 }
 
 type Inputs struct {
-	Hostname     string
-	Token        string
-	AccountID    string
-	ZoneID       string
-	APIURL       string
-	Origins      []string
-	ExtraIngress []IngressRule
+	Hostname  string
+	Token     string
+	AccountID string
+	ZoneID    string
+	APIURL    string
 }
 
-type IngressRule struct {
-	Host, Service string
-}
-
-var (
-	cloudflareID = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	dnsLabel     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-)
+var dnsLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func readInputs(getenv func(string) string) (Inputs, error) {
 	var missing []string
 	for _, input := range requiredInputs {
 		if strings.TrimSpace(getenv(input.Name)) == "" {
-			missing = append(missing, fmt.Sprintf("%s in <misty.root>/.env/server/%s", input.Name, input.File))
+			missing = append(missing, fmt.Sprintf("%s in %s", input.Name, input.Where))
 		}
 	}
 	if len(missing) > 0 {
 		return Inputs{}, fmt.Errorf("missing %s", strings.Join(missing, ", "))
 	}
 	inputs := Inputs{
-		Hostname:  strings.ToLower(strings.TrimSpace(getenv("MISTY_HOSTNAME"))),
-		Token:     strings.TrimSpace(getenv("CLOUDFLARE_API_TOKEN")),
-		AccountID: strings.ToLower(strings.TrimSpace(getenv("CLOUDFLARE_ACCOUNT_ID"))),
-		ZoneID:    strings.ToLower(strings.TrimSpace(getenv("CLOUDFLARE_ZONE_ID"))),
-		APIURL:    strings.TrimRight(strings.TrimSpace(getenv("MISTY_CLOUDFLARE_API_URL")), "/"),
+		Hostname: strings.ToLower(strings.TrimSpace(getenv("MISTY_HOSTNAME"))),
+		Token:    strings.TrimSpace(getenv("CLOUDFLARE_API_TOKEN")),
+		APIURL:   strings.TrimRight(strings.TrimSpace(getenv("MISTY_CLOUDFLARE_API_URL")), "/"),
 	}
 	if inputs.APIURL == "" {
 		inputs.APIURL = "https://api.cloudflare.com/client/v4"
@@ -59,58 +44,10 @@ func readInputs(getenv func(string) string) (Inputs, error) {
 	if err := validHostname("MISTY_HOSTNAME", inputs.Hostname); err != nil {
 		return Inputs{}, err
 	}
-	for _, id := range []string{inputs.AccountID, inputs.ZoneID} {
-		if id != "" && !cloudflareID.MatchString(id) {
-			return Inputs{}, fmt.Errorf("CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_ZONE_ID, when set, are 32 hexadecimal characters")
-		}
-	}
 	if strings.ContainsAny(inputs.Token, " \t\r\n\"\\") {
 		return Inputs{}, fmt.Errorf("CLOUDFLARE_API_TOKEN has an invalid format")
 	}
-	for _, origin := range strings.Split(getenv("MISTY_ALLOWED_ORIGINS"), ",") {
-		if origin = strings.TrimSpace(origin); origin == "" {
-			continue
-		}
-		if parsed, err := url.Parse(origin); err != nil || parsed.Scheme != "https" || parsed.Host == "" || strings.Trim(parsed.Path, "/") != "" || strings.Contains(origin, "*") {
-			return Inputs{}, fmt.Errorf("MISTY_ALLOWED_ORIGINS must list https origins without paths: %q", origin)
-		}
-		inputs.Origins = append(inputs.Origins, strings.TrimRight(origin, "/"))
-	}
-	extra, err := parseExtraIngress(getenv("MISTY_TUNNEL_EXTRA_INGRESS"), inputs.Hostname)
-	if err != nil {
-		return Inputs{}, err
-	}
-	inputs.ExtraIngress = extra
 	return inputs, nil
-}
-
-func parseExtraIngress(value, hostname string) ([]IngressRule, error) {
-	var rules []IngressRule
-	seen := map[string]bool{hostname: true}
-	for _, entry := range strings.Split(value, ",") {
-		if entry = strings.TrimSpace(entry); entry == "" {
-			continue
-		}
-		host, service, ok := strings.Cut(entry, "=")
-		host, service = strings.ToLower(strings.TrimSpace(host)), strings.TrimSpace(service)
-		if !ok || host == "" || service == "" {
-			return nil, fmt.Errorf("MISTY_TUNNEL_EXTRA_INGRESS entries are host=service, such as billing.misty.example=http://billing:8091: %q", entry)
-		}
-		if err := validHostname("MISTY_TUNNEL_EXTRA_INGRESS host "+host, host); err != nil {
-			return nil, err
-		}
-		if seen[host] {
-			return nil, fmt.Errorf("MISTY_TUNNEL_EXTRA_INGRESS lists %s twice, or as MISTY_HOSTNAME", host)
-		}
-		seen[host] = true
-		parsed, err := url.Parse(service)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" ||
-			parsed.User != nil || strings.Trim(parsed.Path, "/") != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
-			return nil, fmt.Errorf("MISTY_TUNNEL_EXTRA_INGRESS service for %s must be an http or https URL without a path, such as http://billing:8091: %q", host, service)
-		}
-		rules = append(rules, IngressRule{Host: host, Service: strings.TrimRight(service, "/")})
-	}
-	return rules, nil
 }
 
 func validHostname(name, host string) error {
@@ -128,10 +65,3 @@ func validHostname(name, host string) error {
 type Names = serverenv.Names
 
 func resourceNames(hostname string) Names { return serverenv.ResourceNames(hostname) }
-
-func envOr(name, fallback string) string {
-	if value := strings.TrimSpace(config.Getenv(name)); value != "" {
-		return value
-	}
-	return fallback
-}

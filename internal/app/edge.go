@@ -14,9 +14,6 @@ const (
 	roomsPath       = "/v1/collab"
 	callsPath       = "/v1/calls"
 	callsSignalPath = callsPath + "/rtc"
-	relayPath       = "/v1/relay"
-	relayAccessPath = "/v1/relay-access"
-	blobsPath       = "/v1/blobs"
 )
 
 func underPath(path, prefix string) bool {
@@ -24,36 +21,35 @@ func underPath(path, prefix string) bool {
 }
 
 func isLongLivedRequest(r *http.Request) bool {
-	return IsWebSocketRequest(r) || underPath(r.URL.Path, roomsPath) || underPath(r.URL.Path, callsSignalPath) ||
-		underPath(r.URL.Path, relayPath) || underPath(r.URL.Path, blobsPath)
+	return IsWebSocketRequest(r) || underPath(r.URL.Path, roomsPath) || underPath(r.URL.Path, callsSignalPath)
 }
 
-func edgeHandler(api, rooms, liveKit http.Handler, relay *irohRelay) http.Handler {
+func edgeHandler(api, rooms, liveKit http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case rooms != nil && underPath(r.URL.Path, roomsPath):
+		case underPath(r.URL.Path, roomsPath):
 			rooms.ServeHTTP(w, r)
-		case liveKit != nil && underPath(r.URL.Path, callsSignalPath):
+		case underPath(r.URL.Path, callsSignalPath):
 			liveKit.ServeHTTP(w, r)
-		case relay != nil && relay.proxy != nil && underPath(r.URL.Path, relayPath):
-			relay.proxy.ServeHTTP(w, r)
-		case relay != nil && relay.access != nil && r.URL.Path == relayAccessPath:
-			relay.access.ServeHTTP(w, r)
 		default:
 			api.ServeHTTP(w, r)
 		}
 	})
 }
 
-func liveKitProxyFromEnv() (http.Handler, error) {
-	public := strings.TrimSpace(config.Getenv("LIVEKIT_URL"))
+func liveKitAdminURLFromEnv() (*url.URL, error) {
 	admin := strings.TrimSpace(config.Getenv("LIVEKIT_ADMIN_URL"))
-	if public == "" || admin == "" {
-		return nil, nil
-	}
 	target, err := url.Parse(admin)
 	if err != nil || target.Scheme == "" || target.Host == "" {
 		return nil, fmt.Errorf("LIVEKIT_ADMIN_URL must be an absolute URL: %q", admin)
+	}
+	return target, nil
+}
+
+func liveKitProxyFromEnv() (http.Handler, error) {
+	target, err := liveKitAdminURLFromEnv()
+	if err != nil {
+		return nil, err
 	}
 	return prefixProxy(target, callsPath), nil
 }

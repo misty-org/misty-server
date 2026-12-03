@@ -48,17 +48,9 @@ type liveKitRoomState struct {
 }
 
 func NewLiveKitRoomWatcher() *LiveKitRoomWatcher {
-	publicURL := strings.TrimSpace(config.Getenv("LIVEKIT_URL"))
 	key := strings.TrimSpace(config.Getenv("LIVEKIT_API_KEY"))
 	secret := strings.TrimSpace(config.Getenv("LIVEKIT_API_SECRET"))
-	if publicURL == "" || key == "" || secret == "" {
-		return nil
-	}
-	base := strings.TrimSpace(config.Getenv("LIVEKIT_ADMIN_URL"))
-	if base == "" {
-		base = liveKitAdminURL(publicURL)
-	}
-	return newLiveKitRoomWatcher(base, key, secret)
+	return newLiveKitRoomWatcher(strings.TrimSpace(config.Getenv("LIVEKIT_ADMIN_URL")), key, secret)
 }
 
 func newLiveKitRoomWatcher(baseURL, key, secret string) *LiveKitRoomWatcher {
@@ -75,16 +67,6 @@ func newLiveKitRoomWatcher(baseURL, key, secret string) *LiveKitRoomWatcher {
 		limit: liveKitAloneLimit,
 		rooms: map[string]*liveKitRoomState{},
 	}
-}
-
-func liveKitAdminURL(publicURL string) string {
-	switch {
-	case strings.HasPrefix(publicURL, "wss://"):
-		return "https://" + strings.TrimPrefix(publicURL, "wss://")
-	case strings.HasPrefix(publicURL, "ws://"):
-		return "http://" + strings.TrimPrefix(publicURL, "ws://")
-	}
-	return publicURL
 }
 
 func (w *LiveKitRoomWatcher) Run(ctx context.Context) {

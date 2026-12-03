@@ -102,19 +102,3 @@ func TestEgressGuardStateStaysBounded(t *testing.T) {
 		t.Fatalf("tracked %d identities, want the cap of 100 to hold", tracked)
 	}
 }
-
-func TestEgressBudgetFromEnvRejectsNonsense(t *testing.T) {
-	t.Setenv("MISTY_EGRESS_MAX_BYTES_PER_IDENTITY_DAY", "-1")
-	t.Setenv("MISTY_EGRESS_MAX_BYTES_PER_DAY", "nonsense")
-	budget := EgressBudgetFromEnv()
-	if budget != DefaultEgressBudget() {
-		t.Fatalf("EgressBudgetFromEnv() = %+v, want the safe defaults", budget)
-	}
-}
-
-func TestEgressBudgetHonoursConfiguredCeiling(t *testing.T) {
-	t.Setenv("MISTY_EGRESS_MAX_BYTES_PER_IDENTITY_DAY", "1048576")
-	if got := EgressBudgetFromEnv().PerIdentityDailyBytes; got != 1<<20 {
-		t.Fatalf("PerIdentityDailyBytes = %d, want 1048576", got)
-	}
-}

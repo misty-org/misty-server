@@ -70,7 +70,7 @@ func TestAnUploadThatFailedVerificationCannotBeCompletedLater(t *testing.T) {
 	started := startArtifactUpload(ana, space, content)
 	target := pathOf(t, started.Single.URL)
 	ana.Do(http.MethodPut, target, content).Want(http.StatusOK)
-	corruptStoredObject(t, grantOf(t, target).Key, []byte("swapped"))
+	s.Blobs.Corrupt(s.Blobs.KeyOf(target), []byte("swapped"))
 	complete := "/v1/spaces/" + space + "/artifacts/uploads/" + started.ID + "/complete"
 	ana.Do(http.MethodPost, complete, nil, device()).Want(http.StatusUnprocessableEntity)
 	ana.Do(http.MethodPost, complete, nil, device()).Want(http.StatusConflict)
@@ -113,20 +113,6 @@ func TestAnAccountsStorageLimitStopsNewUploads(t *testing.T) {
 	}
 	small := []byte("tiny")
 	createArtifact(t, ana, space, "tiny.txt", "text/plain", small)
-}
-
-func TestSignedURLsFollowTheAddressTheServerIsReachedAt(t *testing.T) {
-	s := apitest.Start(t)
-	ana := s.Person("ana")
-	space := ana.Space("Studio")
-	content := []byte("over https")
-	var started artifactUpload
-	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads",
-		map[string]any{"sha256": digest(content), "size": len(content)}, device(), apitest.Header{"X-Forwarded-Proto": "https"}).
-		Want(http.StatusOK).Decode(&started)
-	if !strings.HasPrefix(started.Single.URL, "https://") {
-		t.Fatalf("upload URL %q", started.Single.URL)
-	}
 }
 
 func TestSignedURLsUseTheConfiguredPublicAddress(t *testing.T) {

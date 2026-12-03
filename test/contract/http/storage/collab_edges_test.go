@@ -18,10 +18,8 @@ import (
 
 func TestARoomHeldByAnotherServerIsRedirectedThere(t *testing.T) {
 	s := apitest.Start(t)
-	t.Setenv("MISTY_COLLAB_SELF_URL", "wss://collab-a.test")
-	first := startCollab(t, s)
-	t.Setenv("MISTY_COLLAB_SELF_URL", "ws://collab-b.test")
-	second := startCollab(t, s)
+	first := startCollabAt(t, s, "wss://collab-a.test")
+	second := startCollabAt(t, s, "ws://collab-b.test")
 	server := httptest.NewServer(first.Router)
 	defer server.Close()
 	ana := s.Person("ana")

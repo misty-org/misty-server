@@ -171,62 +171,6 @@ func TestDeviceHelloPastTheLimitIsRefused(t *testing.T) {
 	}
 }
 
-func TestRelayAccessLetsInOnlyRegisteredComputersAndAsksForItsToken(t *testing.T) {
-	database := openPresenceTestDatabase(t)
-	user, err := database.CreateUser(uniqueTestEmail("devices-relay"), "password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	registered := strings.Repeat("ab", 32)
-	if _, err := database.HelloAccountDevice(context.Background(), user.ID, "", db.AccountDevice{
-		ID: deviceTestID(0xab), Name: "Laptop", Platform: "linux", EndpointID: registered,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	handler := IrohRelayAccess(database, "relay-token")
-	ask := func(method, authorization, header, endpoint string) (int, string) {
-		request := httptest.NewRequest(method, "/v1/relay-access", nil)
-		if authorization != "" {
-			request.Header.Set("Authorization", authorization)
-		}
-		if header != "" {
-			request.Header.Set(header, endpoint)
-		}
-		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, request)
-		return recorder.Code, recorder.Body.String()
-	}
-
-	if code, body := ask(http.MethodPost, "Bearer relay-token", "X-Iroh-Endpoint-Id", registered); code != http.StatusOK || body != "true" {
-		t.Fatalf("registered computer: %d %q", code, body)
-	}
-	if code, body := ask(http.MethodPost, "Bearer relay-token", "X-Iroh-NodeId", registered); code != http.StatusOK || body != "true" {
-		t.Fatalf("registered computer by its older header: %d %q", code, body)
-	}
-	if code, body := ask(http.MethodPost, "Bearer relay-token", "X-Iroh-Endpoint-Id", strings.Repeat("cd", 32)); code != http.StatusOK || body != "false" {
-		t.Fatalf("unknown computer: %d %q", code, body)
-	}
-	if code, body := ask(http.MethodPost, "Bearer relay-token", "", ""); code != http.StatusOK || body != "false" {
-		t.Fatalf("no endpoint: %d %q", code, body)
-	}
-	for _, authorization := range []string{"", "Bearer wrong", "relay-token", "Basic relay-token"} {
-		if code, body := ask(http.MethodPost, authorization, "X-Iroh-Endpoint-Id", registered); code != http.StatusUnauthorized || body == "true" {
-			t.Fatalf("authorization %q: %d %q", authorization, code, body)
-		}
-	}
-	if code, _ := ask(http.MethodGet, "Bearer relay-token", "X-Iroh-Endpoint-Id", registered); code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET: %d", code)
-	}
-
-	unset := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/v1/relay-access", nil)
-	request.Header.Set("X-Iroh-Endpoint-Id", registered)
-	IrohRelayAccess(database, "").ServeHTTP(unset, request)
-	if unset.Code != http.StatusNotFound {
-		t.Fatalf("without a token the check is not there: %d", unset.Code)
-	}
-}
-
 func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	database := openPresenceTestDatabase(t)
 	user, err := database.CreateUser(uniqueTestEmail("devices-http"), "password123")
@@ -258,7 +202,6 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	_, strangerAccess := session(stranger.ID, "stranger")
 
 	service := NewRealtimeService(database, "")
-	service.SetIrohRelayURL("https://misty.example.com/v1/relay/")
 	laptop := registeredClient(service, user.ID, security.SessionPublicID(laptopSID))
 	desktop := registeredClient(service, user.ID, "")
 	service.HandleClientMessage(laptop, deviceHello(1, "192.168.1.20:41000"))
@@ -282,13 +225,12 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	}
 	listed := call(http.MethodGet, "/v1/me/devices", desktopAccess)
 	var body struct {
-		Devices      []DevicePeer `json:"devices"`
-		IrohRelayURL string       `json:"iroh_relay_url"`
+		Devices []DevicePeer `json:"devices"`
 	}
 	if err := json.Unmarshal(listed.Body.Bytes(), &body); err != nil || listed.Code != http.StatusOK {
 		t.Fatalf("list: %d %s", listed.Code, listed.Body.String())
 	}
-	if len(body.Devices) != 1 || !body.Devices[0].Online || body.IrohRelayURL != "https://misty.example.com/v1/relay/" {
+	if len(body.Devices) != 1 || !body.Devices[0].Online {
 		t.Fatalf("listed = %#v", body)
 	}
 	if strangerList := call(http.MethodGet, "/v1/me/devices", strangerAccess); strings.Contains(strangerList.Body.String(), deviceTestID(1)) {

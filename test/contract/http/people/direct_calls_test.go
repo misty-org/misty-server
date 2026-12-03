@@ -8,23 +8,6 @@ import (
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
-func TestCallsAreOffWhenTheServerHasNoLiveKit(t *testing.T) {
-	s := apitest.Start(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
-	befriend(t, ana, ben)
-	dm := openDirect(t, ana, ben)
-	config := ana.Do(http.MethodGet, "/v1/calls/config", nil).Want(http.StatusOK).Map()
-	if config["enabled"] != false || config["url"] != nil {
-		t.Fatalf("call config without LiveKit %v", config)
-	}
-	ana.Do(http.MethodPost, "/v1/calls/dm:"+dm.ID+"/token", nil).Want(http.StatusServiceUnavailable)
-	ana.Do(http.MethodPost, "/v1/calls/dm:"+dm.ID+"/moderate", map[string]string{"action": "mute", "person": ben.ID}).Want(http.StatusServiceUnavailable)
-	ana.Do(http.MethodPost, "/v1/calls/livekit-events", map[string]string{"event": "room_started"}).Want(http.StatusNotFound)
-	s.Anonymous().Do(http.MethodGet, "/v1/calls/config", nil).Want(http.StatusUnauthorized)
-	s.Anonymous().Do(http.MethodPost, "/v1/calls/dm:"+dm.ID+"/token", nil).Want(http.StatusUnauthorized)
-	s.Anonymous().Do(http.MethodPost, "/v1/calls/dm:"+dm.ID+"/moderate", map[string]string{"action": "mute", "person": ben.ID}).Want(http.StatusUnauthorized)
-}
-
 func TestOnlyAMemberCanRingADirectMessage(t *testing.T) {
 	s := apitest.Start(t)
 	ana, ben, cai := s.Person("ana"), s.Person("ben"), s.Person("cai")

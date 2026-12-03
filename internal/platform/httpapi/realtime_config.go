@@ -56,7 +56,6 @@ type RealtimeService struct {
 	clientsByUser map[string]map[*RealtimeClient]struct{}
 	Viewers       map[string]map[*RealtimeClient]struct{}
 	lastStatus    map[string]string
-	irohRelayURL  string
 	devicePeersMu sync.Mutex
 	closed        chan struct{}
 	closeOnce     sync.Once

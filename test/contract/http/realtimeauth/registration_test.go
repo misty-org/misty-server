@@ -29,7 +29,7 @@ func (u *signup) register(name string, headers ...apitest.Header) apitest.Respon
 
 func TestRegistrationRefusesIncompleteOrWeakSignUps(t *testing.T) {
 	u := newSignup(t)
-	t.Setenv("MISTY_OPEN_SIGNUP", "1")
+	t.Setenv("MISTY_OPEN_SIGNUP", "on")
 	guest := u.s.Anonymous()
 	guest.Do(http.MethodPost, "/v1/register", "{").Want(http.StatusBadRequest)
 	guest.Do(http.MethodPost, "/v1/register", map[string]string{"username": "x", "email": "x@signup.test"}).Want(http.StatusBadRequest)
@@ -60,7 +60,7 @@ func TestSomeoneInvitedByEmailMayRegister(t *testing.T) {
 
 func TestOpenSignupCreatesAnAccountWithTheSignupLimits(t *testing.T) {
 	u := newSignup(t)
-	t.Setenv("MISTY_OPEN_SIGNUP", "yes")
+	t.Setenv("MISTY_OPEN_SIGNUP", "on")
 	t.Setenv("MISTY_SIGNUP_LIMITS", `{"spaces": 2, "devices": 0}`)
 	response := u.register("open").Want(http.StatusCreated)
 	if cookie(response, "misty_session") == nil {
@@ -83,12 +83,11 @@ func TestBrokenSignupLimitsFailTheSignUp(t *testing.T) {
 	u.register("broken").Want(http.StatusInternalServerError)
 }
 
-func TestAnAllowedListLetsOnlyItsEmailsRegister(t *testing.T) {
+func TestWithoutOpenSignupOnlyTheInvitedRegister(t *testing.T) {
 	u := newSignup(t)
-	t.Setenv("MISTY_ALLOWED_EMAILS", u.email("listed")+"\n"+u.email("also"))
-	u.register("listed").Want(http.StatusCreated)
-	got := u.register("unlisted").Want(http.StatusForbidden)
-	if got.Map()["code"] != "email_not_allowed" {
+	t.Setenv("MISTY_OPEN_SIGNUP", "off")
+	got := u.register("uninvited").Want(http.StatusForbidden)
+	if got.Map()["code"] != "registration_closed" {
 		t.Fatalf("got %s", got.Body.String())
 	}
 }
@@ -96,7 +95,7 @@ func TestAnAllowedListLetsOnlyItsEmailsRegister(t *testing.T) {
 func TestTheServerOwnersEmailMustUseGoogle(t *testing.T) {
 	u := newSignup(t)
 	t.Setenv("MISTY_OWNER_EMAIL", u.email("owner"))
-	t.Setenv("MISTY_OPEN_SIGNUP", "1")
+	t.Setenv("MISTY_OPEN_SIGNUP", "on")
 	got := u.register("owner").Want(http.StatusConflict)
 	if got.Map()["code"] != "use_google" {
 		t.Fatalf("got %s", got.Body.String())

@@ -47,20 +47,16 @@ func NewGoogleSignInService(database *db.Database) (*GoogleSignInService, error)
 	}
 	clientID := strings.TrimSpace(config.Getenv("GOOGLE_CLIENT_ID"))
 	secret := strings.TrimSpace(config.Getenv("GOOGLE_CLIENT_SECRET"))
-	if clientID == "" || secret == "" {
-		return s, nil
+	if clientID == "" {
+		return nil, errors.New("GOOGLE_CLIENT_ID is required: set it in <MISTY_ROOT>/.env/server/oauth.env")
 	}
-	callback := strings.TrimSpace(config.Getenv("GOOGLE_SIGN_IN_REDIRECT_URL"))
-	if callback == "" {
-		base := strings.TrimRight(strings.TrimSpace(config.Getenv("MISTY_PUBLIC_API_URL")), "/")
-		if base == "" {
-			return s, nil
-		}
-		callback = base + "/auth/google/callback"
+	if secret == "" {
+		return nil, errors.New("GOOGLE_CLIENT_SECRET is required: set it in <MISTY_ROOT>/.env/server/oauth.env")
 	}
+	callback := strings.TrimRight(strings.TrimSpace(config.Getenv("MISTY_PUBLIC_API_URL")), "/") + "/auth/google/callback"
 	u, err := url.Parse(callback)
-	if err != nil || ValidatePublicURL(callback) != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || !strings.HasSuffix(u.Path, "/auth/google/callback") {
-		return nil, errors.New("GOOGLE_SIGN_IN_REDIRECT_URL must be an HTTPS API URL ending in /auth/google/callback (HTTP allowed on localhost)")
+	if err != nil || ValidatePublicURL(callback) != nil || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, errors.New("MISTY_PUBLIC_API_URL must be an HTTPS URL (HTTP allowed on localhost) for Google sign-in's callback")
 	}
 	s.oauth = oauth2.Config{ClientID: clientID, ClientSecret: secret, RedirectURL: callback, Endpoint: google.Endpoint, Scopes: []string{"openid", "email", "profile"}}
 	s.startURL = strings.TrimSuffix(callback, "callback") + "start"

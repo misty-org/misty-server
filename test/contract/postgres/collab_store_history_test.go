@@ -81,7 +81,7 @@ func TestCollabHistoryDaysFollowTheSpacesLevel(t *testing.T) {
 	f := newRolesFixture(t, "collab-days")
 	store := f.database.CollabStore()
 	defer store.Close()
-	t.Setenv("MISTY_SPACE_LEVELS", "")
+	t.Setenv("MISTY_SPACE_LEVELS", "unlimited")
 	if days, err := store.HistoryDays(f.ctx, f.space.ID); err != nil || days != 0 {
 		t.Fatalf("history days without levels = %d, %v, want unlimited", days, err)
 	}

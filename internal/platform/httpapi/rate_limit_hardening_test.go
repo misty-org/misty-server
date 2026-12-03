@@ -17,10 +17,6 @@ func hardeningHandler(limiter *APIRateLimiter) http.Handler {
 }
 
 func TestForwardedHeaderCannotForgeARateLimitKey(t *testing.T) {
-	t.Setenv("TRUST_PROXY_HEADERS", "true")
-	ResetTrustedProxyCacheForTest()
-	t.Cleanup(ResetTrustedProxyCacheForTest)
-
 	handler := hardeningHandler(NewAPIRateLimiter())
 	allowed := 0
 	for i := 0; i < 200; i++ {
@@ -39,10 +35,6 @@ func TestForwardedHeaderCannotForgeARateLimitKey(t *testing.T) {
 }
 
 func TestForwardedHeaderIgnoredFromUntrustedPeer(t *testing.T) {
-	t.Setenv("TRUST_PROXY_HEADERS", "true")
-	ResetTrustedProxyCacheForTest()
-	t.Cleanup(ResetTrustedProxyCacheForTest)
-
 	request := httptest.NewRequest(http.MethodPost, "/login", nil)
 	request.RemoteAddr = "198.51.100.4:9999"
 	request.Header.Set("X-Forwarded-For", "1.2.3.4")
@@ -52,29 +44,11 @@ func TestForwardedHeaderIgnoredFromUntrustedPeer(t *testing.T) {
 }
 
 func TestForwardedChainSkipsTrustedHops(t *testing.T) {
-	t.Setenv("TRUST_PROXY_HEADERS", "true")
-	ResetTrustedProxyCacheForTest()
-	t.Cleanup(ResetTrustedProxyCacheForTest)
-
 	request := httptest.NewRequest(http.MethodPost, "/login", nil)
 	request.RemoteAddr = "10.0.0.9:1234"
 	request.Header.Set("X-Forwarded-For", "1.2.3.4, 203.0.113.7, 10.0.0.9")
 	if got := ClientIPFromRequest(request); got != "203.0.113.7" {
 		t.Fatalf("clientIPFromRequest() = %q, want the right-most untrusted hop", got)
-	}
-}
-
-func TestConfiguredProxyCIDRIsTrusted(t *testing.T) {
-	t.Setenv("TRUST_PROXY_HEADERS", "true")
-	t.Setenv("TRUSTED_PROXY_CIDRS", "198.51.100.0/24")
-	ResetTrustedProxyCacheForTest()
-	t.Cleanup(ResetTrustedProxyCacheForTest)
-
-	request := httptest.NewRequest(http.MethodPost, "/login", nil)
-	request.RemoteAddr = "198.51.100.4:9999"
-	request.Header.Set("X-Forwarded-For", "203.0.113.7")
-	if got := ClientIPFromRequest(request); got != "203.0.113.7" {
-		t.Fatalf("clientIPFromRequest() = %q, want the client behind a configured proxy", got)
 	}
 }
 

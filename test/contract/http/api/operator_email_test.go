@@ -14,7 +14,8 @@ func mailjetConfigured(t *testing.T) {
 	t.Helper()
 	t.Setenv("MAILJET_API_KEY", "key")
 	t.Setenv("MAILJET_SECRET_KEY", "secret")
-	t.Setenv("MAILJET_FROM_EMAIL", "hello@example.com")
+	t.Setenv("MISTY_EMAIL", "on")
+	t.Setenv("MISTY_EMAIL_FROM", "hello@example.com")
 }
 
 func outboxKinds(t *testing.T, database *db.Database, userID string) map[string]string {

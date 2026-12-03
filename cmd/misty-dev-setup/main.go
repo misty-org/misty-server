@@ -49,7 +49,11 @@ func startup(ctx context.Context) error {
 }
 
 func migrate(ctx context.Context) error {
-	goose := exec.CommandContext(ctx, "goose", "up")
+	dsn, err := connection()
+	if err != nil {
+		return err
+	}
+	goose := exec.CommandContext(ctx, "goose", "-dir", "/app/migrations", "postgres", dsn, "up")
 	goose.Stdout, goose.Stderr = os.Stdout, os.Stderr
 	return goose.Run()
 }

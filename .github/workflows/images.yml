@@ -1,5 +1,5 @@
-# Publishes the two images compose.yml runs, so another stack can run the
-# server without building it (MISTY_API_IMAGE, MISTY_TOOLS_IMAGE):
+# Publishes the two images compose.yml runs, which misty.conf [server] names
+# (MISTY_API_IMAGE, MISTY_TOOLS_IMAGE):
 #
 #   ghcr.io/misty-org/misty-server-api
 #   ghcr.io/misty-org/misty-server-tools

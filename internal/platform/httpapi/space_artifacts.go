@@ -41,7 +41,7 @@ func NewSpaceArtifactService(database *db.Database, store LibraryObjectStore) (*
 	if database == nil || store == nil {
 		return nil, errors.New("artifact database and object store are required")
 	}
-	ttls := TransferTTLsFromEnv()
+	ttls := DefaultTransferTTLs()
 	if _, err := validatePresignTTL(ttls.UploadURLTTL); err != nil {
 		return nil, err
 	}

@@ -199,34 +199,3 @@ func TestRemovingAnAccountDeviceSignsItOut(t *testing.T) {
 		t.Fatalf("removing twice: %v", err)
 	}
 }
-
-func TestRelayLetsInOnlyComputersOfActiveAccounts(t *testing.T) {
-	database := openTestDatabase(t)
-	ctx := context.Background()
-	user, err := database.CreateUser("devices-relay@example.com", "password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	device := testDevice(0xab)
-	if _, err := database.HelloAccountDevice(ctx, user.ID, "", device); err != nil {
-		t.Fatal(err)
-	}
-	for endpoint, want := range map[string]bool{
-		device.EndpointID:                  true,
-		testDevice(0xcd).EndpointID:        false,
-		"":                                 false,
-		strings.ToUpper(device.EndpointID): false,
-		"'; SELECT 1; --":                  false,
-	} {
-		got, err := database.RelayEndpointAllowed(ctx, endpoint)
-		if err != nil || got != want {
-			t.Errorf("RelayEndpointAllowed(%q) = %v, %v, want %v", endpoint, got, err, want)
-		}
-	}
-	if err := database.SuspendAccount(ctx, user.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := database.RelayEndpointAllowed(ctx, device.EndpointID); err != nil || got {
-		t.Fatalf("a suspended account's computer got through the relay: %v, %v", got, err)
-	}
-}

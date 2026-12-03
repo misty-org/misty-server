@@ -334,11 +334,11 @@ func TestBackupKeyWorksWithAge(t *testing.T) {
 
 func TestInputsAreAllRequired(t *testing.T) {
 	_, err := readInputs(func(string) string { return "" })
-	if err == nil || !strings.Contains(err.Error(), "CLOUDFLARE_API_TOKEN in <misty.root>/.env/server/cloudflare.env") || !strings.Contains(err.Error(), "GOOGLE_CLIENT_ID in <misty.root>/.env/server/google.env") {
+	if err == nil || !strings.Contains(err.Error(), "CLOUDFLARE_API_TOKEN in <MISTY_ROOT>/.env/server/cloudflare.env") {
 		t.Fatalf("expected every missing input, got %v", err)
 	}
-	if strings.Contains(err.Error(), "CLOUDFLARE_ACCOUNT_ID") || strings.Contains(err.Error(), "CLOUDFLARE_ZONE_ID") {
-		t.Fatalf("the account and zone come from Cloudflare: %v", err)
+	if !strings.Contains(err.Error(), "MISTY_HOSTNAME in misty.conf [server]") {
+		t.Fatalf("MISTY_HOSTNAME comes from misty.conf: %v", err)
 	}
 	names := resourceNames("a-very-long-hostname-that-goes-on.and-on.misty.example")
 	if len(names.LibraryBucket) > 63 || len(names.BackupBucket) > 63 {

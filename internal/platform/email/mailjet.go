@@ -9,14 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/mail"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/misty-org/misty-server/internal/platform/config"
 )
-
-const DefaultBaseURL = "https://api.mailjet.com"
 
 type Message struct {
 	To       string
@@ -37,41 +34,37 @@ type Client struct {
 	HTTP                *http.Client
 }
 
+var BaseURL = "https://api.mailjet.com"
+
 func FromEnv() (*Client, error) {
 	key := strings.TrimSpace(config.Getenv("MAILJET_API_KEY"))
 	secret := strings.TrimSpace(config.Getenv("MAILJET_SECRET_KEY"))
-	from := strings.TrimSpace(config.Getenv("MAILJET_FROM_EMAIL"))
-	if key == "" && secret == "" && from == "" {
+	from := strings.TrimSpace(config.Getenv("MISTY_EMAIL_FROM"))
+	switch strings.TrimSpace(config.Getenv("MISTY_EMAIL")) {
+	case "off":
+		if key != "" || secret != "" || from != "" {
+			return nil, errors.New("MISTY_EMAIL is off, so delete <MISTY_ROOT>/.env/server/mailjet.env (MISTY_EMAIL_FROM and the Mailjet keys)")
+		}
 		return nil, nil
+	case "on":
+	default:
+		return nil, errors.New("MISTY_EMAIL must be on or off: set it in misty.conf [server]")
 	}
-	if key == "" || secret == "" || from == "" {
-		return nil, errors.New("MAILJET_API_KEY, MAILJET_SECRET_KEY and MAILJET_FROM_EMAIL must all be set to send email")
+	if from == "" {
+		return nil, errors.New("MISTY_EMAIL is on, so MISTY_EMAIL_FROM is required: set it in <MISTY_ROOT>/.env/server/mailjet.env")
+	}
+	if key == "" || secret == "" {
+		return nil, errors.New("MISTY_EMAIL is on, so MAILJET_API_KEY and MAILJET_SECRET_KEY are required: set them in <MISTY_ROOT>/.env/server/mailjet.env")
 	}
 	if address, err := mail.ParseAddress(from); err != nil || address.Address != from {
-		return nil, errors.New("MAILJET_FROM_EMAIL must be a plain email address, such as hello@example.com")
+		return nil, errors.New("MISTY_EMAIL_FROM must be a plain email address, such as hello@example.com")
 	}
-	name := strings.TrimSpace(config.Getenv("MAILJET_FROM_NAME"))
-	if name == "" {
-		name = "Misty"
-	}
-	base := strings.TrimRight(strings.TrimSpace(config.Getenv("MAILJET_API_BASE_URL")), "/")
-	if base == "" {
-		base = DefaultBaseURL
-	}
-	u, err := url.Parse(base)
-	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && !(u.Scheme == "http" && loopback(u.Hostname()))) {
-		return nil, errors.New("MAILJET_API_BASE_URL must be an https URL (http only on loopback)")
-	}
-	return &Client{APIKey: key, SecretKey: secret, FromEmail: from, FromName: name, BaseURL: base, HTTP: &http.Client{Timeout: 15 * time.Second}}, nil
+	return &Client{APIKey: key, SecretKey: secret, FromEmail: from, FromName: "Misty", BaseURL: BaseURL, HTTP: &http.Client{Timeout: 15 * time.Second}}, nil
 }
 
 func Configured() bool {
 	client, err := FromEnv()
 	return err == nil && client != nil
-}
-
-func loopback(host string) bool {
-	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 type Error struct {
@@ -130,7 +123,7 @@ func (c *Client) Send(ctx context.Context, m Message) error {
 	}
 	base := c.BaseURL
 	if base == "" {
-		base = DefaultBaseURL
+		base = BaseURL
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v3.1/send", bytes.NewReader(raw))
 	if err != nil {

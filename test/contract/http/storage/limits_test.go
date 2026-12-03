@@ -2,19 +2,17 @@ package storage
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
+	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
 func TestDownloadsStopAtTheDailyLimitForEachPerson(t *testing.T) {
-	t.Setenv("MISTY_EGRESS_MAX_BYTES_PER_IDENTITY_DAY", "30")
 	s := apitest.Start(t)
+	s.Library.SetEgressBudget(api.EgressBudget{PerIdentityDailyBytes: 30, GlobalDailyBytes: api.DefaultEgressBudget().GlobalDailyBytes})
 	ana, ben := s.Person("ana"), s.Person("ben")
 	space := ana.Space("Studio")
 	ana.Invite(space, ben)
@@ -41,8 +39,8 @@ func TestDownloadsStopAtTheDailyLimitForEachPerson(t *testing.T) {
 }
 
 func TestDownloadsStopForEveryoneAtTheServersDailyLimit(t *testing.T) {
-	t.Setenv("MISTY_EGRESS_MAX_BYTES_PER_DAY", "30")
 	s := apitest.Start(t)
+	s.Library.SetEgressBudget(api.EgressBudget{PerIdentityDailyBytes: api.DefaultEgressBudget().PerIdentityDailyBytes, GlobalDailyBytes: 30})
 	ana, ben := s.Person("ana"), s.Person("ben")
 	space := ana.Space("Studio")
 	ana.Invite(space, ben)
@@ -63,23 +61,13 @@ func TestReconciliationFindsOrphanedMissingAndChangedObjects(t *testing.T) {
 		target := pathOf(t, started.Transfer.URL)
 		ana.Do(http.MethodPut, target, content).Want(http.StatusOK)
 		ana.Do(http.MethodPost, base+"/uploads/"+started.Upload.ID+"/finalize", nil, started.token()).Want(http.StatusOK)
-		return grantOf(t, target).Key
+		return s.Blobs.KeyOf(target)
 	}
-	removeStoredObject(t, keyOf("lost.txt", []byte("this one goes missing")))
-	corruptStoredObject(t, keyOf("changed.txt", []byte("this one changes")), []byte("changed beyond recognition"))
+	s.Blobs.Remove(keyOf("lost.txt", []byte("this one goes missing")))
+	s.Blobs.Corrupt(keyOf("changed.txt", []byte("this one changes")), []byte("changed beyond recognition"))
 	keyOf("fine.txt", []byte("this one is fine"))
-	orphan := filepath.Join(os.Getenv("MISTY_BLOB_DIR"), "library", "0123456789abcdef0123456789abcdef")
-	if err := os.WriteFile(orphan, []byte("nobody's"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	meta, _ := json.Marshal(map[string]any{"size": 8, "sha256": digest([]byte("nobody's"))})
-	if err := os.WriteFile(orphan+".meta", meta, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-3 * time.Hour)
-	if err := os.Chtimes(orphan, old, old); err != nil {
-		t.Fatal(err)
-	}
+	orphan := "library/0123456789abcdef0123456789abcdef"
+	s.Blobs.Plant(orphan, []byte("nobody's"), time.Now().Add(-3*time.Hour))
 	report, err := s.Library.ReconcileLibraryObjects(context.Background(), time.Hour, 250)
 	if err != nil {
 		t.Fatal(err)
@@ -87,8 +75,8 @@ func TestReconciliationFindsOrphanedMissingAndChangedObjects(t *testing.T) {
 	if report.OrphanObjectsDeleted != 1 || report.MissingPermanentObjects < 1 || report.MismatchedObjects < 1 || report.InventoryObjectsChecked != 3 {
 		t.Fatalf("report %+v", report)
 	}
-	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
-		t.Fatalf("the orphan is still there: %v", err)
+	if s.Blobs.Has(orphan) {
+		t.Fatal("the orphan is still there")
 	}
 	if _, err := s.Library.ReconcileLibraryObjects(context.Background(), 0, 0); err != nil {
 		t.Fatal(err)

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -17,7 +16,6 @@ import (
 	"github.com/misty-org/misty-server/internal/collab/admit"
 	"github.com/misty-org/misty-server/internal/collab/file"
 	"github.com/misty-org/misty-server/internal/collab/history"
-	"github.com/misty-org/misty-server/internal/platform/config"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/internal/platform/security"
@@ -37,12 +35,12 @@ type CollabService struct {
 	listener *pq.Listener
 }
 
-func NewCollabService(database *db.Database) (*CollabService, error) {
+func NewCollabService(database *db.Database, library api.LibraryObjectStore) (*CollabService, error) {
+	return NewCollabServiceAt(database, library, "")
+}
+
+func NewCollabServiceAt(database *db.Database, library api.LibraryObjectStore, self string) (*CollabService, error) {
 	signer, err := security.SessionSignerFromEnv()
-	if err != nil {
-		return nil, err
-	}
-	library, err := LibraryStoreFromEnv()
 	if err != nil {
 		return nil, err
 	}
@@ -51,8 +49,7 @@ func NewCollabService(database *db.Database) (*CollabService, error) {
 		return nil, fmt.Errorf("configure Space artifacts: %w", err)
 	}
 	store := database.CollabStore()
-	public := collabURLFromEnv()
-	self := strings.TrimRight(strings.TrimSpace(config.Getenv("MISTY_COLLAB_SELF_URL")), "/")
+	public := publicAPIOrigin()
 	rooms := collab.New(collab.Config{
 		Store:     store,
 		Gate:      collabGate(database, signer, publicAPIOrigin()),

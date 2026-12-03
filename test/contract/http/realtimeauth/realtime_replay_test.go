@@ -80,16 +80,3 @@ func TestACursorFromTheFutureAsksForAResync(t *testing.T) {
 		t.Fatalf("a resync carried events: %v", replay)
 	}
 }
-
-func TestTheIrohRelayIsNamedToConnectionsAndDeviceLists(t *testing.T) {
-	t.Setenv("IROH_RELAY_URL", "https://relay.misty.example/v1/relay")
-	l := startLive(t)
-	ana := l.Person("ana")
-	replay := l.replayFor(t, ticket(t, ana), "")
-	if replay.text("iroh_relay_url") != "https://relay.misty.example/v1/relay/" {
-		t.Fatalf("replay %v", replay)
-	}
-	if listed := ana.Do(http.MethodGet, "/v1/me/devices", nil).Want(http.StatusOK).Map(); listed["iroh_relay_url"] != "https://relay.misty.example/v1/relay/" {
-		t.Fatalf("devices %v", listed)
-	}
-}

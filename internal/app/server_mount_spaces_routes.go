@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -118,18 +116,11 @@ func (s *Server) StartRealtime() error {
 }
 
 func spaceLinkEncryptionKeyFromEnv() (string, error) {
-	if key := strings.TrimSpace(config.Getenv("SPACE_LINK_ENCRYPTION_KEY")); key != "" {
-		return key, nil
+	key := strings.TrimSpace(config.Getenv("SPACE_LINK_ENCRYPTION_KEY"))
+	if key == "" {
+		return "", fmt.Errorf("SPACE_LINK_ENCRYPTION_KEY is required: %s", inStack)
 	}
-	seed := strings.TrimSpace(config.Getenv("DOCUMENT_SIGNING_KEY"))
-	if seed == "" {
-		if strings.EqualFold(strings.TrimSpace(config.Getenv("MISTY_ENVIRONMENT")), "production") {
-			return "", fmt.Errorf("SPACE_LINK_ENCRYPTION_KEY is required in production")
-		}
-		seed = "misty-development-space-link-key"
-	}
-	sum := sha256.Sum256([]byte("misty-space-links:" + seed))
-	return base64.StdEncoding.EncodeToString(sum[:]), nil
+	return key, nil
 }
 
 func (s *Server) CleanupExpiredLibraryData(ctx context.Context, limit int) (int, error) {

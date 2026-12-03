@@ -315,10 +315,10 @@ func setupPageURL() string {
 }
 
 func websiteURL() string {
-	if site := strings.TrimRight(strings.TrimSpace(config.Getenv("MISTY_WEBSITE_URL")), "/"); site != "" {
-		return site
+	if strings.TrimSpace(config.Getenv("MISTY_ENVIRONMENT")) == "production" {
+		return "https://mistysys.com"
 	}
-	return "https://mistysys.com"
+	return "http://localhost:5174"
 }
 
 func SetupLink(serverOrigin, key string) string {
@@ -326,22 +326,19 @@ func SetupLink(serverOrigin, key string) string {
 }
 
 func serverHost(serverOrigin string) string {
-	host := strings.ToLower(strings.TrimSpace(config.Getenv("MISTY_HOSTNAME")))
-	if parsed, err := url.Parse(serverOrigin); host == "" && err == nil {
-		host = parsed.Host
+	parsed, err := url.Parse(serverOrigin)
+	if err != nil {
+		return ""
 	}
-	return host
+	return strings.ToLower(parsed.Host)
 }
 
-func publicServerOrigin(r *http.Request) string {
-	if parsed, err := url.Parse(strings.TrimSpace(config.Getenv("MISTY_PUBLIC_API_URL"))); err == nil && parsed.Scheme != "" && parsed.Host != "" {
-		return parsed.Scheme + "://" + parsed.Host
+func publicServerOrigin(*http.Request) string {
+	parsed, err := url.Parse(strings.TrimSpace(config.Getenv("MISTY_PUBLIC_API_URL")))
+	if err != nil {
+		return ""
 	}
-	scheme := "http"
-	if IsSecureRequest(r) {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host
+	return parsed.Scheme + "://" + parsed.Host
 }
 
 func writeOperatorError(w http.ResponseWriter, err error) {

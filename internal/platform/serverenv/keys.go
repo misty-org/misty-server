@@ -55,8 +55,6 @@ var Keys = []Key{
 	{Name: "DB_MIGRATION_PASSWORD", Purpose: "database-superuser-password", Format: Hex, Scope: FromRoot, Previous: "DB_MIGRATION_PASSWORD_PREVIOUS"},
 	{Name: "MISTY_BACKUP_AGE_IDENTITY", Purpose: "backup-age-identity", Format: AgeKey, Scope: FromRoot},
 	{Name: "LIVEKIT_API_SECRET", Purpose: "livekit-api-secret", Format: Hex},
-	{Name: "IROH_RELAY_ACCESS_TOKEN", Purpose: "iroh-relay-access", Format: Hex},
-	{Name: "MISTY_BLOB_SIGNING_KEY", Purpose: "blob-signing", Format: Base64},
 }
 
 const apiSecretPurpose = "api-secret"

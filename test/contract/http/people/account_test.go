@@ -88,7 +88,6 @@ func TestSigningOutAnotherSessionEndsItButNotThisOne(t *testing.T) {
 }
 
 func TestRemovingADeviceSignsItOut(t *testing.T) {
-	t.Setenv("IROH_RELAY_URL", "https://relay.journey.test/v1/relay/")
 	s := apitest.Start(t)
 	desk := s.Person("ana")
 	laptop := signInAgain(t, desk, "Laptop")
@@ -98,14 +97,13 @@ func TestRemovingADeviceSignsItOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	var devices struct {
-		Relay   string `json:"iroh_relay_url"`
 		Devices []struct {
 			ID     string `json:"id"`
 			Online bool   `json:"online"`
 		} `json:"devices"`
 	}
 	desk.Do(http.MethodGet, "/v1/me/devices", nil).Want(http.StatusOK).Decode(&devices)
-	if devices.Relay != "https://relay.journey.test/v1/relay/" || len(devices.Devices) != 1 || devices.Devices[0].ID != device.ID || devices.Devices[0].Online {
+	if len(devices.Devices) != 1 || devices.Devices[0].ID != device.ID || devices.Devices[0].Online {
 		t.Fatalf("devices %+v", devices.Devices)
 	}
 	ben := s.Person("ben")

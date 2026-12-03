@@ -53,7 +53,7 @@ func (monitor *healthMonitor) Handler() http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		snapshot, status := monitor.snapshot(r.Context())
-		snapshot.CollabURL = CollabURL(r)
+		snapshot.CollabURL = CollabURL()
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(snapshot)
 	}
@@ -105,16 +105,9 @@ func (monitor *healthMonitor) evaluate(ctx context.Context) (HealthSnapshot, int
 		version = "development"
 	}
 	environment := strings.TrimSpace(config.Getenv("MISTY_ENVIRONMENT"))
-	if environment == "" {
-		environment = "development"
-	}
-	release := strings.TrimSpace(config.Getenv("MISTY_RELEASE_CHANNEL"))
-	if release == "" {
-		release = environment
-	}
 	return HealthSnapshot{
 		Status: overall, Version: version, Environment: environment,
-		ReleaseChannel: release, GeneratedAt: now,
+		ReleaseChannel: environment, GeneratedAt: now,
 		UptimeSeconds: int64(now.Sub(monitor.startedAt).Seconds()), Checks: checks,
 	}, status
 }

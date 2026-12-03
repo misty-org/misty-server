@@ -384,18 +384,6 @@ func TestLiveKitDeleteFailureIsTriedAgain(t *testing.T) {
 	}
 }
 
-func TestLiveKitAdminURL(t *testing.T) {
-	for in, want := range map[string]string{
-		"wss://calls.example.com": "https://calls.example.com",
-		"ws://localhost:7880":     "http://localhost:7880",
-		"https://calls.example":   "https://calls.example",
-	} {
-		if got := liveKitAdminURL(in); got != want {
-			t.Errorf("liveKitAdminURL(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestLiveKitRemovesMembersFromTheirSpacesVoiceRooms(t *testing.T) {
 	h := newLiveKitHarness(t)
 	h.fake.setRoom("space:s1:voice:general", "PA", "PB")

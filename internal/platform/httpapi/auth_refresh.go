@@ -145,25 +145,6 @@ func RefreshSession(database *db.Database) http.HandlerFunc {
 			writeAccountSuspended(w)
 			return
 		}
-		if allowedEmails() != nil {
-			user, err := database.GetUserByID(claims.Subject)
-			if err != nil {
-				http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			if user != nil {
-				allowed, err := signInAllowed(r.Context(), database, user)
-				if err != nil {
-					http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
-					return
-				}
-				if !allowed {
-					clearAuthCookies(w, r)
-					writeEmailNotAllowed(w)
-					return
-				}
-			}
-		}
 		access, refresh, err := mintSessionPair(signer, claims.Subject, claims.SessionID, claims.ExpiresAt.Time)
 		if err != nil {
 			http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)

@@ -25,6 +25,7 @@ import (
 	"github.com/misty-org/misty-server/internal/collab/wire"
 	"github.com/misty-org/misty-server/internal/collab/ydoc"
 	"github.com/misty-org/misty-server/internal/platform/db"
+	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/internal/platform/security"
 	"github.com/misty-org/misty-server/test/testkit"
 )
@@ -61,9 +62,8 @@ func startInstance(t *testing.T, database *db.Database) *instance {
 	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	url := "http://" + server.Listener.Addr().String()
-	t.Setenv("MISTY_COLLAB_SELF_URL", url)
-	t.Setenv("MISTY_COLLAB_URL", url)
-	service, err := app.NewCollabService(database)
+	t.Setenv("MISTY_PUBLIC_API_URL", url+"/v1")
+	service, err := app.NewCollabServiceAt(database, api.NewMemoryLibraryObjectStore(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,10 +95,6 @@ func TestCollabLoad(t *testing.T) {
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	t.Setenv("MISTY_AUTH_SIGNING_KEY", base64.StdEncoding.EncodeToString(key))
-	t.Setenv("MISTY_ENVIRONMENT", "")
-	for _, name := range []string{"R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY", "R2_SECRET_KEY"} {
-		t.Setenv(name, "")
-	}
 	database := testkit.OpenDatabase(t)
 	ctx := context.Background()
 	user, err := database.CreateUserWithUsername("loadtester", "load@collab.test", "collab-load-"+base64.RawURLEncoding.EncodeToString(key[:6]))

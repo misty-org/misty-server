@@ -81,16 +81,21 @@ func comparePrereleaseIdentifiers(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-func minimumAppVersionMiddleware() (func(http.Handler) http.Handler, error) {
+func minimumAppVersion() (appVersion, error) {
 	raw := strings.TrimSpace(config.Getenv("MISTY_MIN_APP_VERSION"))
-	if raw == "" {
-		return func(next http.Handler) http.Handler { return next }, nil
-	}
 	minimum, ok := parseAppVersion(raw)
 	if !ok {
-		return nil, fmt.Errorf("MISTY_MIN_APP_VERSION must be a version such as 0.1.0 or 0.1.0-beta.2, not %q", raw)
+		return appVersion{}, fmt.Errorf("MISTY_MIN_APP_VERSION must be a version such as 0.1.0 or 0.1.0-beta.2, not %q: %s", raw, inMistyConf)
 	}
-	return requireAppVersion(minimum, raw), nil
+	return minimum, nil
+}
+
+func minimumAppVersionMiddleware() (func(http.Handler) http.Handler, error) {
+	minimum, err := minimumAppVersion()
+	if err != nil {
+		return nil, err
+	}
+	return requireAppVersion(minimum, strings.TrimSpace(config.Getenv("MISTY_MIN_APP_VERSION"))), nil
 }
 
 func requireAppVersion(minimum appVersion, label string) func(http.Handler) http.Handler {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	mailjet "github.com/misty-org/misty-server/internal/platform/email"
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
@@ -68,8 +69,11 @@ func outboxState(t *testing.T, s *apitest.Server, inviteID string) (string, bool
 func TestAnInvitationEmailIsQueuedAndCancelledWithTheInvitation(t *testing.T) {
 	t.Setenv("MAILJET_API_KEY", "journey-key")
 	t.Setenv("MAILJET_SECRET_KEY", "journey-secret")
-	t.Setenv("MAILJET_FROM_EMAIL", "hello@journey.test")
-	t.Setenv("MAILJET_API_BASE_URL", "http://127.0.0.1:9")
+	t.Setenv("MISTY_EMAIL", "on")
+	t.Setenv("MISTY_EMAIL_FROM", "hello@journey.test")
+	baseURL := mailjet.BaseURL
+	mailjet.BaseURL = "http://127.0.0.1:9"
+	t.Cleanup(func() { mailjet.BaseURL = baseURL })
 	s := apitest.Start(t)
 	ana, ben := s.Person("ana"), s.Person("ben")
 	space := ana.Space("Harbor")

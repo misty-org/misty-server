@@ -61,7 +61,7 @@ func TestACorruptedUploadIsRejectedAtFinalize(t *testing.T) {
 	started := startUpload(ana, base, attachmentBody("rot.txt", "text/plain", content))
 	target := pathOf(t, started.Transfer.URL)
 	ana.Do(http.MethodPut, target, content).Want(http.StatusOK)
-	corruptStoredObject(t, grantOf(t, target).Key, []byte("rotten"))
+	s.Blobs.Corrupt(s.Blobs.KeyOf(target), []byte("rotten"))
 	ana.Do(http.MethodPost, base+"/"+started.Upload.ID+"/finalize", nil, started.token()).Want(http.StatusUnprocessableEntity)
 }
 
@@ -75,7 +75,7 @@ func TestTheSameFileUploadedTwiceIsKeptOnce(t *testing.T) {
 	ana.Do(http.MethodPut, pathOf(t, first.Transfer.URL), content).Want(http.StatusOK)
 	ana.Do(http.MethodPost, base+"/uploads/"+first.Upload.ID+"/finalize", nil, first.token()).Want(http.StatusOK)
 	secondID := attach(t, ana, base, "two.txt", content)
-	removeStoredObject(t, grantOf(t, pathOf(t, first.Transfer.URL)).Key)
+	s.Blobs.Remove(s.Blobs.KeyOf(first.Transfer.URL))
 	thirdID := attach(t, ana, base, "three.txt", content)
 	for _, id := range []string{secondID, thirdID} {
 		if got := fetchDownload(t, ana, "/v1/spaces/"+space+"/attachments/"+id+"/download"); string(got) != string(content) {

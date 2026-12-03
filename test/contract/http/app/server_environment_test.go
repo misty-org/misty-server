@@ -9,55 +9,21 @@ import (
 	. "github.com/misty-org/misty-server/internal/app"
 )
 
-func TestValidateProductionEnvironmentRejectsInvalidURLAndPort(t *testing.T) {
-	t.Setenv("MISTY_ENVIRONMENT", "production")
-	values := productionCoreValues()
-	values["MISTY_PUBLIC_API_URL"] = "http://api.example.com/v1"
-	for key, value := range values {
-		t.Setenv(key, value)
-	}
-	if err := ValidateProductionEnvironment(); err == nil || !strings.Contains(err.Error(), "https") {
-		t.Fatalf("validateProductionEnvironment() error = %v, want https rejection", err)
-	}
-
-	t.Setenv("MISTY_PUBLIC_API_URL", "https://api.example.com/v1")
-	t.Setenv("PORT", "70000")
-	if err := ValidateProductionEnvironment(); err == nil || !strings.Contains(err.Error(), "PORT") {
-		t.Fatalf("validateProductionEnvironment() error = %v, want invalid PORT rejection", err)
-	}
-
-	t.Setenv("PORT", "8080")
-	if err := ValidateProductionEnvironment(); err != nil {
-		t.Fatal(err)
-	}
-
-}
-
-func TestCreateServerConfiguresIndependentDevelopmentLibrary(t *testing.T) {
-	t.Setenv("R2_ENDPOINT", "")
-	t.Setenv("R2_BUCKET", "")
-	t.Setenv("R2_ACCESS_KEY", "")
-	t.Setenv("R2_SECRET_KEY", "")
-	t.Setenv("MISTY_ENVIRONMENT", "")
-
-	server, err := CreateServer()
-	if err != nil {
-		t.Fatalf("CreateServer() error = %v", err)
-	}
+func TestCreateServerConfiguresTheSpaceLibrary(t *testing.T) {
+	server := newServer(t)
 	if server.Library == nil || server.LibraryStore == nil {
 		t.Fatal("CreateServer() did not configure the Space Library")
 	}
 }
 
-func TestAllowedCORSOriginsRejectsWildcards(t *testing.T) {
-	t.Setenv("MISTY_ALLOWED_ORIGINS", "https://app.misty.example, https://*, http://evil.example/*")
-	origins := AllowedCORSOrigins()
-	joined := strings.Join(origins, ",")
-	if !strings.Contains(joined, "https://app.misty.example") {
-		t.Fatalf("configured exact origin missing: %v", origins)
+func TestAllowedCORSOriginsAreFixed(t *testing.T) {
+	t.Setenv("MISTY_ENVIRONMENT", "production")
+	if got := strings.Join(AllowedCORSOrigins(), ","); got != "tauri://localhost,http://tauri.localhost,https://tauri.localhost,https://mistysys.com" {
+		t.Fatalf("production origins %s", got)
 	}
-	if strings.Contains(joined, "*") {
-		t.Fatalf("wildcard origin was accepted: %v", origins)
+	t.Setenv("MISTY_ENVIRONMENT", "development")
+	if got := strings.Join(AllowedCORSOrigins(), ","); !strings.Contains(got, "http://localhost:5174") || !strings.Contains(got, "http://127.0.0.1:5173") {
+		t.Fatalf("development origins %s", got)
 	}
 }
 
@@ -76,7 +42,6 @@ func TestAllowedCORSOriginAcceptsViteLoopbackPorts(t *testing.T) {
 
 func TestProductionCORSRejectsLoopbackOrigins(t *testing.T) {
 	t.Setenv("MISTY_ENVIRONMENT", "production")
-	t.Setenv("MISTY_ALLOWED_ORIGINS", "")
 	for _, origin := range []string{"http://localhost:5173", "http://127.0.0.1:5173", "http://127.0.0.1:5200", "http://[::1]:5175"} {
 		if IsAllowedCORSOrigin(origin) {
 			t.Fatalf("production accepted credentialed origin %q", origin)
@@ -88,12 +53,7 @@ func TestProductionCORSRejectsLoopbackOrigins(t *testing.T) {
 }
 
 func TestCORSAllowsAppOrigins(t *testing.T) {
-	t.Setenv("MISTY_ALLOWED_ORIGINS", "https://web.misty.example")
-
-	server, err := CreateServer()
-	if err != nil {
-		t.Fatalf("CreateServer() error = %v", err)
-	}
+	server := newServer(t)
 	if err := server.MountHandlers(); err != nil {
 		t.Fatalf("MountHandlers() error = %v", err)
 	}
@@ -101,7 +61,7 @@ func TestCORSAllowsAppOrigins(t *testing.T) {
 	for _, origin := range []string{
 		"tauri://localhost",
 		"http://127.0.0.1:5174",
-		"https://web.misty.example",
+		"https://mistysys.com",
 	} {
 		req := httptest.NewRequest(http.MethodOptions, "/api/login", nil)
 		req.Header.Set("Origin", origin)

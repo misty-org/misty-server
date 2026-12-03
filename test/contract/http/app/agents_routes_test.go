@@ -4,15 +4,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	. "github.com/misty-org/misty-server/internal/app"
 )
 
 func TestAgentRoutesRequireAuthentication(t *testing.T) {
-	server, err := CreateServer()
-	if err != nil {
-		t.Fatal(err)
-	}
+	server := newServer(t)
 	if err := server.MountHandlers(); err != nil {
 		t.Fatal(err)
 	}

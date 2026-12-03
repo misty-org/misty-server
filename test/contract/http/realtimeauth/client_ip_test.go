@@ -4,20 +4,11 @@ import (
 	"net/http"
 	"testing"
 
-	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
 const badSetupKey = "misty_setup_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-func proxyServer(t *testing.T, trust string) *apitest.Server {
-	t.Helper()
-	t.Setenv("TRUST_PROXY_HEADERS", trust)
-	t.Setenv("TRUSTED_PROXY_CIDRS", "198.51.100.0/24, 192.0.2.77")
-	api.ResetTrustedProxyCacheForTest()
-	t.Cleanup(api.ResetTrustedProxyCacheForTest)
-	return apitest.Start(t)
-}
 
 func redeemFrom(s *apitest.Server, address string, headers apitest.Header) apitest.Response {
 	client := s.Anonymous()
@@ -26,15 +17,15 @@ func redeemFrom(s *apitest.Server, address string, headers apitest.Header) apite
 }
 
 func TestBehindATrustedProxyTheForwardedClientIsTheOneLockedOut(t *testing.T) {
-	s := proxyServer(t, "true")
+	s := apitest.Start(t)
 	for i := 0; i < 10; i++ {
 		redeemFrom(s, "10.0.0.7:443", apitest.Header{"X-Forwarded-For": "203.0.113.7"}).Want(http.StatusUnauthorized)
 	}
 	redeemFrom(s, "10.0.0.7:443", apitest.Header{"X-Forwarded-For": "203.0.113.7"}).Want(http.StatusTooManyRequests)
 	redeemFrom(s, "10.0.0.7:443", apitest.Header{"X-Forwarded-For": "203.0.113.7, 10.0.0.9"}).Want(http.StatusTooManyRequests)
-	redeemFrom(s, "[::1]:443", apitest.Header{"X-Forwarded-For": "198.51.100.200, 203.0.113.7:5555"}).Want(http.StatusTooManyRequests)
-	redeemFrom(s, "198.51.100.4:443", apitest.Header{"CF-Connecting-IP": "203.0.113.7"}).Want(http.StatusTooManyRequests)
-	redeemFrom(s, "192.0.2.77:443", apitest.Header{"X-Real-IP": "203.0.113.7"}).Want(http.StatusTooManyRequests)
+	redeemFrom(s, "[::1]:443", apitest.Header{"X-Forwarded-For": "192.168.1.200, 203.0.113.7:5555"}).Want(http.StatusTooManyRequests)
+	redeemFrom(s, "172.16.0.4:443", apitest.Header{"CF-Connecting-IP": "203.0.113.7"}).Want(http.StatusTooManyRequests)
+	redeemFrom(s, "192.168.0.77:443", apitest.Header{"X-Real-IP": "203.0.113.7"}).Want(http.StatusTooManyRequests)
 
 	redeemFrom(s, "10.0.0.7:443", apitest.Header{"X-Forwarded-For": "203.0.113.8"}).Want(http.StatusUnauthorized)
 	redeemFrom(s, "10.0.0.7:443", apitest.Header{"X-Forwarded-For": "[2001:db8::7]:443"}).Want(http.StatusUnauthorized)
@@ -44,13 +35,13 @@ func TestBehindATrustedProxyTheForwardedClientIsTheOneLockedOut(t *testing.T) {
 	redeemFrom(s, "192.0.2.50:443", apitest.Header{"CF-Connecting-IP": "203.0.113.7", "X-Real-IP": "203.0.113.7"}).Want(http.StatusUnauthorized)
 }
 
-func TestWithoutProxyTrustForwardedHeadersAreIgnored(t *testing.T) {
-	s := proxyServer(t, "")
+func TestFromAnUntrustedPeerForwardedHeadersAreIgnored(t *testing.T) {
+	s := apitest.Start(t)
 	for i := 0; i < 10; i++ {
-		redeemFrom(s, "10.0.0.20:443", apitest.Header{"X-Forwarded-For": "203.0.113.30"}).Want(http.StatusUnauthorized)
+		redeemFrom(s, "198.51.100.20:443", apitest.Header{"X-Forwarded-For": "203.0.113.30"}).Want(http.StatusUnauthorized)
 	}
-	redeemFrom(s, "10.0.0.20:443", apitest.Header{"X-Forwarded-For": "203.0.113.31", "CF-Connecting-IP": "203.0.113.32"}).Want(http.StatusTooManyRequests)
-	redeemFrom(s, "10.0.0.21:443", apitest.Header{"X-Forwarded-For": "203.0.113.30"}).Want(http.StatusUnauthorized)
+	redeemFrom(s, "198.51.100.20:443", apitest.Header{"X-Forwarded-For": "203.0.113.31", "CF-Connecting-IP": "203.0.113.32"}).Want(http.StatusTooManyRequests)
+	redeemFrom(s, "198.51.100.21:443", apitest.Header{"X-Forwarded-For": "203.0.113.30"}).Want(http.StatusUnauthorized)
 }
 
 func TestSetupKeysRefuseMalformedAndSuspendedRedemptions(t *testing.T) {

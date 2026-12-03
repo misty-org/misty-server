@@ -46,6 +46,7 @@ export default async function globalSetup(project: TestProject) {
     const fixture = start(fixtureBinary, ["-addr", "127.0.0.1:0"], baseEnv({
       ...databaseEnv(postgres.app),
       MISTY_AUTH_SIGNING_KEY: signingKey,
+      MISTY_SPACE_LEVELS: "unlimited",
     }));
     cleanups.push(() => fixture.stop());
     const listening = await fixture.waitFor(/fixture listening on (\S+)/);

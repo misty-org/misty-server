@@ -1,24 +1,35 @@
 name: misty-server
 
+# What Misty decides comes from misty.conf [server], and everything about a provider from its file in
+# MISTY_ENV_DIR, the .env/server folder; you load both into the shell before running Compose.
 x-api-image: &api-image
-  image: ${MISTY_API_IMAGE:-misty-server:local}
+  image: misty-server:local
   build:
     context: .
     dockerfile: Dockerfile
+    args:
+      MISTY_SERVER_VERSION: ${MISTY_SERVER_VERSION:?set MISTY_SERVER_VERSION to this checkout's commit (git rev-parse HEAD)}
 
 services:
   postgres:
     image: pgvector/pgvector:pg16@sha256:1d533553fefe4f12e5d80c7b80622ba0c382abb5758856f52983d8789179f0fb
     logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
     restart: unless-stopped
+    # DB_MIGRATION_PASSWORD, the owner's password, which you make once.
+    env_file:
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/database.env
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        POSTGRES_PASSWORD="$${DB_MIGRATION_PASSWORD:?set DB_MIGRATION_PASSWORD in database.env}"
+        export POSTGRES_PASSWORD
+        exec env -u DB_PASSWORD -u DB_MIGRATION_PASSWORD docker-entrypoint.sh postgres
     environment:
-      POSTGRES_USER: ${DB_MIGRATION_USER:-misty}
-      POSTGRES_PASSWORD: ${DB_MIGRATION_PASSWORD:-misty}
-      POSTGRES_DB: ${DB_NAME:-misty_server}
-      MISTY_APP_DB_USER: ${DB_USER:-misty_app}
-      MISTY_APP_DB_PASSWORD: ${DB_PASSWORD:-misty}
+      POSTGRES_USER: ${DB_MIGRATION_USER:?set DB_MIGRATION_USER in database.env in MISTY_ENV_DIR}
+      POSTGRES_DB: ${DB_NAME:?set DB_NAME in database.env in MISTY_ENV_DIR}
     ports:
-      - "127.0.0.1:${DB_PORT:-5435}:5432"
+      - "127.0.0.1:${DB_PORT:?set DB_PORT in database.env in MISTY_ENV_DIR}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -37,22 +48,15 @@ services:
         api: service:misty-api
     logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
     restart: "no"
+    # DB_MIGRATION_PASSWORD and DB_PASSWORD, which you make once.
+    env_file:
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/database.env
     environment:
       PGHOST: postgres
       PGPORT: "5432"
-      PGDATABASE: ${DB_NAME:-misty_server}
-      PGUSER: ${DB_MIGRATION_USER:-misty}
-      PGPASSWORD: ${DB_MIGRATION_PASSWORD:-misty}
-      MISTY_APP_DB_USER: ${DB_USER:-misty_app}
-      MISTY_APP_DB_PASSWORD: ${DB_PASSWORD:-misty}
-      GOOSE_DRIVER: postgres
-      GOOSE_DBSTRING: >-
-        host=postgres port=5432
-        user=${DB_MIGRATION_USER:-misty}
-        password=${DB_MIGRATION_PASSWORD:-misty}
-        dbname=${DB_NAME:-misty_server}
-        sslmode=disable
-      GOOSE_MIGRATION_DIR: /app/migrations
+      DB_NAME: ${DB_NAME:?set DB_NAME in database.env in MISTY_ENV_DIR}
+      DB_USER: ${DB_USER:?set DB_USER in database.env in MISTY_ENV_DIR}
+      DB_MIGRATION_USER: ${DB_MIGRATION_USER:?set DB_MIGRATION_USER in database.env in MISTY_ENV_DIR}
     depends_on:
       postgres:
         condition: service_healthy
@@ -63,57 +67,46 @@ services:
     container_name: misty-api
     logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
     restart: unless-stopped
+    # Secrets only: the R2 keys, the metrics token, the Google client, Mailjet's keys while
+    # MISTY_EMAIL is on, and the keys you make once.
     env_file:
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/runtime.env
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/storage.env
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/metrics.env
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/oauth.env
+      - path: ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/mailjet.env
         required: false
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/database.env
-        required: false
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/storage.env
-        required: false
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/observability.env
-        required: false
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/mailjet.env
-        required: false
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/google.env
-        required: false
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/crypto/documents.env
-        required: false
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/crypto/spaces.env
-        required: false
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/crypto/services.env
-        required: false
-      # LIVEKIT_API_SECRET, which `misty server up` makes once.
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/crypto/livekit.env
-        required: false
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/misty.env
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/livekit.env
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/database.env
     environment:
-      PORT: "8080"
       MISTY_ENVIRONMENT: development
+      # misty.conf's [server] settings, loaded into the shell.
+      MISTY_HOSTNAME: ${MISTY_HOSTNAME:?set MISTY_HOSTNAME in misty.conf [server]}
+      MISTY_OWNER_EMAIL: ${MISTY_OWNER_EMAIL:?set MISTY_OWNER_EMAIL in misty.conf [server]}
+      MISTY_OPEN_SIGNUP: "on"
+      MISTY_EMAIL: ${MISTY_EMAIL:?set MISTY_EMAIL to on or off in misty.conf [server]}
+      MISTY_SIGNUP_LIMITS: unlimited
+      MISTY_SPACE_LEVELS: unlimited
+      MISTY_MIN_APP_VERSION: ${MISTY_MIN_APP_VERSION:?set MISTY_MIN_APP_VERSION in misty.conf [server]}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in oauth.env in MISTY_ENV_DIR}
+      # The development bucket; its keys are in storage.env.
+      R2_ENDPOINT: ${R2_ENDPOINT:?set R2_ENDPOINT in storage.env in MISTY_ENV_DIR}
+      R2_BUCKET: ${R2_BUCKET:?set R2_BUCKET in storage.env in MISTY_ENV_DIR}
       # Calls go through LiveKit below, its signalling forwarded by the API from /v1/calls/rtc.
-      LIVEKIT_URL: "${MISTY_DEV_API_ORIGIN:?run misty setup cloudflare}/v1/calls"
+      LIVEKIT_URL: "${MISTY_DEV_API_ORIGIN:?set MISTY_DEV_API_ORIGIN in cloudflare.env in MISTY_ENV_DIR}/v1/calls"
       LIVEKIT_API_KEY: misty
       # The API reaches LiveKit on the Docker network: its admin API, to end calls left with one
       # person, and its signalling, which it forwards from /v1/calls/rtc.
       LIVEKIT_ADMIN_URL: http://livekit:7880
-      # The person's computers reach each other through the iroh relay below, which the API forwards
-      # from /v1/relay/.
-      IROH_RELAY_URL: "${MISTY_DEV_API_ORIGIN:?run misty setup cloudflare}/v1/relay/"
-      IROH_RELAY_ADMIN_URL: http://iroh-relay:3340
       # The API stays publicly reachable for callbacks, while the development
       # website runs only on localhost through Vite.
-      MISTY_PUBLIC_API_URL: "${MISTY_DEV_API_ORIGIN:?run misty setup cloudflare}/v1"
-      MISTY_ALLOWED_ORIGINS: "${MISTY_DEV_ALLOWED_ORIGINS:-tauri://localhost,http://tauri.localhost,https://tauri.localhost,http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174}"
+      MISTY_PUBLIC_API_URL: "${MISTY_DEV_API_ORIGIN:?set MISTY_DEV_API_ORIGIN in cloudflare.env in MISTY_ENV_DIR}/v1"
       DB_HOST: postgres
       DB_PORT: "5432"
-      DB_USER: ${DB_USER:-misty_app}
-      DB_PASSWORD: ${DB_PASSWORD:-misty}
-      DB_NAME: ${DB_NAME:-misty_server}
-      DB_MIGRATION_USER: ""
+      DB_USER: ${DB_USER:?set DB_USER in database.env in MISTY_ENV_DIR}
+      DB_NAME: ${DB_NAME:?set DB_NAME in database.env in MISTY_ENV_DIR}
       DB_MIGRATION_PASSWORD: ""
       CLOUDFLARE_API_TOKEN: ""
-      # Where files are kept when R2 isn't configured: the blobs volume.
-      MISTY_BLOB_DIR: /var/lib/misty/library
-    volumes:
-      - blobs:/var/lib/misty/library
     depends_on:
       setup:
         condition: service_completed_successfully
@@ -127,26 +120,27 @@ services:
       timeout: 5s
       retries: 3
     ports:
-      - "127.0.0.1:${MISTY_HOST_PORT:-8081}:8080"
+      - "127.0.0.1:8081:8080"
     networks: [edge, database]
 
   # LiveKit carries calls (DMs and Space voice channels), as on a deployed server (compose.yml),
   # always on here. Calls are end-to-end encrypted between the people's computers, so neither the
   # server nor LiveKit can hear or see them. Signalling reaches it through the API; sound and
   # video are UDP, which a tunnel can't carry, so they go straight to this Mac at the local network
-  # address `misty server up` finds (MISTY_DEV_LAN_IP). Someone on another network needs UDP
-  # 3478 and 7882 and TCP 7881 forwarded to this Mac.
+  # address you set as MISTY_DEV_LAN_IP, on the ports livekit.env names, the
+  # same inside and out, since LiveKit tells each person the ports to reach it at. Someone on another
+  # network needs MISTY_LIVEKIT_TCP_PORT (TCP), MISTY_LIVEKIT_UDP_PORT and MISTY_LIVEKIT_TURN_UDP_PORT (UDP)
+  # forwarded to this Mac.
   livekit:
     image: livekit/livekit-server:v1.8.4
     logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
     restart: unless-stopped
     env_file:
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/crypto/livekit.env
-        required: false
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/livekit.env
     entrypoint:
       - /bin/sh
       - -ec
-      - 'export LIVEKIT_KEYS="misty: $${LIVEKIT_API_SECRET:?run misty server up}"; unset LIVEKIT_API_SECRET; exec /livekit-server'
+      - 'export LIVEKIT_KEYS="misty: $${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET in livekit.env}"; unset LIVEKIT_API_SECRET; exec /livekit-server'
     environment:
       LIVEKIT_CONFIG: |
         port: 7880
@@ -164,39 +158,18 @@ services:
           urls:
             - http://misty-api:8080/v1/calls/livekit-events
         rtc:
-          tcp_port: 7881
-          udp_port: 7882
+          tcp_port: ${MISTY_LIVEKIT_TCP_PORT:?set MISTY_LIVEKIT_TCP_PORT in livekit.env in MISTY_ENV_DIR}
+          udp_port: ${MISTY_LIVEKIT_UDP_PORT:?set MISTY_LIVEKIT_UDP_PORT in livekit.env in MISTY_ENV_DIR}
           # The address other computers reach this Mac at; inside Docker LiveKit can't see it.
-          node_ip: "${MISTY_DEV_LAN_IP:-127.0.0.1}"
+          node_ip: "${MISTY_DEV_LAN_IP:?set MISTY_DEV_LAN_IP to this Mac's local network address}"
           use_external_ip: false
         turn:
           enabled: true
-          udp_port: 3478
+          udp_port: ${MISTY_LIVEKIT_TURN_UDP_PORT:?set MISTY_LIVEKIT_TURN_UDP_PORT in livekit.env in MISTY_ENV_DIR}
     ports:
-      - "7881:7881"
-      - "3478:3478/udp"
-      - "7882:7882/udp"
-    networks: [edge]
-
-  # The iroh relay carries the person's computers to each other when they can't connect directly, as on
-  # a deployed server (compose.yml), always on here. Its traffic comes through the API at /v1/relay/.
-  # A development stack has no relay token, so it lets any endpoint in.
-  iroh-relay:
-    image: n0computer/iroh-relay:v1.5.0
-    logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
-    restart: unless-stopped
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - 'printf "%s" "$$IROH_RELAY_CONFIG" > /tmp/iroh-relay.toml; exec /iroh-relay --config-path /tmp/iroh-relay.toml'
-    environment:
-      RUST_LOG: warn
-      IROH_RELAY_CONFIG: |
-        enable_relay = true
-        http_bind_addr = "[::]:3340"
-        enable_quic_addr_discovery = false
-        enable_metrics = false
-        access = "everyone"
+      - "${MISTY_LIVEKIT_TCP_PORT:?set MISTY_LIVEKIT_TCP_PORT in livekit.env in MISTY_ENV_DIR}:${MISTY_LIVEKIT_TCP_PORT:?set MISTY_LIVEKIT_TCP_PORT in livekit.env in MISTY_ENV_DIR}"
+      - "${MISTY_LIVEKIT_TURN_UDP_PORT:?set MISTY_LIVEKIT_TURN_UDP_PORT in livekit.env in MISTY_ENV_DIR}:${MISTY_LIVEKIT_TURN_UDP_PORT:?set MISTY_LIVEKIT_TURN_UDP_PORT in livekit.env in MISTY_ENV_DIR}/udp"
+      - "${MISTY_LIVEKIT_UDP_PORT:?set MISTY_LIVEKIT_UDP_PORT in livekit.env in MISTY_ENV_DIR}:${MISTY_LIVEKIT_UDP_PORT:?set MISTY_LIVEKIT_UDP_PORT in livekit.env in MISTY_ENV_DIR}/udp"
     networks: [edge]
 
   tunnel:
@@ -218,11 +191,10 @@ services:
     restart: unless-stopped
 
     env_file:
-      - path: ${MISTY_ENV_DIR:-~/.misty/dev/default/.env/server}/cloudflare.env
-        required: false
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/cloudflare.env
 
     environment:
-      CLOUDFLARE_TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?run misty setup cloudflare}
+      CLOUDFLARE_TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in cloudflare.env}
 
     entrypoint: ["/bin/sh", "-c"]
     command:
@@ -251,7 +223,6 @@ services:
 
 volumes:
   pgdata:
-  blobs:
 
 networks:
   edge:

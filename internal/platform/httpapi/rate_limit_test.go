@@ -30,8 +30,6 @@ func TestSlidingWindowLimiter(t *testing.T) {
 }
 
 func TestClientIPUsesForwardedIPWhenTrusted(t *testing.T) {
-	t.Setenv("TRUST_PROXY_HEADERS", "true")
-
 	req := httptest.NewRequest("POST", "/login", nil)
 	req.RemoteAddr = "10.0.0.8:1234"
 	req.Header.Set("X-Forwarded-For", "203.0.113.5, 10.0.0.8")
@@ -41,13 +39,13 @@ func TestClientIPUsesForwardedIPWhenTrusted(t *testing.T) {
 	}
 }
 
-func TestClientIPIgnoresForwardedHeadersByDefault(t *testing.T) {
+func TestClientIPIgnoresForwardedHeadersFromAnUntrustedPeer(t *testing.T) {
 	req := httptest.NewRequest("POST", "/auth/forgot", nil)
-	req.RemoteAddr = "10.0.0.8:1234"
+	req.RemoteAddr = "198.51.100.8:1234"
 	req.Header.Set("X-Forwarded-For", "203.0.113.5")
 	req.Header.Set("X-Real-IP", "203.0.113.6")
 
-	if got := ClientIPFromRequest(req); got != "10.0.0.8" {
+	if got := ClientIPFromRequest(req); got != "198.51.100.8" {
 		t.Fatalf("clientIPFromRequest() = %q, want remote address", got)
 	}
 }

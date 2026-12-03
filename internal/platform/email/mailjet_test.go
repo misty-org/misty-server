@@ -88,34 +88,34 @@ func TestSendTimesOut(t *testing.T) {
 	}
 }
 
-func TestFromEnvNeedsAllThreeOrNone(t *testing.T) {
-	for _, name := range []string{"MAILJET_API_KEY", "MAILJET_SECRET_KEY", "MAILJET_FROM_EMAIL", "MAILJET_FROM_NAME", "MAILJET_API_BASE_URL"} {
+func TestFromEnvFollowsMistyEmail(t *testing.T) {
+	for _, name := range []string{"MAILJET_API_KEY", "MAILJET_SECRET_KEY", "MISTY_EMAIL_FROM"} {
 		t.Setenv(name, "")
 	}
+	t.Setenv("MISTY_EMAIL", "")
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("an unset MISTY_EMAIL was accepted")
+	}
+	t.Setenv("MISTY_EMAIL", "off")
 	if c, err := FromEnv(); c != nil || err != nil {
-		t.Fatalf("unset = %v %v", c, err)
+		t.Fatalf("off = %v %v", c, err)
 	}
 	t.Setenv("MAILJET_API_KEY", "k")
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("a Mailjet key was accepted while email is off")
+	}
+	t.Setenv("MISTY_EMAIL", "on")
 	if _, err := FromEnv(); err == nil {
 		t.Fatal("a partial configuration was accepted")
 	}
 	t.Setenv("MAILJET_SECRET_KEY", "s")
-	t.Setenv("MAILJET_FROM_EMAIL", "Misty <hello@mistysys.com>")
+	t.Setenv("MISTY_EMAIL_FROM", "Misty <hello@mistysys.com>")
 	if _, err := FromEnv(); err == nil {
 		t.Fatal("a named from address was accepted")
 	}
-	t.Setenv("MAILJET_FROM_EMAIL", "hello@mistysys.com")
+	t.Setenv("MISTY_EMAIL_FROM", "hello@mistysys.com")
 	c, err := FromEnv()
-	if err != nil || c.FromName != "Misty" || c.BaseURL != DefaultBaseURL || c.HTTP.Timeout == 0 {
+	if err != nil || c.FromName != "Misty" || c.BaseURL != BaseURL || c.HTTP.Timeout == 0 {
 		t.Fatalf("config = %+v %v", c, err)
-	}
-	t.Setenv("MAILJET_API_BASE_URL", "http://mailjet.example")
-	if _, err := FromEnv(); err == nil {
-		t.Fatal("a plain-http API URL was accepted")
-	}
-	t.Setenv("MAILJET_API_BASE_URL", "http://127.0.0.1:9999/")
-	t.Setenv("MAILJET_FROM_NAME", "Misty Pro")
-	if c, err = FromEnv(); err != nil || c.BaseURL != "http://127.0.0.1:9999" || c.FromName != "Misty Pro" {
-		t.Fatalf("test config = %+v %v", c, err)
 	}
 }

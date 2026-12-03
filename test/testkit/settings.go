@@ -14,7 +14,7 @@ func testKey(purpose string) string {
 }
 
 var testSettings = [][2]string{
-	{"MISTY_HOSTNAME", "api.misty.test"},
+	{"MISTY_URL", "api.misty.test"},
 	{"MISTY_OWNER_EMAIL", "owner@misty.test"},
 	{"MISTY_OPEN_SIGNUP", "off"},
 	{"MISTY_EMAIL", "off"},

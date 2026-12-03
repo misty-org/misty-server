@@ -122,7 +122,7 @@ func TestServerEnvGivesTheAPIItsKeysAndNothingMore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	values["MISTY_ENVIRONMENT"], values["MISTY_HOSTNAME"] = "production", "cloud.misty.example"
+	values["MISTY_ENVIRONMENT"], values["MISTY_URL"] = "production", "cloud.misty.example"
 	defaults, err := serverenv.Defaults(func(name string) string { return values[name] })
 	if err != nil {
 		t.Fatal(err)
@@ -337,8 +337,8 @@ func TestInputsAreAllRequired(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "CLOUDFLARE_API_TOKEN in <MISTY_ROOT>/.env/server/cloudflare.env") {
 		t.Fatalf("expected every missing input, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "MISTY_HOSTNAME in misty.conf [server]") {
-		t.Fatalf("MISTY_HOSTNAME comes from misty.conf: %v", err)
+	if !strings.Contains(err.Error(), "MISTY_URL in misty.conf [server]") {
+		t.Fatalf("MISTY_URL comes from misty.conf: %v", err)
 	}
 	names := resourceNames("a-very-long-hostname-that-goes-on.and-on.misty.example")
 	if len(names.LibraryBucket) > 63 || len(names.BackupBucket) > 63 {

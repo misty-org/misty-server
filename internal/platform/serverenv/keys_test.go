@@ -85,7 +85,7 @@ func TestDefaultsFillOnlyWhatIsUnset(t *testing.T) {
 	env := map[string]string{
 		APISecretName:               api,
 		VersionsName:                "auth-signing=2/1",
-		"MISTY_HOSTNAME":            "Cloud.Misty.Example",
+		"MISTY_URL":                 "Cloud.Misty.Example",
 		"MISTY_ENVIRONMENT":         "production",
 		"MISTY_OPERATOR_TOKEN":      "misty_op_stored",
 		"DB_MIGRATION_PASSWORD":     "",

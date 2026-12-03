@@ -21,7 +21,7 @@ func newServer(t *testing.T) *Server {
 func productionSettings() map[string]string {
 	return map[string]string{
 		"MISTY_ENVIRONMENT":         "production",
-		"MISTY_HOSTNAME":            "api.example.com",
+		"MISTY_URL":                 "api.example.com",
 		"MISTY_OWNER_EMAIL":         "owner@example.com",
 		"MISTY_OPEN_SIGNUP":         "off",
 		"MISTY_EMAIL":               "off",

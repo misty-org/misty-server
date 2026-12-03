@@ -27,7 +27,7 @@ func issuedKey(t *testing.T, body map[string]any) string {
 func operatorServer(t *testing.T) http.Handler {
 	t.Helper()
 	t.Setenv("MISTY_PUBLIC_API_URL", "https://cloud.misty.example/v1")
-	t.Setenv("MISTY_HOSTNAME", "cloud.misty.example")
+	t.Setenv("MISTY_URL", "cloud.misty.example")
 	database := testkit.OpenDatabase(t)
 	guard := NewSuspensionGuard(database)
 	router := chi.NewRouter()

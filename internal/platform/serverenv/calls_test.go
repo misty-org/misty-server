@@ -16,7 +16,7 @@ func TestProductionAlwaysDerivesCalls(t *testing.T) {
 	secret := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))
 	values := map[string]string{
 		APISecretName:       secret,
-		"MISTY_HOSTNAME":    "Misty.Example.com",
+		"MISTY_URL":         "Misty.Example.com",
 		"MISTY_ENVIRONMENT": "production",
 	}
 	defaults, err := Defaults(func(name string) string { return values[name] })

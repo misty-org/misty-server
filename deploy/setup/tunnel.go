@@ -51,20 +51,20 @@ func resolveZone(ctx context.Context, cf *cloudflare, inputs *Inputs) (zone, err
 			}
 		}
 		if len(matches) > 1 {
-			return zone{}, fmt.Errorf("%d Cloudflare accounts the API token can see have the zone %s; give the token access to only the account that holds MISTY_HOSTNAME", len(matches), name)
+			return zone{}, fmt.Errorf("%d Cloudflare accounts the API token can see have the zone %s; give the token access to only the account that holds MISTY_URL", len(matches), name)
 		}
 		if len(matches) == 1 {
 			found = matches[0]
 		}
 	}
 	if found.ID == "" {
-		return zone{}, fmt.Errorf("the Cloudflare API token can see no zone that holds MISTY_HOSTNAME %s; give it Zone Read on that zone", inputs.Hostname)
+		return zone{}, fmt.Errorf("the Cloudflare API token can see no zone that holds MISTY_URL %s; give it Zone Read on that zone", inputs.Hostname)
 	}
 	if found.Account.ID == "" {
 		return zone{}, fmt.Errorf("Cloudflare returned the zone %s without its account", found.Name)
 	}
 	if !inZone(inputs.Hostname, found.Name) {
-		return zone{}, fmt.Errorf("MISTY_HOSTNAME %s is not in the zone %s", inputs.Hostname, found.Name)
+		return zone{}, fmt.Errorf("MISTY_URL %s is not in the zone %s", inputs.Hostname, found.Name)
 	}
 	inputs.ZoneID, inputs.AccountID = found.ID, found.Account.ID
 	cf.account = found.Account.ID

@@ -41,8 +41,8 @@ var backupResponseChecksums = []minio.ChecksumType{
 }
 
 func backupClient(store *Store) (*minio.Core, string, error) {
-	bucket, endpoint := resourceNames(config.Getenv("MISTY_HOSTNAME")).BackupBucket, store.Get("R2_ENDPOINT")
-	if strings.TrimSpace(config.Getenv("MISTY_HOSTNAME")) == "" {
+	bucket, endpoint := resourceNames(config.Getenv("MISTY_URL")).BackupBucket, store.Get("R2_ENDPOINT")
+	if strings.TrimSpace(config.Getenv("MISTY_URL")) == "" {
 		bucket = ""
 	}
 	access, secret := store.Get("MISTY_BACKUP_R2_ACCESS_KEY"), store.Get("MISTY_BACKUP_R2_SECRET_KEY")

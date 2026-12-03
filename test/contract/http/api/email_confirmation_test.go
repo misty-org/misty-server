@@ -19,7 +19,7 @@ import (
 func confirmationServer(t *testing.T) (http.Handler, *db.Database) {
 	t.Helper()
 	t.Setenv("MISTY_PUBLIC_API_URL", "https://cloud.misty.example/v1")
-	t.Setenv("MISTY_HOSTNAME", "cloud.misty.example")
+	t.Setenv("MISTY_URL", "cloud.misty.example")
 	t.Setenv("MISTY_OPEN_SIGNUP", "on")
 	database := testkit.OpenDatabase(t)
 	if _, err := database.CreateUser("owner-"+uuid.NewString()+"@example.com", strongPassword); err != nil {

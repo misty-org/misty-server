@@ -10,8 +10,8 @@ import (
 )
 
 var requiredInputs = []struct{ Name, Where string }{
-	{"MISTY_HOSTNAME", "misty.conf [server]"},
-	{"MISTY_PORT", "misty.conf [server]"},
+	{"MISTY_URL", "misty.conf [server]"},
+	{"MISTY_PORT", "misty.env in MISTY_ENV_DIR"},
 	{"CLOUDFLARE_API_TOKEN", "<MISTY_ROOT>/.env/server/cloudflare.env"},
 }
 
@@ -38,27 +38,27 @@ func readInputs(getenv func(string) string) (Inputs, error) {
 		return Inputs{}, fmt.Errorf("missing %s", strings.Join(missing, ", "))
 	}
 	inputs := Inputs{
-		Hostname:        strings.ToLower(strings.TrimSpace(getenv("MISTY_HOSTNAME"))),
-		BillingHostname: strings.ToLower(strings.TrimSpace(getenv("BILLING_HOSTNAME"))),
+		Hostname:        strings.ToLower(strings.TrimSpace(getenv("MISTY_URL"))),
+		BillingHostname: strings.ToLower(strings.TrimSpace(getenv("BILLING_URL"))),
 		Port:            strings.TrimSpace(getenv("MISTY_PORT")),
 		Token:           strings.TrimSpace(getenv("CLOUDFLARE_API_TOKEN")),
 		APIURL:          strings.TrimRight(strings.TrimSpace(getenv("MISTY_CLOUDFLARE_API_URL")), "/"),
 	}
 	if port, err := strconv.Atoi(inputs.Port); err != nil || port < 1 || port > 65535 {
-		return Inputs{}, fmt.Errorf("MISTY_PORT must be a port number such as 8080, in misty.conf [server]")
+		return Inputs{}, fmt.Errorf("MISTY_PORT must be a port number such as 8080, in misty.env in MISTY_ENV_DIR")
 	}
 	if inputs.APIURL == "" {
 		inputs.APIURL = "https://api.cloudflare.com/client/v4"
 	}
-	if err := validHostname("MISTY_HOSTNAME", inputs.Hostname); err != nil {
+	if err := validHostname("MISTY_URL", inputs.Hostname); err != nil {
 		return Inputs{}, err
 	}
 	if inputs.BillingHostname != "" {
-		if err := validHostname("BILLING_HOSTNAME", inputs.BillingHostname); err != nil {
+		if err := validHostname("BILLING_URL", inputs.BillingHostname); err != nil {
 			return Inputs{}, err
 		}
 		if inputs.BillingHostname == inputs.Hostname {
-			return Inputs{}, fmt.Errorf("BILLING_HOSTNAME must differ from MISTY_HOSTNAME")
+			return Inputs{}, fmt.Errorf("BILLING_URL must differ from MISTY_URL")
 		}
 	}
 	if strings.ContainsAny(inputs.Token, " \t\r\n\"\\") {

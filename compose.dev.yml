@@ -81,7 +81,7 @@ services:
     environment:
       MISTY_ENVIRONMENT: development
       # misty.conf's [server] settings, loaded into the shell.
-      MISTY_HOSTNAME: ${MISTY_HOSTNAME:?set MISTY_HOSTNAME in misty.conf [server]}
+      MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
       MISTY_OWNER_EMAIL: ${MISTY_OWNER_EMAIL:?set MISTY_OWNER_EMAIL in misty.conf [server]}
       MISTY_OPEN_SIGNUP: "on"
       MISTY_EMAIL: ${MISTY_EMAIL:?set MISTY_EMAIL to on or off in misty.conf [server]}
@@ -89,7 +89,7 @@ services:
       MISTY_SPACE_LEVELS: unlimited
       MISTY_MIN_APP_VERSION: ${MISTY_MIN_APP_VERSION:?set MISTY_MIN_APP_VERSION in misty.conf [server]}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in oauth.env in MISTY_ENV_DIR}
-      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}
+      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}
       # The development bucket; its keys are in storage.env.
       R2_ENDPOINT: ${R2_ENDPOINT:?set R2_ENDPOINT in storage.env in MISTY_ENV_DIR}
       R2_BUCKET: ${R2_BUCKET:?set R2_BUCKET in storage.env in MISTY_ENV_DIR}
@@ -121,7 +121,7 @@ services:
       timeout: 5s
       retries: 3
     ports:
-      - "127.0.0.1:8081:${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}"
+      - "127.0.0.1:8081:${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}"
     # Billing and the tunnel reach the API as api on the edge network, as on a deployed server.
     networks:
       edge:
@@ -179,7 +179,7 @@ services:
         webhook:
           api_key: misty
           urls:
-            - http://api:${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}/v1/calls/livekit-events
+            - http://api:${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}/v1/calls/livekit-events
         rtc:
           tcp_port: ${MISTY_LIVEKIT_TCP_PORT:?set MISTY_LIVEKIT_TCP_PORT in livekit.env in MISTY_ENV_DIR}
           udp_port: ${MISTY_LIVEKIT_UDP_PORT:?set MISTY_LIVEKIT_UDP_PORT in livekit.env in MISTY_ENV_DIR}
@@ -251,5 +251,6 @@ volumes:
 
 networks:
   edge:
+    name: misty_edge
   database:
     internal: true

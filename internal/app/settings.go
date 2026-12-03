@@ -17,18 +17,19 @@ const (
 	inMistyConf = "set it in misty.conf [server]"
 	inOAuthEnv  = "set it in <MISTY_ROOT>/.env/server/oauth.env"
 	inDatabase  = "set it in <MISTY_ROOT>/.env/server/database.env"
+	inAPIEnv    = "set it in <MISTY_ROOT>/.env/server/misty.env"
 	inStack     = "the stack sets it (compose.yml and the setup service)"
 )
 
 var requiredSettings = []struct{ Name, Where string }{
-	{"MISTY_HOSTNAME", inMistyConf},
+	{"MISTY_URL", inMistyConf},
 	{"MISTY_OWNER_EMAIL", inMistyConf},
 	{"MISTY_OPEN_SIGNUP", inStack},
 	{"MISTY_EMAIL", inMistyConf},
 	{"MISTY_SIGNUP_LIMITS", inStack},
 	{"MISTY_SPACE_LEVELS", inStack},
 	{"MISTY_MIN_APP_VERSION", inMistyConf},
-	{"MISTY_PORT", inMistyConf},
+	{"MISTY_PORT", inAPIEnv},
 	{"GOOGLE_CLIENT_ID", inOAuthEnv},
 	{"GOOGLE_CLIENT_SECRET", inOAuthEnv},
 	{"MISTY_ENVIRONMENT", inStack},
@@ -85,7 +86,7 @@ func ValidateSettings() error {
 		}
 	}
 	if port, err := strconv.Atoi(setting("MISTY_PORT")); err != nil || port < 1 || port > 65535 {
-		return fmt.Errorf("MISTY_PORT must be a port number such as 8080: %s", inMistyConf)
+		return fmt.Errorf("MISTY_PORT must be a port number such as 8080: %s", inAPIEnv)
 	}
 	owner := setting("MISTY_OWNER_EMAIL")
 	if address, err := mail.ParseAddress(owner); err != nil || address.Address != owner {

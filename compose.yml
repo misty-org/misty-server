@@ -4,7 +4,7 @@ name: misty
 # every setting is required:
 # - the [server] section of ~/.misty/misty.conf, which you load into the shell
 #   before running Compose, for what Misty itself decides: MISTY_API_IMAGE,
-#   MISTY_TOOLS_IMAGE, MISTY_HOSTNAME, MISTY_PORT (the API's port on the Docker
+#   MISTY_TOOLS_IMAGE, MISTY_URL, MISTY_PORT (the API's port on the Docker
 #   network, which billing's URL uses too), MISTY_OWNER_EMAIL, MISTY_EMAIL and
 #   MISTY_MIN_APP_VERSION;
 # - one file per provider in MISTY_ENV_DIR, the .env/server folder of the root
@@ -17,7 +17,7 @@ name: misty
 # The setup service generates one root secret into the secrets volume, derives
 # every key from it, provisions Cloudflare on each start, and publishes the
 # operator token alone to the operator-token volume, which billing mounts
-# read-only. BILLING_HOSTNAME, when set, adds billing's route and DNS record to
+# read-only. BILLING_URL, when set, adds billing's route and DNS record to
 # the one tunnel.
 # Data lives in the pgdata volume and in R2, and is removed only when the
 # whole stack is (docker compose down --volumes).
@@ -54,7 +54,7 @@ x-database-names: &database-names
 # starts; it derives its keys and its public addresses from them.
 x-server-environment: &server-environment
   CLOUDFLARE_API_TOKEN: ""
-  MISTY_HOSTNAME: ${MISTY_HOSTNAME:?set MISTY_HOSTNAME in misty.conf [server]}
+  MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
   MISTY_OWNER_EMAIL: ${MISTY_OWNER_EMAIL:?set MISTY_OWNER_EMAIL in misty.conf [server]}
   MISTY_OPEN_SIGNUP: "on"
   MISTY_EMAIL: ${MISTY_EMAIL:?set MISTY_EMAIL to on or off in misty.conf [server]}
@@ -62,7 +62,7 @@ x-server-environment: &server-environment
   MISTY_SPACE_LEVELS: unlimited
   MISTY_MIN_APP_VERSION: ${MISTY_MIN_APP_VERSION:?set MISTY_MIN_APP_VERSION in misty.conf [server]}
   GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in oauth.env in MISTY_ENV_DIR}
-  MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}
+  MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}
   MISTY_ENVIRONMENT: production
   DB_HOST: postgres
   DB_PORT: "5432"
@@ -78,9 +78,9 @@ services:
     command: ["init"]
     restart: "no"
     environment:
-      MISTY_HOSTNAME: ${MISTY_HOSTNAME:?set MISTY_HOSTNAME in misty.conf [server]}
-      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}
-      BILLING_HOSTNAME: ${BILLING_HOSTNAME:-}
+      MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
+      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}
+      BILLING_URL: ${BILLING_URL:-}
     volumes:
       - secrets:/run/misty/secrets
       - operator-token:/run/misty/operator-token
@@ -145,7 +145,7 @@ services:
     volumes:
       - secrets:/run/misty/secrets:ro
     ports:
-      - "127.0.0.1:8081:${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}"
+      - "127.0.0.1:8081:${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -163,7 +163,7 @@ services:
   # LiveKit carries calls (DMs and Space voice channels). The server only mints room tokens; calls are
   # end-to-end encrypted between the people's computers, so neither the server nor LiveKit can hear or
   # see them.
-  # Its signalling reaches it through the API, at https://MISTY_HOSTNAME/v1/calls/rtc, so 7880 stays
+  # Its signalling reaches it through the API, at https://MISTY_URL/v1/calls/rtc, so 7880 stays
   # on the Docker network; media goes straight to this machine on the ports livekit.env
   # names, the same inside and out, since LiveKit tells each person the ports to reach it at:
   # MISTY_LIVEKIT_TCP_PORT, MISTY_LIVEKIT_UDP_PORT and MISTY_LIVEKIT_TURN_UDP_PORT.
@@ -192,7 +192,7 @@ services:
         webhook:
           api_key: misty
           urls:
-            - http://api:${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}/v1/calls/livekit-events
+            - http://api:${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}/v1/calls/livekit-events
         rtc:
           tcp_port: ${MISTY_LIVEKIT_TCP_PORT:?set MISTY_LIVEKIT_TCP_PORT in livekit.env in MISTY_ENV_DIR}
           udp_port: ${MISTY_LIVEKIT_UDP_PORT:?set MISTY_LIVEKIT_UDP_PORT in livekit.env in MISTY_ENV_DIR}
@@ -211,7 +211,7 @@ services:
     restart: unless-stopped
     networks: [edge]
 
-  # Publishes the API at https://MISTY_HOSTNAME, and billing at BILLING_HOSTNAME when it is set,
+  # Publishes the API at https://MISTY_URL, and billing at BILLING_URL when it is set,
   # through the one tunnel setup made. Billing joins the edge network to be reached here.
   cloudflared:
     <<: [*tools, *config]
@@ -246,7 +246,7 @@ services:
     environment:
       <<: *database-names
       CLOUDFLARE_API_TOKEN: ""
-      MISTY_HOSTNAME: ${MISTY_HOSTNAME:?set MISTY_HOSTNAME in misty.conf [server]}
+      MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
     volumes:
       - secrets:/run/misty/secrets:ro
     depends_on:
@@ -265,8 +265,8 @@ services:
     environment:
       <<: *database-names
       CLOUDFLARE_API_TOKEN: ""
-      MISTY_HOSTNAME: ${MISTY_HOSTNAME:?set MISTY_HOSTNAME in misty.conf [server]}
-      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.conf [server]}
+      MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
+      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}
     volumes:
       - secrets:/run/misty/secrets:ro
       - pgdata:/var/lib/misty/pgdata:ro
@@ -283,5 +283,6 @@ volumes:
 
 networks:
   edge:
+    name: misty_edge
   database:
     internal: true

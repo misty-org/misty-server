@@ -33,7 +33,7 @@ func newHarnessWith(t *testing.T, extra map[string]string) *harness {
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 	values := map[string]string{
-		"MISTY_HOSTNAME": "cloud.misty.example", "MISTY_PORT": "8080", "CLOUDFLARE_API_TOKEN": "cf-token",
+		"MISTY_URL": "cloud.misty.example", "MISTY_PORT": "8080", "CLOUDFLARE_API_TOKEN": "cf-token",
 		"MISTY_CLOUDFLARE_API_URL": server.URL + "/client/v4",
 	}
 	for name, value := range extra {
@@ -69,7 +69,7 @@ func (h *harness) provision(t *testing.T) error {
 }
 
 func TestProvisionRoutesBillingThroughTheSameTunnel(t *testing.T) {
-	h := newHarnessWith(t, map[string]string{"BILLING_HOSTNAME": "billing.misty.example"})
+	h := newHarnessWith(t, map[string]string{"BILLING_URL": "billing.misty.example"})
 	if err := h.provision(t); err != nil {
 		t.Fatal(err)
 	}

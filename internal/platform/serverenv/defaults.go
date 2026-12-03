@@ -64,7 +64,7 @@ func Defaults(getenv func(string) string) (map[string]string, error) {
 		}
 		values["LIVEKIT_API_KEY"] = LiveKitAPIKey
 	}
-	hostname := strings.TrimSpace(getenv("MISTY_HOSTNAME"))
+	hostname := strings.TrimSpace(getenv("MISTY_URL"))
 	if hostname != "" && strings.TrimSpace(getenv("MISTY_ENVIRONMENT")) == "production" {
 		values["MISTY_PUBLIC_API_URL"] = PublicAPIURL(hostname)
 		values["R2_BUCKET"] = ResourceNames(hostname).LibraryBucket

@@ -135,7 +135,7 @@ func provisionCloudflare(ctx context.Context, inputs *Inputs, store *Store) erro
 		return err
 	}
 	if inputs.BillingHostname != "" && !inZone(inputs.BillingHostname, found.Name) {
-		return fmt.Errorf("BILLING_HOSTNAME %s is not in the zone %s", inputs.BillingHostname, found.Name)
+		return fmt.Errorf("BILLING_URL %s is not in the zone %s", inputs.BillingHostname, found.Name)
 	}
 	if err := provisionTunnel(ctx, cf, *inputs, names, store); err != nil {
 		return err

@@ -94,14 +94,14 @@ services:
       R2_ENDPOINT: ${R2_ENDPOINT:?set R2_ENDPOINT in storage.env in MISTY_ENV_DIR}
       R2_BUCKET: ${R2_BUCKET:?set R2_BUCKET in storage.env in MISTY_ENV_DIR}
       # Calls go through LiveKit below, its signalling forwarded by the API from /v1/calls/rtc.
-      LIVEKIT_URL: "${MISTY_DEV_API_ORIGIN:?set MISTY_DEV_API_ORIGIN in cloudflare.env in MISTY_ENV_DIR}/v1/calls"
+      LIVEKIT_URL: "https://${MISTY_URL:?set MISTY_URL in misty.conf [server]}/v1/calls"
       LIVEKIT_API_KEY: misty
       # The API reaches LiveKit on the Docker network: its admin API, to end calls left with one
       # person, and its signalling, which it forwards from /v1/calls/rtc.
       LIVEKIT_ADMIN_URL: http://livekit:7880
       # The API stays publicly reachable for callbacks, while the development
       # website runs only on localhost through Vite.
-      MISTY_PUBLIC_API_URL: "${MISTY_DEV_API_ORIGIN:?set MISTY_DEV_API_ORIGIN in cloudflare.env in MISTY_ENV_DIR}/v1"
+      MISTY_PUBLIC_API_URL: "https://${MISTY_URL:?set MISTY_URL in misty.conf [server]}/v1"
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_USER: ${DB_USER:?set DB_USER in database.env in MISTY_ENV_DIR}

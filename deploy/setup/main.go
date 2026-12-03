@@ -26,6 +26,9 @@ func main() {
 		command, args = args[0], args[1:]
 	}
 	var err error
+	if err := loadSettings(); err != nil {
+		log.Fatal(err)
+	}
 	switch command {
 	case "migrate", "backup", "restore", "watch":
 		if err := requireDatabaseNames(); err != nil {
@@ -33,6 +36,8 @@ func main() {
 		}
 	}
 	switch command {
+	case "settings":
+		err = runSettings()
 	case "init":
 		err = runInit(ctx)
 	case "rotate", "retire", "adopt-root":

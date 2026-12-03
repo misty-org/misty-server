@@ -1,109 +1,94 @@
 name: misty
 
-# The Misty server stack. Everything you configure lives in two places, and
-# every setting is required:
-# - the [server] section of ~/.misty/misty.conf, which you load into the shell
-#   before running Compose, for what Misty itself decides: MISTY_API_IMAGE,
-#   MISTY_TOOLS_IMAGE, MISTY_URL, MISTY_PORT (the API's port on the Docker
-#   network, which billing's URL uses too), MISTY_OWNER_EMAIL, MISTY_EMAIL and
-#   MISTY_MIN_APP_VERSION;
-# - one file per provider in MISTY_ENV_DIR, the .env/server folder of the root
-#   misty.conf names, holding everything about that provider: oauth.env
-#   (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET), cloudflare.env
-#   (CLOUDFLARE_API_TOKEN), database.env (DB_NAME, DB_USER, DB_MIGRATION_USER),
-#   livekit.env (MISTY_LIVEKIT_TCP_PORT, MISTY_LIVEKIT_UDP_PORT and
-#   MISTY_LIVEKIT_TURN_UDP_PORT) and, while MISTY_EMAIL is on, mailjet.env
-#   (MAILJET_API_KEY, MAILJET_SECRET_KEY, MISTY_EMAIL_FROM).
+# The Misty server stack. Run it with `docker compose up -d` and nothing else:
+# this file has no variables to fill in. Your settings are in ~/.misty and are
+# read by one service, `settings`, which mounts it read-only, checks it, and
+# writes each service its own settings into the settings volume:
+# - the [server] section of ~/.misty/misty.conf: MISTY_URL, MISTY_OWNER_EMAIL,
+#   MISTY_EMAIL and MISTY_MIN_APP_VERSION;
+# - one file per provider in <MISTY_ROOT>/.env/server, the root misty.conf
+#   names: oauth.env (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET), cloudflare.env
+#   (CLOUDFLARE_API_TOKEN), database.env (DB_NAME, DB_USER, DB_MIGRATION_USER)
+#   and, while MISTY_EMAIL is on, mailjet.env (MAILJET_API_KEY,
+#   MAILJET_SECRET_KEY, MISTY_EMAIL_FROM).
+# Each service mounts only its own folder of the settings volume, so the API
+# never sees the Cloudflare token. The ports are fixed: the API listens on 8080
+# inside Docker, and LiveKit uses 7881 (TCP), 7882 (UDP) and 3478 (UDP).
+#
 # The setup service generates one root secret into the secrets volume, derives
 # every key from it, provisions Cloudflare on each start, and publishes the
 # operator token alone to the operator-token volume, which billing mounts
-# read-only. BILLING_URL, when set, adds billing's route and DNS record to
-# the one tunnel.
+# read-only. BILLING_URL, in <MISTY_ROOT>/.env/cloud/compose.env, adds
+# billing's route and DNS record to the one tunnel.
 # Data lives in the pgdata volume and in R2, and is removed only when the
 # whole stack is (docker compose down --volumes).
 #
-# The VPS's own firewall (the provider's: Docker-published ports bypass ufw)
-# opens SSH, and LiveKit's MISTY_LIVEKIT_TCP_PORT (TCP), MISTY_LIVEKIT_UDP_PORT
-# and MISTY_LIVEKIT_TURN_UDP_PORT (UDP). The API itself is reached only through the tunnel.
+# The VPS's firewall opens SSH and the three LiveKit ports. The API itself is
+# reached only through the tunnel.
+#
+# The images are named by MISTY_API_IMAGE and MISTY_TOOLS_IMAGE when set;
+# misty-cloud pins them by digest in its compose.override.yml.
 
-x-config: &config
-  # Every service reads the same two files. The API token for Cloudflare is
-  # blanked for every service except setup, the only one that calls the API.
-  env_file:
-    - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/cloudflare.env
-    - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/oauth.env
+x-logging: &logging
   logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
 
-# setup, migrate, backups, alerts and cloudflared run one small image
-# (deploy/setup/Dockerfile), and the API another: published images that
-# MISTY_TOOLS_IMAGE and MISTY_API_IMAGE name, such as
-# ghcr.io/misty-org/misty-server-tools:<commit SHA>.
 x-tools: &tools
-  image: ${MISTY_TOOLS_IMAGE:?set MISTY_TOOLS_IMAGE in misty.conf [server]}
-
-# The database's names, for every service that reaches it. Its passwords come
-# from the secrets volume.
-x-database-names: &database-names
-  DB_NAME: ${DB_NAME:?set DB_NAME in database.env in MISTY_ENV_DIR}
-  DB_USER: ${DB_USER:?set DB_USER in database.env in MISTY_ENV_DIR}
-  DB_MIGRATION_USER: ${DB_MIGRATION_USER:?set DB_MIGRATION_USER in database.env in MISTY_ENV_DIR}
-
-# What the API reads besides the two files: misty.conf's [server] settings, the provider files' values and
-# the stack's own plumbing. The rest of its configuration (the API's share of
-# the root secret, R2) is the secrets volume's server.env, loaded when it
-# starts; it derives its keys and its public addresses from them.
-x-server-environment: &server-environment
-  CLOUDFLARE_API_TOKEN: ""
-  MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
-  MISTY_OWNER_EMAIL: ${MISTY_OWNER_EMAIL:?set MISTY_OWNER_EMAIL in misty.conf [server]}
-  MISTY_OPEN_SIGNUP: "on"
-  MISTY_EMAIL: ${MISTY_EMAIL:?set MISTY_EMAIL to on or off in misty.conf [server]}
-  MISTY_SIGNUP_LIMITS: unlimited
-  MISTY_SPACE_LEVELS: unlimited
-  MISTY_MIN_APP_VERSION: ${MISTY_MIN_APP_VERSION:?set MISTY_MIN_APP_VERSION in misty.conf [server]}
-  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in oauth.env in MISTY_ENV_DIR}
-  MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}
-  MISTY_ENVIRONMENT: production
-  DB_HOST: postgres
-  DB_PORT: "5432"
-  DB_NAME: ${DB_NAME:?set DB_NAME in database.env in MISTY_ENV_DIR}
-  DB_USER: ${DB_USER:?set DB_USER in database.env in MISTY_ENV_DIR}
+  image: ${MISTY_TOOLS_IMAGE:-ghcr.io/misty-org/misty-server-tools}
 
 services:
+  # One-shot, first: the only service that reads ~/.misty. It checks every
+  # setting and writes each service its own file, naming what is missing and
+  # where it goes.
+  settings:
+    <<: [*tools, *logging]
+    command: ["settings"]
+    restart: "no"
+    network_mode: none
+    volumes:
+      - ~/.misty:/etc/misty:ro
+      - settings:/run/misty/settings
+
   # One-shot: generates the root secret on the first start, refuses to start
   # when the database holds data its secrets no longer match, and provisions
   # the tunnel and its DNS, R2 buckets and credentials.
   setup:
-    <<: [*tools, *config]
+    <<: [*tools, *logging]
     command: ["init"]
     restart: "no"
-    environment:
-      MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
-      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}
-      BILLING_URL: ${BILLING_URL:-}
     volumes:
       - secrets:/run/misty/secrets
       - operator-token:/run/misty/operator-token
       - pgdata:/var/lib/misty/pgdata:ro
+      - type: volume
+        source: settings
+        target: /run/misty/settings
+        read_only: true
+        volume: {subpath: setup}
+    depends_on:
+      settings:
+        condition: service_completed_successfully
     networks: [edge]
 
   postgres:
     image: pgvector/pgvector:pg16@sha256:1d533553fefe4f12e5d80c7b80622ba0c382abb5758856f52983d8789179f0fb
-    <<: *config
+    <<: *logging
     restart: unless-stopped
     environment:
-      CLOUDFLARE_API_TOKEN: ""
-      POSTGRES_USER: ${DB_MIGRATION_USER:?set DB_MIGRATION_USER in database.env in MISTY_ENV_DIR}
-      POSTGRES_DB: ${DB_NAME:?set DB_NAME in database.env in MISTY_ENV_DIR}
       POSTGRES_PASSWORD_FILE: /run/misty/secrets/postgres/superuser-password
+    entrypoint: ["/bin/sh", "-ec", "set -a; . /run/misty/settings/env; set +a; exec docker-entrypoint.sh postgres"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - secrets:/run/misty/secrets:ro
+      - type: volume
+        source: settings
+        target: /run/misty/settings
+        read_only: true
+        volume: {subpath: postgres}
     depends_on:
       setup:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", ". /run/misty/settings/env; pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 3s
       timeout: 5s
       retries: 20
@@ -112,46 +97,51 @@ services:
   # One-shot: keeps the API's restricted role in step with its password,
   # applies migrations and grants the role its tables.
   migrate:
-    <<: [*tools, *config]
+    <<: [*tools, *logging]
     command: ["migrate"]
     restart: "no"
-    environment:
-      <<: *database-names
-      CLOUDFLARE_API_TOKEN: ""
     volumes:
       - secrets:/run/misty/secrets:ro
+      - type: volume
+        source: settings
+        target: /run/misty/settings
+        read_only: true
+        volume: {subpath: migrate}
     depends_on:
       postgres:
         condition: service_healthy
     networks: [database]
 
   api:
-    image: ${MISTY_API_IMAGE:?set MISTY_API_IMAGE in misty.conf [server]}
-    <<: *config
-    # The two files, and Mailjet's keys, which mailjet.env holds while MISTY_EMAIL is on. The API
-    # refuses to start when they don't match MISTY_EMAIL.
-    env_file:
-      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/cloudflare.env
-      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/oauth.env
-      - path: ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/mailjet.env
-        required: false
+    image: ${MISTY_API_IMAGE:-ghcr.io/misty-org/misty-server-api}
+    <<: *logging
     restart: unless-stopped
-    entrypoint: ["/bin/sh", "-ec", "set -a; . /run/misty/secrets/server.env; set +a; exec /usr/local/bin/misty-server"]
+    entrypoint: ["/bin/sh", "-ec", "set -a; . /run/misty/secrets/server.env; . /run/misty/settings/env; set +a; exec /usr/local/bin/misty-server"]
     environment:
-      <<: *server-environment
+      MISTY_ENVIRONMENT: production
+      MISTY_OPEN_SIGNUP: "on"
+      MISTY_SIGNUP_LIMITS: unlimited
+      MISTY_SPACE_LEVELS: unlimited
+      DB_HOST: postgres
+      DB_PORT: "5432"
       # The API reaches LiveKit on the Docker network: its admin API, to end calls left with one
       # person, and its signalling, which the API forwards from /v1/calls/rtc.
       LIVEKIT_ADMIN_URL: http://livekit:7880
     volumes:
       - secrets:/run/misty/secrets:ro
+      - type: volume
+        source: settings
+        target: /run/misty/settings
+        read_only: true
+        volume: {subpath: api}
     ports:
-      - "127.0.0.1:8081:${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}"
+      - "127.0.0.1:8081:8080"
     depends_on:
       migrate:
         condition: service_completed_successfully
         restart: true
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:$${MISTY_PORT}/health >/dev/null"]
+      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:8080/health >/dev/null"]
       # Quick checks only while starting, so dependents come up fast; then every 15 minutes.
       start_period: 90s
       start_interval: 3s
@@ -164,12 +154,11 @@ services:
   # end-to-end encrypted between the people's computers, so neither the server nor LiveKit can hear or
   # see them.
   # Its signalling reaches it through the API, at https://MISTY_URL/v1/calls/rtc, so 7880 stays
-  # on the Docker network; media goes straight to this machine on the ports livekit.env
-  # names, the same inside and out, since LiveKit tells each person the ports to reach it at:
-  # MISTY_LIVEKIT_TCP_PORT, MISTY_LIVEKIT_UDP_PORT and MISTY_LIVEKIT_TURN_UDP_PORT.
+  # on the Docker network; media goes straight to this machine on 7881 (TCP), 7882 (UDP) and
+  # 3478 (UDP), the same inside and out, since LiveKit tells each person the ports to reach it at.
   livekit:
     image: livekit/livekit-server:v1.8.4
-    logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
+    <<: *logging
     # The same secret the API signs tokens with, derived from the root by setup (livekit/api-secret).
     entrypoint:
       - /bin/sh
@@ -192,32 +181,30 @@ services:
         webhook:
           api_key: misty
           urls:
-            - http://api:${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}/v1/calls/livekit-events
+            - http://api:8080/v1/calls/livekit-events
         rtc:
-          tcp_port: ${MISTY_LIVEKIT_TCP_PORT:?set MISTY_LIVEKIT_TCP_PORT in livekit.env in MISTY_ENV_DIR}
-          udp_port: ${MISTY_LIVEKIT_UDP_PORT:?set MISTY_LIVEKIT_UDP_PORT in livekit.env in MISTY_ENV_DIR}
+          tcp_port: 7881
+          udp_port: 7882
           # Finds this machine's public address itself (STUN), so people on other networks reach it.
           use_external_ip: true
         # TURN over UDP for people behind strict networks; it needs no certificate.
         turn:
           enabled: true
-          udp_port: ${MISTY_LIVEKIT_TURN_UDP_PORT:?set MISTY_LIVEKIT_TURN_UDP_PORT in livekit.env in MISTY_ENV_DIR}
+          udp_port: 3478
     volumes:
       - secrets:/run/misty/secrets:ro
     ports:
-      - "${MISTY_LIVEKIT_TCP_PORT:?set MISTY_LIVEKIT_TCP_PORT in livekit.env in MISTY_ENV_DIR}:${MISTY_LIVEKIT_TCP_PORT:?set MISTY_LIVEKIT_TCP_PORT in livekit.env in MISTY_ENV_DIR}"
-      - "${MISTY_LIVEKIT_TURN_UDP_PORT:?set MISTY_LIVEKIT_TURN_UDP_PORT in livekit.env in MISTY_ENV_DIR}:${MISTY_LIVEKIT_TURN_UDP_PORT:?set MISTY_LIVEKIT_TURN_UDP_PORT in livekit.env in MISTY_ENV_DIR}/udp"
-      - "${MISTY_LIVEKIT_UDP_PORT:?set MISTY_LIVEKIT_UDP_PORT in livekit.env in MISTY_ENV_DIR}:${MISTY_LIVEKIT_UDP_PORT:?set MISTY_LIVEKIT_UDP_PORT in livekit.env in MISTY_ENV_DIR}/udp"
+      - "7881:7881"
+      - "3478:3478/udp"
+      - "7882:7882/udp"
     restart: unless-stopped
     networks: [edge]
 
   # Publishes the API at https://MISTY_URL, and billing at BILLING_URL when it is set,
   # through the one tunnel setup made. Billing joins the edge network to be reached here.
   cloudflared:
-    <<: [*tools, *config]
+    <<: [*tools, *logging]
     restart: unless-stopped
-    environment:
-      CLOUDFLARE_API_TOKEN: ""
     entrypoint:
       - /bin/sh
       - -ec
@@ -240,15 +227,16 @@ services:
 
   # Nightly encrypted database backups to the locked R2 backup bucket.
   backups:
-    <<: [*tools, *config]
+    <<: [*tools, *logging]
     command: ["backup"]
     restart: unless-stopped
-    environment:
-      <<: *database-names
-      CLOUDFLARE_API_TOKEN: ""
-      MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
     volumes:
       - secrets:/run/misty/secrets:ro
+      - type: volume
+        source: settings
+        target: /run/misty/settings
+        read_only: true
+        volume: {subpath: backups}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -259,17 +247,17 @@ services:
   # backup, each seen twice in a row, and removes it when it clears. The
   # server owner's app shows open alerts; nothing is emailed.
   alerts:
-    <<: [*tools, *config]
+    <<: [*tools, *logging]
     command: ["watch"]
     restart: unless-stopped
-    environment:
-      <<: *database-names
-      CLOUDFLARE_API_TOKEN: ""
-      MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
-      MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}
     volumes:
       - secrets:/run/misty/secrets:ro
       - pgdata:/var/lib/misty/pgdata:ro
+      - type: volume
+        source: settings
+        target: /run/misty/settings
+        read_only: true
+        volume: {subpath: alerts}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -278,6 +266,7 @@ services:
 volumes:
   pgdata:
   secrets:
+  settings:
   operator-token:
     name: misty_operator_token
 

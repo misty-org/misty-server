@@ -33,6 +33,10 @@ type SpaceAgent struct {
 	Revision        int64           `json:"revision"`
 	UpdatedAt       time.Time       `json:"updated_at"`
 	UpdatedByUserID string          `json:"updated_by_user_id,omitempty"`
+	Skills          []string        `json:"skills"`
+	Plugins         []string        `json:"plugins"`
+	MCPServers      []string        `json:"mcp_servers"`
+	Connectors      []string        `json:"connectors"`
 	CanEdit         bool            `json:"can_edit"`
 }
 
@@ -49,24 +53,37 @@ type SpaceAgentDefinition struct {
 	ReasoningEffort string          `json:"reasoning_effort"`
 	Origin          string          `json:"origin"`
 	Revision        int64           `json:"revision"`
+	Skills          []string        `json:"skills"`
+	Plugins         []string        `json:"plugins"`
+	MCPServers      []string        `json:"mcp_servers"`
+	Connectors      []string        `json:"connectors"`
 }
 
 const spaceAgentColumns = `m.space_id,s.name,m.agent_id,m.agent_name,m.owner_user_id,COALESCE(u.username,''),m.added_at,m.visibility,
 	m.role,m.description,m.instructions,m.icon,m.avatar,m.voice_id,m.engine_id,m.engine_model,m.reasoning_effort,m.origin,
-	m.revision,m.updated_at,COALESCE(m.updated_by_user_id,'')`
+	m.revision,m.updated_at,COALESCE(m.updated_by_user_id,''),m.skills,m.plugins,m.mcp_servers,m.connectors`
 
 const spaceAgentJoins = ` FROM space_agents m
 	JOIN spaces s ON s.id=m.space_id AND s.lifecycle_state='active'
 	LEFT JOIN users u ON u.id=m.owner_user_id`
 
 func scanSpaceAgent(row interface{ Scan(...any) error }, out *SpaceAgent) error {
-	var avatar []byte
+	var avatar, skills, plugins, servers, connectors []byte
 	if err := row.Scan(&out.SpaceID, &out.SpaceName, &out.AgentID, &out.AgentName, &out.OwnerUserID, &out.OwnerName, &out.AddedAt, &out.Visibility,
 		&out.Role, &out.Description, &out.Instructions, &out.Icon, &avatar, &out.VoiceID, &out.EngineID, &out.EngineModel,
-		&out.ReasoningEffort, &out.Origin, &out.Revision, &out.UpdatedAt, &out.UpdatedByUserID); err != nil {
+		&out.ReasoningEffort, &out.Origin, &out.Revision, &out.UpdatedAt, &out.UpdatedByUserID, &skills, &plugins, &servers, &connectors); err != nil {
 		return err
 	}
 	out.Avatar = json.RawMessage(avatar)
+	for _, kit := range []struct {
+		raw []byte
+		out *[]string
+	}{{skills, &out.Skills}, {plugins, &out.Plugins}, {servers, &out.MCPServers}, {connectors, &out.Connectors}} {
+		*kit.out = []string{}
+		if err := json.Unmarshal(kit.raw, kit.out); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -84,10 +101,37 @@ const (
 	MaxSpaceAgentBodyBytes          = 1 << 20
 )
 
+const (
+	maxSpaceAgentKitItems     = 100
+	maxSpaceAgentKitItemRunes = 200
+)
+
 var (
 	spaceAgentVoicePattern  = regexp.MustCompile(`^[a-z0-9-]{0,64}$`)
 	spaceAgentEnginePattern = regexp.MustCompile(`^[a-z0-9_-]{0,40}$`)
 )
+
+func normalizeSpaceAgentKit(items []string) ([]string, bool) {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, item := range items {
+		item = strings.TrimSpace(item)
+		if item == "" || seen[item] {
+			continue
+		}
+		if !runesAtMost(item, maxSpaceAgentKitItemRunes) || strings.ContainsAny(item, "\x00\n\r") {
+			return nil, false
+		}
+		seen[item] = true
+		out = append(out, item)
+	}
+	return out, len(out) <= maxSpaceAgentKitItems
+}
+
+func kitJSON(items []string) string {
+	raw, _ := json.Marshal(items)
+	return string(raw)
+}
 
 func runesAtMost(value string, most int) bool { return utf8.RuneCountInString(value) <= most }
 
@@ -96,8 +140,8 @@ func normalizeSpaceAgentDefinition(def SpaceAgentDefinition) (SpaceAgentDefiniti
 	def.Role = strings.TrimSpace(def.Role)
 	def.VoiceID = strings.TrimSpace(def.VoiceID)
 	def.EngineID = strings.TrimSpace(def.EngineID)
-	def.EngineModel = strings.TrimSpace(def.EngineModel)
-	def.ReasoningEffort = strings.TrimSpace(def.ReasoningEffort)
+	def.EngineModel = ""
+	def.ReasoningEffort = ""
 	def.Origin = strings.TrimSpace(def.Origin)
 	if def.Name == "" || !runesAtMost(def.Name, maxSpaceAgentNameLength) ||
 		!runesAtMost(def.Role, maxSpaceAgentRoleLength) ||
@@ -111,6 +155,13 @@ func normalizeSpaceAgentDefinition(def SpaceAgentDefinition) (SpaceAgentDefiniti
 		!spaceAgentEnginePattern.MatchString(def.EngineID) ||
 		def.Revision < 0 {
 		return def, ErrSpaceInvalid
+	}
+	for _, kit := range []*[]string{&def.Skills, &def.Plugins, &def.MCPServers, &def.Connectors} {
+		items, ok := normalizeSpaceAgentKit(*kit)
+		if !ok {
+			return def, ErrSpaceInvalid
+		}
+		*kit = items
 	}
 	if len(def.Avatar) == 0 || string(def.Avatar) == "null" {
 		def.Avatar = json.RawMessage(`{}`)
@@ -129,6 +180,10 @@ func normalizeSpaceAgentDefinition(def SpaceAgentDefinition) (SpaceAgentDefiniti
 		}
 	}
 	return def, nil
+}
+
+func canMakeSpaceAgent(access *memberAccess) bool {
+	return access.owner || access.base.Has(PermissionAgentsMake)
 }
 
 func canEditSpaceAgent(access *memberAccess, ownerUserID, userID string) bool {
@@ -168,15 +223,19 @@ func (db *Database) PutSpaceAgent(ctx context.Context, userID, spaceID, agentID 
 			if def.Revision != 0 {
 				return ErrSpaceNotFound
 			}
+			if !canMakeSpaceAgent(access) {
+				return ErrSpaceForbidden
+			}
 			if err := requireSpaceAgentRoomTx(ctx, tx, spaceID, agentID, userID); err != nil {
 				return err
 			}
 			result, err := tx.ExecContext(ctx, `INSERT INTO space_agents(space_id,agent_id,owner_user_id,agent_name,role,description,instructions,icon,avatar,
-				voice_id,engine_id,engine_model,reasoning_effort,origin,revision,updated_at,updated_by_user_id)
-				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,NOW(),$3)
+				voice_id,engine_id,engine_model,reasoning_effort,origin,revision,updated_at,updated_by_user_id,skills,plugins,mcp_servers,connectors)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,NOW(),$3,$15,$16,$17,$18)
 				ON CONFLICT (space_id,agent_id) DO NOTHING`,
 				spaceID, agentID, userID, def.Name, def.Role, def.Description, def.Instructions, def.Icon, string(def.Avatar),
-				def.VoiceID, def.EngineID, def.EngineModel, def.ReasoningEffort, def.Origin)
+				def.VoiceID, def.EngineID, def.EngineModel, def.ReasoningEffort, def.Origin,
+				kitJSON(def.Skills), kitJSON(def.Plugins), kitJSON(def.MCPServers), kitJSON(def.Connectors))
 			if err != nil {
 				return err
 			}
@@ -203,10 +262,12 @@ func (db *Database) PutSpaceAgent(ctx context.Context, userID, spaceID, agentID 
 				return ErrSpaceConflict
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE space_agents SET agent_name=$3,role=$4,description=$5,instructions=$6,icon=$7,avatar=$8,
-				voice_id=$9,engine_id=$10,engine_model=$11,reasoning_effort=$12,origin=$13,revision=revision+1,updated_at=NOW(),updated_by_user_id=$14
+				voice_id=$9,engine_id=$10,engine_model=$11,reasoning_effort=$12,origin=$13,revision=revision+1,updated_at=NOW(),updated_by_user_id=$14,
+				skills=$15,plugins=$16,mcp_servers=$17,connectors=$18
 				WHERE space_id=$1 AND agent_id=$2`,
 				spaceID, agentID, def.Name, def.Role, def.Description, def.Instructions, def.Icon, string(def.Avatar),
-				def.VoiceID, def.EngineID, def.EngineModel, def.ReasoningEffort, def.Origin, userID); err != nil {
+				def.VoiceID, def.EngineID, def.EngineModel, def.ReasoningEffort, def.Origin, userID,
+				kitJSON(def.Skills), kitJSON(def.Plugins), kitJSON(def.MCPServers), kitJSON(def.Connectors)); err != nil {
 				return err
 			}
 		}
@@ -306,4 +367,11 @@ func agentInSpaceTx(ctx context.Context, tx *sql.Tx, ownerUserID, spaceID, agent
 	var in bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_agents WHERE space_id=$1 AND agent_id=$2 AND owner_user_id=$3)`, spaceID, agentID, ownerUserID).Scan(&in)
 	return in, err
+}
+
+func agentVisibleTx(ctx context.Context, tx *sql.Tx, userID, spaceID, agentID string) (bool, error) {
+	var visible bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_agents WHERE space_id=$1 AND agent_id=$2
+		AND (visibility='public' OR owner_user_id=$3))`, spaceID, agentID, userID).Scan(&visible)
+	return visible, err
 }

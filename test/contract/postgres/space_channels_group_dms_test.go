@@ -131,6 +131,11 @@ func TestGroupDirectMessagesGrowShrinkAndCap(t *testing.T) {
 		t.Fatalf("growing to ten people: %v", err)
 	}
 
+	givePersonalAgent(t, f.rolesFixture, f.rest.ID, "scout", "Scout")
+	givePersonalAgent(t, f.rolesFixture, f.crew.ID, "helper", "Helper")
+	if err := f.database.AddConversationAgent(f.ctx, f.crew.ID, f.space.ID, group.ID, "scout", "Scout"); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("bringing in someone else's agent: %v", err)
+	}
 	if err := f.database.AddConversationAgent(f.ctx, f.rest.ID, f.space.ID, group.ID, "", "Scout"); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("an agent with no id: %v", err)
 	}
@@ -179,6 +184,7 @@ func TestGroupDirectMessagesGrowShrinkAndCap(t *testing.T) {
 func TestAgentsJoinOnlyDirectConversations(t *testing.T) {
 	f := newChannelsFixture(t, "group-dm-agents")
 	channel := f.channel(t, "general")
+	givePersonalAgent(t, f.rolesFixture, f.owner.ID, "scout", "Scout")
 	if err := f.database.AddConversationAgent(f.ctx, f.owner.ID, f.space.ID, channel.ID, "scout", "Scout"); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("an agent joined a channel: %v", err)
 	}

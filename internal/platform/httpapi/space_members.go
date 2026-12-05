@@ -23,7 +23,12 @@ func (s *SpacesService) Members() http.HandlerFunc {
 			writeSpaceError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"members": members, "integrations": integrations})
+		agents, err := s.database.SpaceAgents(r.Context(), userID, spaceID)
+		if err != nil {
+			writeSpaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"members": members, "integrations": integrations, "agents": agents})
 	}
 }
 

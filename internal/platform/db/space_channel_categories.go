@@ -15,6 +15,7 @@ type SpaceChannelCategory struct {
 	ID        string    `json:"id"`
 	SpaceID   string    `json:"space_id"`
 	Name      string    `json:"name"`
+	Default   bool      `json:"default"`
 	Position  int       `json:"position"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -43,6 +44,19 @@ func requireSpaceChannelCategoryTx(ctx context.Context, tx *sql.Tx, spaceID, cat
 	return nil
 }
 
+func defaultChannelCategoryTx(ctx context.Context, tx *sql.Tx, spaceID string) (string, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM space_channel_categories WHERE space_id=$1 AND is_default`, spaceID).Scan(&id)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return id, err
+	}
+	id = "space_category_" + uuid.NewString()
+	_, err = tx.ExecContext(ctx, `INSERT INTO space_channel_categories(id,space_id,name,position,is_default)
+		VALUES($1,$2,'Channels',(SELECT COALESCE(min(position)-1,0) FROM space_channel_categories WHERE space_id=$2),true)`,
+		id, spaceID)
+	return id, err
+}
+
 func requireChannelsManageTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
 	access, err := memberAccessTx(ctx, tx, spaceID, userID)
 	if err != nil {
@@ -65,7 +79,7 @@ func recordChannelCategoryEventTx(ctx context.Context, tx *sql.Tx, spaceID, user
 }
 
 func spaceChannelCategoriesTx(ctx context.Context, tx *sql.Tx, spaceID string) ([]SpaceChannelCategory, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,space_id,name,position,created_at,updated_at
+	rows, err := tx.QueryContext(ctx, `SELECT id,space_id,name,is_default,position,created_at,updated_at
 		FROM space_channel_categories WHERE space_id=$1 ORDER BY position,created_at,id`, spaceID)
 	if err != nil {
 		return nil, err
@@ -74,7 +88,7 @@ func spaceChannelCategoriesTx(ctx context.Context, tx *sql.Tx, spaceID string) (
 	items := []SpaceChannelCategory{}
 	for rows.Next() {
 		var item SpaceChannelCategory
-		if err := rows.Scan(&item.ID, &item.SpaceID, &item.Name, &item.Position, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.SpaceID, &item.Name, &item.Default, &item.Position, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -84,9 +98,9 @@ func spaceChannelCategoriesTx(ctx context.Context, tx *sql.Tx, spaceID string) (
 
 func loadSpaceChannelCategoryTx(ctx context.Context, tx *sql.Tx, spaceID, categoryID string) (*SpaceChannelCategory, error) {
 	out := &SpaceChannelCategory{}
-	err := tx.QueryRowContext(ctx, `SELECT id,space_id,name,position,created_at,updated_at
+	err := tx.QueryRowContext(ctx, `SELECT id,space_id,name,is_default,position,created_at,updated_at
 		FROM space_channel_categories WHERE id=$1 AND space_id=$2`, categoryID, spaceID).
-		Scan(&out.ID, &out.SpaceID, &out.Name, &out.Position, &out.CreatedAt, &out.UpdatedAt)
+		Scan(&out.ID, &out.SpaceID, &out.Name, &out.Default, &out.Position, &out.CreatedAt, &out.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSpaceNotFound
 	}
@@ -152,8 +166,12 @@ func (db *Database) UpdateSpaceChannelCategory(ctx context.Context, userID, spac
 		if err := lockChannelLayoutTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
-		if _, err := loadSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID); err != nil {
+		current, err := loadSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID)
+		if err != nil {
 			return err
+		}
+		if change.Name != nil && current.Default {
+			return ErrSpaceForbidden
 		}
 		if change.Name != nil {
 			if _, err := tx.ExecContext(ctx, `UPDATE space_channel_categories SET name=$1,updated_at=NOW() WHERE id=$2 AND space_id=$3`,
@@ -181,7 +199,6 @@ func (db *Database) UpdateSpaceChannelCategory(ctx context.Context, userID, spac
 				}
 			}
 		}
-		var err error
 		if out, err = loadSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID); err != nil {
 			return err
 		}
@@ -198,15 +215,23 @@ func (db *Database) DeleteSpaceChannelCategory(ctx context.Context, userID, spac
 		if err := lockChannelLayoutTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
-		if _, err := loadSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID); err != nil {
+		category, err := loadSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE space_conversations c SET category_id=NULL,position=moved.n
+		if category.Default {
+			return ErrSpaceForbidden
+		}
+		home, err := defaultChannelCategoryTx(ctx, tx, spaceID)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE space_conversations c SET category_id=$3,position=moved.n
 			FROM (SELECT id,(SELECT COALESCE(max(position)+1,0) FROM space_conversations
-			        WHERE space_id=$1 AND kind='standard' AND category_id IS NULL)
+			        WHERE space_id=$1 AND kind='standard' AND category_id=$3)
 			        + (row_number() OVER (ORDER BY position,created_at,id))::integer - 1 AS n
 			      FROM space_conversations WHERE space_id=$1 AND category_id=$2) moved
-			WHERE c.id=moved.id`, spaceID, categoryID); err != nil {
+			WHERE c.id=moved.id`, spaceID, categoryID, home); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_channel_categories WHERE id=$1 AND space_id=$2`, categoryID, spaceID); err != nil {
@@ -243,6 +268,11 @@ func (db *Database) PlaceSpaceChannel(ctx context.Context, userID, spaceID, conv
 		}
 		if kind != "standard" || !permissions.Has(PermissionChannelsManage) {
 			return ErrSpaceForbidden
+		}
+		if categoryID == "" {
+			if categoryID, err = defaultChannelCategoryTx(ctx, tx, spaceID); err != nil {
+				return err
+			}
 		}
 		if err := requireSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID); err != nil {
 			return err

@@ -174,17 +174,28 @@ func pqStringArray(values []string) string {
 }
 
 func scanSpaceMessage(scanner interface{ Scan(...any) error }, out *SpaceMessage) error {
-	var raw []byte
+	var raw, agent []byte
 	var files string
-	if err := scanner.Scan(&out.Seq, &out.ID, &out.SpaceID, &out.ConversationID, &out.SenderUserID, &out.SenderName, &out.SenderAvatarVersion, &out.SenderAvatarDecoration, &raw, &files, &out.EditedAt, &out.CreatedAt, &out.ReplyToMessageID, &out.ThreadRootID); err != nil {
+	if err := scanner.Scan(&out.Seq, &out.ID, &out.SpaceID, &out.ConversationID, &out.SenderUserID, &out.SenderName, &out.SenderAvatarVersion, &out.SenderAvatarDecoration, &raw, &files, &out.EditedAt, &out.CreatedAt, &out.ReplyToMessageID, &out.ThreadRootID, &agent); err != nil {
 		return err
 	}
-	return decodeScannedSpaceMessage(out, raw, files)
+	return decodeScannedSpaceMessage(out, raw, files, agent)
 }
 
-func decodeScannedSpaceMessage(out *SpaceMessage, raw []byte, artifactIDs string) error {
+func decodeScannedSpaceMessage(out *SpaceMessage, raw []byte, artifactIDs string, agent []byte) error {
 	out.SenderKind = "person"
 	out.Sender = SpaceMessageSender{Kind: out.SenderKind, UserID: out.SenderUserID, DisplayName: out.SenderName, AvatarVersion: out.SenderAvatarVersion, AvatarDecoration: out.SenderAvatarDecoration}
+	if len(agent) > 0 && string(agent) != "null" {
+		author := &MessageAgentAuthor{}
+		if err := json.Unmarshal(agent, author); err != nil {
+			return err
+		}
+		if author.Steps == nil {
+			author.Steps = []string{}
+		}
+		out.Agent = author
+		markAgentSender(out)
+	}
 	if err := json.Unmarshal(raw, &out.Content); err != nil {
 		return err
 	}
@@ -201,7 +212,7 @@ func parsePGTextArray(raw string) []string {
 	return strings.Split(strings.TrimSuffix(strings.TrimPrefix(raw, "{"), "}"), ",")
 }
 
-const spaceMessageColumns = `m.seq,m.id,m.space_id,COALESCE(m.conversation_id,''),m.sender_user_id,COALESCE(u.username,'System'),COALESCE(u.avatar_version,0),COALESCE(u.avatar_decoration,'{}'::jsonb),m.content,m.artifact_ids::text,m.edited_at,m.created_at,COALESCE(m.reply_to_message_id,''),COALESCE(m.thread_root_id,'')`
+const spaceMessageColumns = `m.seq,m.id,m.space_id,COALESCE(m.conversation_id,''),m.sender_user_id,COALESCE(u.username,'System'),COALESCE(u.avatar_version,0),COALESCE(u.avatar_decoration,'{}'::jsonb),m.content,m.artifact_ids::text,m.edited_at,m.created_at,COALESCE(m.reply_to_message_id,''),COALESCE(m.thread_root_id,''),m.agent_author`
 
 func (db *Database) SpaceMessages(ctx context.Context, userID, spaceID string, before int64, limit int) ([]SpaceMessage, error) {
 	if limit < 1 || limit > 100 {

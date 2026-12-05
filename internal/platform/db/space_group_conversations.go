@@ -214,6 +214,17 @@ func (db *Database) AddConversationAgent(ctx context.Context, userID, spaceID, c
 		if kind != "dm" {
 			return ErrSpaceInvalid
 		}
+		var owned bool
+		if err := asServiceTx(ctx, tx, func() error {
+			return tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_agents a
+				JOIN spaces s ON s.id=a.space_id AND s.is_default AND s.owner_user_id=$2
+				WHERE a.agent_id=$1 AND a.owner_user_id=$2)`, agentID, userID).Scan(&owned)
+		}); err != nil {
+			return err
+		}
+		if !owned {
+			return ErrSpaceForbidden
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_conversation_agents(conversation_id,agent_id,owner_user_id,agent_name) VALUES($1,$2,$3,$4)
 			ON CONFLICT (conversation_id,owner_user_id,agent_id) DO UPDATE SET agent_name=EXCLUDED.agent_name`, conversationID, agentID, userID, name); err != nil {
 			return err
@@ -251,7 +262,7 @@ func requireConversationAgentMentionTx(ctx context.Context, tx *sql.Tx, userID, 
 		}
 		if kind == "dm" && people >= 3 {
 			var listed bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_conversation_agents WHERE conversation_id=$1 AND agent_id=$2 AND owner_user_id=$3)`, conversationID, agentID, userID).Scan(&listed); err != nil || !listed {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_conversation_agents WHERE conversation_id=$1 AND agent_id=$2)`, conversationID, agentID).Scan(&listed); err != nil || !listed {
 				return ErrSpaceInvalid
 			}
 			return nil
@@ -262,4 +273,35 @@ func requireConversationAgentMentionTx(ctx context.Context, tx *sql.Tx, userID, 
 		return ErrSpaceInvalid
 	}
 	return nil
+}
+
+func (db *Database) ConversationAgentDefinition(ctx context.Context, userID, spaceID, conversationID, agentID string) (*SpaceAgent, error) {
+	out := &SpaceAgent{}
+	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireSpaceConversationMemberTx(ctx, tx, userID, spaceID, conversationID); err != nil {
+			return err
+		}
+		var owner string
+		err := tx.QueryRowContext(ctx, `SELECT owner_user_id FROM space_conversation_agents WHERE conversation_id=$1 AND agent_id=$2 LIMIT 1`,
+			conversationID, agentID).Scan(&owner)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrSpaceNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return asServiceTx(ctx, tx, func() error {
+			err := scanSpaceAgent(tx.QueryRowContext(ctx, `SELECT `+spaceAgentColumns+spaceAgentJoins+`
+				WHERE m.agent_id=$1 AND m.owner_user_id=$2 AND s.is_default AND s.owner_user_id=$2 LIMIT 1`, agentID, owner), out)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrSpaceNotFound
+			}
+			return err
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.CanEdit = out.OwnerUserID == userID
+	return out, nil
 }

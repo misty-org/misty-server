@@ -156,13 +156,13 @@ func TestCategoriesHoldChannelsInOrder(t *testing.T) {
 	ana.Do(http.MethodPut, "/v1/spaces/"+space+"/conversations/"+loose.ID+"/place", map[string]any{"category_id": "category_missing"}).
 		Want(http.StatusBadRequest)
 	_, categories := channels(ana, space)
-	if len(categories) != 2 {
+	if len(categories) != 3 {
 		t.Fatalf("categories %+v", categories)
 	}
 	ana.Do(http.MethodDelete, "/v1/spaces/"+space+"/categories/"+docks, nil).Want(http.StatusNoContent)
 	ana.Do(http.MethodDelete, "/v1/spaces/"+space+"/categories/"+docks, nil).Want(http.StatusNotFound)
 	list, categories := channels(ana, space)
-	if len(categories) != 1 || !hasChannel(list, loose.ID) || !hasChannel(list, inDocks.ID) {
+	if len(categories) != 2 || !hasChannel(list, loose.ID) || !hasChannel(list, inDocks.ID) {
 		t.Fatalf("deleting a category lost its channels: %+v %+v", list, categories)
 	}
 }

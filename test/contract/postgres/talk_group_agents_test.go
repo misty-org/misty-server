@@ -32,6 +32,8 @@ func TestTalkGroupAgentsAreListedWithTheirOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	givePersonalAgent(t, f.rolesFixture, f.crew.ID, "scout", "Scout")
+	givePersonalAgent(t, f.rolesFixture, f.owner.ID, "atlas", "Atlas")
 	if err := f.database.AddConversationAgent(f.ctx, f.crew.ID, f.space.ID, group.ID, "scout", "Scout"); err != nil {
 		t.Fatal(err)
 	}
@@ -59,12 +61,14 @@ func TestTalkGroupAgentsAreListedWithTheirOwners(t *testing.T) {
 	}
 }
 
-func TestTalkGroupMessagesMentionOnlyTheSendersOwnAddedAgents(t *testing.T) {
+func TestTalkGroupMessagesMentionAnyAgentBroughtIn(t *testing.T) {
 	f := newChannelsFixture(t, "talk-group-mentions")
 	group, err := f.database.CreateGroupDirectConversation(f.ctx, f.owner.ID, f.space.ID, []string{f.crew.ID, f.rest.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
+	givePersonalAgent(t, f.rolesFixture, f.owner.ID, "scout", "Scout")
+	givePersonalAgent(t, f.rolesFixture, f.crew.ID, "helper", "Helper")
 	if err := f.database.AddConversationAgent(f.ctx, f.owner.ID, f.space.ID, group.ID, "scout", "Scout"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +76,8 @@ func TestTalkGroupMessagesMentionOnlyTheSendersOwnAddedAgents(t *testing.T) {
 		message, _, err := f.database.TestingCreateSpaceConversationMessageWithReferences(f.ctx, user.ID, f.space.ID, group.ID, spans, nil, nil, "")
 		return message, err
 	}
-	if _, err := send(f.crew, talkAgentMention("ask ", "scout")); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("mentioning someone else's agent: %v", err)
+	if _, err := send(f.crew, talkAgentMention("ask ", "scout")); err != nil {
+		t.Fatalf("mentioning another member's agent in the group: %v", err)
 	}
 	if _, err := send(f.owner, talkAgentMention("ask ", "ghost")); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("mentioning an agent that was never added: %v", err)
@@ -86,8 +90,8 @@ func TestTalkGroupMessagesMentionOnlyTheSendersOwnAddedAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.database.UpdateSpaceConversationMessage(f.ctx, f.crew.ID, f.space.ID, group.ID, plain.ID, talkAgentMention("now ", "scout"), nil); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("editing in someone else's agent: %v", err)
+	if _, err := f.database.UpdateSpaceConversationMessage(f.ctx, f.crew.ID, f.space.ID, group.ID, plain.ID, talkAgentMention("now ", "helper"), nil); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("editing in an agent that isn't in the group: %v", err)
 	}
 	if err := f.database.AddConversationAgent(f.ctx, f.crew.ID, f.space.ID, group.ID, "helper", "Helper"); err != nil {
 		t.Fatal(err)

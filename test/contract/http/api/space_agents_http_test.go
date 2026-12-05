@@ -58,16 +58,14 @@ func TestSpaceAgentRoutesKeepTheAgentsDefinition(t *testing.T) {
 		listed["voice_id"] != "calm-1" || listed["revision"] != float64(1) || listed["can_edit"] != true {
 		t.Fatalf("definition = %v", listed)
 	}
-	for _, kept := range []string{"enabled", "default_run_mode", "tools", "mcp_servers", "runtime_cwd", "runtime_args", "memory", "connectors", "api_key"} {
+	for _, kept := range []string{"enabled", "default_run_mode", "tools", "runtime_cwd", "runtime_args", "memory", "api_key"} {
 		if _, sent := listed[kept]; sent {
 			t.Fatalf("a Space holds what stays on the person's computer (%s): %v", kept, listed)
 		}
 	}
 	for _, private := range []map[string]any{
-		{"name": "Researcher", "revision": 1, "mcp_servers": []string{"github"}},
 		{"name": "Researcher", "revision": 1, "api_key": "sk-123"},
 		{"name": "Researcher", "revision": 1, "memory": "notes"},
-		{"name": "Researcher", "revision": 1, "connectors": []string{"gmail"}},
 		{"name": "Researcher", "revision": 1, "prompt": "hello"},
 	} {
 		if got := performConversationRequest(t, router, http.MethodPut, path+"/agent-on-my-computer", ownerToken, private); got.Code != http.StatusBadRequest {

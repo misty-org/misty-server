@@ -31,8 +31,6 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"space_invitations", "invited_by_user_id"},
 	{"space_creation_requests", "user_id"},
 	{"owner_storage_usage", "owner_user_id"},
-	{"space_agent_thread_reactions", "user_id"},
-	{"space_agent_threads", "owner_user_id"},
 }
 
 var accountPurgeKept = map[string]string{

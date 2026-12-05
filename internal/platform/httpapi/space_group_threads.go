@@ -49,6 +49,15 @@ func (s *SpacesService) ConversationAgent() http.HandlerFunc {
 			return
 		}
 		spaceID, conversationID, agentID := chi.URLParam(r, "spaceID"), chi.URLParam(r, "conversationID"), chi.URLParam(r, "agentID")
+		if r.Method == http.MethodGet {
+			agent, err := s.database.ConversationAgentDefinition(r.Context(), userID, spaceID, conversationID, agentID)
+			if err != nil {
+				writeSpaceError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, agent)
+			return
+		}
 		if r.Method == http.MethodDelete {
 			if err := s.database.RemoveConversationAgent(r.Context(), userID, spaceID, conversationID, agentID); err != nil {
 				writeSpaceError(w, err)

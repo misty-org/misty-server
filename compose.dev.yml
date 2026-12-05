@@ -71,10 +71,11 @@ services:
     # MISTY_EMAIL is on, and the keys you make once.
     env_file:
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/storage.env
-      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/metrics.env
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/observability.env
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/oauth.env
       - path: ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/mailjet.env
         required: false
+      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/spaces.env
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/misty.env
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/livekit.env
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/database.env

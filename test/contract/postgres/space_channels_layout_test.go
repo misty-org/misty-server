@@ -102,7 +102,7 @@ func TestChannelCategoriesAreManagedOnlyByThoseWhoManageChannels(t *testing.T) {
 	}
 	f.grant(t, f.crew, "Builders", spaces.PermissionChannelsManage)
 	built, err := f.database.CreateSpaceChannelCategory(f.ctx, f.crew.ID, f.space.ID, "  Builds  ")
-	if err != nil || built.Name != "Builds" || built.Position != 0 {
+	if err != nil || built.Name != "Builds" || built.Position != 1 {
 		t.Fatalf("CreateSpaceChannelCategory(crew) = %#v, %v", built, err)
 	}
 	newName := "Rest's builds"
@@ -116,7 +116,7 @@ func TestChannelCategoriesAreManagedOnlyByThoseWhoManageChannels(t *testing.T) {
 		t.Fatalf("deleting a missing category: %v", err)
 	}
 	listed, err := f.database.SpaceChannelCategories(f.ctx, f.rest.ID, f.space.ID)
-	if err != nil || !sameStrings(categoryNames(listed), []string{"Builds"}) {
+	if err != nil || !sameStrings(categoryNames(listed), []string{"Channels", "Builds"}) {
 		t.Fatalf("SpaceChannelCategories(rest) = %v, %v", categoryNames(listed), err)
 	}
 	events, _, err := f.database.SpaceEventsAfter(f.ctx, f.rest.ID, 0, 1000)
@@ -152,7 +152,7 @@ func TestChannelCategoriesKeepTheOrderTheyArePlacedIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed, err := f.database.SpaceChannelCategories(f.ctx, f.owner.ID, f.space.ID)
-	if err != nil || !sameStrings(categoryNames(listed), []string{"Gamma", "Alpha", "Bravo"}) {
+	if err != nil || !sameStrings(categoryNames(listed), []string{"Gamma", "Channels", "Alpha", "Bravo"}) {
 		t.Fatalf("order = %v, %v", categoryNames(listed), err)
 	}
 	self, unknown := ids["Alpha"], "space_category_unknown"
@@ -167,7 +167,7 @@ func TestChannelCategoriesKeepTheOrderTheyArePlacedIn(t *testing.T) {
 	}
 }
 
-func TestChannelsMoveBetweenCategoriesAndLandUncategorizedWhenTheirCategoryGoes(t *testing.T) {
+func TestChannelsMoveBetweenCategoriesAndLandInChannelsWhenTheirCategoryGoes(t *testing.T) {
 	f := newChannelsFixture(t, "categories-channels")
 	builds, err := f.database.CreateSpaceChannelCategory(f.ctx, f.owner.ID, f.space.ID, "Builds")
 	if err != nil {
@@ -203,15 +203,28 @@ func TestChannelsMoveBetweenCategoriesAndLandUncategorizedWhenTheirCategoryGoes(
 	if _, err := f.database.PlaceSpaceChannel(f.ctx, f.owner.ID, f.space.ID, "space_conversation_missing", "", ""); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("placing a missing channel: %v", err)
 	}
-	before := channelOrder(t, f, "")
+	home := ""
+	categories, err := f.database.SpaceChannelCategories(f.ctx, f.owner.ID, f.space.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, category := range categories {
+		if category.Default {
+			home = category.ID
+		}
+	}
+	if home == "" {
+		t.Fatal("the Space has no Channels category")
+	}
+	before := channelOrder(t, f, home)
 	if err := f.database.DeleteSpaceChannelCategory(f.ctx, f.owner.ID, f.space.ID, builds.ID); err != nil {
 		t.Fatal(err)
 	}
 	want := append(append([]string{}, before...), "loose", "inside")
-	if got := channelOrder(t, f, ""); !sameStrings(got, want) {
-		t.Fatalf("uncategorized after the category went = %v, want %v", got, want)
+	if got := channelOrder(t, f, home); !sameStrings(got, want) {
+		t.Fatalf("Channels after the category went = %v, want %v", got, want)
 	}
-	if listed, err := f.database.SpaceChannelCategories(f.ctx, f.owner.ID, f.space.ID); err != nil || len(listed) != 0 {
+	if listed, err := f.database.SpaceChannelCategories(f.ctx, f.owner.ID, f.space.ID); err != nil || !sameStrings(categoryNames(listed), []string{"Channels"}) {
 		t.Fatalf("categories after delete = %v, %v", categoryNames(listed), err)
 	}
 }

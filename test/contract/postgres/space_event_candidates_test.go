@@ -66,7 +66,7 @@ func TestEventCandidatesAreTheSpacesMembersOrOnlyTheActor(t *testing.T) {
 }
 
 func TestEventsReachOnlyTheMembersAllowedToSeeThem(t *testing.T) {
-	f := newAgentThreadFixture(t, "event-audience")
+	f := newAgentFixture(t, "event-audience")
 	stranger, err := f.database.CreateUser("event-audience-stranger@example.com", "password123")
 	if err != nil {
 		t.Fatal(err)
@@ -96,9 +96,6 @@ func TestEventsReachOnlyTheMembersAllowedToSeeThem(t *testing.T) {
 	}
 	if got := visibleTo(f.recordEvent(t, f.crew.ID, "mystery.happened", "m", `{}`)); len(got) != 0 {
 		t.Fatalf("an unknown event reached %v", got)
-	}
-	if got := visibleTo(f.recordEvent(t, f.crew.ID, "agent_thread.updated", "t", `{}`)); !sameUserSet(got, members) {
-		t.Fatalf("a thread update reached %v", got)
 	}
 	private := `{"owner_user_id":"` + f.crew.ID + `","visibility":"private"}`
 	if got := visibleTo(f.recordEvent(t, f.crew.ID, "agent.updated", threadAgentID, private)); !sameUserSet(got, []string{f.crew.ID}) {

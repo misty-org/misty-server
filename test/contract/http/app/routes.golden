@@ -10,7 +10,6 @@ DELETE /v1/me/devices/{deviceID}
 DELETE /v1/me/sessions/{sessionID}
 DELETE /v1/me/voice/transcripts/{transcriptID}
 DELETE /v1/spaces/{spaceID}
-DELETE /v1/spaces/{spaceID}/agent-threads/{threadID}
 DELETE /v1/spaces/{spaceID}/agents/{agentID}
 DELETE /v1/spaces/{spaceID}/agents/{agentID}/memory/{name}
 DELETE /v1/spaces/{spaceID}/artifacts/{artifactID}
@@ -85,11 +84,8 @@ GET /v1/spaces
 GET /v1/spaces/resolve/{ticket}
 GET /v1/spaces/{spaceID}
 GET /v1/spaces/{spaceID}/agent-activity
-GET /v1/spaces/{spaceID}/agent-threads
-GET /v1/spaces/{spaceID}/agent-threads/{threadID}/entries
 GET /v1/spaces/{spaceID}/agents
 GET /v1/spaces/{spaceID}/agents/{agentID}/memory
-GET /v1/spaces/{spaceID}/agents/{agentID}/threads
 GET /v1/spaces/{spaceID}/artifacts
 GET /v1/spaces/{spaceID}/artifacts/{artifactID}
 GET /v1/spaces/{spaceID}/artifacts/{artifactID}/content
@@ -98,6 +94,7 @@ GET /v1/spaces/{spaceID}/attachments/{attachmentID}/download
 GET /v1/spaces/{spaceID}/avatar
 GET /v1/spaces/{spaceID}/boosts
 GET /v1/spaces/{spaceID}/conversations
+GET /v1/spaces/{spaceID}/conversations/{conversationID}/agents/{agentID}
 GET /v1/spaces/{spaceID}/conversations/{conversationID}/messages
 GET /v1/spaces/{spaceID}/conversations/{conversationID}/pins
 GET /v1/spaces/{spaceID}/integrations
@@ -108,6 +105,7 @@ GET /v1/spaces/{spaceID}/members
 GET /v1/spaces/{spaceID}/members/{userID}/avatar
 GET /v1/spaces/{spaceID}/messages
 GET /v1/spaces/{spaceID}/messages/search
+GET /v1/spaces/{spaceID}/messages/{messageID}/around
 GET /v1/spaces/{spaceID}/messages/{messageID}/replies
 GET /v1/spaces/{spaceID}/nodes
 GET /v1/spaces/{spaceID}/notes
@@ -188,8 +186,6 @@ POST /v1/setup-keys/redeem
 POST /v1/space-invitations/{token}
 POST /v1/spaces
 POST /v1/spaces/invitations/{inviteID}/{action}
-POST /v1/spaces/{spaceID}/agent-threads/{threadID}/entries
-POST /v1/spaces/{spaceID}/agent-threads/{threadID}/reactions
 POST /v1/spaces/{spaceID}/artifacts
 POST /v1/spaces/{spaceID}/artifacts/uploads
 POST /v1/spaces/{spaceID}/artifacts/uploads/{uploadID}/complete
@@ -201,6 +197,7 @@ POST /v1/spaces/{spaceID}/conversations
 POST /v1/spaces/{spaceID}/conversations/dm
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/members
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/messages
+POST /v1/spaces/{spaceID}/conversations/{conversationID}/messages/agent-replies
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/read
 POST /v1/spaces/{spaceID}/integrations
 POST /v1/spaces/{spaceID}/integrations/{integrationID}/token
@@ -211,6 +208,7 @@ POST /v1/spaces/{spaceID}/library/uploads
 POST /v1/spaces/{spaceID}/library/uploads/{uploadID}/abort
 POST /v1/spaces/{spaceID}/library/uploads/{uploadID}/finalize
 POST /v1/spaces/{spaceID}/messages
+POST /v1/spaces/{spaceID}/messages/agent-replies
 POST /v1/spaces/{spaceID}/messages/{messageID}/thread/read
 POST /v1/spaces/{spaceID}/nodes/{nodeID}/resolve
 POST /v1/spaces/{spaceID}/notes
@@ -243,7 +241,6 @@ PUT /v1/me/privacy
 PUT /v1/me/settings
 PUT /v1/me/status
 PUT /v1/me/username
-PUT /v1/spaces/{spaceID}/agent-threads/{threadID}
 PUT /v1/spaces/{spaceID}/agents/{agentID}
 PUT /v1/spaces/{spaceID}/agents/{agentID}/memory/{name}
 PUT /v1/spaces/{spaceID}/avatar

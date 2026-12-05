@@ -270,12 +270,15 @@ func (db *Database) createSpaceChannel(ctx context.Context, userID, spaceID, tit
 		if err := validateSpaceActorRefsTx(ctx, tx, userID, spaceID, participants); err != nil {
 			return err
 		}
+		if categoryID == "" {
+			if categoryID, err = defaultChannelCategoryTx(ctx, tx, spaceID); err != nil {
+				return err
+			}
+		}
 		if err := requireSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID); err != nil {
 			return err
 		}
-		if categoryID != "" {
-			out.CategoryID = &categoryID
-		}
+		out.CategoryID = &categoryID
 		if err := tx.QueryRowContext(ctx, `INSERT INTO space_conversations(id,space_id,title,created_by_user_id,visible_to_space,voice,category_id,position)
 			VALUES($1,$2,$3,$4,TRUE,$5,NULLIF($6,''),(SELECT COALESCE(max(position)+1,0) FROM space_conversations
 			  WHERE space_id=$2 AND kind='standard' AND category_id IS NOT DISTINCT FROM NULLIF($6,'')))

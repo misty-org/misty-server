@@ -131,3 +131,19 @@ func (s *SpacesService) MarkRead() http.HandlerFunc {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
+
+func (s *SpacesService) MessagesAround() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := authenticatedUser(w, r, s.database)
+		if !ok {
+			return
+		}
+		each, _ := strconv.Atoi(r.URL.Query().Get("each"))
+		messages, err := s.database.SpaceMessagesAround(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "messageID"), each)
+		if err != nil {
+			writeSpaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"messages": messages})
+	}
+}

@@ -130,8 +130,14 @@ func TestAgentMemoryRoutes(t *testing.T) {
 		t.Fatalf("the last write = %+v", overwritten)
 	}
 	files := list(f.owner)
-	if len(files) != 2 || files[0].Name != "MEMORY.md" || files[1].Name != "pricing-2027.md" ||
-		files[1].Content != "# Pricing, revised\n" || files[1].UpdatedBy != f.member.id {
+	written := map[string]string{}
+	for _, file := range files {
+		if file.Name == "pricing-2027.md" {
+			written[file.UpdatedBy] = file.Content
+		}
+	}
+	if len(files) != 3 || files[0].Name != "MEMORY.md" || written[f.owner.id] != "# Pricing\n" ||
+		written[f.member.id] != "# Pricing, revised\n" {
 		t.Fatalf("memory = %+v", files)
 	}
 	empty := artifactJSON[memoryFile](t, f.call(f.member, http.MethodPut, memory+"/empty.md", map[string]any{"content": ""}), http.StatusOK)
@@ -164,7 +170,7 @@ func TestAgentMemoryRoutes(t *testing.T) {
 		t.Fatalf("DELETE = %d %s", response.Code, response.Body.String())
 	}
 	for _, file := range list(f.member) {
-		if file.Name == "pricing-2027.md" {
+		if file.Name == "pricing-2027.md" && file.UpdatedBy == f.member.id {
 			t.Fatalf("a deleted topic is still listed: %+v", file)
 		}
 	}

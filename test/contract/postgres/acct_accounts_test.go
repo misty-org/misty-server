@@ -148,31 +148,6 @@ func TestAcctStatusFieldsChangeOnlyWhatIsNamed(t *testing.T) {
 	}
 }
 
-func TestAcctTranscriptSpeakerNamesHaveALimit(t *testing.T) {
-	database := openTestDatabase(t)
-	ctx := context.Background()
-	user, err := database.CreateUser("acct-voice-speakers@example.com", "password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	transcript := VoiceTranscript{ID: "5f0c3a52-8e1b-4c4e-9a59-acc7acc7acc7", Title: "Standup", Source: VoiceSource{Kind: "recording"},
-		Turns: []VoiceTurn{{Speaker: "s1", Text: "Morning", Start: 0, End: 1}}}
-	if err := database.SaveVoiceTranscript(ctx, user.ID, transcript); err != nil {
-		t.Fatalf("SaveVoiceTranscript() error = %v", err)
-	}
-	names := map[string]string{}
-	for index := range 65 {
-		names["s"+strings.Repeat("x", index)] = "Person"
-	}
-	if err := database.UpdateVoiceTranscript(ctx, user.ID, transcript.ID, names, "", ""); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("UpdateVoiceTranscript(65 speakers) error = %v, want ErrSpaceInvalid", err)
-	}
-	stored, err := database.VoiceTranscript(ctx, user.ID, transcript.ID)
-	if err != nil || len(stored.Speakers) != 0 {
-		t.Fatalf("speakers after a refused update = %#v, %v", stored.Speakers, err)
-	}
-}
-
 func TestAcctTheDatabaseAddressQuotesItsParts(t *testing.T) {
 	t.Setenv("DB_HOST", "localhost")
 	t.Setenv("DB_PORT", "5432")

@@ -42,7 +42,7 @@ func TestSpaceAgentRoutesKeepTheAgentsDefinition(t *testing.T) {
 	path := "/spaces/" + space.ID + "/agents"
 
 	definition := map[string]any{
-		"name": "Researcher", "instructions": "Check the sources.", "voice_id": "calm-1",
+		"name": "Researcher", "instructions": "Check the sources.",
 		"engine_id": "claude", "avatar": map[string]string{"cloudVariant": "mint"},
 	}
 	put := performConversationRequest(t, router, http.MethodPut, path+"/agent-on-my-computer", ownerToken, definition)
@@ -55,10 +55,10 @@ func TestSpaceAgentRoutesKeepTheAgentsDefinition(t *testing.T) {
 	}
 	if listed["agent_id"] != "agent-on-my-computer" || listed["agent_name"] != "Researcher" || listed["owner_user_id"] != owner.ID ||
 		listed["space_name"] != "Agents" || listed["instructions"] != "Check the sources." || listed["engine_id"] != "claude" ||
-		listed["voice_id"] != "calm-1" || listed["revision"] != float64(1) || listed["can_edit"] != true {
+		listed["revision"] != float64(1) || listed["can_edit"] != true {
 		t.Fatalf("definition = %v", listed)
 	}
-	for _, kept := range []string{"enabled", "default_run_mode", "tools", "runtime_cwd", "runtime_args", "memory", "api_key"} {
+	for _, kept := range []string{"enabled", "default_run_mode", "tools", "runtime_cwd", "runtime_args", "memory", "api_key", "voice_id"} {
 		if _, sent := listed[kept]; sent {
 			t.Fatalf("a Space holds what stays on the person's computer (%s): %v", kept, listed)
 		}

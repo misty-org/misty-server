@@ -78,9 +78,9 @@ func TestSpacesKeepTheAgentsDefinedInThem(t *testing.T) {
 		t.Fatal("the Space's owner can't edit an agent in it")
 	}
 	renamed, err := f.database.PutSpaceAgent(ctx, f.bob.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{
-		Name: "Fact checker", EngineID: "codex", VoiceID: "calm-1", Avatar: []byte(`{"cloudVariant":"mint"}`), Revision: 1,
+		Name: "Fact checker", EngineID: "codex", Avatar: []byte(`{"cloudVariant":"mint"}`), Revision: 1,
 	})
-	if err != nil || renamed.AgentName != "Fact checker" || renamed.EngineID != "codex" || renamed.VoiceID != "calm-1" || renamed.Revision != 2 {
+	if err != nil || renamed.AgentName != "Fact checker" || renamed.EngineID != "codex" || renamed.Revision != 2 {
 		t.Fatalf("renamed = %#v, %v", renamed, err)
 	}
 	if _, err := f.database.PutSpaceAgent(ctx, f.bob.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{Name: "Stale", Revision: 1}); !errors.Is(err, ErrSpaceConflict) {
@@ -100,7 +100,7 @@ func TestSpacesKeepTheAgentsDefinedInThem(t *testing.T) {
 	}
 
 	for _, bad := range []SpaceAgentDefinition{
-		{Name: ""}, {Name: "   "}, {Name: strings.Repeat("n", 81)}, {Name: "Voice", VoiceID: "Not A Voice"},
+		{Name: ""}, {Name: "   "}, {Name: strings.Repeat("n", 81)},
 		{Name: "Engine", EngineID: "../claude"}, {Name: "Avatar", Avatar: []byte(`[1]`)},
 		{Name: "Nested", Avatar: []byte(`{"key":{"secret":"x"}}`)}, {Name: "Long", Instructions: strings.Repeat("i", 100001)},
 	} {

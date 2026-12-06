@@ -13,7 +13,6 @@ import (
 )
 
 func (s *Server) mountSpacesRoutes(prefix string, spaces *api.SpacesService, realtime *api.RealtimeService) {
-	s.mountAccountRoutes(prefix, spaces)
 	s.Router.MethodFunc(http.MethodGet, prefix+"/spaces", api.ConditionalGET(spaces.Spaces()))
 	s.Router.Get(prefix+"/search", spaces.Search())
 	s.Router.MethodFunc(http.MethodPost, prefix+"/spaces", spaces.Spaces())

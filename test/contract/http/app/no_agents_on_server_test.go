@@ -25,7 +25,7 @@ var removedRoutePrefixes = []string{
 	"/app-runtime", "/me/routines", "/me/routine-runs", "/automations", "/waitlist", "/activepieces",
 	"/capabilities", "/me/sdk-targets", "/me/sdk-runs", "/me/capability-approvals", "/studio", "/self-host",
 	"/internal/self-host", "/sync", "/devices", "/auth/handoff", "/instance", "/me/device", "/me/telemetry",
-	"/internal/journal", "/me/voice/transcribe", "/settings", "/provider-sources", "/webhooks/provider-sources",
+	"/internal/journal", "/me/voice", "/settings", "/provider-sources", "/webhooks/provider-sources",
 	"/spaces/{spaceID}/calendar", "/spaces/{spaceID}/drawings", "/spaces/{spaceID}/decks",
 	"/spaces/{spaceID}/workbooks", "/spaces/{spaceID}/code-sessions", "/spaces/{spaceID}/library/items",
 	"/spaces/{spaceID}/library/facets", "/spaces/{spaceID}/attachments/{attachmentID}/promote",
@@ -49,7 +49,7 @@ var forbiddenRequestField = regexp.MustCompile(`^(systemprompt|prompt|prompts|to
 var agentDefinitionFields = map[string]bool{
 	"space_id": true, "space_name": true, "agent_id": true, "agent_name": true, "owner_user_id": true, "owner_name": true,
 	"added_at": true, "visibility": true, "name": true, "role": true, "description": true, "instructions": true,
-	"icon": true, "avatar": true, "voice_id": true, "engine_id": true, "engine_model": true, "reasoning_effort": true,
+	"icon": true, "avatar": true, "engine_id": true, "engine_model": true, "reasoning_effort": true,
 	"origin": true, "revision": true, "updated_at": true, "updated_by_user_id": true, "can_edit": true,
 	"skills": true, "plugins": true, "mcp_servers": true, "connectors": true,
 }
@@ -100,8 +100,8 @@ func TestNoAgentsChecksCatchWhatTheyClaimTo(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/spaces/{spaceID}/agents/{agentID}", "/me/space-agents", "/me/settings", "/spaces/{spaceID}/messages/agent-replies",
-		"/spaces/{spaceID}/library/usage", "/me/devices", "/me/voice/transcripts/{transcriptID}",
-		"/api/spaces/{spaceID}/messages", "/me/voice/transcripts", "/server/alerts", "/auth/google",
+		"/spaces/{spaceID}/library/usage", "/me/devices",
+		"/api/spaces/{spaceID}/messages", "/server/alerts", "/auth/google",
 	} {
 		if problem := routeProblem(path); problem != "" {
 			t.Errorf("%s failed the route check: %s", path, problem)
@@ -117,7 +117,7 @@ func TestNoAgentsChecksCatchWhatTheyClaimTo(t *testing.T) {
 	}
 	for _, field := range []string{
 		"name", "text", "result", "content", "agent_id", "agent_name",
-		"instructions", "voice_id", "engine_id", "engine_model", "reasoning_effort", "avatar", "revision",
+		"instructions", "engine_id", "engine_model", "reasoning_effort", "avatar", "revision",
 		"skills", "plugins", "mcp_servers", "connectors", "steps", "model", "person", "version",
 	} {
 		if jsonFieldProblem(field) {

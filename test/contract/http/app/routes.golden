@@ -8,7 +8,6 @@ DELETE /v1/me/avatar
 DELETE /v1/me/banner
 DELETE /v1/me/devices/{deviceID}
 DELETE /v1/me/sessions/{sessionID}
-DELETE /v1/me/voice/transcripts/{transcriptID}
 DELETE /v1/spaces/{spaceID}
 DELETE /v1/spaces/{spaceID}/agents/{agentID}
 DELETE /v1/spaces/{spaceID}/agents/{agentID}/memory/{name}
@@ -71,7 +70,6 @@ GET /v1/me/settings
 GET /v1/me/space-agents
 GET /v1/me/space-people
 GET /v1/me/status
-GET /v1/me/voice/transcripts/{transcriptID}
 GET /v1/people/{userID}/avatar
 GET /v1/people/{userID}/banner
 GET /v1/people/{userID}/mutual-friends
@@ -127,7 +125,6 @@ GET /v1/spaces/{spaceID}/threads
 GET /v1/statuses
 PATCH /operator/v1/accounts/{id}
 PATCH /v1/dms/{dmID}
-PATCH /v1/me/voice/transcripts/{transcriptID}
 PATCH /v1/spaces/{spaceID}
 PATCH /v1/spaces/{spaceID}/artifacts/{artifactID}
 PATCH /v1/spaces/{spaceID}/categories/{categoryID}
@@ -177,8 +174,6 @@ POST /v1/me/account-proof
 POST /v1/me/deletion
 POST /v1/me/export
 POST /v1/me/notices/{noticeID}/seen
-POST /v1/me/voice/transcripts
-POST /v1/me/voice/transcripts/{transcriptID}/notes
 POST /v1/me/web-handoff
 POST /v1/realtime/tickets
 POST /v1/register

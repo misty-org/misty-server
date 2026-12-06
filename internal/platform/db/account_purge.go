@@ -18,8 +18,6 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"account_setup_keys", "user_id"},
 	{"email_outbox", "user_id"},
 	{"account_controls", "user_id"},
-	{"voice_live_sessions", "owner_user_id"},
-	{"voice_transcripts", "owner_user_id"},
 	{"cloud_connections", "user_id"},
 	{"space_provider_credentials", "user_id"},
 	{"space_personal_item_state", "user_id"},

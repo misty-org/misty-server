@@ -50,10 +50,8 @@ func main() {
 		"/spaces":              f.space,
 		"/spaces/delete":       f.deleteSpace,
 		"/members/remove":      f.removeMember,
-		"/roles/everyone":      f.everyone,
-		"/files":               f.file,
-		"/files/write":         f.write,
-		"/files/delete":        f.deleteFile,
+		"/files/sealed":        f.sealedFile,
+		"/projects/remove":     f.removeProjectMember,
 		"/tokens/person":       f.personToken,
 		"/tokens/integration":  f.integrationToken,
 		"/integrations":        f.integration,
@@ -139,6 +137,11 @@ func (f *fixture) space(ctx context.Context, body json.RawMessage) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	projectName := "Work"
+	project, err := f.database.CreateSpaceProject(ctx, in.Owner, space.ID, db.SpaceProjectInput{Name: &projectName})
+	if err != nil {
+		return nil, err
+	}
 	for _, member := range in.Members {
 		user, err := f.database.GetUserByID(member)
 		if err != nil {
@@ -151,8 +154,11 @@ func (f *fixture) space(ctx context.Context, body json.RawMessage) (any, error) 
 		if _, err := f.database.RespondToSpaceInvite(ctx, member, invite.ID, true); err != nil {
 			return nil, err
 		}
+		if _, err := f.database.AddProjectMember(ctx, in.Owner, space.ID, project.ID, member, db.ProjectRoleMember); err != nil {
+			return nil, err
+		}
 	}
-	return map[string]string{"id": space.ID, "name": space.Name}, nil
+	return map[string]string{"id": space.ID, "name": space.Name, "project": project.ID}, nil
 }
 
 func (f *fixture) deleteSpace(ctx context.Context, body json.RawMessage) (any, error) {
@@ -179,120 +185,49 @@ func (f *fixture) removeMember(ctx context.Context, body json.RawMessage) (any, 
 	return map[string]bool{"ok": true}, f.database.RemoveSpaceMember(ctx, in.Owner, in.Space, in.Member)
 }
 
-func (f *fixture) everyone(ctx context.Context, body json.RawMessage) (any, error) {
+func sealedPart(magic, body string) []byte {
+	return append(append([]byte(magic), 0, 0, 0, 0, 0, 0, 0, 0), body...)
+}
+
+func (f *fixture) sealedFile(ctx context.Context, body json.RawMessage) (any, error) {
 	in, err := read[struct {
-		Owner          string `json:"owner"`
-		Space          string `json:"space"`
-		ArtifactsWrite bool   `json:"artifacts_write"`
+		User    string `json:"user"`
+		Space   string `json:"space"`
+		Project string `json:"project"`
 	}](body)
 	if err != nil {
 		return nil, err
 	}
-	roles, err := f.database.SpaceRoles(ctx, in.Owner, in.Space)
+	content := sealedPart("MSA1", "sealed words "+randomHex(8))
+	sum := sha256.Sum256(content)
+	started, err := f.database.StartArtifactUpload(ctx, in.User, in.Space, hex.EncodeToString(sum[:]), int64(len(content)), time.Now().Add(time.Hour))
 	if err != nil {
 		return nil, err
 	}
-	for _, role := range roles {
-		if !role.IsDefault {
-			continue
-		}
-		permissions := []string{}
-		for _, permission := range role.Permissions {
-			if permission != spaces.PermissionArtifactsWrite {
-				permissions = append(permissions, permission)
-			}
-		}
-		if in.ArtifactsWrite {
-			permissions = append(permissions, spaces.PermissionArtifactsWrite)
-		}
-		_, err := f.database.UpdateSpaceRole(ctx, in.Owner, in.Space, role.ID, db.SpaceRoleInput{Permissions: &permissions})
-		return map[string]bool{"ok": true}, err
-	}
-	return nil, errors.New("the Space has no default role")
-}
-
-func contentOf(text string) (string, int64) {
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:]), int64(len(text))
-}
-
-func (f *fixture) blob(ctx context.Context, spaceID, text string) (string, string, int64, error) {
-	sha, size := contentOf(text)
-	key, err := f.database.EnsureArtifactBlob(ctx, spaceID, db.NewArtifactObjectKey(), sha, size)
-	return key, sha, size, err
-}
-
-func (f *fixture) file(ctx context.Context, body json.RawMessage) (any, error) {
-	in, err := read[struct {
-		User  string `json:"user"`
-		Space string `json:"space"`
-		Name  string `json:"name"`
-		Text  string `json:"text"`
-	}](body)
-	if err != nil {
-		return nil, err
-	}
-	key, sha, size, err := f.blob(ctx, in.Space, in.Text)
-	if err != nil {
-		return nil, err
-	}
-	result, err := f.database.CreateArtifactFromBlob(ctx, db.ArtifactCreateInput{UserID: in.User, SpaceID: in.Space,
-		ID: "art_" + uuid.NewString(), Name: in.Name, MIME: "text/plain"}, key, sha, size)
-	if err != nil {
-		return nil, err
-	}
-	return result.Artifact, nil
-}
-
-func (f *fixture) write(ctx context.Context, body json.RawMessage) (any, error) {
-	in, err := read[struct {
-		User     string  `json:"user"`
-		Space    string  `json:"space"`
-		Artifact string  `json:"artifact"`
-		Text     *string `json:"text"`
-		Name     *string `json:"name"`
-		Keep     bool    `json:"keep"`
-	}](body)
-	if err != nil {
-		return nil, err
-	}
-	artifact, err := f.database.Artifact(ctx, in.User, in.Space, in.Artifact)
-	if err != nil {
-		return nil, err
-	}
-	if in.Name != nil {
-		if artifact, err = f.database.RenameArtifact(ctx, in.User, in.Space, in.Artifact, *in.Name); err != nil {
+	if started.Upload.State != "ready" {
+		if err := f.database.MarkArtifactUploadLanded(ctx, in.User, in.Space, started.Upload.ID); err != nil {
 			return nil, err
 		}
 	}
-	if in.Text != nil {
-		key, sha, size, err := f.blob(ctx, in.Space, *in.Text)
-		if err != nil {
-			return nil, err
-		}
-		saved, version, err := f.database.SaveArtifactBlob(ctx, in.User, in.Space, in.Artifact, key, sha, size, artifact.Revision, !in.Keep)
-		if err != nil {
-			return nil, err
-		}
-		if in.Keep {
-			return map[string]any{"artifact": saved, "version": version}, nil
-		}
-		artifact = saved
+	written, err := f.database.CreateArtifact(ctx, db.ArtifactCreateInput{UserID: in.User, SpaceID: in.Space, ProjectID: in.Project,
+		ID: "art_" + uuid.NewString(), Meta: sealedPart("MSD1", "sealed name"), Header: sealedPart("MSA1", ""), UploadID: started.Upload.ID})
+	if err != nil {
+		return nil, err
 	}
-	return artifact, nil
+	return map[string]string{"id": written.Artifact.ID}, nil
 }
 
-func (f *fixture) deleteFile(ctx context.Context, body json.RawMessage) (any, error) {
+func (f *fixture) removeProjectMember(ctx context.Context, body json.RawMessage) (any, error) {
 	in, err := read[struct {
-		User     string `json:"user"`
-		Space    string `json:"space"`
-		Artifact string `json:"artifact"`
+		Owner   string `json:"owner"`
+		Space   string `json:"space"`
+		Project string `json:"project"`
+		Member  string `json:"member"`
 	}](body)
 	if err != nil {
 		return nil, err
 	}
-	_, err = f.database.DeleteArtifact(ctx, in.User, in.Space, in.Artifact)
-	return map[string]bool{"ok": true}, err
+	return map[string]bool{"ok": true}, f.database.RemoveProjectMember(ctx, in.Owner, in.Space, in.Project, in.Member)
 }
 
 func (f *fixture) personToken(_ context.Context, body json.RawMessage) (any, error) {

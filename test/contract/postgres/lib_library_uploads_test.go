@@ -129,7 +129,7 @@ func TestLibArtifactPurposeLibraryUploadsNeedArtifactRights(t *testing.T) {
 	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.crew.ID, f.space.ID, upload.ID, "token-crew", 19, digest, "text/plain", nil); !errors.Is(err, ErrLibraryInvalid) {
 		t.Fatalf("finishing an artifact upload as an attachment = %v", err)
 	}
-	made, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ID: newArtifactID(), Name: "via-library.md", UploadID: upload.ID})
+	made, err := f.database.CreateArtifact(f.ctx, f.sealedInput(f.crew.ID, "via-library.md", upload.ID))
 	if err != nil || made.Artifact.BlobKey != "library/crew" || made.Artifact.Size != 19 {
 		t.Fatalf("an artifact from a library upload = %+v, %v", made, err)
 	}

@@ -1,9 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -24,9 +24,9 @@ func TestArtifactStorageLimit(t *testing.T) {
 	if over["error"] != "storage_limit" {
 		t.Fatalf("an upload over the limit = %v", over)
 	}
-	again := f.upload(f.owner, f.base, []byte("first draft"))
+	again := f.upload(f.owner, f.base, artifactSealed(0, "first draft"))
 	kept := artifactJSON[map[string]any](t, f.call(f.owner, http.MethodPost, f.base+"/"+made.ID+"/versions",
-		map[string]any{"upload_id": again}), http.StatusRequestEntityTooLarge)
+		map[string]any{"upload_id": again, "version": 3}), http.StatusRequestEntityTooLarge)
 	if kept["error"] != "storage_limit" {
 		t.Fatalf("a version over the limit = %v", kept)
 	}
@@ -52,15 +52,13 @@ func TestArtifactRoutesNeedADeviceAndMembership(t *testing.T) {
 		body           any
 	}{
 		{http.MethodPost, f.base + "/uploads", map[string]any{"sha256": artifactSHA([]byte("x")), "size": 1}},
-		{http.MethodPost, f.base, map[string]any{"id": "art_" + uuid.NewString(), "name": "x.md", "mime": "text/markdown", "upload_id": "upload_x"}},
-		{http.MethodPatch, item, map[string]any{"name": "renamed.md"}},
-		{http.MethodPost, item + "/versions", map[string]any{"upload_id": "upload_x"}},
+		{http.MethodPost, f.base, map[string]any{"id": "art_" + uuid.NewString(), "meta": artifactSealedMeta(0, "x.md"), "upload_id": "upload_x", "project_id": f.projectID}},
+		{http.MethodPatch, item, map[string]any{"meta": artifactSealedMeta(0, "renamed.md")}},
+		{http.MethodPost, item + "/versions", map[string]any{"upload_id": "upload_x", "version": 2}},
 		{http.MethodPost, item + "/versions/1/restore", nil},
 		{http.MethodDelete, item + "/versions/1", nil},
 		{http.MethodPost, item + "/versions/clear", nil},
 		{http.MethodDelete, item, nil},
-		{http.MethodPut, "/spaces/" + f.spaceID + "/agents/" + f.agentID + "/memory/MEMORY.md", map[string]any{"content": "x"}},
-		{http.MethodDelete, "/spaces/" + f.spaceID + "/agents/" + f.agentID + "/memory/MEMORY.md", nil},
 	} {
 		if code := artifactCode(t, f.call(noDevice, write.method, write.target, write.body), http.StatusBadRequest); code != "device_required" {
 			t.Fatalf("%s %s without a device = %q", write.method, write.target, code)
@@ -68,7 +66,7 @@ func TestArtifactRoutesNeedADeviceAndMembership(t *testing.T) {
 	}
 	badDevice := f.owner
 	badDevice.device = "laptop"
-	if code := artifactCode(t, f.call(badDevice, http.MethodPatch, item, map[string]any{"name": "renamed.md"}), http.StatusBadRequest); code != "device_required" {
+	if code := artifactCode(t, f.call(badDevice, http.MethodPatch, item, map[string]any{"meta": artifactSealedMeta(0, "renamed.md")}), http.StatusBadRequest); code != "device_required" {
 		t.Fatalf("a malformed device = %q", code)
 	}
 	for _, read := range []string{f.base, item, item + "/versions", item + "/content"} {
@@ -102,97 +100,6 @@ func TestArtifactRoutesNeedADeviceAndMembership(t *testing.T) {
 	}
 }
 
-func TestAgentMemoryRoutes(t *testing.T) {
-	f := newArtifactFixture(t, "memory")
-	memory := "/spaces/" + f.spaceID + "/agents/" + f.agentID + "/memory"
-	type memoryFile struct {
-		Name      string `json:"name"`
-		Content   string `json:"content"`
-		UpdatedAt string `json:"updated_at"`
-		UpdatedBy string `json:"updated_by"`
-	}
-	list := func(from artifactTestPerson) []memoryFile {
-		t.Helper()
-		return artifactJSON[struct {
-			Files []memoryFile `json:"files"`
-		}](t, f.call(from, http.MethodGet, memory, nil), http.StatusOK).Files
-	}
-	if files := list(f.member); len(files) != 0 {
-		t.Fatalf("a new agent's memory = %+v", files)
-	}
-	topic := artifactJSON[memoryFile](t, f.call(f.owner, http.MethodPut, memory+"/pricing-2027.md", map[string]any{"content": "# Pricing\n"}), http.StatusOK)
-	if topic.Name != "pricing-2027.md" || topic.Content != "# Pricing\n" || topic.UpdatedBy != f.owner.id || topic.UpdatedAt == "" {
-		t.Fatalf("PUT a topic = %+v", topic)
-	}
-	artifactJSON[memoryFile](t, f.call(f.owner, http.MethodPut, memory+"/MEMORY.md", map[string]any{"content": "- [Pricing](pricing-2027.md)\n"}), http.StatusOK)
-	overwritten := artifactJSON[memoryFile](t, f.call(f.member, http.MethodPut, memory+"/pricing-2027.md", map[string]any{"content": "# Pricing, revised\n"}), http.StatusOK)
-	if overwritten.UpdatedBy != f.member.id || overwritten.Content != "# Pricing, revised\n" {
-		t.Fatalf("the last write = %+v", overwritten)
-	}
-	files := list(f.owner)
-	written := map[string]string{}
-	for _, file := range files {
-		if file.Name == "pricing-2027.md" {
-			written[file.UpdatedBy] = file.Content
-		}
-	}
-	if len(files) != 3 || files[0].Name != "MEMORY.md" || written[f.owner.id] != "# Pricing\n" ||
-		written[f.member.id] != "# Pricing, revised\n" {
-		t.Fatalf("memory = %+v", files)
-	}
-	empty := artifactJSON[memoryFile](t, f.call(f.member, http.MethodPut, memory+"/empty.md", map[string]any{"content": ""}), http.StatusOK)
-	if empty.Content != "" {
-		t.Fatalf("an empty topic = %+v", empty)
-	}
-
-	for _, name := range []string{"Notes.md", "notes.txt", "-notes.md", "notes_2.md", "MEMORY.MD", strings.Repeat("a", 64) + ".md", "notes"} {
-		if code := artifactCode(t, f.call(f.owner, http.MethodPut, memory+"/"+name, map[string]any{"content": "x"}), http.StatusBadRequest); code != "invalid_request" {
-			t.Fatalf("PUT %q = %q", name, code)
-		}
-	}
-	if response := f.call(f.owner, http.MethodPut, memory+"/"+strings.Repeat("a", 63)+".md", map[string]any{"content": "x"}); response.Code != http.StatusOK {
-		t.Fatalf("PUT the longest name = %d %s", response.Code, response.Body.String())
-	}
-	if response := f.call(f.owner, http.MethodPut, memory+"/big.md", map[string]any{"content": strings.Repeat("x", db.MaxAgentMemoryBytes+1)}); response.Code != http.StatusBadRequest {
-		t.Fatalf("PUT over 256 KiB = %d", response.Code)
-	}
-	if response := f.call(f.owner, http.MethodPut, memory+"/full.md", map[string]any{"content": strings.Repeat("x", db.MaxAgentMemoryBytes)}); response.Code != http.StatusOK {
-		t.Fatalf("PUT exactly 256 KiB = %d %s", response.Code, response.Body.String())
-	}
-	if response := f.call(f.owner, http.MethodPut, memory+"/missing.md", map[string]any{}); response.Code != http.StatusBadRequest {
-		t.Fatalf("PUT without content = %d", response.Code)
-	}
-	if response := f.call(f.owner, http.MethodDelete, memory+"/Notes.md", nil); response.Code != http.StatusBadRequest {
-		t.Fatalf("DELETE a bad name = %d", response.Code)
-	}
-
-	if response := f.call(f.member, http.MethodDelete, memory+"/pricing-2027.md", nil); response.Code != http.StatusNoContent {
-		t.Fatalf("DELETE = %d %s", response.Code, response.Body.String())
-	}
-	for _, file := range list(f.member) {
-		if file.Name == "pricing-2027.md" && file.UpdatedBy == f.member.id {
-			t.Fatalf("a deleted topic is still listed: %+v", file)
-		}
-	}
-	if response := f.call(f.member, http.MethodDelete, memory+"/pricing-2027.md", nil); response.Code != http.StatusNoContent {
-		t.Fatalf("DELETE a topic that is gone = %d", response.Code)
-	}
-
-	if response := f.call(f.outsider, http.MethodGet, memory, nil); response.Code != http.StatusForbidden {
-		t.Fatalf("an outsider reading memory = %d", response.Code)
-	}
-	if response := f.call(f.outsider, http.MethodPut, memory+"/MEMORY.md", map[string]any{"content": "x"}); response.Code != http.StatusForbidden {
-		t.Fatalf("an outsider writing memory = %d", response.Code)
-	}
-	unknown := "/spaces/" + f.spaceID + "/agents/nobody-here/memory"
-	if code := artifactCode(t, f.call(f.owner, http.MethodGet, unknown, nil), http.StatusNotFound); code != "not_found" {
-		t.Fatalf("an unknown agent's memory = %q", code)
-	}
-	if code := artifactCode(t, f.call(f.owner, http.MethodPut, unknown+"/MEMORY.md", map[string]any{"content": "x"}), http.StatusNotFound); code != "not_found" {
-		t.Fatalf("writing an unknown agent's memory = %q", code)
-	}
-}
-
 func TestMessagesCarryArtifacts(t *testing.T) {
 	f := newArtifactFixture(t, "messages")
 	first := f.create(f.owner, f.base, "chart.md", "chart", nil)
@@ -207,17 +114,17 @@ func TestMessagesCarryArtifacts(t *testing.T) {
 	}](t, f.call(f.member, http.MethodPost, messages, map[string]any{"content": text, "artifact_ids": []string{second.ID, first.ID}}), http.StatusCreated).Message
 	var carried []struct {
 		ID             string `json:"id"`
-		Name           string `json:"name"`
-		MIME           string `json:"mime"`
+		ProjectID      string `json:"project_id"`
+		Meta           []byte `json:"meta"`
 		Size           int64  `json:"size"`
 		CurrentVersion int64  `json:"current_version"`
 	}
 	if err := json.Unmarshal(sent["artifacts"], &carried); err != nil {
 		t.Fatalf("artifacts = %s: %v", sent["artifacts"], err)
 	}
-	if len(carried) != 2 || carried[0].ID != second.ID || carried[0].Name != "notes.md" || carried[0].MIME != "text/markdown" ||
-		carried[0].Size != 5 || carried[0].CurrentVersion != 1 ||
-		carried[1].ID != first.ID || carried[1].Size != int64(len("chart, revised")) || carried[1].CurrentVersion != 2 {
+	if len(carried) != 2 || carried[0].ID != second.ID || !bytes.Equal(carried[0].Meta, artifactSealedMeta(0, "notes.md")) || carried[0].ProjectID != f.projectID ||
+		carried[0].Size != int64(len(sealedText("notes"))) || carried[0].CurrentVersion != 1 ||
+		carried[1].ID != first.ID || carried[1].Size != int64(len(sealedText("chart, revised"))) || carried[1].CurrentVersion != 2 {
 		t.Fatalf("carried = %+v", carried)
 	}
 	for _, gone := range []string{"file_node_ids", "artifact_ids"} {

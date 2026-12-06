@@ -12,6 +12,7 @@ const (
 	maxOptionBytes   = 4096
 	maxFileIDBytes   = 128
 	maxTextNameBytes = 256
+	maxProjectBytes  = 128
 )
 
 var ErrBadOptions = errors.New("collab: the options could not be read")
@@ -21,6 +22,8 @@ type Options struct {
 	Text    string
 	History bool
 	GC      bool
+	Project string
+	Sealed  bool
 }
 
 type optionsJSON struct {
@@ -28,10 +31,19 @@ type optionsJSON struct {
 	Text    *string `json:"text,omitempty"`
 	History bool    `json:"history"`
 	GC      bool    `json:"gc"`
+	Project string  `json:"project,omitempty"`
+	Sealed  bool    `json:"sealed,omitempty"`
 }
 
 func (o Options) JSON() json.RawMessage {
 	out := map[string]any{"history": o.History, "gc": o.GC}
+	if o.Sealed {
+		out["file"] = o.File
+		out["project"] = o.Project
+		out["sealed"] = true
+		raw, _ := json.Marshal(out)
+		return raw
+	}
 	if o.File != "" {
 		out["file"] = o.File
 		if o.Text == "" {
@@ -52,6 +64,9 @@ func ParseStoredOptions(raw []byte) Options {
 		return Options{GC: true}
 	}
 	options := Options{History: stored.History, GC: stored.GC}
+	if stored.Sealed && stored.File != nil && stored.Project != "" {
+		return Options{File: *stored.File, Project: stored.Project, Sealed: true, GC: true}
+	}
 	if stored.File != nil {
 		options.File = *stored.File
 		if stored.Text != nil {
@@ -67,6 +82,8 @@ type Requested struct {
 	TextGiven bool
 	History   *bool
 	GC        *bool
+	Project   *string
+	Sealed    bool
 }
 
 func ParseRequested(raw json.RawMessage) (Requested, error) {
@@ -116,12 +133,35 @@ func ParseRequested(raw json.RawMessage) (Requested, error) {
 				return Requested{}, ErrBadOptions
 			}
 			requested.GC = &gc
+		case "project":
+			var project string
+			if json.Unmarshal(value, &project) != nil {
+				return Requested{}, ErrBadOptions
+			}
+			project = strings.TrimSpace(project)
+			if project == "" || len(project) > maxProjectBytes {
+				return Requested{}, ErrBadOptions
+			}
+			requested.Project = &project
+		case "sealed":
+			if json.Unmarshal(value, &requested.Sealed) != nil {
+				return Requested{}, ErrBadOptions
+			}
 		}
+	}
+	if requested.Sealed != (requested.Project != nil) {
+		return Requested{}, ErrBadOptions
+	}
+	if requested.Sealed && (requested.File == nil || requested.TextGiven || (requested.History != nil && *requested.History)) {
+		return Requested{}, ErrBadOptions
 	}
 	return requested, nil
 }
 
 func (r Requested) New() Options {
+	if r.Sealed {
+		return Options{File: *r.File, Project: *r.Project, Sealed: true, GC: true}
+	}
 	options := Options{GC: true}
 	if r.File != nil {
 		options.File = *r.File
@@ -143,6 +183,12 @@ func (r Requested) New() Options {
 }
 
 func (r Requested) Fits(o Options) bool {
+	if o.Sealed != r.Sealed && (r.Sealed || r.File != nil) {
+		return false
+	}
+	if r.Project != nil && *r.Project != o.Project {
+		return false
+	}
 	if r.File != nil && *r.File != o.File {
 		return false
 	}

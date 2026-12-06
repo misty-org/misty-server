@@ -47,11 +47,11 @@ var forbiddenRouteWord = regexp.MustCompile(`(?i)(^|[-_])(prompt|prompts|complet
 var forbiddenRequestField = regexp.MustCompile(`^(systemprompt|prompt|prompts|toolresult|toolresults|tooloutput|toolcall|toolcalls|modeloutput|modelresponse|modelturn|completion|assistantmessage|assistanttext|runtimeevent|agentrunkey|runkey|apikey|apikeys|secretkey|secret|credential|credentials|connectedapps|memory|memories|enginememory|enginesignin)$`)
 
 var agentDefinitionFields = map[string]bool{
-	"space_id": true, "space_name": true, "agent_id": true, "agent_name": true, "owner_user_id": true, "owner_name": true,
+	"space_id": true, "space_name": true, "project_id": true, "agent_id": true, "agent_name": true, "owner_user_id": true, "owner_name": true,
 	"added_at": true, "visibility": true, "name": true, "role": true, "description": true, "instructions": true,
 	"icon": true, "avatar": true, "engine_id": true, "engine_model": true, "reasoning_effort": true,
 	"origin": true, "revision": true, "updated_at": true, "updated_by_user_id": true, "can_edit": true,
-	"skills": true, "plugins": true, "mcp_servers": true, "connectors": true,
+	"skills": true, "plugins": true, "mcp_servers": true, "connectors": true, "allow_wake": true,
 }
 
 func routeProblem(path string) string {

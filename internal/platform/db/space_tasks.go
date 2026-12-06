@@ -12,50 +12,36 @@ import (
 )
 
 type SpaceTask struct {
-	ID               string                 `json:"id"`
-	SpaceID          string                 `json:"space_id"`
-	ProjectID        string                 `json:"project_id"`
-	Number           int64                  `json:"number"`
-	Key              string                 `json:"key"`
-	Title            string                 `json:"title"`
-	Description      string                 `json:"description"`
-	Status           string                 `json:"status"`
-	Priority         string                 `json:"priority"`
-	Rank             string                 `json:"rank"`
-	AssigneeUserID   string                 `json:"assignee_user_id,omitempty"`
-	AssigneeAgentID  string                 `json:"assignee_agent_id,omitempty"`
-	AgentThreadID    string                 `json:"agent_thread_id,omitempty"`
-	ColumnID         string                 `json:"column_id,omitempty"`
-	Recurrence       json.RawMessage        `json:"recurrence,omitempty"`
-	Fields           map[string]string      `json:"fields"`
-	StartOn          string                 `json:"start_on,omitempty"`
-	DueOn            string                 `json:"due_on,omitempty"`
-	ParentTaskID     string                 `json:"parent_task_id,omitempty"`
-	CreatedByUserID  string                 `json:"created_by_user_id,omitempty"`
-	CreatedByAgentID string                 `json:"created_by_agent_id,omitempty"`
-	LabelIDs         []string               `json:"label_ids"`
-	SubtaskCount     int                    `json:"subtask_count"`
-	SubtasksDone     int                    `json:"subtasks_done"`
-	PullRequests     []SpaceTaskPullRequest `json:"pull_requests"`
-	CanManage        bool                   `json:"can_manage"`
-	Revision         int64                  `json:"revision"`
-	CompletedAt      *time.Time             `json:"completed_at,omitempty"`
-	ArchivedAt       *time.Time             `json:"archived_at,omitempty"`
-	CreatedAt        time.Time              `json:"created_at"`
-	UpdatedAt        time.Time              `json:"updated_at"`
-}
-
-type SpaceTaskPullRequest struct {
-	Repo     string     `json:"repo"`
-	Number   int        `json:"number"`
-	URL      string     `json:"url"`
-	Title    string     `json:"title"`
-	State    string     `json:"state"`
-	Draft    bool       `json:"draft"`
-	Branch   string     `json:"branch"`
-	Author   string     `json:"author_login"`
-	Closes   bool       `json:"closes"`
-	MergedAt *time.Time `json:"merged_at,omitempty"`
+	ID               string            `json:"id"`
+	SpaceID          string            `json:"space_id"`
+	ProjectID        string            `json:"project_id"`
+	Number           int64             `json:"number"`
+	Key              string            `json:"key"`
+	Title            string            `json:"title"`
+	Description      string            `json:"description"`
+	Status           string            `json:"status"`
+	Priority         string            `json:"priority"`
+	Rank             string            `json:"rank"`
+	AssigneeUserID   string            `json:"assignee_user_id,omitempty"`
+	AssigneeAgentID  string            `json:"assignee_agent_id,omitempty"`
+	AgentThreadID    string            `json:"agent_thread_id,omitempty"`
+	ColumnID         string            `json:"column_id,omitempty"`
+	Recurrence       json.RawMessage   `json:"recurrence,omitempty"`
+	Fields           map[string]string `json:"fields"`
+	StartOn          string            `json:"start_on,omitempty"`
+	DueOn            string            `json:"due_on,omitempty"`
+	ParentTaskID     string            `json:"parent_task_id,omitempty"`
+	CreatedByUserID  string            `json:"created_by_user_id,omitempty"`
+	CreatedByAgentID string            `json:"created_by_agent_id,omitempty"`
+	LabelIDs         []string          `json:"label_ids"`
+	SubtaskCount     int               `json:"subtask_count"`
+	SubtasksDone     int               `json:"subtasks_done"`
+	CanManage        bool              `json:"can_manage"`
+	Revision         int64             `json:"revision"`
+	CompletedAt      *time.Time        `json:"completed_at,omitempty"`
+	ArchivedAt       *time.Time        `json:"archived_at,omitempty"`
+	CreatedAt        time.Time         `json:"created_at"`
+	UpdatedAt        time.Time         `json:"updated_at"`
 }
 
 type SpaceTaskDetail struct {
@@ -94,19 +80,16 @@ const spaceTaskColumns = `t.id,t.space_id,t.project_id,t.number,p.key,t.title,t.
 	COALESCE((SELECT array_agg(l.label_id ORDER BY l.label_id) FROM space_task_label_links l WHERE l.task_id=t.id),'{}'),
 	(SELECT count(*) FROM space_tasks s WHERE s.parent_task_id=t.id AND s.archived_at IS NULL AND s.status<>'canceled'),
 	(SELECT count(*) FROM space_tasks s WHERE s.parent_task_id=t.id AND s.archived_at IS NULL AND s.status='done'),
-	COALESCE((SELECT json_agg(json_build_object('repo',r.repo,'number',r.number,'url',r.url,'title',r.title,'state',r.state,
-		'draft',r.draft,'branch',r.branch,'author_login',r.author_login,'closes',r.closes,'merged_at',r.merged_at) ORDER BY r.updated_at DESC)
-		FROM space_task_pull_requests r WHERE r.task_id=t.id),'[]'),
 	t.revision,t.completed_at,t.archived_at,t.created_at,t.updated_at,COALESCE(t.column_id,''),t.recurrence,
 	COALESCE((SELECT json_object_agg(v.field_id,v.value) FROM space_task_field_values v WHERE v.task_id=t.id),'{}')`
 
 const spaceTaskJoins = ` FROM space_tasks t JOIN space_projects p ON p.id=t.project_id`
 
 func scanSpaceTask(row interface{ Scan(...any) error }, out *SpaceTask) error {
-	var prs, recurrence, fields []byte
+	var recurrence, fields []byte
 	if err := row.Scan(&out.ID, &out.SpaceID, &out.ProjectID, &out.Number, &out.Key, &out.Title, &out.Description, &out.Status,
 		&out.Priority, &out.Rank, &out.AssigneeUserID, &out.AssigneeAgentID, &out.AgentThreadID, &out.StartOn, &out.DueOn, &out.ParentTaskID,
-		&out.CreatedByUserID, &out.CreatedByAgentID, pq.Array(&out.LabelIDs), &out.SubtaskCount, &out.SubtasksDone, &prs,
+		&out.CreatedByUserID, &out.CreatedByAgentID, pq.Array(&out.LabelIDs), &out.SubtaskCount, &out.SubtasksDone,
 		&out.Revision, &out.CompletedAt, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt, &out.ColumnID, &recurrence, &fields); err != nil {
 		return err
 	}
@@ -121,8 +104,7 @@ func scanSpaceTask(row interface{ Scan(...any) error }, out *SpaceTask) error {
 	if out.LabelIDs == nil {
 		out.LabelIDs = []string{}
 	}
-	out.PullRequests = []SpaceTaskPullRequest{}
-	return json.Unmarshal(prs, &out.PullRequests)
+	return nil
 }
 
 func scanSpaceTasks(rows *sql.Rows, access *memberAccess, userID string) ([]SpaceTask, error) {
@@ -230,6 +212,9 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 	out := &SpaceTaskDetail{Subtasks: []SpaceTask{}, Comments: []SpaceTaskComment{}, Activity: []SpaceTaskActivity{},
 		Relations: []SpaceTaskRelation{}, Links: []SpaceTaskLink{}, Attachments: []SpaceTaskAttachment{}, Ancestors: []SpaceTaskSummary{}, TimeEntries: []SpaceTaskTimeEntry{}}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+			return err
+		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err

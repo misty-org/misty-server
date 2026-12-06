@@ -27,7 +27,6 @@ type SpaceTaskActivity struct {
 	ID          int64           `json:"id"`
 	ActorUserID string          `json:"actor_user_id,omitempty"`
 	ActorAgent  string          `json:"actor_agent_id,omitempty"`
-	ActorGitHub string          `json:"actor_github,omitempty"`
 	Kind        string          `json:"kind"`
 	Data        json.RawMessage `json:"data"`
 	CreatedAt   time.Time       `json:"created_at"`
@@ -79,7 +78,7 @@ func spaceTaskCommentsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, 
 }
 
 func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, taskID string) ([]SpaceTaskActivity, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(actor_user_id,''),actor_agent_id,actor_github,kind,data,created_at FROM (
+	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(actor_user_id,''),actor_agent_id,kind,data,created_at FROM (
 		SELECT * FROM space_task_activity WHERE task_id=$1 ORDER BY id DESC LIMIT $2) a ORDER BY id`, taskID, maxTaskActivity)
 	if err != nil {
 		return nil, err
@@ -89,7 +88,7 @@ func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, taskID string) ([]Spac
 	for rows.Next() {
 		var item SpaceTaskActivity
 		var data []byte
-		if err := rows.Scan(&item.ID, &item.ActorUserID, &item.ActorAgent, &item.ActorGitHub, &item.Kind, &data, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.ActorUserID, &item.ActorAgent, &item.Kind, &data, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		item.Data = json.RawMessage(data)
@@ -116,6 +115,9 @@ func (db *Database) CreateSpaceTaskComment(ctx context.Context, userID, spaceID,
 	}
 	out := &SpaceTaskComment{}
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+			return err
+		}
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
@@ -159,6 +161,9 @@ func (db *Database) UpdateSpaceTaskComment(ctx context.Context, userID, spaceID,
 	}
 	out := &SpaceTaskComment{}
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "comment", commentID); err != nil {
+			return err
+		}
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
@@ -181,6 +186,9 @@ func (db *Database) UpdateSpaceTaskComment(ctx context.Context, userID, spaceID,
 
 func (db *Database) DeleteSpaceTaskComment(ctx context.Context, userID, spaceID, commentID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "comment", commentID); err != nil {
+			return err
+		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err

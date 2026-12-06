@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/misty-org/misty-server/internal/platform/db"
 	"net/http"
 	"strings"
 	"testing"
@@ -41,8 +42,13 @@ func TestSpaceAgentRoutesKeepTheAgentsDefinition(t *testing.T) {
 	outsiderToken := newConversationTestBearerToken(t, database, outsider.ID)
 	path := "/spaces/" + space.ID + "/agents"
 
+	projectName := "Research"
+	project, err := database.CreateSpaceProject(ctx, owner.ID, space.ID, db.SpaceProjectInput{Name: &projectName})
+	if err != nil {
+		t.Fatal(err)
+	}
 	definition := map[string]any{
-		"name": "Researcher", "instructions": "Check the sources.",
+		"project_id": project.ID, "name": "Researcher", "instructions": "Check the sources.",
 		"engine_id": "claude", "avatar": map[string]string{"cloudVariant": "mint"},
 	}
 	put := performConversationRequest(t, router, http.MethodPut, path+"/agent-on-my-computer", ownerToken, definition)

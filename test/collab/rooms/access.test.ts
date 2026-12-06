@@ -158,6 +158,15 @@ describe("access rules", () => {
     expect(editor.doc.getText("content").toString()).toBe("visible");
   });
 
+  test("a plain live file room over an artifact is refused, since artifacts open live only as sealed rooms", async () => {
+    const { ada } = s.world.people;
+    const file = `art_${crypto.randomUUID()}`;
+    const refused = await s.open(ada, s.key("sealed-file"), { options: { file } });
+    await closedWith(refused, CLOSE_CODES.forbidden);
+    expect(refused.room.lost?.code).toBe("permission_denied");
+    expect(refused.opens.items).toEqual([]);
+  });
+
   test("removing a member closes their connections with access_changed and leaves everyone else", async () => {
     const own = await world("Removal");
     const { ada, ben } = own.people;

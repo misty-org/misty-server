@@ -13,6 +13,7 @@ import (
 type artifactsFixture struct {
 	rolesFixture
 	stranger *User
+	project  string
 }
 
 func newArtifactsFixture(t *testing.T, prefix string) artifactsFixture {
@@ -22,7 +23,22 @@ func newArtifactsFixture(t *testing.T, prefix string) artifactsFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return artifactsFixture{rolesFixture: f, stranger: stranger}
+	return artifactsFixture{rolesFixture: f, stranger: stranger, project: f.sharedProject(t)}
+}
+
+func (f rolesFixture) sharedProject(t *testing.T) string {
+	t.Helper()
+	name := "Shared work"
+	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Name: &name})
+	if err != nil {
+		t.Fatalf("CreateSpaceProject() error = %v", err)
+	}
+	for _, member := range []*User{f.crew, f.rest} {
+		if _, err := f.database.AddProjectMember(f.ctx, f.owner.ID, f.space.ID, project.ID, member.ID, ProjectRoleMember); err != nil {
+			t.Fatalf("AddProjectMember(%s) error = %v", member.Email, err)
+		}
+	}
+	return project.ID
 }
 
 func artifactDigest(content string) string {
@@ -31,6 +47,21 @@ func artifactDigest(content string) string {
 }
 
 func newArtifactID() string { return "art_" + uuid.NewString() }
+
+func sealedArtifactPart(magic string, epoch byte, body string) []byte {
+	out := append([]byte(magic), 0, 0, 0, 0, 0, 0, 0, epoch)
+	return append(out, body...)
+}
+
+func sealedArtifactMeta(epoch byte, body string) []byte {
+	return sealedArtifactPart("MSD1", epoch, body)
+}
+
+func sealedArtifactBytes(epoch byte, body string) []byte {
+	return sealedArtifactPart("MSA1", epoch, body)
+}
+
+func sealedArtifactHeader(epoch byte) []byte { return sealedArtifactBytes(epoch, "") }
 
 func (f artifactsFixture) landedUpload(t *testing.T, userID, content string) string {
 	t.Helper()
@@ -46,12 +77,18 @@ func (f artifactsFixture) landedUpload(t *testing.T, userID, content string) str
 	return start.Upload.ID
 }
 
+func (f artifactsFixture) input(t *testing.T, userID, name, content string) ArtifactCreateInput {
+	t.Helper()
+	return ArtifactCreateInput{
+		UserID: userID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
+		Meta: sealedArtifactMeta(0, name), Header: sealedArtifactHeader(0),
+		UploadID: f.landedUpload(t, userID, content),
+	}
+}
+
 func (f artifactsFixture) create(t *testing.T, userID, name, content string) Artifact {
 	t.Helper()
-	written, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{
-		UserID: userID, SpaceID: f.space.ID, ID: newArtifactID(), Name: name, MIME: "text/markdown",
-		UploadID: f.landedUpload(t, userID, content),
-	})
+	written, err := f.database.CreateArtifact(f.ctx, f.input(t, userID, name, content))
 	if err != nil {
 		t.Fatalf("CreateArtifact(%s) error = %v", name, err)
 	}
@@ -63,13 +100,28 @@ func (f artifactsFixture) create(t *testing.T, userID, name, content string) Art
 
 func (f artifactsFixture) save(t *testing.T, userID, artifactID, content string) Artifact {
 	t.Helper()
-	written, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{
-		UserID: userID, SpaceID: f.space.ID, ArtifactID: artifactID, UploadID: f.landedUpload(t, userID, content),
-	})
+	artifact, err := f.database.Artifact(f.ctx, userID, f.space.ID, artifactID)
+	if err != nil {
+		t.Fatalf("Artifact() error = %v", err)
+	}
+	return f.saveAt(t, userID, artifactID, content, artifact.LastVersion+1)
+}
+
+func (f artifactsFixture) saveAt(t *testing.T, userID, artifactID, content string, version int64) Artifact {
+	t.Helper()
+	written, err := f.database.AddArtifactVersion(f.ctx, f.versionInput(t, userID, artifactID, content, version))
 	if err != nil {
 		t.Fatalf("AddArtifactVersion() error = %v", err)
 	}
 	return written.Artifact
+}
+
+func (f artifactsFixture) versionInput(t *testing.T, userID, artifactID, content string, version int64) ArtifactVersionInput {
+	t.Helper()
+	return ArtifactVersionInput{
+		UserID: userID, SpaceID: f.space.ID, ArtifactID: artifactID, Version: version,
+		Header: sealedArtifactHeader(0), UploadID: f.landedUpload(t, userID, content),
+	}
 }
 
 func (f artifactsFixture) versions(t *testing.T, artifactID string) []ArtifactVersion {

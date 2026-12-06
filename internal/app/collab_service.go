@@ -44,16 +44,13 @@ func NewCollabServiceAt(database *db.Database, library api.LibraryObjectStore, s
 	if err != nil {
 		return nil, err
 	}
-	artifacts, err := api.NewSpaceArtifactService(database, library)
-	if err != nil {
-		return nil, fmt.Errorf("configure Space artifacts: %w", err)
-	}
 	store := database.CollabStore()
 	public := publicAPIOrigin()
 	rooms := collab.New(collab.Config{
 		Store:     store,
 		Gate:      collabGate(database, signer, publicAPIOrigin()),
-		Bindings:  []collab.BindingFactory{history.Factory(store, store.HistoryDays), file.Factory(artifacts.CollabArtifacts(), store)},
+		Bindings:  []collab.BindingFactory{history.Factory(store, store.HistoryDays)},
+		Sealed:    store,
 		SelfURL:   self,
 		PublicURL: public,
 	})
@@ -94,8 +91,11 @@ func collabGate(database *db.Database, signer *security.SessionSigner, apiOrigin
 			return out, nil
 		},
 		SpaceExists: database.CollabSpaceExists,
-		File: func(ctx context.Context, spaceID, itemID, userID string) (admit.FileAccess, error) {
-			read, write, err := database.CollabFileAccess(ctx, spaceID, itemID, userID)
+		File: func(context.Context, string, string, string) (admit.FileAccess, error) {
+			return admit.FileAccess{}, nil
+		},
+		Sealed: func(ctx context.Context, spaceID, projectID, artifactID, userID string) (admit.FileAccess, error) {
+			read, write, err := database.CollabSealedAccess(ctx, spaceID, projectID, artifactID, userID)
 			if err != nil {
 				return admit.FileAccess{}, collabAccessError(err)
 			}
@@ -112,6 +112,8 @@ func collabAccessError(err error) error {
 		return admit.ErrNotMember
 	case errors.Is(err, db.ErrArtifactNotFound):
 		return admit.ErrFileMissing
+	case errors.Is(err, db.ErrProjectNotFound):
+		return admit.ErrNotInProject
 	}
 	return err
 }

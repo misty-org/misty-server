@@ -39,7 +39,6 @@ var ErrSpaceTaskLimit = errors.New("space task limit reached")
 type taskActor struct {
 	userID  string
 	agentID string
-	github  string
 }
 
 func taskActorFor(ctx context.Context, tx *sql.Tx, userID, spaceID, asAgent string) (taskActor, error) {
@@ -67,8 +66,8 @@ func recordTaskActivityTx(ctx context.Context, tx *sql.Tx, spaceID, taskID strin
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO space_task_activity(space_id,task_id,actor_user_id,actor_agent_id,actor_github,kind,data)
-		VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7)`, spaceID, taskID, actor.userID, actor.agentID, actor.github, kind, raw)
+	_, err = tx.ExecContext(ctx, `INSERT INTO space_task_activity(space_id,task_id,actor_user_id,actor_agent_id,kind,data)
+		VALUES($1,$2,NULLIF($3,''),$4,$5,$6)`, spaceID, taskID, actor.userID, actor.agentID, kind, raw)
 	return err
 }
 
@@ -230,6 +229,9 @@ func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string,
 func (db *Database) UpdateSpaceTask(ctx context.Context, userID, spaceID, taskID string, input SpaceTaskInput) (*SpaceTask, error) {
 	var out *SpaceTask
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+			return err
+		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err
@@ -273,6 +275,9 @@ func (db *Database) UpdateSpaceTask(ctx context.Context, userID, spaceID, taskID
 
 func (db *Database) DeleteSpaceTask(ctx context.Context, userID, spaceID, taskID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+			return err
+		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err

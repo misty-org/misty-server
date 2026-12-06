@@ -23,6 +23,7 @@ type AccountDevice struct {
 	EndpointID string    `json:"endpoint_id"`
 	CreatedAt  time.Time `json:"created_at"`
 	LastSeenAt time.Time `json:"last_seen_at"`
+	Confirmed  bool      `json:"confirmed"`
 }
 
 func ValidAccountDevice(device AccountDevice) bool {
@@ -80,7 +81,7 @@ func (db *Database) HelloAccountDevice(ctx context.Context, userID, sessionID st
 func (db *Database) AccountDevices(ctx context.Context, userID string) ([]AccountDevice, error) {
 	out := []AccountDevice{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT device_id,name,platform,endpoint_id,created_at,last_seen_at
+		rows, err := tx.QueryContext(ctx, `SELECT device_id,name,platform,endpoint_id,created_at,last_seen_at,confirmed_at IS NOT NULL
 			FROM account_devices WHERE user_id=$1 ORDER BY created_at,device_id`, userID)
 		if err != nil {
 			return err
@@ -88,7 +89,7 @@ func (db *Database) AccountDevices(ctx context.Context, userID string) ([]Accoun
 		defer rows.Close()
 		for rows.Next() {
 			var device AccountDevice
-			if err := rows.Scan(&device.ID, &device.Name, &device.Platform, &device.EndpointID, &device.CreatedAt, &device.LastSeenAt); err != nil {
+			if err := rows.Scan(&device.ID, &device.Name, &device.Platform, &device.EndpointID, &device.CreatedAt, &device.LastSeenAt, &device.Confirmed); err != nil {
 				return err
 			}
 			out = append(out, device)

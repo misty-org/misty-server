@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 
 	"github.com/google/uuid"
@@ -31,4 +32,13 @@ func (db *Database) TestingCreateSpaceMessageWithReferences(ctx context.Context,
 
 func (db *Database) TestingCreateSpaceConversationMessageWithReferences(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID string) (*SpaceMessage, []string, error) {
 	return db.CreateSpaceConversationMessageWithReferencesAndClientNonce(ctx, userID, spaceID, conversationID, content, artifactIDs, attachmentIDs, replyToMessageID, "")
+}
+
+func (db *Database) ProjectKeyStateForTest(ctx context.Context, projectID string) (int64, bool, error) {
+	var minEpoch int64
+	var pending bool
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT min_epoch,rotation_pending FROM project_key_state WHERE project_id=$1`, projectID).Scan(&minEpoch, &pending)
+	})
+	return minEpoch, pending, err
 }

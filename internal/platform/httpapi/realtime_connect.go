@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -109,6 +110,10 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 		client.viewingSpaceID = ""
 	}
 	hadDevice := client.device != nil
+	leftDevice := ""
+	if hadDevice {
+		leftDevice = client.device.ID
+	}
 	client.device = nil
 	typing := make([]string, 0, len(client.typingScopes))
 	for scope := range client.typingScopes {
@@ -130,6 +135,7 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 	}
 	if hadDevice {
 		go s.PublishDevicePeers(client.UserID)
+		go s.clearLivePresence(client.UserID, leftDevice)
 	}
 	go s.leaveVoice(client)
 	go s.PublishStatus(client.UserID)
@@ -235,4 +241,20 @@ func (s *RealtimeService) ConnectionCount() int {
 	s.Mu.RLock()
 	defer s.Mu.RUnlock()
 	return len(s.clients)
+}
+
+func (s *RealtimeService) clearLivePresence(userID, deviceID string) {
+	s.Mu.RLock()
+	for other := range s.clientsByUser[userID] {
+		if other.device != nil && other.device.ID == deviceID {
+			s.Mu.RUnlock()
+			return
+		}
+	}
+	s.Mu.RUnlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.database.ClearLivePresence(ctx, userID, deviceID); err != nil {
+		log.Printf("live presence clear: %v", err)
+	}
 }

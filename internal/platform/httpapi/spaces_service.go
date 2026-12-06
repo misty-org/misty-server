@@ -150,18 +150,14 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "friend_request_limit_reached"})
 	case errors.Is(err, db.ErrNotFriends):
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "not_friends"})
+	case errors.Is(err, db.ErrDefaultProjectProtected):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "default_project_protected"})
 	case errors.Is(err, db.ErrDefaultSpaceProtected):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "default_space_protected"})
 	case errors.Is(err, db.ErrSpacePeopleLimit):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_people_limit_reached"})
 	case errors.Is(err, db.ErrLibraryQuota):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "owner_storage_quota_exceeded"})
-	case errors.Is(err, db.ErrProjectHasOutsideLinks):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "project_linked_elsewhere"})
-	case errors.Is(err, db.ErrProjectHasFiles):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "project_has_files"})
-	case errors.Is(err, db.ErrProjectKeyTaken):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "project_key_taken"})
 	case errors.Is(err, db.ErrSpaceConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "version_conflict"})
 	case errors.Is(err, db.ErrDeviceLimit):

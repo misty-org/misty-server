@@ -30,6 +30,9 @@ func recordSpaceEventTx(ctx context.Context, tx *sql.Tx, spaceID, userID, eventT
 	if err != nil {
 		return 0, err
 	}
+	if err := auditSpaceEventTx(ctx, tx, spaceID, userID, eventType, entityID, payload); err != nil {
+		return 0, err
+	}
 	_, err = tx.ExecContext(ctx, `SELECT pg_notify('misty_space_events',$1)`, fmt.Sprint(id))
 	return id, err
 }

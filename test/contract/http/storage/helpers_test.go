@@ -24,6 +24,15 @@ func digest(content []byte) string {
 
 func newArtifactID() string { return "art_" + uuid.NewString() }
 
+func sealedPart(magic string, epoch byte, body string) []byte {
+	out := append([]byte(magic), 0, 0, 0, 0, 0, 0, 0, epoch)
+	return append(out, body...)
+}
+
+func sealed(epoch byte, body string) []byte { return sealedPart("MSA1", epoch, body) }
+
+func sealedMeta(epoch byte, body string) []byte { return sealedPart("MSD1", epoch, body) }
+
 func pathOf(t *testing.T, address string) string {
 	t.Helper()
 	parsed, err := url.Parse(address)
@@ -78,30 +87,72 @@ func uploadArtifactContent(t *testing.T, p *apitest.Person, spaceID string, cont
 
 type artifact struct {
 	ID             string `json:"id"`
-	Name           string `json:"name"`
-	MIME           string `json:"mime"`
+	Meta           []byte `json:"meta"`
+	MetaEpoch      int64  `json:"meta_epoch"`
+	ProjectID      string `json:"project_id"`
 	Size           int64  `json:"size"`
 	CurrentVersion int64  `json:"current_version"`
+	LastVersion    int64  `json:"last_version"`
 	VersionCount   int64  `json:"version_count"`
 	CreatedBy      string `json:"created_by"`
 }
 
-func createArtifact(t *testing.T, p *apitest.Person, spaceID, name, mime string, content []byte) artifact {
+func spaceProject(t *testing.T, p *apitest.Person, spaceID string) string {
+	t.Helper()
+	var listed struct {
+		Projects []struct {
+			ID string `json:"id"`
+		} `json:"projects"`
+	}
+	p.Do(http.MethodGet, "/v1/spaces/"+spaceID+"/projects", nil).Want(http.StatusOK).Decode(&listed)
+	if len(listed.Projects) > 0 {
+		return listed.Projects[0].ID
+	}
+	var made struct {
+		ID string `json:"id"`
+	}
+	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/projects", map[string]string{"name": "Work"}, device()).
+		Want(http.StatusCreated).Decode(&made)
+	if made.ID == "" {
+		t.Fatal("the new Project has no id")
+	}
+	return made.ID
+}
+
+func shareProject(t *testing.T, p *apitest.Person, spaceID string, other *apitest.Person) {
+	t.Helper()
+	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/projects/"+spaceProject(t, p, spaceID)+"/members",
+		map[string]string{"user_id": other.ID}, device()).Want(http.StatusOK)
+}
+
+func newArtifactBody(t *testing.T, p *apitest.Person, spaceID, name, uploadID string) map[string]any {
+	t.Helper()
+	return map[string]any{"id": newArtifactID(), "meta": sealedMeta(0, name), "upload_id": uploadID, "project_id": spaceProject(t, p, spaceID)}
+}
+
+func createArtifact(t *testing.T, p *apitest.Person, spaceID, name string, content []byte) artifact {
 	t.Helper()
 	uploadID := uploadArtifactContent(t, p, spaceID, content)
 	var created artifact
 	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/artifacts",
-		map[string]string{"id": newArtifactID(), "name": name, "mime": mime, "upload_id": uploadID}, device()).
+		newArtifactBody(t, p, spaceID, name, uploadID), device()).
 		Want(http.StatusCreated).Decode(&created)
 	return created
 }
 
+func readArtifact(p *apitest.Person, spaceID, artifactID string) artifact {
+	var read artifact
+	p.Do(http.MethodGet, "/v1/spaces/"+spaceID+"/artifacts/"+artifactID, nil).Want(http.StatusOK).Decode(&read)
+	return read
+}
+
 func addVersion(t *testing.T, p *apitest.Person, spaceID, artifactID string, content []byte) artifact {
 	t.Helper()
+	next := readArtifact(p, spaceID, artifactID).LastVersion + 1
 	uploadID := uploadArtifactContent(t, p, spaceID, content)
 	var saved artifact
 	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/artifacts/"+artifactID+"/versions",
-		map[string]string{"upload_id": uploadID}, device()).Want(http.StatusOK).Decode(&saved)
+		map[string]any{"upload_id": uploadID, "version": next}, device()).Want(http.StatusOK).Decode(&saved)
 	return saved
 }
 

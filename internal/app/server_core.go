@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"github.com/misty-org/misty-server/internal/platform/email"
 
 	"github.com/misty-org/misty-server/internal/platform/db"
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
@@ -17,6 +18,7 @@ type Server struct {
 	LibraryStore  api.LibraryObjectStore
 	Library       *api.SpaceLibraryService
 	Artifacts     *api.SpaceArtifactService
+	ProjectRepos  *api.ProjectRepoService
 	Spaces        *api.SpacesService
 	Realtime      *api.RealtimeService
 	HealthMonitor *healthMonitor
@@ -37,6 +39,7 @@ func CreateServerWithStore(store api.LibraryObjectStore) (*Server, error) {
 	if err := ValidateSettings(); err != nil {
 		return nil, err
 	}
+	db.InviteEmailMustBeConfirmed = email.Configured()
 	s := &Server{
 		Router:       chi.NewRouter(),
 		Database:     &db.Database{},
@@ -47,6 +50,10 @@ func CreateServerWithStore(store api.LibraryObjectStore) (*Server, error) {
 	s.Artifacts, err = api.NewSpaceArtifactService(s.Database, s.LibraryStore)
 	if err != nil {
 		return nil, fmt.Errorf("configure Space artifacts: %w", err)
+	}
+	s.ProjectRepos, err = api.NewProjectRepoService(s.Database, s.LibraryStore)
+	if err != nil {
+		return nil, fmt.Errorf("configure Project repositories: %w", err)
 	}
 	s.Library, err = api.NewSpaceLibraryService(s.Database, s.LibraryStore, api.DefaultUploadLimits())
 	if err != nil {

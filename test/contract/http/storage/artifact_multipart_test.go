@@ -71,7 +71,7 @@ func TestALargeArtifactIsUploadedInPartsAndKept(t *testing.T) {
 	s := apitest.Start(t)
 	ana := s.Person("ana")
 	space := ana.Space("Footage")
-	content := bytes.Repeat([]byte("misty footage "), (150<<20)/14)
+	content := append(sealed(0, ""), bytes.Repeat([]byte("misty footage "), (150<<20)/14)...)
 	parts := startInParts(t, s, content)
 	body := map[string]any{"sha256": digest(content), "size": len(content)}
 
@@ -107,7 +107,7 @@ func TestALargeArtifactIsUploadedInPartsAndKept(t *testing.T) {
 	ana.Do(http.MethodPost, complete, finished, device()).Want(http.StatusOK)
 	var created artifact
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts",
-		map[string]string{"id": newArtifactID(), "name": "take.mov", "mime": "video/quicktime", "upload_id": first.ID}, device()).
+		newArtifactBody(t, ana, space, "take.mov", first.ID), device()).
 		Want(http.StatusCreated).Decode(&created)
 	if created.Size != int64(len(content)) {
 		t.Fatalf("the artifact kept %d bytes, want %d", created.Size, len(content))
@@ -118,7 +118,7 @@ func TestAMultipartUploadTheStoreCannotFinishStaysIncomplete(t *testing.T) {
 	s := apitest.Start(t)
 	ana := s.Person("ana")
 	space := ana.Space("Footage")
-	content := bytes.Repeat([]byte("unfinished "), (120<<20)/11)
+	content := append(sealed(0, ""), bytes.Repeat([]byte("unfinished "), (120<<20)/11)...)
 	parts := startInParts(t, s, content)
 	parts.refuse = true
 	var started multipartStart
@@ -131,7 +131,7 @@ func TestAMultipartUploadTheStoreCannotFinishStaysIncomplete(t *testing.T) {
 		map[string]any{"parts": []map[string]any{{"number": 1, "etag": "a"}, {"number": 2, "etag": "b"}}}, device()).
 		Want(http.StatusConflict)
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts",
-		map[string]string{"id": newArtifactID(), "name": "take.mov", "mime": "video/quicktime", "upload_id": started.ID}, device()).
+		newArtifactBody(t, ana, space, "take.mov", started.ID), device()).
 		Want(http.StatusConflict)
 }
 

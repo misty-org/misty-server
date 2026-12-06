@@ -49,26 +49,3 @@ func (db *Database) CollabMember(ctx context.Context, spaceID, userID string) (C
 	})
 	return member, err
 }
-
-func (db *Database) CollabFileAccess(ctx context.Context, spaceID, artifactID, userID string) (bool, bool, error) {
-	read, write := false, false
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		active, err := collabSpaceActiveTx(ctx, tx, spaceID)
-		if err != nil {
-			return err
-		}
-		if !active {
-			return ErrSpaceNotFound
-		}
-		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
-			return err
-		}
-		if _, err := artifactTx(ctx, tx, spaceID, artifactID, false); err != nil {
-			return err
-		}
-		read = true
-		write, err = hasSpacePermissionTx(ctx, tx, userID, spaceID, PermissionArtifactsWrite)
-		return err
-	})
-	return read, write, err
-}

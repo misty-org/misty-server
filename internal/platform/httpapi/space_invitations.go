@@ -156,7 +156,7 @@ func (s *SpacesService) SpaceInvitationToken() http.HandlerFunc {
 				r.Context(), userID, tokenHash, body.Accept,
 			)
 			if err != nil {
-				writeSpaceError(w, err)
+				writeSecurityError(w, err)
 				return
 			}
 			if !body.Accept {
@@ -186,7 +186,7 @@ func (s *SpacesService) SpaceInvitationResponse() http.HandlerFunc {
 			r.Context(), userID, chi.URLParam(r, "inviteID"), accept,
 		)
 		if err != nil {
-			writeSpaceError(w, err)
+			writeSecurityError(w, err)
 			return
 		}
 		if !accept {

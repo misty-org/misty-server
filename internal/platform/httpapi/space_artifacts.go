@@ -26,6 +26,7 @@ const (
 	artifactPartURLTTL           = 60 * time.Minute
 	artifactDownloadURLTTL       = 15 * time.Minute
 	maxArtifactCompleteBodyBytes = 2 << 20
+	maxArtifactMetaBodyBytes     = 2*db.MaxArtifactMetaBytes + 4096
 	artifactStoreConcurrency     = 16
 )
 
@@ -89,7 +90,9 @@ func writeArtifactError(w http.ResponseWriter, err error) {
 	var stale db.ArtifactStaleError
 	switch {
 	case errors.As(err, &stale):
-		writeJSON(w, http.StatusConflict, map[string]any{"code": "version_conflict"})
+		writeJSON(w, http.StatusConflict, map[string]any{"code": "version_conflict", "last_version": stale.Revision})
+	case errors.Is(err, db.ErrEpochRefused):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "key_rotation_needed"})
 	case errors.Is(err, db.ErrArtifactNotFound), errors.Is(err, db.ErrLibraryNotFound), errors.Is(err, ErrLibraryObjectNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
 	case errors.Is(err, db.ErrSpaceStorageLimit), errors.Is(err, db.ErrLibraryQuota):
@@ -195,23 +198,26 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 		}
 		var body struct {
 			ID        string `json:"id"`
-			Name      string `json:"name"`
-			MIME      string `json:"mime"`
+			Meta      []byte `json:"meta"`
 			UploadID  string `json:"upload_id"`
 			AgentID   string `json:"agent_id"`
 			ThreadID  string `json:"thread_id"`
 			ProjectID string `json:"project_id"`
-			Path      string `json:"path"`
 		}
-		if decodeJSON(w, r, &body) != nil {
+		if decodeJSONUpTo(w, r, &body, maxArtifactMetaBodyBytes) != nil {
 			return
 		}
 		spaceID := chi.URLParam(r, "spaceID")
 		uploadID := strings.TrimSpace(body.UploadID)
 		s.landArtifactUpload(r, userID, spaceID, uploadID)
+		header, err := s.uploadHeader(r.Context(), userID, spaceID, uploadID)
+		if err != nil {
+			writeArtifactError(w, err)
+			return
+		}
 		result, err := s.database.CreateArtifact(r.Context(), db.ArtifactCreateInput{
-			UserID: userID, SpaceID: spaceID, ID: strings.TrimSpace(body.ID), Name: body.Name, MIME: body.MIME,
-			UploadID: uploadID, AgentID: body.AgentID, ThreadID: body.ThreadID, ProjectID: body.ProjectID, Path: body.Path,
+			UserID: userID, SpaceID: spaceID, ID: strings.TrimSpace(body.ID), Meta: body.Meta, Header: header,
+			UploadID: uploadID, AgentID: body.AgentID, ThreadID: body.ThreadID, ProjectID: body.ProjectID,
 		})
 		if err != nil {
 			writeArtifactError(w, err)
@@ -233,12 +239,12 @@ func (s *SpaceArtifactService) RenameArtifact() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			Name string `json:"name"`
+			Meta []byte `json:"meta"`
 		}
-		if decodeJSON(w, r, &body) != nil {
+		if decodeJSONUpTo(w, r, &body, maxArtifactMetaBodyBytes) != nil {
 			return
 		}
-		artifact, err := s.database.RenameArtifact(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "artifactID"), body.Name)
+		artifact, err := s.database.SetArtifactMeta(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "artifactID"), body.Meta)
 		if err != nil {
 			writeArtifactError(w, err)
 			return
@@ -271,6 +277,7 @@ func (s *SpaceArtifactService) AddArtifactVersion() http.HandlerFunc {
 		}
 		var body struct {
 			UploadID string `json:"upload_id"`
+			Version  int64  `json:"version"`
 			AgentID  string `json:"agent_id"`
 			ThreadID string `json:"thread_id"`
 		}
@@ -280,9 +287,14 @@ func (s *SpaceArtifactService) AddArtifactVersion() http.HandlerFunc {
 		spaceID := chi.URLParam(r, "spaceID")
 		uploadID := strings.TrimSpace(body.UploadID)
 		s.landArtifactUpload(r, userID, spaceID, uploadID)
+		header, err := s.uploadHeader(r.Context(), userID, spaceID, uploadID)
+		if err != nil {
+			writeArtifactError(w, err)
+			return
+		}
 		result, err := s.database.AddArtifactVersion(r.Context(), db.ArtifactVersionInput{
 			UserID: userID, SpaceID: spaceID, ArtifactID: chi.URLParam(r, "artifactID"), UploadID: uploadID,
-			AgentID: body.AgentID, ThreadID: body.ThreadID,
+			Version: body.Version, Header: header, AgentID: body.AgentID, ThreadID: body.ThreadID,
 		})
 		if err != nil {
 			writeArtifactError(w, err)
@@ -328,7 +340,7 @@ func (s *SpaceArtifactService) ArtifactContent() http.HandlerFunc {
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
 		if s.Presigner != nil {
-			signed, err := s.Presigner.PresignGet(r.Context(), content.BlobKey, artifact.Name, artifactDownloadURLTTL)
+			signed, err := s.Presigner.PresignGet(r.Context(), content.BlobKey, artifact.ID, artifactDownloadURLTTL)
 			if err != nil {
 				writeArtifactError(w, err)
 				return
@@ -342,9 +354,9 @@ func (s *SpaceArtifactService) ArtifactContent() http.HandlerFunc {
 			return
 		}
 		defer body.Close()
-		w.Header().Set("Content-Type", artifact.MIME)
+		w.Header().Set("Content-Type", db.ArtifactBlobMIME)
 		w.Header().Set("Content-Length", strconv.FormatInt(content.Size, 10))
-		w.Header().Set("Content-Disposition", safeContentDisposition(artifact.Name))
+		w.Header().Set("Content-Disposition", safeContentDisposition(artifact.ID))
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, body)

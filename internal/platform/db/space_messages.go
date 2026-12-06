@@ -49,7 +49,7 @@ func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID
 				return nil
 			}
 		}
-		artifacts, err := requireMessageArtifactsTx(ctx, tx, spaceID, artifactIDs)
+		artifacts, err := requireMessageArtifactsTx(ctx, tx, userID, spaceID, artifactIDs)
 		if err != nil {
 			return err
 		}

@@ -6,6 +6,10 @@ import (
 
 func (s *Server) mountSignInRoutes(prefix string) {
 	s.Router.Post(prefix+"/auth/device", api.StartDeviceSignIn(s.Database))
+	s.Router.Post(prefix+"/auth/second-factor", api.AnswerSecondFactor(s.Database))
+	s.Router.Post(prefix+"/me/second-factor", s.liveSession(api.StartSecondFactor(s.Database)))
+	s.Router.Post(prefix+"/me/second-factor/confirm", s.liveSession(api.ConfirmSecondFactor(s.Database)))
+	s.Router.Delete(prefix+"/me/second-factor", s.liveSession(api.RemoveSecondFactor(s.Database)))
 	s.Router.Get(prefix+"/auth/device/lookup", api.LookupDeviceSignIn(s.Database))
 	s.Router.Post(prefix+"/auth/device/approve", s.liveSession(api.ApproveDeviceSignIn(s.Database)))
 	s.Router.Post(prefix+"/auth/device/refuse", api.RefuseDeviceSignIn(s.Database))

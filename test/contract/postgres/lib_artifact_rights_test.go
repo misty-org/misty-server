@@ -1,6 +1,7 @@
 package db
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"slices"
@@ -28,11 +29,12 @@ func (f artifactsFixture) libEveryoneWithout(t *testing.T, permission string) {
 
 func (f artifactsFixture) libBlob(t *testing.T, content string) string {
 	t.Helper()
-	key, err := f.database.EnsureArtifactBlob(f.ctx, f.space.ID, NewArtifactObjectKey(), artifactDigest(content), int64(len(content)))
-	if err != nil {
-		t.Fatal(err)
+	made := f.create(t, f.owner.ID, "kept by nobody.md", content)
+	retire, err := f.database.DeleteArtifact(f.ctx, f.owner.ID, f.space.ID, made.ID)
+	if err != nil || len(retire) != 1 || retire[0] != made.BlobKey {
+		t.Fatalf("DeleteArtifact() = %v, %v", retire, err)
 	}
-	return key
+	return made.BlobKey
 }
 
 func TestLibArtifactWritesNeedTheWritePermission(t *testing.T) {
@@ -40,25 +42,21 @@ func TestLibArtifactWritesNeedTheWritePermission(t *testing.T) {
 	made := f.create(t, f.crew.ID, "kept.md", "kept")
 	f.save(t, f.crew.ID, made.ID, "kept again")
 	upload := f.landedUpload(t, f.rest.ID, "pending body")
-	key := f.libBlob(t, "server body")
 	f.libEveryoneWithout(t, spaces.PermissionArtifactsWrite)
 	before := f.versions(t, made.ID)
 
 	calls := map[string]func() error{
 		"create": func() error {
-			_, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.rest.ID, SpaceID: f.space.ID, ID: newArtifactID(), Name: "x.md", UploadID: upload})
-			return err
-		},
-		"create from blob": func() error {
-			_, err := f.database.CreateArtifactFromBlob(f.ctx, ArtifactCreateInput{UserID: f.rest.ID, SpaceID: f.space.ID, ID: newArtifactID(), Name: "x.md"}, key, artifactDigest("server body"), int64(len("server body")))
+			_, err := f.database.CreateArtifact(f.ctx, f.sealedInput(f.rest.ID, "x.md", upload))
 			return err
 		},
 		"add version": func() error {
-			_, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.rest.ID, SpaceID: f.space.ID, ArtifactID: made.ID, UploadID: upload})
+			_, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.rest.ID, SpaceID: f.space.ID, ArtifactID: made.ID,
+				Version: 3, Header: sealedArtifactHeader(0), UploadID: upload})
 			return err
 		},
-		"save blob": func() error {
-			_, _, err := f.database.SaveArtifactBlob(f.ctx, f.rest.ID, f.space.ID, made.ID, key, artifactDigest("server body"), int64(len("server body")), 0, false)
+		"upload object": func() error {
+			_, err := f.database.ArtifactUploadObject(f.ctx, f.rest.ID, f.space.ID, upload)
 			return err
 		},
 		"start upload": func() error {
@@ -69,8 +67,8 @@ func TestLibArtifactWritesNeedTheWritePermission(t *testing.T) {
 			_, err := f.database.ArtifactUploadByID(f.ctx, f.rest.ID, f.space.ID, upload)
 			return err
 		},
-		"rename": func() error {
-			_, err := f.database.RenameArtifact(f.ctx, f.rest.ID, f.space.ID, made.ID, "taken.md")
+		"set meta": func() error {
+			_, err := f.database.SetArtifactMeta(f.ctx, f.rest.ID, f.space.ID, made.ID, sealedArtifactMeta(0, "taken.md"))
 			return err
 		},
 		"restore": func() error {
@@ -87,7 +85,7 @@ func TestLibArtifactWritesNeedTheWritePermission(t *testing.T) {
 	if len(after) != len(before) || after[0].Version != before[0].Version {
 		t.Fatalf("versions changed: %+v -> %+v", before, after)
 	}
-	if got, err := f.database.Artifact(f.ctx, f.rest.ID, f.space.ID, made.ID); err != nil || got.Name != "kept.md" || got.CurrentVersion != 2 {
+	if got, err := f.database.Artifact(f.ctx, f.rest.ID, f.space.ID, made.ID); err != nil || !bytes.Equal(got.Meta, sealedArtifactMeta(0, "kept.md")) || got.CurrentVersion != 2 {
 		t.Fatalf("a member without write rights still reads = %+v, %v", got, err)
 	}
 	if page, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, ArtifactFilter{}); err != nil || len(page.Artifacts) != 1 {
@@ -127,19 +125,18 @@ func TestLibArtifactCallsOnMissingArtifactsSayNotFound(t *testing.T) {
 	f := newArtifactsFixture(t, "lib-missing")
 	missing := newArtifactID()
 	upload := f.landedUpload(t, f.crew.ID, "body")
-	key := f.libBlob(t, "blob body")
-	digest, size := artifactDigest("blob body"), int64(len("blob body"))
 	calls := map[string]func() error{
 		"add version": func() error {
-			_, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.crew.ID, SpaceID: f.space.ID, ArtifactID: missing, UploadID: upload})
+			_, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.crew.ID, SpaceID: f.space.ID, ArtifactID: missing,
+				Version: 2, Header: sealedArtifactHeader(0), UploadID: upload})
 			return err
 		},
-		"save blob": func() error {
-			_, _, err := f.database.SaveArtifactBlob(f.ctx, f.crew.ID, f.space.ID, missing, key, digest, size, 0, false)
+		"set meta": func() error {
+			_, err := f.database.SetArtifactMeta(f.ctx, f.crew.ID, f.space.ID, missing, sealedArtifactMeta(0, "x.md"))
 			return err
 		},
-		"rename": func() error {
-			_, err := f.database.RenameArtifact(f.ctx, f.crew.ID, f.space.ID, missing, "x.md")
+		"restore": func() error {
+			_, err := f.database.RestoreArtifactVersion(f.ctx, f.crew.ID, f.space.ID, missing, 1)
 			return err
 		},
 		"delete version": func() error {
@@ -173,16 +170,8 @@ func TestLibArtifactInputsAreValidatedBeforeWriting(t *testing.T) {
 	f := newArtifactsFixture(t, "lib-inputs")
 	made := f.create(t, f.crew.ID, "plan.md", "plan")
 	upload := f.landedUpload(t, f.crew.ID, "next plan")
-	key := f.libBlob(t, "blob plan")
-	upper := strings.ToUpper(artifactDigest("blob plan"))
-	if _, err := f.database.CreateArtifactFromBlob(f.ctx, ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ID: newArtifactID(), Name: "x.md"}, key, upper, 9); !errors.Is(err, ErrLibraryInvalid) {
+	if _, err := f.database.StartArtifactUpload(f.ctx, f.crew.ID, f.space.ID, strings.ToUpper(artifactDigest("blob plan")), 9, time.Now().Add(time.Hour)); !errors.Is(err, ErrLibraryInvalid) {
 		t.Fatalf("an upper-case digest = %v", err)
-	}
-	if _, _, err := f.database.SaveArtifactBlob(f.ctx, f.crew.ID, f.space.ID, made.ID, key, artifactDigest("blob plan"), 0, made.Revision, true); !errors.Is(err, ErrLibraryInvalid) {
-		t.Fatalf("an empty blob save = %v", err)
-	}
-	if _, _, err := f.database.SaveArtifactBlob(f.ctx, f.crew.ID, f.space.ID, made.ID, NewArtifactObjectKey(), artifactDigest("never stored"), 12, made.Revision, true); !errors.Is(err, ErrArtifactBlobMissing) {
-		t.Fatalf("saving a blob that isn't stored = %v", err)
 	}
 	for _, bad := range []ArtifactVersionInput{
 		{ArtifactID: made.ID},
@@ -190,17 +179,21 @@ func TestLibArtifactInputsAreValidatedBeforeWriting(t *testing.T) {
 		{ArtifactID: made.ID, UploadID: upload, AgentID: "nobody-here"},
 		{ArtifactID: made.ID, UploadID: upload, AgentID: strings.Repeat("a", 200)},
 	} {
-		bad.UserID, bad.SpaceID = f.crew.ID, f.space.ID
+		bad.UserID, bad.SpaceID, bad.Version, bad.Header = f.crew.ID, f.space.ID, 2, sealedArtifactHeader(0)
 		if _, err := f.database.AddArtifactVersion(f.ctx, bad); !errors.Is(err, ErrLibraryInvalid) {
 			t.Fatalf("AddArtifactVersion(%+v) = %v", bad, err)
 		}
 	}
 	for _, bad := range []ArtifactCreateInput{
-		{Name: "x.md", AgentID: "agent\x01"},
-		{Name: "x.md", ProjectID: strings.Repeat("p", 129)},
-		{Name: "x.md", Path: "a\x00b"},
+		{AgentID: "agent\x01"},
+		{ProjectID: strings.Repeat("p", 129)},
+		{ThreadID: "a\x00b"},
 	} {
 		bad.UserID, bad.SpaceID, bad.ID, bad.UploadID = f.crew.ID, f.space.ID, newArtifactID(), upload
+		bad.Meta, bad.Header = sealedArtifactMeta(0, "x.md"), sealedArtifactHeader(0)
+		if bad.ProjectID == "" {
+			bad.ProjectID = f.project
+		}
 		if _, err := f.database.CreateArtifact(f.ctx, bad); !errors.Is(err, ErrLibraryInvalid) {
 			t.Fatalf("CreateArtifact(%+v) = %v", bad, err)
 		}
@@ -228,14 +221,17 @@ func TestLibArtifactsKeepTheAgentAndProjectThatMadeThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	made, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ID: newArtifactID(), Name: "brief.md",
-		AgentID: agent.AgentID, ProjectID: project.ID, ThreadID: "thread-a", UploadID: f.landedUpload(t, f.crew.ID, "brief")})
+	if _, err := f.database.AddProjectMember(f.ctx, f.crew.ID, f.space.ID, project.ID, f.rest.ID, ProjectRoleMember); err != nil {
+		t.Fatal(err)
+	}
+	made, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ID: newArtifactID(),
+		Meta: sealedArtifactMeta(0, "brief.md"), Header: sealedArtifactHeader(0), AgentID: agent.AgentID, ProjectID: project.ID, ThreadID: "thread-a", UploadID: f.landedUpload(t, f.crew.ID, "brief")})
 	if err != nil || made.Artifact.AgentID != agent.AgentID || made.Artifact.ProjectID != project.ID {
 		t.Fatalf("CreateArtifact() = %+v, %v", made, err)
 	}
 	f.create(t, f.crew.ID, "loose.md", "loose")
 	next, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.rest.ID, SpaceID: f.space.ID, ArtifactID: made.Artifact.ID,
-		AgentID: agent.AgentID, ThreadID: "thread-b", UploadID: f.landedUpload(t, f.rest.ID, "brief two")})
+		Version: 2, Header: sealedArtifactHeader(0), AgentID: agent.AgentID, ThreadID: "thread-b", UploadID: f.landedUpload(t, f.rest.ID, "brief two")})
 	if err != nil || next.Artifact.CurrentVersion != 2 {
 		t.Fatalf("AddArtifactVersion() = %+v, %v", next, err)
 	}
@@ -249,22 +245,27 @@ func TestLibArtifactsKeepTheAgentAndProjectThatMadeThem(t *testing.T) {
 		}
 	}
 	other := createTestSpace(t, f.database, f.ctx, f.stranger.ID, "Elsewhere")
-	if _, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.stranger.ID, SpaceID: other.ID, ID: newArtifactID(), Name: "x.md",
-		AgentID: agent.AgentID, UploadID: "upload_none"}); !errors.Is(err, ErrLibraryInvalid) {
+	if _, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.stranger.ID, SpaceID: other.ID, ID: newArtifactID(),
+		Meta: sealedArtifactMeta(0, "x.md"), Header: sealedArtifactHeader(0), AgentID: agent.AgentID, UploadID: "upload_none"}); !errors.Is(err, ErrLibraryInvalid) {
 		t.Fatalf("tagging another Space's agent = %v", err)
 	}
 	ids := []string{}
-	for _, found := range f.libAll(t) {
+	for _, found := range f.libAll(t, f.crew.ID) {
 		ids = append(ids, found.ID)
 	}
 	if !slices.Contains(ids, made.Artifact.ID) || len(ids) != 2 {
 		t.Fatalf("all artifacts = %v", ids)
 	}
+	for _, found := range f.libAll(t, f.owner.ID) {
+		if found.ID == made.Artifact.ID {
+			t.Fatal("someone outside the Project sees its artifact")
+		}
+	}
 }
 
-func (f artifactsFixture) libAll(t *testing.T) []Artifact {
+func (f artifactsFixture) libAll(t *testing.T, userID string) []Artifact {
 	t.Helper()
-	page, err := f.database.Artifacts(f.ctx, f.owner.ID, f.space.ID, ArtifactFilter{Limit: MaxArtifactPage})
+	page, err := f.database.Artifacts(f.ctx, userID, f.space.ID, ArtifactFilter{Limit: MaxArtifactPage})
 	if err != nil {
 		t.Fatal(err)
 	}

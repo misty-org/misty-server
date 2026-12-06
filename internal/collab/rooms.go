@@ -22,6 +22,7 @@ type Config struct {
 	Store     Store
 	Gate      admit.Gate
 	Bindings  []BindingFactory
+	Sealed    SealedStore
 	SelfURL   string
 	PublicURL string
 	Logf      func(format string, args ...any)
@@ -31,6 +32,7 @@ type Rooms struct {
 	store    Store
 	gate     admit.Gate
 	bindings []BindingFactory
+	sealed   SealedStore
 	self     string
 	public   string
 	logf     func(format string, args ...any)
@@ -51,7 +53,7 @@ func New(config Config) *Rooms {
 	if self == "" {
 		self = public
 	}
-	return &Rooms{store: config.Store, gate: config.Gate, bindings: config.Bindings, self: self, public: public,
+	return &Rooms{store: config.Store, gate: config.Gate, bindings: config.Bindings, sealed: config.Sealed, self: self, public: public,
 		logf: logf, rooms: map[string]*Room{}, refusals: map[int]int{}}
 }
 
@@ -129,11 +131,11 @@ func (rs *Rooms) authorize(ctx context.Context, token, spaceID, key string, rawO
 	if found && !requested.Fits(rec.Options) {
 		return Record{}, admit.Grant{}, admit.Refuse(wire.CloseOptionsConflict, "the options differ from the room's")
 	}
-	fileID := requested.FileID()
+	target := requested.New()
 	if found {
-		fileID = rec.Options.File
+		target = rec.Options
 	}
-	grant, err := rs.gate.Check(ctx, who, spaceID, key, fileID)
+	grant, err := rs.check(ctx, who, spaceID, key, target)
 	if err != nil {
 		return Record{}, admit.Grant{}, err
 	}
@@ -147,8 +149,8 @@ func (rs *Rooms) authorize(ctx context.Context, token, spaceID, key string, rawO
 		if !requested.Fits(rec.Options) {
 			return Record{}, admit.Grant{}, admit.Refuse(wire.CloseOptionsConflict, "the options differ from the room's")
 		}
-		if rec.Options.File != fileID {
-			if grant, err = rs.gate.Check(ctx, who, spaceID, key, rec.Options.File); err != nil {
+		if rec.Options != target {
+			if grant, err = rs.check(ctx, who, spaceID, key, rec.Options); err != nil {
 				return Record{}, admit.Grant{}, err
 			}
 		}
@@ -157,6 +159,16 @@ func (rs *Rooms) authorize(ctx context.Context, token, spaceID, key string, rawO
 		return Record{}, admit.Grant{}, admit.Refuse(wire.CloseGone, "the room was purged")
 	}
 	return rec, grant, nil
+}
+
+func (rs *Rooms) check(ctx context.Context, who admit.Who, spaceID, key string, options Options) (admit.Grant, error) {
+	if options.Sealed {
+		if rs.sealed == nil {
+			return admit.Grant{}, admit.Refuse(wire.CloseForbidden, "sealed rooms aren't open here")
+		}
+		return rs.gate.CheckSealed(ctx, who, spaceID, options.Project, options.File)
+	}
+	return rs.gate.Check(ctx, who, spaceID, key, options.File)
 }
 
 func (rs *Rooms) enter(ctx context.Context, token, spaceID, key string, rawOptions json.RawMessage) (*Room, admit.Grant, int64, error) {

@@ -14,7 +14,7 @@ func TestEveryArtifactRouteNeedsASignedInPersonAndChangesNeedADevice(t *testing.
 	s := apitest.Start(t)
 	ana := s.Person("ana")
 	space := ana.Space("Studio")
-	created := createArtifact(t, ana, space, "kept.txt", "text/plain", []byte("kept"))
+	created := createArtifact(t, ana, space, "kept.txt", sealed(0, "kept"))
 	base := "/v1/spaces/" + space + "/artifacts"
 	item := base + "/" + created.ID
 	writes := []struct{ method, path string }{
@@ -82,10 +82,10 @@ func TestContentSomeoneAlreadyKeptReleasesAPendingUpload(t *testing.T) {
 	ana, ben := s.Person("ana"), s.Person("ben")
 	space := ana.Space("Studio")
 	ana.Invite(space, ben)
-	content := []byte("both of us made this")
+	content := sealed(0, "both of us made this")
 	pending := startArtifactUpload(ana, space, content)
 	ana.Do(http.MethodPut, pathOf(t, pending.Single.URL), content).Want(http.StatusOK)
-	createArtifact(t, ben, space, "bens.txt", "text/plain", content)
+	createArtifact(t, ben, space, "bens.txt", content)
 	present := startArtifactUpload(ana, space, content)
 	if !present.Present || present.ID == pending.ID {
 		t.Fatalf("starting again gave %+v", present)
@@ -101,18 +101,18 @@ func TestAnAccountsStorageLimitStopsNewUploads(t *testing.T) {
 	s := apitest.Start(t)
 	ana := s.Person("ana")
 	space := ana.Space("Studio")
-	limit := int64(16)
+	limit := int64(24)
 	if err := s.Database.SetAccountLimits(context.Background(), ana.ID, db.AccountLimits{StorageBytes: &limit}); err != nil {
 		t.Fatal(err)
 	}
-	content := []byte("more than sixteen bytes of content")
+	content := []byte("more than twenty-four bytes of content")
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads",
 		map[string]any{"sha256": digest(content), "size": len(content)}, device()).Want(http.StatusRequestEntityTooLarge)
 	if code := ana.Do(http.MethodPost, "/v1/spaces/"+space+"/library/uploads", attachmentBody("big.txt", "text/plain", content)).Code; code < 400 || code >= 500 {
 		t.Fatalf("an attachment past the limit = %d", code)
 	}
-	small := []byte("tiny")
-	createArtifact(t, ana, space, "tiny.txt", "text/plain", small)
+	small := sealed(0, "tiny")
+	createArtifact(t, ana, space, "tiny.txt", small)
 }
 
 func TestSignedURLsUseTheConfiguredPublicAddress(t *testing.T) {

@@ -8,11 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/misty-org/misty-server/internal/collab"
 	"github.com/misty-org/misty-server/internal/collab/file"
 	. "github.com/misty-org/misty-server/internal/platform/db"
-	"github.com/misty-org/misty-server/internal/spaces"
 )
 
 func collabSum(state []byte) string {
@@ -168,51 +166,18 @@ func TestCollabRoomClaimsAreExclusiveUntilReleased(t *testing.T) {
 	}
 }
 
-func TestCollabFileAccessFollowsMembershipAndPermission(t *testing.T) {
+func TestCollabMembersFollowMembership(t *testing.T) {
 	f := newRolesFixture(t, "collab-access")
-	state := []byte("draft")
-	key, err := f.database.EnsureArtifactBlob(f.ctx, f.space.ID, NewArtifactObjectKey(), collabSum(state), int64(len(state)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	artifactID := "art_" + uuid.NewString()
-	if _, err := f.database.CreateArtifactFromBlob(f.ctx, ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ID: artifactID,
-		Name: "draft.md", MIME: "text/markdown"}, key, collabSum(state), int64(len(state))); err != nil {
-		t.Fatalf("CreateArtifactFromBlob() error = %v", err)
-	}
-	if read, write, err := f.database.CollabFileAccess(f.ctx, f.space.ID, artifactID, f.rest.ID); err != nil || !read || !write {
-		t.Fatalf("a member's access = %v, %v, %v", read, write, err)
-	}
-	readOnly := f.everyone(t)
-	permissions := []string{spaces.PermissionMessagesRead}
-	if _, err := f.database.UpdateSpaceRole(f.ctx, f.owner.ID, f.space.ID, readOnly.ID, SpaceRoleInput{Permissions: &permissions}); err != nil {
-		t.Fatal(err)
-	}
-	if read, write, err := f.database.CollabFileAccess(f.ctx, f.space.ID, artifactID, f.rest.ID); err != nil || !read || write {
-		t.Fatalf("a member without artifacts.write = %v, %v, %v", read, write, err)
-	}
-	if read, write, err := f.database.CollabFileAccess(f.ctx, f.space.ID, artifactID, f.owner.ID); err != nil || !read || !write {
-		t.Fatalf("the owner's access = %v, %v, %v", read, write, err)
-	}
-	if _, _, err := f.database.CollabFileAccess(f.ctx, f.space.ID, "art_"+uuid.NewString(), f.rest.ID); !errors.Is(err, ErrArtifactNotFound) {
-		t.Fatalf("a missing artifact = %v", err)
-	}
 	if member, err := f.database.CollabMember(f.ctx, f.space.ID, f.rest.ID); err != nil || member.Name != f.rest.Username {
 		t.Fatalf("CollabMember() = %#v, %v", member, err)
 	}
 	if err := f.database.RemoveSpaceMember(f.ctx, f.owner.ID, f.space.ID, f.rest.ID); err != nil {
 		t.Fatal(err)
 	}
-	if read, write, err := f.database.CollabFileAccess(f.ctx, f.space.ID, artifactID, f.rest.ID); err == nil || read || write {
-		t.Fatalf("a removed member's access = %v, %v, %v", read, write, err)
-	}
 	if _, err := f.database.CollabMember(f.ctx, f.space.ID, f.rest.ID); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a removed member joined a room: %v", err)
 	}
 	if _, err := f.database.CollabMember(f.ctx, "space_missing", f.owner.ID); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("a room in a missing Space = %v", err)
-	}
-	if _, _, err := f.database.CollabFileAccess(f.ctx, "space_missing", artifactID, f.owner.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("file access in a missing Space = %v", err)
 	}
 }

@@ -166,6 +166,9 @@ func (db *Database) touchSpaceTask(ctx context.Context, userID, spaceID, taskID,
 	change func(tx *sql.Tx, access *memberAccess, actor taskActor, creator string) error) (*SpaceTask, error) {
 	var out *SpaceTask
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+			return err
+		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err

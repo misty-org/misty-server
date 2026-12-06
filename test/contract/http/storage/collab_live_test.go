@@ -118,33 +118,6 @@ func TestAWebSocketWithoutAValidTokenIsClosed(t *testing.T) {
 	}
 }
 
-func TestEditingATextArtifactsRoomSavesANewVersion(t *testing.T) {
-	s := apitest.Start(t)
-	service := startCollab(t, s)
-	server := httptest.NewServer(service.Router)
-	defer server.Close()
-	ana := s.Person("ana")
-	space := ana.Space("Studio")
-	created := createArtifact(t, ana, space, "notes.md", "text/markdown", []byte("first words"))
-	conn := dialRoom(t, server, accessToken(t, ana))
-	openRoom(t, conn, map[string]any{"space": space, "key": "file:" + created.ID, "options": map[string]any{"file": created.ID}})
-	if err := conn.WriteMessage(websocket.BinaryMessage, wire.UpdateFrame(fileTextUpdate(t, 1, "edited together")).Data); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "the edit to reach the room", func() bool {
-		return roomText(t, service, accessToken(t, ana), space, "file:"+created.ID, "text") == "edited together"
-	})
-	closeRoom(conn)
-	eventually(t, "the room's text saved as a version", func() bool {
-		var read artifact
-		ana.Do(http.MethodGet, "/v1/spaces/"+space+"/artifacts/"+created.ID, nil).Want(http.StatusOK).Decode(&read)
-		return read.VersionCount == 2
-	})
-	if got := artifactBytes(t, ana, space, created.ID, ""); string(got) != "edited together" {
-		t.Fatalf("the artifact reads %q", got)
-	}
-}
-
 func TestAMemberEditsARoomOverAnEventStream(t *testing.T) {
 	s := apitest.Start(t)
 	service := startCollab(t, s)

@@ -38,6 +38,9 @@ func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID s
 	var out *SpaceTask
 	moved := []*SpaceTask{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+			return err
+		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err
@@ -104,13 +107,7 @@ func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID s
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM space_task_pull_requests WHERE task_id=ANY($1)`, pq.Array(family)); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_task_field_values WHERE task_id=ANY($1)`, pq.Array(family)); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM space_task_issues WHERE task_id=ANY($1)`, pq.Array(family)); err != nil {
 			return err
 		}
 		if err := fillRequiredFieldsTx(ctx, tx, target, family); err != nil {
@@ -146,6 +143,9 @@ func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID s
 func (db *Database) DuplicateSpaceTask(ctx context.Context, userID, spaceID, taskID string, input SpaceTaskDuplicateInput) (*SpaceTask, error) {
 	var out *SpaceTask
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+			return err
+		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err

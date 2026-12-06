@@ -65,7 +65,7 @@ func TestARoomRefusesWhoeverMayNotReachIt(t *testing.T) {
 		{"an unreadable update", http.MethodPost, path, token, "application/octet-stream", []byte{0xff, 0xff, 0xff}, http.StatusBadRequest},
 		{"unreadable options", http.MethodPost, path + "?options=" + url.QueryEscape("{"), token, "application/octet-stream", update, http.StatusBadRequest},
 		{"other options", http.MethodPost, path + "?options=" + url.QueryEscape(`{"history":true}`), token, "application/octet-stream", update, http.StatusConflict},
-		{"a file that is not there", http.MethodPost, roomPath(space, "file:none") + "?options=" + url.QueryEscape(`{"file":"`+newArtifactID()+`"}`), token, "application/octet-stream", update, http.StatusNotFound},
+		{"a file room", http.MethodPost, roomPath(space, "file:none") + "?options=" + url.QueryEscape(`{"file":"`+newArtifactID()+`"}`), token, "application/octet-stream", update, http.StatusForbidden},
 	} {
 		if got := collabCall(service, check.method, check.path, check.token, check.kind, check.body); got.Code != check.want {
 			t.Errorf("%s = %d %s, want %d", check.name, got.Code, got.Body.String(), check.want)

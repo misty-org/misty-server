@@ -95,7 +95,7 @@ func (db *Database) updateSpaceMessage(ctx context.Context, userID, spaceID, con
 			}
 			mentionedAgents[span.AgentID] = true
 		}
-		artifacts, err := requireMessageArtifactsTx(ctx, tx, spaceID, artifactIDs)
+		artifacts, err := requireMessageArtifactsTx(ctx, tx, userID, spaceID, artifactIDs)
 		if err != nil {
 			return err
 		}

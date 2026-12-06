@@ -63,6 +63,8 @@ func NewAPIRateLimiter() *APIRateLimiter {
 		RoutePolicies: map[string]RateLimitPolicy{
 			"POST /register":                                         {Limit: 10, Window: time.Minute},
 			"POST /login":                                            {Limit: 20, Window: time.Minute},
+			"POST /auth/second-factor":                               {Limit: 10, Window: time.Minute},
+			"POST /me/second-factor/confirm":                         {Limit: 10, Window: time.Minute},
 			"POST /auth/confirm-email":                               {Limit: 20, Window: time.Minute},
 			"POST /auth/confirm-email/sign-in":                       {Limit: 20, Window: time.Minute},
 			"POST /setup-keys/redeem":                                {Limit: 20, Window: time.Minute},

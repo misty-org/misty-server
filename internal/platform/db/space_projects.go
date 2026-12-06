@@ -22,7 +22,8 @@ type SpaceProject struct {
 	Key         string     `json:"key"`
 	Description string     `json:"description"`
 	Position    int        `json:"position"`
-	GitHubRepo  string     `json:"github_repo"`
+	IsDefault   bool       `json:"is_default"`
+	Role        string     `json:"role"`
 	TaskCount   int        `json:"task_count"`
 	DoneCount   int        `json:"done_count"`
 	CanManage   bool       `json:"can_manage"`
@@ -34,7 +35,6 @@ type SpaceProject struct {
 
 type SpaceProjectInput struct {
 	Name        *string `json:"name"`
-	GitHubRepo  *string `json:"github_repo"`
 	Key         *string `json:"key"`
 	Description *string `json:"description"`
 	Position    *int    `json:"position"`
@@ -46,41 +46,42 @@ const MaxSpaceTaskBodyBytes = 1 << 20
 
 const maxSpaceProjects = 500
 
-var (
-	spaceProjectKeyPattern  = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,4}$`)
-	spaceProjectRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
-)
+var spaceProjectKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,4}$`)
 
-func normalizeProjectRepo(raw string) (string, error) {
-	repo := strings.TrimSpace(raw)
-	repo = strings.TrimPrefix(repo, "https://github.com/")
-	repo = strings.TrimPrefix(repo, "github.com/")
-	repo = strings.TrimSuffix(strings.TrimSuffix(repo, "/"), ".git")
-	if !spaceProjectRepoPattern.MatchString(repo) || strings.Contains(repo, "..") {
-		return "", ErrSpaceInvalid
-	}
-	return repo, nil
-}
-
-func optionalProjectRepo(raw *string) (string, error) {
-	if raw == nil || strings.TrimSpace(*raw) == "" {
-		return "", nil
-	}
-	return normalizeProjectRepo(*raw)
-}
-
-const spaceProjectColumns = `p.id,p.space_id,p.name,p.key,p.description,p.position,p.github_repo,
+const spaceProjectColumns = `p.id,p.space_id,p.name,p.key,p.description,p.position,p.is_default,
 	(SELECT count(*) FROM space_tasks t WHERE t.project_id=p.id AND t.archived_at IS NULL AND t.parent_task_id IS NULL AND t.status<>'canceled'),
 	(SELECT count(*) FROM space_tasks t WHERE t.project_id=p.id AND t.archived_at IS NULL AND t.parent_task_id IS NULL AND t.status='done'),
 	COALESCE(p.created_by_user_id,''),p.revision,p.archived_at,p.created_at,p.updated_at`
 
 func scanSpaceProject(row interface{ Scan(...any) error }, out *SpaceProject, creator *string) error {
-	return row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.Key, &out.Description, &out.Position, &out.GitHubRepo,
+	return row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.Key, &out.Description, &out.Position, &out.IsDefault,
 		&out.TaskCount, &out.DoneCount, creator, &out.Revision, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt)
 }
 
 func canManageTaskContent(access *memberAccess, creatorID, userID string) bool {
 	return (creatorID != "" && creatorID == userID) || access.owner || access.base.Has(PermissionTasksManage)
+}
+
+func projectRoleTx(ctx context.Context, tx *sql.Tx, projectID, userID string) (string, error) {
+	var role string
+	err := tx.QueryRowContext(ctx, `SELECT pm.role FROM project_members pm
+		JOIN space_members m ON m.space_id=pm.space_id AND m.user_id=pm.user_id
+		WHERE pm.project_id=$1 AND pm.user_id=$2`, projectID, userID).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrSpaceNotFound
+	}
+	return role, err
+}
+
+func requireProjectAdminTx(ctx context.Context, tx *sql.Tx, projectID, userID string) error {
+	role, err := projectRoleTx(ctx, tx, projectID, userID)
+	if err != nil {
+		return err
+	}
+	if role != ProjectRoleAdmin {
+		return ErrSpaceForbidden
+	}
+	return nil
 }
 
 func normalizeProjectName(name string) (string, error) {
@@ -149,7 +150,10 @@ func spaceProjectTx(ctx context.Context, tx *sql.Tx, access *memberAccess, userI
 	if err != nil {
 		return nil, err
 	}
-	out.CanManage = canManageTaskContent(access, creator, userID)
+	if out.Role, err = projectRoleTx(ctx, tx, projectID, userID); err != nil {
+		return nil, err
+	}
+	out.CanManage = out.Role == ProjectRoleAdmin
 	return out, nil
 }
 
@@ -179,24 +183,25 @@ func (db *Database) SpaceProjects(ctx context.Context, userID, spaceID string) (
 			if hidden[item.ID] {
 				continue
 			}
-			item.CanManage = canManageTaskContent(access, creator, userID)
 			items = append(items, item)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for i := range items {
+			if items[i].Role, err = projectRoleTx(ctx, tx, items[i].ID, userID); err != nil {
+				return err
+			}
+			items[i].CanManage = items[i].Role == ProjectRoleAdmin
+		}
+		return nil
 	})
 	return items, err
 }
 
 func (db *Database) CreateSpaceProject(ctx context.Context, userID, spaceID string, input SpaceProjectInput) (*SpaceProject, error) {
-	repo, err := optionalProjectRepo(input.GitHubRepo)
-	if err != nil {
-		return nil, err
-	}
 	rawName := ""
-	if repo != "" {
-		rawName = repo[strings.Index(repo, "/")+1:]
-	}
-	if input.Name != nil && strings.TrimSpace(*input.Name) != "" {
+	if input.Name != nil {
 		rawName = *input.Name
 	}
 	name, err := normalizeProjectName(rawName)
@@ -240,12 +245,15 @@ func (db *Database) CreateSpaceProject(ctx context.Context, userID, spaceID stri
 			}
 		}
 		id := "space_project_" + uuid.NewString()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_projects(id,space_id,name,key,description,github_repo,position,created_by_user_id)
-			VALUES($1,$2,$3,$4,$5,$6,(SELECT COALESCE(max(position)+1,0) FROM space_projects WHERE space_id=$2),$7)`,
-			id, spaceID, name, key, description, repo, userID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_projects(id,space_id,name,key,description,position,created_by_user_id)
+			VALUES($1,$2,$3,$4,$5,(SELECT COALESCE(max(position)+1,0) FROM space_projects WHERE space_id=$2),$6)`,
+			id, spaceID, name, key, description, userID); err != nil {
 			if isUniqueViolation(err) {
 				return ErrSpaceConflict
 			}
+			return err
+		}
+		if err := startProjectTx(ctx, tx, spaceID, id, userID); err != nil {
 			return err
 		}
 		if out, err = spaceProjectTx(ctx, tx, access, userID, spaceID, id); err != nil {
@@ -268,8 +276,8 @@ func (db *Database) UpdateSpaceProject(ctx context.Context, userID, spaceID, pro
 			return err
 		}
 		var revision int64
-		var creator, currentRepo string
-		err = tx.QueryRowContext(ctx, `SELECT revision,COALESCE(created_by_user_id,''),github_repo FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&revision, &creator, &currentRepo)
+		var isDefault bool
+		err = tx.QueryRowContext(ctx, `SELECT revision,is_default FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&revision, &isDefault)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
@@ -279,7 +287,15 @@ func (db *Database) UpdateSpaceProject(ctx context.Context, userID, spaceID, pro
 		if input.Revision != 0 && input.Revision != revision {
 			return ErrSpaceConflict
 		}
+		role, err := projectRoleTx(ctx, tx, projectID, userID)
+		if err != nil {
+			return err
+		}
+		admin := role == ProjectRoleAdmin
 		if input.Name != nil {
+			if !admin {
+				return ErrSpaceForbidden
+			}
 			name, err := normalizeProjectName(*input.Name)
 			if err != nil {
 				return err
@@ -289,6 +305,9 @@ func (db *Database) UpdateSpaceProject(ctx context.Context, userID, spaceID, pro
 			}
 		}
 		if input.Description != nil {
+			if !admin {
+				return ErrSpaceForbidden
+			}
 			description := strings.TrimSpace(*input.Description)
 			if utf8.RuneCountInString(description) > 4000 {
 				return ErrSpaceInvalid
@@ -302,7 +321,7 @@ func (db *Database) UpdateSpaceProject(ctx context.Context, userID, spaceID, pro
 			if !spaceProjectKeyPattern.MatchString(key) {
 				return ErrSpaceInvalid
 			}
-			if !canManageTaskContent(access, creator, userID) {
+			if !admin {
 				return ErrSpaceForbidden
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE space_projects SET key=$3 WHERE space_id=$1 AND id=$2`, spaceID, projectID, key); err != nil {
@@ -312,30 +331,13 @@ func (db *Database) UpdateSpaceProject(ctx context.Context, userID, spaceID, pro
 				return err
 			}
 		}
-		if input.GitHubRepo != nil {
-			repo, err := optionalProjectRepo(input.GitHubRepo)
-			if err != nil {
-				return err
-			}
-			if !strings.EqualFold(repo, currentRepo) {
-				if currentRepo != "" {
-					return ErrSpaceInvalid
-				}
-				if !canManageTaskContent(access, creator, userID) {
-					return ErrSpaceForbidden
-				}
-				if _, err := tx.ExecContext(ctx, `UPDATE space_projects SET github_repo=$3 WHERE space_id=$1 AND id=$2 AND github_repo=''`, spaceID, projectID, repo); err != nil {
-					return err
-				}
-			}
-		}
 		if input.Position != nil {
 			if _, err := tx.ExecContext(ctx, `UPDATE space_projects SET position=$3 WHERE space_id=$1 AND id=$2`, spaceID, projectID, *input.Position); err != nil {
 				return err
 			}
 		}
 		if input.Archived != nil {
-			if !canManageTaskContent(access, creator, userID) {
+			if !admin || isDefault {
 				return ErrSpaceForbidden
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE space_projects SET archived_at=CASE WHEN $3 THEN COALESCE(archived_at,now()) END WHERE space_id=$1 AND id=$2`, spaceID, projectID, *input.Archived); err != nil {
@@ -359,20 +361,23 @@ func (db *Database) UpdateSpaceProject(ctx context.Context, userID, spaceID, pro
 
 func (db *Database) DeleteSpaceProject(ctx context.Context, userID, spaceID, projectID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
+		_, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err
 		}
-		var creator string
-		err = tx.QueryRowContext(ctx, `SELECT COALESCE(created_by_user_id,'') FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&creator)
+		var isDefault bool
+		err = tx.QueryRowContext(ctx, `SELECT is_default FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&isDefault)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if !canManageTaskContent(access, creator, userID) {
-			return ErrSpaceForbidden
+		if err := requireProjectAdminTx(ctx, tx, projectID, userID); err != nil {
+			return err
+		}
+		if isDefault {
+			return ErrDefaultProjectProtected
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_projects WHERE space_id=$1 AND id=$2`, spaceID, projectID); err != nil {
 			return err

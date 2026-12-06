@@ -27,6 +27,10 @@ func (r *Room) receive(s *Session, frame wire.Frame) {
 		r.drop(s, wire.CloseTooLarge, "the frame is too large")
 		return
 	}
+	if r.isSealed() {
+		r.receiveSealed(s, frame)
+		return
+	}
 	if frame.Text {
 		r.receiveText(s, frame.Data)
 		return

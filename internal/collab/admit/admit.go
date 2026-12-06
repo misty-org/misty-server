@@ -24,6 +24,7 @@ var (
 	ErrNotMember    = errors.New("admit: not a member of the Space")
 	ErrSpaceMissing = errors.New("admit: the Space does not exist")
 	ErrFileMissing  = errors.New("admit: the file does not exist")
+	ErrNotInProject = errors.New("admit: not a member of the Project")
 )
 
 type PersonToken struct {
@@ -56,6 +57,7 @@ type Gate struct {
 	Member            func(ctx context.Context, spaceID, userID string) (Member, error)
 	SpaceExists       func(ctx context.Context, spaceID string) (bool, error)
 	File              func(ctx context.Context, spaceID, itemID, userID string) (FileAccess, error)
+	Sealed            func(ctx context.Context, spaceID, projectID, fileID, userID string) (FileAccess, error)
 }
 
 type Who struct {
@@ -168,12 +170,38 @@ func (g Gate) Check(ctx context.Context, who Who, spaceID, key, fileID string) (
 	return grant, nil
 }
 
+func (g Gate) CheckSealed(ctx context.Context, who Who, spaceID, projectID, fileID string) (Grant, error) {
+	if who.Kind != KindPerson {
+		return Grant{}, Refuse(wire.CloseForbidden, "only a Project's members open its sealed rooms")
+	}
+	if g.Sealed == nil || projectID == "" || fileID == "" {
+		return Grant{}, Refuse(wire.CloseForbidden, "sealed rooms aren't open here")
+	}
+	grant, err := g.Check(ctx, who, spaceID, "", "")
+	if err != nil {
+		return Grant{}, err
+	}
+	access, err := g.Sealed(ctx, spaceID, projectID, fileID, who.ID)
+	if err != nil {
+		return Grant{}, spaceRefusal(err)
+	}
+	if !access.Read {
+		return Grant{}, Refuse(wire.CloseForbidden, "no access to this file")
+	}
+	if !access.Write {
+		grant.Role = RoleView
+	}
+	return grant, nil
+}
+
 func spaceRefusal(err error) error {
 	switch {
 	case errors.Is(err, ErrNotMember):
 		return Refuse(wire.CloseForbidden, "not a member of this Space")
 	case errors.Is(err, ErrSpaceMissing):
 		return Refuse(wire.CloseNotFound, "the Space does not exist")
+	case errors.Is(err, ErrNotInProject):
+		return Refuse(wire.CloseForbidden, "not a member of this Project")
 	case errors.Is(err, ErrFileMissing):
 		return Refuse(wire.CloseNotFound, "the file does not exist")
 	}

@@ -193,6 +193,23 @@ func writeAuthSessionWith(
 	status int,
 	extra map[string]any,
 ) {
+	if asked, err := requireSecondFactorChallenge(w, r, database, user.ID); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	} else if asked {
+		return
+	}
+	writeVerifiedSession(w, r, database, user, status, extra)
+}
+
+func writeVerifiedSession(
+	w http.ResponseWriter,
+	r *http.Request,
+	database *db.Database,
+	user *db.User,
+	status int,
+	extra map[string]any,
+) {
 	if suspended, err := database.AccountSuspended(r.Context(), user.ID); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

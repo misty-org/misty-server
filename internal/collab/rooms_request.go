@@ -21,6 +21,9 @@ func (rs *Rooms) Read(ctx context.Context, token, spaceID, key string, asJSON bo
 	if err != nil {
 		return Content{}, err
 	}
+	if rec.Options.Sealed {
+		return Content{}, admit.Refuse(wire.CloseForbidden, "a sealed room is read only by its members' devices")
+	}
 	rs.mu.Lock()
 	room := rs.rooms[rec.ID]
 	rs.mu.Unlock()
@@ -83,6 +86,9 @@ func (rs *Rooms) Change(ctx context.Context, token, spaceID, key string, update 
 	rec, grant, err := rs.authorize(ctx, token, spaceID, key, options, true)
 	if err != nil {
 		return err
+	}
+	if rec.Options.Sealed {
+		return admit.Refuse(wire.CloseForbidden, "a sealed room is changed only by its members' devices")
 	}
 	if grant.Role != admit.RoleEdit {
 		return admit.Refuse(wire.CloseForbidden, "this token can only view the room")

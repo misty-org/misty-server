@@ -83,8 +83,21 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 			return false, nil
 		}
 		permission = PermissionStudioView
+	case event.EventType == "project.mail_wake":
+		var payload struct {
+			OwnerUserID string `json:"owner_user_id"`
+		}
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			return false, err
+		}
+		if payload.OwnerUserID == "" || payload.OwnerUserID != userID {
+			return false, nil
+		}
+		return taskEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case strings.HasPrefix(event.EventType, "task."), strings.HasPrefix(event.EventType, "task_comment."), strings.HasPrefix(event.EventType, "project."):
 		return taskEventVisibleTx(ctx, tx, userID, event, permissionCache)
+	case strings.HasPrefix(event.EventType, "artifact."):
+		return artifactEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case spaceWideEvent(event.EventType):
 		return true, nil
 	default:
@@ -189,7 +202,7 @@ func (db *Database) ConsumeResolveTicket(ctx context.Context, tokenHash string) 
 	return userID, spaceID, nodeID, err
 }
 
-var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "artifact.", "project.", "task.", "task_comment.", "task_label."}
+var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "project.", "task.", "task_comment.", "task_label."}
 
 func spaceWideEvent(eventType string) bool {
 	for _, family := range spaceWideEventFamilies {

@@ -19,12 +19,13 @@ func TestArtifactSavesKeepEveryVersionAndRestoreAny(t *testing.T) {
 	if second.CurrentVersion != 2 || second.VersionCount != 2 || second.UpdatedBy != f.owner.ID || second.CreatedBy != f.crew.ID || second.Revision <= made.Revision {
 		t.Fatalf("second save = %+v", second)
 	}
-	same := f.save(t, f.owner.ID, made.ID, "second draft")
+	same := f.saveAt(t, f.owner.ID, made.ID, "second draft", 2)
 	if same.CurrentVersion != 2 || same.VersionCount != 2 || same.Revision != second.Revision {
 		t.Fatalf("saving unchanged content made a version: %+v", same)
 	}
 	versions := f.versions(t, made.ID)
-	if len(versions) != 2 || versions[0].Version != 2 || versions[1].Version != 1 || versions[1].SHA256 != artifactDigest("first draft") || versions[0].SavedByUserID != f.owner.ID {
+	if len(versions) != 2 || versions[0].Version != 2 || versions[1].Version != 1 || versions[1].SHA256 != artifactDigest("first draft") || versions[0].SavedByUserID != f.owner.ID ||
+		versions[0].Epoch != 0 || versions[1].Epoch != 0 {
 		t.Fatalf("versions = %+v", versions)
 	}
 	if _, old, err := f.database.ArtifactContent(f.ctx, f.rest.ID, f.space.ID, made.ID, 1); err != nil || old.SHA256 != artifactDigest("first draft") {
@@ -168,8 +169,8 @@ func TestStrangersNeitherSeeNorWriteArtifacts(t *testing.T) {
 	if _, err := f.database.StartArtifactUpload(f.ctx, f.stranger.ID, f.space.ID, artifactDigest("x"), 1, made.CreatedAt.AddDate(1, 0, 0)); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a stranger started an upload: %v", err)
 	}
-	if _, err := f.database.RenameArtifact(f.ctx, f.stranger.ID, f.space.ID, made.ID, "mine.md"); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a stranger renamed an artifact: %v", err)
+	if _, err := f.database.SetArtifactMeta(f.ctx, f.stranger.ID, f.space.ID, made.ID, sealedArtifactMeta(0, "mine.md")); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("a stranger changed an artifact's descriptor: %v", err)
 	}
 	if _, err := f.database.RestoreArtifactVersion(f.ctx, f.stranger.ID, f.space.ID, made.ID, 1); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a stranger restored a version: %v", err)

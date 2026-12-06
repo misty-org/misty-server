@@ -3,7 +3,6 @@ package db
 import (
 	"errors"
 	"testing"
-	"time"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
@@ -12,14 +11,15 @@ func words(value string) *string { return &value }
 
 func TestSpaceTasksAreNumberedPerProjectAndMovedInOrder(t *testing.T) {
 	f := newRolesFixture(t, "tasks")
-	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Website launch"), GitHubRepo: words("https://github.com/acme/site.git")})
-	if err != nil || project.Key != "WEB" || project.GitHubRepo != "acme/site" {
+	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Website launch")})
+	if err != nil || project.Key != "WEB" || project.Role != ProjectRoleAdmin || !project.CanManage {
 		t.Fatalf("CreateSpaceProject() = %#v, %v", project, err)
 	}
-	if _, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("  "), GitHubRepo: words(" ")}); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a project was made with neither a repository nor a name: %v", err)
+	if _, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("  ")}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("a project was made without a name: %v", err)
 	}
-	second, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Website launch"), GitHubRepo: words("acme/site")})
+	f.join(t, f.crew, project.ID, f.rest, f.owner)
+	second, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Website launch")})
 	if err != nil || second.Key != "WEB2" {
 		t.Fatalf("a second project took the same key: %#v, %v", second, err)
 	}
@@ -61,10 +61,11 @@ func TestSpaceTasksAreNumberedPerProjectAndMovedInOrder(t *testing.T) {
 
 func TestSpaceTaskDetailCarriesSubtasksCommentsAndActivity(t *testing.T) {
 	f := newRolesFixture(t, "task-detail")
-	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Name: words("Desktop beta"), Key: words("dsk"), GitHubRepo: words("acme/desktop")})
+	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Name: words("Desktop beta"), Key: words("dsk")})
 	if err != nil || project.Key != "DSK" {
 		t.Fatalf("CreateSpaceProject() = %#v, %v", project, err)
 	}
+	f.join(t, f.owner, project.ID, f.crew, f.rest)
 	parent, err := f.database.CreateSpaceTask(f.ctx, f.owner.ID, f.space.ID, SpaceTaskInput{ProjectID: &project.ID, Title: words("Ship the beta")})
 	if err != nil {
 		t.Fatal(err)
@@ -104,86 +105,117 @@ func TestSpaceTaskDetailCarriesSubtasksCommentsAndActivity(t *testing.T) {
 	}
 }
 
-func TestReportedPullRequestsMoveTheTasksTheyName(t *testing.T) {
-	f := newRolesFixture(t, "task-github")
-	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Key: words("WEB"), GitHubRepo: words("acme/web")})
-	if err != nil || project.Name != "web" {
-		t.Fatalf("CreateSpaceProject() = %#v, %v", project, err)
-	}
-	task, err := f.database.CreateSpaceTask(f.ctx, f.owner.ID, f.space.ID, SpaceTaskInput{ProjectID: &project.ID, Title: words("Fix the menu")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	opened := GitHubPullRequestEvent{Number: 144, Title: "Close the menu on navigation", Body: "Fixes web-1", Branch: "scout/web-1-menu", Author: "scout"}
-	changed, err := f.database.ApplyProjectPullRequests(f.ctx, f.crew.ID, f.space.ID, project.ID, []GitHubPullRequestEvent{opened})
-	if err != nil || changed != 1 {
-		t.Fatalf("ApplyProjectPullRequests(opened) = %d, %v", changed, err)
-	}
-	detail, err := f.database.SpaceTaskDetail(f.ctx, f.owner.ID, f.space.ID, task.ID)
-	if err != nil || detail.Task.Status != "in_progress" || len(detail.Task.PullRequests) != 1 || !detail.Task.PullRequests[0].Closes ||
-		detail.Task.PullRequests[0].URL != "https://github.com/acme/web/pull/144" {
-		t.Fatalf("after opening = %#v, %v", detail.Task, err)
-	}
-	if changed, err := f.database.ApplyProjectPullRequests(f.ctx, f.rest.ID, f.space.ID, project.ID, []GitHubPullRequestEvent{opened}); err != nil || changed != 0 {
-		t.Fatalf("reporting the same pull request again changed %d tasks: %v", changed, err)
-	}
-	merged := opened
-	merged.Closed, merged.Merged = true, true
-	now := time.Now()
-	merged.MergedAt = &now
-	if _, err := f.database.ApplyProjectPullRequests(f.ctx, f.crew.ID, f.space.ID, project.ID, []GitHubPullRequestEvent{merged}); err != nil {
-		t.Fatal(err)
-	}
-	detail, err = f.database.SpaceTaskDetail(f.ctx, f.owner.ID, f.space.ID, task.ID)
-	if err != nil || detail.Task.Status != "done" || detail.Task.PullRequests[0].State != "merged" {
-		t.Fatalf("after merging = %#v, %v", detail.Task, err)
+func (f rolesFixture) join(t *testing.T, admin *User, projectID string, members ...*User) {
+	t.Helper()
+	for _, member := range members {
+		if _, err := f.database.AddProjectMember(f.ctx, admin.ID, f.space.ID, projectID, member.ID, ""); err != nil {
+			t.Fatalf("AddProjectMember(%s) = %v", member.Email, err)
+		}
 	}
 }
 
-func TestSpaceProjectsMayStartWithoutARepository(t *testing.T) {
-	f := newRolesFixture(t, "task-no-repo")
-	if _, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{}); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a project was made with neither a repository nor a name: %v", err)
-	}
-	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Name: words("Launch plan")})
-	if err != nil || project.GitHubRepo != "" || project.Name != "Launch plan" || project.Key != "LAU" {
-		t.Fatalf("CreateSpaceProject(no repository) = %#v, %v", project, err)
-	}
-	task, err := f.database.CreateSpaceTask(f.ctx, f.owner.ID, f.space.ID, SpaceTaskInput{ProjectID: &project.ID, Title: words("Write the announcement")})
+func TestAProjectIsOpenOnlyToItsMembers(t *testing.T) {
+	f := newRolesFixture(t, "project-members")
+	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Payments")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened := GitHubPullRequestEvent{Number: 3, Title: "Announcement", Body: "Fixes LAU-1", Branch: "scout/lau-1"}
-	if _, err := f.database.ApplyProjectPullRequests(f.ctx, f.owner.ID, f.space.ID, project.ID, []GitHubPullRequestEvent{opened}); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("pull requests were reported for a project without a repository: %v", err)
+	task, err := f.database.CreateSpaceTask(f.ctx, f.crew.ID, f.space.ID, SpaceTaskInput{ProjectID: &project.ID, Title: words("Rotate the keys")})
+	if err != nil {
+		t.Fatal(err)
 	}
-	linked := GitHubPullRequestEvent{Repo: "acme/launch", Number: 3, URL: "https://github.com/acme/launch/pull/3"}
-	if _, err := f.database.LinkSpaceTaskPullRequest(f.ctx, f.owner.ID, f.space.ID, task.ID, "", linked); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a pull request was linked to a task whose project has no repository: %v", err)
+	for name, outsider := range map[string]*User{"the Space's owner": f.owner, "another member": f.rest} {
+		projects, err := f.database.SpaceProjects(f.ctx, outsider.ID, f.space.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, seen := range projects {
+			if seen.ID == project.ID {
+				t.Fatalf("%s sees a project they aren't in", name)
+			}
+		}
+		if _, err := f.database.SpaceTaskDetail(f.ctx, outsider.ID, f.space.ID, task.ID); !errors.Is(err, ErrSpaceNotFound) {
+			t.Fatalf("%s read a task of a project they aren't in: %v", name, err)
+		}
+		if _, err := f.database.UpdateSpaceTask(f.ctx, outsider.ID, f.space.ID, task.ID, SpaceTaskInput{Title: words("Mine now")}); !errors.Is(err, ErrSpaceNotFound) {
+			t.Fatalf("%s changed a task of a project they aren't in: %v", name, err)
+		}
+		if _, err := f.database.CreateSpaceTaskComment(f.ctx, outsider.ID, f.space.ID, task.ID, SpaceTaskCommentInput{Body: "hi"}); !errors.Is(err, ErrSpaceNotFound) {
+			t.Fatalf("%s commented on a task of a project they aren't in: %v", name, err)
+		}
+		if _, err := f.database.CreateSpaceTask(f.ctx, outsider.ID, f.space.ID, SpaceTaskInput{ProjectID: &project.ID, Title: words("Sneak")}); !errors.Is(err, ErrSpaceNotFound) {
+			t.Fatalf("%s filed a task in a project they aren't in: %v", name, err)
+		}
+		if _, err := f.database.ProjectMembers(f.ctx, outsider.ID, f.space.ID, project.ID); !errors.Is(err, ErrSpaceNotFound) {
+			t.Fatalf("%s listed the members of a project they aren't in: %v", name, err)
+		}
+		if _, err := f.database.AddProjectMember(f.ctx, outsider.ID, f.space.ID, project.ID, outsider.ID, ProjectRoleAdmin); !errors.Is(err, ErrSpaceNotFound) {
+			t.Fatalf("%s added themselves to a project: %v", name, err)
+		}
 	}
-	if _, err := f.database.UpdateSpaceProject(f.ctx, f.rest.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("acme/launch")}); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a member set the repository of someone else's project: %v", err)
+
+	f.join(t, f.crew, project.ID, f.rest)
+	if _, err := f.database.SpaceTaskDetail(f.ctx, f.rest.ID, f.space.ID, task.ID); err != nil {
+		t.Fatalf("a member couldn't read the project's task: %v", err)
 	}
-	if _, err := f.database.UpdateSpaceProject(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("not a repository")}); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a malformed repository was set: %v", err)
+	if _, err := f.database.AddProjectMember(f.ctx, f.rest.ID, f.space.ID, project.ID, f.owner.ID, ""); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("a member who isn't an admin added someone: %v", err)
 	}
-	linkedLater, err := f.database.UpdateSpaceProject(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("https://github.com/acme/launch.git")})
-	if err != nil || linkedLater.GitHubRepo != "acme/launch" || linkedLater.Revision != project.Revision+1 {
-		t.Fatalf("UpdateSpaceProject(repository) = %#v, %v", linkedLater, err)
+	if _, err := f.database.UpdateSpaceProject(f.ctx, f.rest.ID, f.space.ID, project.ID, SpaceProjectInput{Name: words("Renamed")}); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("a member who isn't an admin renamed the project: %v", err)
 	}
-	same, err := f.database.UpdateSpaceProject(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("acme/launch")})
-	if err != nil || same.GitHubRepo != "acme/launch" {
-		t.Fatalf("setting the same repository again = %#v, %v", same, err)
+	if _, err := f.database.SetProjectRules(f.ctx, f.rest.ID, f.space.ID, project.ID, ProjectRules{ApprovalsRequired: 0}); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("a member who isn't an admin changed the rules: %v", err)
 	}
-	if _, err := f.database.UpdateSpaceProject(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("acme/other")}); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a project's repository was changed: %v", err)
+	if err := f.database.RemoveProjectMember(f.ctx, f.crew.ID, f.space.ID, project.ID, f.crew.ID); !errors.Is(err, ErrLastProjectAdmin) {
+		t.Fatalf("the last admin left their project: %v", err)
 	}
-	if _, err := f.database.UpdateSpaceProject(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectInput{GitHubRepo: words("")}); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a project's repository was cleared: %v", err)
+	if err := f.database.RemoveProjectMember(f.ctx, f.crew.ID, f.space.ID, project.ID, f.rest.ID); err != nil {
+		t.Fatal(err)
 	}
-	changed, err := f.database.ApplyProjectPullRequests(f.ctx, f.crew.ID, f.space.ID, project.ID, []GitHubPullRequestEvent{opened})
-	if err != nil || changed != 1 {
-		t.Fatalf("ApplyProjectPullRequests(after the repository was set) = %d, %v", changed, err)
+	if _, err := f.database.SpaceTaskDetail(f.ctx, f.rest.ID, f.space.ID, task.ID); !errors.Is(err, ErrSpaceNotFound) {
+		t.Fatalf("a removed member still reads the project's task: %v", err)
+	}
+	minEpoch, pending, err := f.database.ProjectKeyStateForTest(f.ctx, project.ID)
+	if err != nil || minEpoch < 1 || !pending {
+		t.Fatalf("removing a member didn't call for a new key: %d, %v, %v", minEpoch, pending, err)
+	}
+}
+
+func TestPersonalHasADefaultProjectThatCantBeRemoved(t *testing.T) {
+	f := newRolesFixture(t, "default-project")
+	spaces, err := f.database.ListSpaces(f.ctx, f.rest.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var personal *Space
+	for i := range spaces {
+		if spaces[i].IsDefault {
+			personal = &spaces[i]
+		}
+	}
+	if personal == nil {
+		t.Fatal("the account has no Personal Space")
+	}
+	projects, err := f.database.SpaceProjects(f.ctx, f.rest.ID, personal.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *SpaceProject
+	for i := range projects {
+		if projects[i].IsDefault {
+			found = &projects[i]
+		}
+	}
+	if found == nil || found.Role != ProjectRoleAdmin {
+		t.Fatalf("Personal has no default project: %#v", projects)
+	}
+	renamed, err := f.database.UpdateSpaceProject(f.ctx, f.rest.ID, personal.ID, found.ID, SpaceProjectInput{Name: words("Home")})
+	if err != nil || renamed.Name != "Home" {
+		t.Fatalf("the default project couldn't be renamed: %#v, %v", renamed, err)
+	}
+	if err := f.database.DeleteSpaceProject(f.ctx, f.rest.ID, personal.ID, found.ID); !errors.Is(err, ErrDefaultProjectProtected) {
+		t.Fatalf("the default project was removed: %v", err)
 	}
 }
 

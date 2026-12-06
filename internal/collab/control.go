@@ -63,6 +63,9 @@ func (rs *Rooms) Control(payload []byte) {
 				room.acl++
 				sessions = room.Sessions()
 			})
+			if room.rec.Options.Sealed {
+				go room.refreshEpochs()
+			}
 			for _, s := range sessions {
 				go rs.recheck(room, s)
 			}
@@ -116,7 +119,7 @@ func (rs *Rooms) recheck(room *Room, s *Session) {
 	defer cancel()
 	var acl int64
 	room.Do(func() { acl = room.acl })
-	grant, err := rs.gate.Check(ctx, s.Who(), room.rec.SpaceID, room.rec.Key, room.rec.Options.File)
+	grant, err := rs.check(ctx, s.Who(), room.rec.SpaceID, room.rec.Key, room.rec.Options)
 	room.Do(func() {
 		if !room.member(s) {
 			return

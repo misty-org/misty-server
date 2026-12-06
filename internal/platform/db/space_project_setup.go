@@ -38,10 +38,6 @@ type SpaceProjectSetup struct {
 	ProjectID       string               `json:"project_id"`
 	Icon            string               `json:"icon"`
 	IncludeSubtasks bool                 `json:"include_subtasks"`
-	IssueSync       bool                 `json:"issue_sync"`
-	IssueSyncSince  *time.Time           `json:"issue_sync_since,omitempty"`
-	Access          string               `json:"access"`
-	Members         []string             `json:"members"`
 	Columns         []SpaceProjectColumn `json:"columns"`
 	Fields          []SpaceProjectField  `json:"fields"`
 	Rules           []SpaceProjectRule   `json:"rules"`
@@ -66,9 +62,6 @@ type SpaceProjectFieldInput struct {
 type SpaceProjectSetupInput struct {
 	Icon            *string                    `json:"icon"`
 	IncludeSubtasks *bool                      `json:"include_subtasks"`
-	IssueSync       *bool                      `json:"issue_sync"`
-	Access          *string                    `json:"access"`
-	Members         *[]string                  `json:"members"`
 	Columns         *[]SpaceProjectColumnInput `json:"columns"`
 	Fields          *[]SpaceProjectFieldInput  `json:"fields"`
 	Rules           *[]SpaceProjectRule        `json:"rules"`
@@ -76,7 +69,7 @@ type SpaceProjectSetupInput struct {
 
 var columnKinds = map[string]bool{"todo": true, "in_progress": true, "in_review": true, "done": true}
 var fieldKinds = map[string]bool{"text": true, "number": true, "date": true, "select": true, "multiselect": true, "checkbox": true}
-var ruleEvents = map[string]bool{"pr_opened": true, "pr_merged": true}
+var ruleEvents = map[string]bool{"branch_opened": true, "branch_merged": true}
 
 const maxProjectColumns = 20
 const maxProjectFields = 30
@@ -92,16 +85,11 @@ func defaultProjectColumns() []SpaceProjectColumn {
 }
 
 func projectSetupTx(ctx context.Context, tx *sql.Tx, projectID string) (SpaceProjectSetup, error) {
-	setup := SpaceProjectSetup{ProjectID: projectID, IncludeSubtasks: true, Access: ProjectAccessEveryone, Members: []string{},
+	setup := SpaceProjectSetup{ProjectID: projectID, IncludeSubtasks: true,
 		Columns: []SpaceProjectColumn{}, Fields: []SpaceProjectField{}, Rules: []SpaceProjectRule{}}
-	err := tx.QueryRowContext(ctx, `SELECT icon,include_subtasks,issue_sync,issue_sync_since,access FROM space_project_setups WHERE project_id=$1`, projectID).Scan(&setup.Icon, &setup.IncludeSubtasks, &setup.IssueSync, &setup.IssueSyncSince, &setup.Access)
+	err := tx.QueryRowContext(ctx, `SELECT icon,include_subtasks FROM space_project_setups WHERE project_id=$1`, projectID).Scan(&setup.Icon, &setup.IncludeSubtasks)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return setup, err
-	}
-	if setup.Access == ProjectAccessPicked {
-		if setup.Members, err = projectMembersTx(ctx, tx, projectID); err != nil {
-			return setup, err
-		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,kind,position FROM space_project_columns WHERE project_id=$1 ORDER BY position,id`, projectID)
 	if err != nil {
@@ -283,20 +271,19 @@ func contains(list []string, value string) bool {
 func (db *Database) UpdateSpaceProjectSetup(ctx context.Context, userID, spaceID, projectID string, input SpaceProjectSetupInput) (*SpaceProjectSetup, error) {
 	var out SpaceProjectSetup
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
+		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		var creator string
-		err = tx.QueryRowContext(ctx, `SELECT COALESCE(created_by_user_id,'') FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&creator)
+		var locked string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&locked)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if !canManageTaskContent(access, creator, userID) {
-			return ErrSpaceForbidden
+		if err := requireProjectAdminTx(ctx, tx, projectID, userID); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_project_setups(project_id,space_id) VALUES($1,$2) ON CONFLICT (project_id) DO NOTHING`, projectID, spaceID); err != nil {
 			return err
@@ -312,30 +299,6 @@ func (db *Database) UpdateSpaceProjectSetup(ctx context.Context, userID, spaceID
 		}
 		if input.IncludeSubtasks != nil {
 			if _, err := tx.ExecContext(ctx, `UPDATE space_project_setups SET include_subtasks=$2,updated_at=now() WHERE project_id=$1`, projectID, *input.IncludeSubtasks); err != nil {
-				return err
-			}
-		}
-		if input.IssueSync != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE space_project_setups SET issue_sync=$2,
-				issue_sync_since=CASE WHEN $2 THEN COALESCE(issue_sync_since,now()) ELSE NULL END,updated_at=now() WHERE project_id=$1`, projectID, *input.IssueSync); err != nil {
-				return err
-			}
-		}
-		if input.Access != nil || input.Members != nil {
-			var mode string
-			if err := tx.QueryRowContext(ctx, `SELECT access FROM space_project_setups WHERE project_id=$1`, projectID).Scan(&mode); err != nil {
-				return err
-			}
-			if input.Access != nil {
-				mode = *input.Access
-			}
-			members := []string{}
-			if input.Members != nil {
-				members = *input.Members
-			} else if members, err = projectMembersTx(ctx, tx, projectID); err != nil {
-				return err
-			}
-			if err := replaceProjectAccessTx(ctx, tx, spaceID, projectID, userID, mode, members, taskActor{userID: userID}); err != nil {
 				return err
 			}
 		}

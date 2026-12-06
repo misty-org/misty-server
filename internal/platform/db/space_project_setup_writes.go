@@ -230,33 +230,6 @@ func taskColumnTx(ctx context.Context, tx *sql.Tx, projectID, columnID string) (
 	return kind, name, err
 }
 
-func pullRequestRuleTx(ctx context.Context, tx *sql.Tx, taskID string, event GitHubPullRequestEvent, state string, existed bool, oldState string) (string, string, error) {
-	name := ""
-	switch {
-	case state == "merged" && oldState != "merged":
-		var others bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_task_pull_requests WHERE task_id=$1 AND state='open' AND NOT (repo=$2 AND number=$3))`,
-			taskID, event.Repo, event.Number).Scan(&others); err != nil {
-			return "", "", err
-		}
-		if others {
-			return "", "", nil
-		}
-		name = "pr_merged"
-	case state == "open" && (!existed || oldState != "open"):
-		name = "pr_opened"
-	default:
-		return "", "", nil
-	}
-	var column, kind string
-	err := tx.QueryRowContext(ctx, `SELECT r.column_id,c.kind FROM space_project_rules r JOIN space_project_columns c ON c.id=r.column_id
-		JOIN space_tasks t ON t.project_id=r.project_id WHERE t.id=$1 AND r.event=$2`, taskID, name).Scan(&column, &kind)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", nil
-	}
-	return column, kind, err
-}
-
 func applyTaskFieldValuesTx(ctx context.Context, tx *sql.Tx, spaceID, taskID, projectID string, values map[string]string, note func(string, map[string]any) error) error {
 	setup, err := projectSetupTx(ctx, tx, projectID)
 	if err != nil {

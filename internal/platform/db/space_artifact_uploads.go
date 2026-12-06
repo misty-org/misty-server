@@ -359,33 +359,33 @@ func resolveArtifactUploadTx(ctx context.Context, tx *sql.Tx, userID, spaceID, u
 	return artifactBlob{key: key, sha: upload.SHA256, size: upload.Size}, held, discard, nil
 }
 
-func (db *Database) EnsureArtifactBlob(ctx context.Context, spaceID, objectKey, sha string, size int64) (string, error) {
-	if !validArtifactContent(sha, size) {
-		return "", ErrLibraryInvalid
-	}
+func (db *Database) ArtifactUploadObject(ctx context.Context, userID, spaceID, uploadID string) (string, error) {
 	var key string
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireArtifactWriteTx(ctx, tx, userID, spaceID); err != nil {
+			return err
+		}
+		upload, err := scanArtifactUpload(tx.QueryRowContext(ctx, artifactUploadSelect+` WHERE id=$1 AND space_id=$2 AND user_id=$3 AND purpose='artifact'`, uploadID, spaceID, userID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrLibraryInvalid
+		}
+		if err != nil {
+			return err
+		}
 		domainID, err := spaceSecurityDomainTx(ctx, tx, spaceID)
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRowContext(ctx, `INSERT INTO library_blobs(id,security_domain_id,r2_object_key,sha256,byte_size,client_declared_mime_type,server_detected_mime_type,scan_status,processing_status,lifecycle_state)
-			VALUES($1,$2,$3,$4,$5,$6,$6,'skipped','ready','ready')
-			ON CONFLICT (security_domain_id,sha256,byte_size) WHERE lifecycle_state<>'deleted' DO NOTHING
-			RETURNING r2_object_key`, "blob_"+uuid.NewString(), domainID, objectKey, sha, size, ArtifactBlobMIME).Scan(&key)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if key, err = artifactBlobKeyTx(ctx, tx, domainID, upload.SHA256, upload.Size); err != nil || key != "" {
 			return err
 		}
-		key, err = artifactBlobKeyTx(ctx, tx, domainID, sha, size)
-		return err
+		if upload.State != "uploaded_unverified" {
+			return ErrArtifactUploadIncomplete
+		}
+		key = upload.ObjectKey
+		return nil
 	})
-	if err != nil {
-		return "", err
-	}
-	return key, nil
+	return key, err
 }
 
 func (db *Database) RetireArtifactBlobs(ctx context.Context, keys []string) ([]string, error) {

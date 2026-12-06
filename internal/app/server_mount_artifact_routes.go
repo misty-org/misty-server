@@ -22,9 +22,4 @@ func (s *Server) mountArtifactRoutes(prefix string, artifacts *api.SpaceArtifact
 	s.Router.MethodFunc(http.MethodPost, artifact+"/versions/clear", artifacts.ClearArtifactVersions())
 	s.Router.MethodFunc(http.MethodPost, artifact+"/versions/{version}/restore", artifacts.RestoreArtifactVersion())
 	s.Router.MethodFunc(http.MethodDelete, artifact+"/versions/{version}", artifacts.DeleteArtifactVersion())
-
-	memory := prefix + "/spaces/{spaceID}/agents/{agentID}/memory"
-	s.Router.MethodFunc(http.MethodGet, memory, artifacts.AgentMemory())
-	s.Router.MethodFunc(http.MethodPut, memory+"/{name}", artifacts.PutAgentMemory())
-	s.Router.MethodFunc(http.MethodDelete, memory+"/{name}", artifacts.DeleteAgentMemory())
 }

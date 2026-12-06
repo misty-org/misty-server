@@ -190,7 +190,10 @@ func normalizeSpaceName(name string) (string, error) {
 
 func requireSpaceMemberTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (string, error) {
 	var role string
-	err := tx.QueryRowContext(ctx, `SELECT m.role FROM space_members m JOIN spaces s ON s.id=m.space_id WHERE m.space_id=$1 AND m.user_id=$2 AND s.lifecycle_state='active'`, spaceID, userID).Scan(&role)
+	err := tx.QueryRowContext(ctx, `SELECT m.role FROM space_members m JOIN spaces s ON s.id=m.space_id
+		WHERE m.space_id=$1 AND m.user_id=$2 AND s.lifecycle_state='active'
+		  AND (NOT s.require_second_factor OR EXISTS(SELECT 1 FROM account_second_factors f WHERE f.user_id=m.user_id AND f.confirmed_at IS NOT NULL))`,
+		spaceID, userID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrSpaceForbidden
 	}

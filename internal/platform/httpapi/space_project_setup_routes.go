@@ -67,36 +67,6 @@ func (s *SpacesService) SpaceTaskTimeEntry() http.HandlerFunc {
 	}
 }
 
-func (s *SpacesService) SpaceProjectIssues() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		spaceID, projectID := chi.URLParam(r, "spaceID"), chi.URLParam(r, "projectID")
-		if r.Method == http.MethodPut {
-			var input struct {
-				Links []db.SpaceTaskIssue `json:"links"`
-			}
-			if err := decodeJSONUpTo(w, r, &input, db.MaxSpaceTaskBodyBytes); err != nil {
-				return
-			}
-			if err := s.database.SaveSpaceTaskIssues(r.Context(), userID, spaceID, projectID, input.Links); err != nil {
-				writeSpaceError(w, err)
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		links, err := s.database.SpaceTaskIssues(r.Context(), userID, spaceID, projectID)
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"links": links})
-	}
-}
-
 func (s *SpacesService) SpaceTaskSearch() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
@@ -139,27 +109,6 @@ func (s *SpacesService) GuardTaskContent(kind, param string, next http.HandlerFu
 			return
 		}
 		next(w, r)
-	}
-}
-
-func (s *SpacesService) SpaceProjectMove() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		var input struct {
-			SpaceID string `json:"space_id"`
-		}
-		if err := decodeJSONUpTo(w, r, &input, 4096); err != nil {
-			return
-		}
-		project, err := s.database.MoveSpaceProject(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "projectID"), input.SpaceID)
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, project)
 	}
 }
 

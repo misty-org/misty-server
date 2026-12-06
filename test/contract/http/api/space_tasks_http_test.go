@@ -16,31 +16,23 @@ import (
 )
 
 type taskTestProject struct {
-	ID         string `json:"id"`
-	Key        string `json:"key"`
-	Name       string `json:"name"`
-	GitHubRepo string `json:"github_repo"`
-	CanManage  bool   `json:"can_manage"`
-}
-
-type taskTestPullRequest struct {
-	Repo   string `json:"repo"`
-	Number int    `json:"number"`
-	URL    string `json:"url"`
-	State  string `json:"state"`
+	ID        string `json:"id"`
+	Key       string `json:"key"`
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	CanManage bool   `json:"can_manage"`
 }
 
 type taskTestTask struct {
-	ID           string                `json:"id"`
-	ProjectID    string                `json:"project_id"`
-	Key          string                `json:"key"`
-	Title        string                `json:"title"`
-	Status       string                `json:"status"`
-	Priority     string                `json:"priority"`
-	Revision     int64                 `json:"revision"`
-	CanManage    bool                  `json:"can_manage"`
-	LabelIDs     []string              `json:"label_ids"`
-	PullRequests []taskTestPullRequest `json:"pull_requests"`
+	ID        string   `json:"id"`
+	ProjectID string   `json:"project_id"`
+	Key       string   `json:"key"`
+	Title     string   `json:"title"`
+	Status    string   `json:"status"`
+	Priority  string   `json:"priority"`
+	Revision  int64    `json:"revision"`
+	CanManage bool     `json:"can_manage"`
+	LabelIDs  []string `json:"label_ids"`
 }
 
 type taskTestComment struct {
@@ -75,14 +67,13 @@ func newTaskTestRouter(spaces *SpacesService) *chi.Mux {
 	router.MethodFunc(http.MethodPost, space+"/projects", spaces.SpaceProjects())
 	router.MethodFunc(http.MethodPatch, space+"/projects/{projectID}", spaces.SpaceProject())
 	router.MethodFunc(http.MethodDelete, space+"/projects/{projectID}", spaces.SpaceProject())
-	router.MethodFunc(http.MethodPost, space+"/projects/{projectID}/pull-requests", spaces.SpaceProjectPullRequests())
+	router.MethodFunc(http.MethodPost, space+"/projects/{projectID}/members", spaces.ProjectMembers())
 	router.MethodFunc(http.MethodGet, space+"/tasks", spaces.SpaceTasks())
 	router.MethodFunc(http.MethodPost, space+"/tasks", spaces.SpaceTasks())
 	router.MethodFunc(http.MethodGet, space+"/tasks/{taskID}", spaces.SpaceTask())
 	router.MethodFunc(http.MethodPatch, space+"/tasks/{taskID}", spaces.SpaceTask())
 	router.MethodFunc(http.MethodDelete, space+"/tasks/{taskID}", spaces.SpaceTask())
 	router.MethodFunc(http.MethodPost, space+"/tasks/{taskID}/comments", spaces.SpaceTaskComments())
-	router.MethodFunc(http.MethodPost, space+"/tasks/{taskID}/pull-requests", spaces.SpaceTaskPullRequest())
 	router.MethodFunc(http.MethodPatch, space+"/task-comments/{commentID}", spaces.SpaceTaskComment())
 	router.MethodFunc(http.MethodDelete, space+"/task-comments/{commentID}", spaces.SpaceTaskComment())
 	router.MethodFunc(http.MethodGet, space+"/task-labels", spaces.SpaceTaskLabels())
@@ -145,8 +136,16 @@ func (f *taskFixture) giveTasksManage(to artifactTestPerson) {
 
 func (f *taskFixture) project(from artifactTestPerson) taskTestProject {
 	f.t.Helper()
-	return artifactJSON[taskTestProject](f.t, f.call(from, http.MethodPost, f.tasks+"/projects",
-		map[string]any{"name": "Website launch", "github_repo": "https://github.com/acme/website"}), http.StatusCreated)
+	project := artifactJSON[taskTestProject](f.t, f.call(from, http.MethodPost, f.tasks+"/projects",
+		map[string]any{"name": "Website launch"}), http.StatusCreated)
+	for _, member := range []artifactTestPerson{f.owner, f.member, f.helper} {
+		if member.id == from.id {
+			continue
+		}
+		artifactJSON[map[string]any](f.t, f.call(from, http.MethodPost, f.tasks+"/projects/"+project.ID+"/members",
+			map[string]any{"user_id": member.id}), http.StatusOK)
+	}
+	return project
 }
 
 func (f *taskFixture) task(from artifactTestPerson, projectID, title string) taskTestTask {
@@ -169,12 +168,12 @@ func expectNoContent(t *testing.T, response *httptest.ResponseRecorder) {
 
 func TestTaskRoutesMakeProjectsAndTasks(t *testing.T) {
 	f := newTaskFixture(t, "make")
-	if code := artifactCode(t, f.call(f.owner, http.MethodPost, f.tasks+"/projects", map[string]any{"github_repo": ""}),
+	if code := artifactCode(t, f.call(f.owner, http.MethodPost, f.tasks+"/projects", map[string]any{"name": ""}),
 		http.StatusBadRequest); code != "invalid_request" {
-		t.Fatalf("a project with neither a repository nor a name = %q", code)
+		t.Fatalf("a project without a name = %q", code)
 	}
 	project := f.project(f.owner)
-	if project.Key != "WEB" || project.GitHubRepo != "acme/website" || !project.CanManage {
+	if project.Key != "WEB" || project.Role != "admin" || !project.CanManage {
 		t.Fatalf("project = %#v", project)
 	}
 	listed := artifactJSON[struct {
@@ -247,11 +246,11 @@ func TestTaskRoutesKeepOutsidersOut(t *testing.T) {
 		method, target string
 		body           any
 	}{
-		{http.MethodPost, f.tasks + "/projects", map[string]any{"name": "Mine", "github_repo": "acme/mine"}},
+		{http.MethodPost, f.tasks + "/projects", map[string]any{"name": "Mine"}},
 		{http.MethodPost, f.tasks + "/tasks", map[string]any{"project_id": project.ID, "title": "Mine"}},
 		{http.MethodPatch, f.tasks + "/tasks/" + task.ID, map[string]any{"title": "Mine"}},
 		{http.MethodPost, f.tasks + "/tasks/" + task.ID + "/comments", map[string]any{"body": "Hello"}},
-		{http.MethodPost, f.tasks + "/projects/" + project.ID + "/pull-requests", map[string]any{"pull_requests": []any{}}},
+		{http.MethodPost, f.tasks + "/projects/" + project.ID + "/members", map[string]any{"user_id": f.outsider.id}},
 	}
 	for _, request := range writes {
 		if code := artifactCode(t, f.call(f.outsider, request.method, request.target, request.body), http.StatusForbidden); code != "forbidden" {
@@ -313,72 +312,8 @@ func TestTaskRoutesLeaveOthersWorkToTasksManage(t *testing.T) {
 	if detail := f.detail(f.owner, theirs.ID); len(detail.Comments) != 0 {
 		t.Fatalf("a deleted comment stayed: %#v", detail.Comments)
 	}
-	expectNoContent(t, f.call(f.helper, http.MethodDelete, f.tasks+"/projects/"+project.ID, nil))
-}
-
-func TestTaskRoutesFollowPullRequests(t *testing.T) {
-	f := newTaskFixture(t, "pull-requests")
-	project := f.project(f.owner)
-	task := f.task(f.owner, project.ID, "Fix the menu")
-
-	opened := map[string]any{"number": 144, "title": "Close the menu on navigation", "body": "Fixes WEB-1",
-		"branch": "scout/web-1-menu", "author_login": "scout"}
-	report := func(from artifactTestPerson, pullRequest map[string]any) int {
-		t.Helper()
-		return artifactJSON[map[string]int](t, f.call(from, http.MethodPost, f.tasks+"/projects/"+project.ID+"/pull-requests",
-			map[string]any{"pull_requests": []any{pullRequest}}), http.StatusOK)["changed"]
+	if code := artifactCode(t, f.call(f.helper, http.MethodDelete, f.tasks+"/projects/"+project.ID, nil), http.StatusForbidden); code != "forbidden" {
+		t.Fatalf("tasks.manage let someone who isn't the project's admin remove it: %q", code)
 	}
-	if changed := report(f.member, opened); changed != 1 {
-		t.Fatalf("reporting an open pull request changed %d tasks", changed)
-	}
-	if changed := report(f.helper, opened); changed != 0 {
-		t.Fatalf("reporting it again changed %d tasks", changed)
-	}
-	moved := f.detail(f.owner, task.ID).Task
-	if moved.Status != "in_progress" || len(moved.PullRequests) != 1 ||
-		moved.PullRequests[0].URL != "https://github.com/acme/website/pull/144" || moved.PullRequests[0].State != "open" {
-		t.Fatalf("after the pull request opened = %#v", moved)
-	}
-	merged := map[string]any{"merged": true, "closed": true, "merged_at": "2028-06-20T10:00:00Z"}
-	for key, value := range opened {
-		merged[key] = value
-	}
-	report(f.member, merged)
-	if finished := f.detail(f.owner, task.ID).Task; finished.Status != "done" || finished.PullRequests[0].State != "merged" {
-		t.Fatalf("after the pull request merged = %#v", finished)
-	}
-
-	other := f.task(f.member, project.ID, "Ship the pricing page")
-	if code := artifactCode(t, f.call(f.member, http.MethodPost, f.tasks+"/tasks/"+other.ID+"/pull-requests",
-		map[string]any{"url": "https://example.com/acme/website/pull/7"}), http.StatusBadRequest); code != "invalid_request" {
-		t.Fatalf("a link that isn't a pull request = %q", code)
-	}
-	linked := artifactJSON[taskTestTask](t, f.call(f.member, http.MethodPost, f.tasks+"/tasks/"+other.ID+"/pull-requests",
-		map[string]any{"url": "https://github.com/acme/website/pull/7", "title": "Pricing page"}), http.StatusOK)
-	if len(linked.PullRequests) != 1 || linked.PullRequests[0].Number != 7 || linked.PullRequests[0].Repo != "acme/website" {
-		t.Fatalf("linked pull requests = %#v", linked.PullRequests)
-	}
-}
-
-func TestTaskRoutesLetAProjectStartWithoutARepository(t *testing.T) {
-	f := newTaskFixture(t, "no-repo")
-	project := artifactJSON[taskTestProject](t, f.call(f.owner, http.MethodPost, f.tasks+"/projects",
-		map[string]any{"name": "Launch plan"}), http.StatusCreated)
-	if project.Name != "Launch plan" || project.GitHubRepo != "" || project.Key != "LAU" {
-		t.Fatalf("project = %#v", project)
-	}
-	pullRequests := map[string]any{"pull_requests": []any{map[string]any{"number": 3, "title": "Announcement", "body": "Fixes LAU-1"}}}
-	if code := artifactCode(t, f.call(f.member, http.MethodPost, f.tasks+"/projects/"+project.ID+"/pull-requests", pullRequests),
-		http.StatusBadRequest); code != "invalid_request" {
-		t.Fatalf("pull requests reported for a project without a repository = %q", code)
-	}
-	linked := artifactJSON[taskTestProject](t, f.call(f.owner, http.MethodPatch, f.tasks+"/projects/"+project.ID,
-		map[string]any{"github_repo": "https://github.com/acme/launch"}), http.StatusOK)
-	if linked.GitHubRepo != "acme/launch" {
-		t.Fatalf("project after setting its repository = %#v", linked)
-	}
-	if code := artifactCode(t, f.call(f.owner, http.MethodPatch, f.tasks+"/projects/"+project.ID,
-		map[string]any{"github_repo": "acme/other"}), http.StatusBadRequest); code != "invalid_request" {
-		t.Fatalf("changing a project's repository = %q", code)
-	}
+	expectNoContent(t, f.call(f.owner, http.MethodDelete, f.tasks+"/projects/"+project.ID, nil))
 }

@@ -7,20 +7,35 @@ import (
 	"time"
 )
 
+var InviteEmailMustBeConfirmed = false
+
+var ErrSpaceJoinPending = errors.New("the join waits for an admin's approval")
+
+func inviteBindsTo(invitedUser, invitedEmail, userID, userEmail string, emailConfirmed bool) bool {
+	if invitedUser != "" {
+		return invitedUser == userID
+	}
+	return (emailConfirmed || !InviteEmailMustBeConfirmed) && normalizeEmail(invitedEmail) == normalizeEmail(userEmail)
+}
+
 func (db *Database) RespondToSpaceInvite(ctx context.Context, userID, inviteID string, accept bool) (*Space, error) {
 	var spaceID string
+	joinPending := false
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		var expires time.Time
-		var invitedEmail, userEmail string
-		if err := tx.QueryRowContext(ctx, `SELECT i.space_id,i.expires_at,i.invited_email,u.email
-			FROM space_invitations i JOIN users u ON u.id=$2
+		var invitedEmail, userEmail, invitedUser, invitedBy string
+		var emailConfirmed, approveJoins bool
+		if err := tx.QueryRowContext(ctx, `SELECT i.space_id,i.expires_at,i.invited_email,u.email,COALESCE(i.invited_user_id,''),
+			u.email_verified_at IS NOT NULL,s.approve_joins,i.invited_by_user_id
+			FROM space_invitations i JOIN users u ON u.id=$2 JOIN spaces s ON s.id=i.space_id
 			WHERE i.id=$1 AND i.revoked_at IS NULL AND i.consumed_at IS NULL
-			FOR UPDATE OF i`, inviteID, userID).Scan(&spaceID, &expires, &invitedEmail, &userEmail); errors.Is(err, sql.ErrNoRows) {
+			FOR UPDATE OF i`, inviteID, userID).Scan(&spaceID, &expires, &invitedEmail, &userEmail, &invitedUser,
+			&emailConfirmed, &approveJoins, &invitedBy); errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceInviteNotFound
 		} else if err != nil {
 			return err
 		}
-		if normalizeEmail(invitedEmail) != normalizeEmail(userEmail) {
+		if !inviteBindsTo(invitedUser, invitedEmail, userID, userEmail, emailConfirmed) {
 			return ErrSpaceInviteNotFound
 		}
 		if time.Now().After(expires) {
@@ -40,11 +55,22 @@ func (db *Database) RespondToSpaceInvite(ctx context.Context, userID, inviteID s
 		if err := requireSpaceRoomTx(ctx, tx, userID); err != nil {
 			return err
 		}
-		if err := addSpaceMembershipTx(ctx, tx, spaceID, userID, "member"); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_invitations
 			SET invited_user_id=$1,consumed_at=NOW() WHERE id=$2`, userID, inviteID); err != nil {
+			return err
+		}
+		if approveJoins {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO space_join_requests(space_id,user_id,invited_by_user_id) VALUES($1,$2,$3)
+				ON CONFLICT(space_id,user_id) DO NOTHING`, spaceID, userID, invitedBy); err != nil {
+				return err
+			}
+			if err := recordAuditTx(ctx, tx, spaceID, userID, "join.requested", userID, inviteID); err != nil {
+				return err
+			}
+			joinPending = true
+			return nil
+		}
+		if err := addSpaceMembershipTx(ctx, tx, spaceID, userID, "member"); err != nil {
 			return err
 		}
 		if err := handleNoteMembershipRestoreTx(ctx, tx, spaceID, userID); err != nil {
@@ -55,6 +81,9 @@ func (db *Database) RespondToSpaceInvite(ctx context.Context, userID, inviteID s
 	})
 	if err != nil || !accept {
 		return nil, err
+	}
+	if joinPending {
+		return nil, ErrSpaceJoinPending
 	}
 	return db.SpaceByID(ctx, userID, spaceID)
 }

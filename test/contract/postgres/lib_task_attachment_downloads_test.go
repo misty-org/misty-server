@@ -11,13 +11,12 @@ import (
 
 func TestLibATaskFileDownloadsOnlyForThoseWhoSeeItsProject(t *testing.T) {
 	f := newChannelsFixture(t, "lib-task-files")
-	name, access := "Secret launch", "picked"
+	name := "Secret launch"
 	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Name: &name})
 	if err != nil {
 		t.Fatal(err)
 	}
-	picked := []string{f.crew.ID}
-	if _, err := f.database.UpdateSpaceProjectSetup(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectSetupInput{Access: &access, Members: &picked}); err != nil {
+	if _, err := f.database.AddProjectMember(f.ctx, f.owner.ID, f.space.ID, project.ID, f.crew.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	title := "Draft the announcement"
@@ -57,11 +56,10 @@ func TestLibATaskFileDownloadsOnlyForThoseWhoSeeItsProject(t *testing.T) {
 	if _, err := f.database.MessageAttachmentDownload(f.ctx, f.stranger.ID, f.space.ID, attachment); !errors.Is(err, ErrLibraryForbidden) {
 		t.Fatalf("a stranger opened a task's file: %v", err)
 	}
-	everyone := "everyone"
-	if _, err := f.database.UpdateSpaceProjectSetup(f.ctx, f.owner.ID, f.space.ID, project.ID, SpaceProjectSetupInput{Access: &everyone}); err != nil {
+	if _, err := f.database.AddProjectMember(f.ctx, f.owner.ID, f.space.ID, project.ID, f.rest.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.database.MessageAttachmentDownload(f.ctx, f.rest.ID, f.space.ID, attachment); err != nil {
-		t.Fatalf("a member once the project is open to everyone = %v", err)
+		t.Fatalf("a member once added to the project = %v", err)
 	}
 }

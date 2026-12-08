@@ -52,6 +52,9 @@ type SpaceAgentThread struct {
 	MyQueued        int        `json:"my_queued"`
 	PinnedAt        *time.Time `json:"pinned_at"`
 	PinOrder        *string    `json:"pin_order"`
+	SettledAt       *time.Time `json:"settled_at"`
+	SnoozedUntil    *time.Time `json:"snoozed_until"`
+	GroupName       *string    `json:"group_name"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
@@ -111,7 +114,7 @@ const spaceAgentThreadIndexSQL = `WITH readable AS (
 	                COALESCE(t.last_outcome_at, t.created_at)) AS last_activity_at,
 	       (SELECT count(*) FROM space_agent_queue q WHERE q.thread_id=t.id) AS queued,
 	       (SELECT count(*) FROM space_agent_queue q WHERE q.thread_id=t.id AND q.sender_user_id=$1) AS my_queued,
-	       rd.pinned_at, rd.pin_order, t.created_at, t.updated_at
+	       rd.pinned_at, rd.pin_order, rd.settled_at, rd.snoozed_until, rd.group_name, t.created_at, t.updated_at
 	  FROM space_agent_threads t
 	  JOIN readable r ON r.id=t.channel_id
 	  LEFT JOIN space_agent_thread_reads rd ON rd.thread_id=t.id AND rd.user_id=$1
@@ -172,6 +175,7 @@ func (db *Database) SpaceAgentThreads(ctx context.Context, userID, spaceID, curs
 				&thread.Open, &thread.MakerUserID, &thread.LastSeq, &thread.ReadSeq, &thread.LeaseUserID, &thread.LeaseDeviceID,
 				&thread.RunSenderUserID, &thread.RunState, &thread.RunStateSince, &thread.LastOutcome, &thread.LastOutcomeAt,
 				&thread.LastOutcomeBy, &thread.LimitedUntil, &thread.LastActivityAt, &thread.Queued, &thread.MyQueued, &thread.PinnedAt, &thread.PinOrder,
+				&thread.SettledAt, &thread.SnoozedUntil, &thread.GroupName,
 				&thread.CreatedAt, &thread.UpdatedAt); err != nil {
 				rows.Close()
 				return err
@@ -323,4 +327,71 @@ func storeAgentTurnOutcomeTx(ctx context.Context, tx *sql.Tx, channel *agentChan
 	}
 	return recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.outcome", threadID,
 		map[string]any{"outcome": outcome, "outcome_at": at, "limited_until": limitedUntil, "user_id": userID})
+}
+
+type AgentThreadLifecyclePatch struct {
+	Settled         *bool
+	SnoozedUntil    *time.Time
+	ClearSnooze     bool
+	GroupName       *string
+	ClearGroup      bool
+}
+
+type AgentThreadLifecycle struct {
+	SettledAt    *time.Time `json:"settled_at"`
+	SnoozedUntil *time.Time `json:"snoozed_until"`
+	GroupName    *string    `json:"group_name"`
+}
+
+func (db *Database) SetAgentThreadLifecycle(ctx context.Context, userID, spaceID, conversationID, threadID string, patch AgentThreadLifecyclePatch) (AgentThreadLifecycle, error) {
+	var out AgentThreadLifecycle
+	if patch.GroupName != nil && len(strings.TrimSpace(*patch.GroupName)) > 64 {
+		return out, ErrSpaceInvalid
+	}
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		if _, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_thread_reads (thread_id, user_id, read_seq)
+			VALUES ($1, $2, 0) ON CONFLICT (thread_id, user_id) DO NOTHING`, threadID, userID); err != nil {
+			return err
+		}
+		if patch.Settled != nil {
+			if *patch.Settled {
+				if _, err := tx.ExecContext(ctx, `UPDATE space_agent_thread_reads SET settled_at=now(), snoozed_until=NULL WHERE thread_id=$1 AND user_id=$2`, threadID, userID); err != nil {
+					return err
+				}
+			} else {
+				if _, err := tx.ExecContext(ctx, `UPDATE space_agent_thread_reads SET settled_at=NULL WHERE thread_id=$1 AND user_id=$2`, threadID, userID); err != nil {
+					return err
+				}
+			}
+		}
+		if patch.ClearSnooze {
+			if _, err := tx.ExecContext(ctx, `UPDATE space_agent_thread_reads SET snoozed_until=NULL WHERE thread_id=$1 AND user_id=$2`, threadID, userID); err != nil {
+				return err
+			}
+		} else if patch.SnoozedUntil != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE space_agent_thread_reads SET snoozed_until=$3, settled_at=NULL WHERE thread_id=$1 AND user_id=$2`, threadID, userID, patch.SnoozedUntil.UTC()); err != nil {
+				return err
+			}
+		}
+		if patch.ClearGroup {
+			if _, err := tx.ExecContext(ctx, `UPDATE space_agent_thread_reads SET group_name=NULL WHERE thread_id=$1 AND user_id=$2`, threadID, userID); err != nil {
+				return err
+			}
+		} else if patch.GroupName != nil {
+			trimmed := strings.TrimSpace(*patch.GroupName)
+			var val any
+			if trimmed != "" {
+				val = trimmed
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE space_agent_thread_reads SET group_name=$3 WHERE thread_id=$1 AND user_id=$2`, threadID, userID, val); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRowContext(ctx, `SELECT settled_at, snoozed_until, group_name FROM space_agent_thread_reads WHERE thread_id=$1 AND user_id=$2`, threadID, userID).
+			Scan(&out.SettledAt, &out.SnoozedUntil, &out.GroupName)
+	})
+	return out, err
 }

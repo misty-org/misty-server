@@ -39,6 +39,7 @@ func (s *Server) mountAgentThreadRoutes(prefix string, threads *api.AgentThreadS
 	s.Router.MethodFunc(http.MethodPost, thread+"/read", threads.Read())
 	s.Router.MethodFunc(http.MethodPut, thread+"/pinned", threads.Pinned())
 	s.Router.MethodFunc(http.MethodDelete, thread+"/pinned", threads.Pinned())
+	s.Router.MethodFunc(http.MethodPatch, thread+"/lifecycle", threads.Lifecycle())
 	s.Router.MethodFunc(http.MethodPost, thread+"/import", threads.Import())
 	s.Router.MethodFunc(http.MethodPost, thread+"/import/lease", threads.ImportLease())
 	s.Router.MethodFunc(http.MethodPost, thread+"/import/done", threads.ImportDone())

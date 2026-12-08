@@ -384,3 +384,46 @@ func (s *AgentThreadService) Session() http.HandlerFunc {
 		writeJSON(w, http.StatusOK, map[string]int64{"version": version})
 	}
 }
+
+func (s *AgentThreadService) Lifecycle() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		at, ok := s.place(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			Settled      *bool   `json:"settled"`
+			SnoozedUntil *string `json:"snoozed_until"`
+			ClearSnooze  bool    `json:"clear_snooze"`
+			GroupName    *string `json:"group_name"`
+			ClearGroup   bool    `json:"clear_group"`
+		}
+		if err := decodeJSONUpTo(w, r, &body, 4096); err != nil {
+			return
+		}
+		patch := db.AgentThreadLifecyclePatch{
+			Settled:     body.Settled,
+			ClearSnooze: body.ClearSnooze,
+			GroupName:   body.GroupName,
+			ClearGroup:  body.ClearGroup,
+		}
+		if body.SnoozedUntil != nil {
+			if *body.SnoozedUntil == "" {
+				patch.ClearSnooze = true
+			} else {
+				parsed, err := time.Parse(time.RFC3339, *body.SnoozedUntil)
+				if err != nil {
+					writeAgentThreadError(w, db.ErrSpaceInvalid)
+					return
+				}
+				patch.SnoozedUntil = &parsed
+			}
+		}
+		out, err := s.database.SetAgentThreadLifecycle(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, patch)
+		if err != nil {
+			writeAgentThreadError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	}
+}

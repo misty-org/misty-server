@@ -67,7 +67,6 @@ func newConversationTestRouter(t *testing.T, spaces *SpacesService) *chi.Mux {
 	router := chi.NewRouter()
 	router.MethodFunc(http.MethodGet, "/spaces/{spaceID}/conversations", spaces.Conversations())
 	router.MethodFunc(http.MethodPost, "/spaces/{spaceID}/conversations", spaces.Conversations())
-	router.MethodFunc(http.MethodPost, "/spaces/{spaceID}/conversations/dm", spaces.DirectConversation())
 	router.MethodFunc(http.MethodPatch, "/spaces/{spaceID}/conversations/{conversationID}", spaces.Conversation())
 	router.MethodFunc(http.MethodGet, "/spaces/{spaceID}/conversations/{conversationID}/messages", spaces.ConversationMessages())
 	return router
@@ -123,73 +122,16 @@ func TestConversationHTTPAccessControl(t *testing.T) {
 
 	listPath := "/spaces/" + space.ID + "/conversations"
 
-	rec := performConversationRequest(t, router, http.MethodPost, listPath+"/dm", memberToken, map[string]any{"user_id": spacemate.ID})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST direct status = %d, body = %s", rec.Code, rec.Body)
-	}
-	var conversation db.SpaceConversation
-	if err := json.Unmarshal(rec.Body.Bytes(), &conversation); err != nil || conversation.Kind != "dm" || conversation.VisibleToSpace {
-		t.Fatalf("direct conversation = %#v, %v", conversation, err)
-	}
-	rec = performConversationRequest(t, router, http.MethodPost, listPath+"/dm", spacemateToken, map[string]any{"user_id": member.ID})
-	var again db.SpaceConversation
-	if err := json.Unmarshal(rec.Body.Bytes(), &again); err != nil || again.ID != conversation.ID {
-		t.Fatalf("the other person's direct conversation = %#v, %v", again, err)
-	}
-
-	messagesPath := "/spaces/" + space.ID + "/conversations/" + conversation.ID + "/messages"
-	conversationPath := "/spaces/" + space.ID + "/conversations/" + conversation.ID
-
-	rec = performConversationRequest(t, router, http.MethodGet, listPath, memberToken, nil)
+	rec := performConversationRequest(t, router, http.MethodGet, listPath, memberToken, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET conversations (member) status = %d, body = %s", rec.Code, rec.Body)
 	}
-	var memberList struct {
-		Conversations []map[string]any `json:"conversations"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &memberList); err != nil {
-		t.Fatalf("unmarshal member conversations: %v", err)
-	}
-	if len(memberList.Conversations) != 1 || memberList.Conversations[0]["id"] != conversation.ID {
-		t.Fatalf("member conversation list = %#v, want just %q", memberList.Conversations, conversation.ID)
-	}
-
-	rec = performConversationRequest(t, router, http.MethodGet, listPath, ownerToken, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET conversations (owner) status = %d, body = %s", rec.Code, rec.Body)
-	}
-	var ownerList struct {
-		Conversations []map[string]any `json:"conversations"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &ownerList); err != nil {
-		t.Fatalf("unmarshal owner conversations: %v", err)
-	}
-	if len(ownerList.Conversations) != 0 {
-		t.Fatalf("owner conversation list = %#v, want none", ownerList.Conversations)
-	}
-
-	rec = performConversationRequest(t, router, http.MethodGet, messagesPath, ownerToken, nil)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("GET messages (owner) status = %d, body = %s, want 403", rec.Code, rec.Body)
-	}
-
 	rec = performConversationRequest(t, router, http.MethodGet, listPath, outsiderToken, nil)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("GET conversations (outsider) status = %d, body = %s, want 403", rec.Code, rec.Body)
 	}
-	rec = performConversationRequest(t, router, http.MethodGet, messagesPath, outsiderToken, nil)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("GET messages (outsider) status = %d, body = %s, want 403", rec.Code, rec.Body)
-	}
 
 	editBody := map[string]any{"title": "Hijacked"}
-	for _, token := range []string{ownerToken, memberToken} {
-		rec = performConversationRequest(t, router, http.MethodPatch, conversationPath, token, editBody)
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("PATCH DM status = %d, body = %s, want 403", rec.Code, rec.Body)
-		}
-	}
-
 	rec = performConversationRequest(t, router, http.MethodPost, listPath, memberToken, map[string]any{"title": "Launch crew"})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("POST group chat (member) status = %d, body = %s, want 403", rec.Code, rec.Body)
@@ -200,7 +142,7 @@ func TestConversationHTTPAccessControl(t *testing.T) {
 		t.Fatalf("POST group chat status = %d, body = %s", rec.Code, rec.Body)
 	}
 	var group db.SpaceConversation
-	if err := json.Unmarshal(rec.Body.Bytes(), &group); err != nil || group.Kind != "standard" || !group.VisibleToSpace || len(group.Participants) != 3 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &group); err != nil || group.Kind != "text" || !group.VisibleToSpace || len(group.Participants) != 3 {
 		t.Fatalf("group chat = %#v, %v", group, err)
 	}
 	groupMessages := "/spaces/" + space.ID + "/conversations/" + group.ID + "/messages"

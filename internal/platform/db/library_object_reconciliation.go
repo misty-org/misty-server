@@ -33,7 +33,11 @@ func (db *Database) LibraryObjectExpectations(
 			  AND state IN (
 			      'initiated','uploading','uploaded_unverified','quarantined',
 			      'scanning','processing','ready'
-			  )`,
+			  )
+			UNION ALL
+			SELECT object_key,byte_size,'','agent_chunk'
+			FROM space_agent_thread_chunks
+			WHERE object_key=ANY($1)`,
 			pq.Array(objectKeys),
 		)
 		if err != nil {

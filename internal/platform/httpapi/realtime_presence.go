@@ -9,13 +9,14 @@ import (
 )
 
 func (s *RealtimeService) HandleClientMessage(client *RealtimeClient, payload []byte) {
-	if s.handleVoiceMessage(client, payload) {
+	if s.handleVoiceMessage(client, payload) || s.handleAgentThreadMessage(client, payload) {
 		return
 	}
 	var msg struct {
 		Type           string        `json:"type"`
 		SpaceID        string        `json:"space_id"`
 		ConversationID string        `json:"conversation_id"`
+		ThreadID       string        `json:"thread_id"`
 		Active         bool          `json:"active"`
 		Place          string        `json:"place"`
 		ItemID         string        `json:"item_id"`
@@ -31,7 +32,7 @@ func (s *RealtimeService) HandleClientMessage(client *RealtimeClient, payload []
 	} else if msg.Type == "viewing" {
 		s.SetViewingPlace(client, msg.SpaceID, msg.Active, msg.Place, msg.ItemID)
 	} else if msg.Type == "typing" {
-		s.broadcastTyping(client, msg.SpaceID, msg.ConversationID, msg.Active)
+		s.broadcastTyping(client, msg.SpaceID, msg.ConversationID, msg.ThreadID, msg.Active)
 	} else if msg.Type == "agents" {
 		s.broadcastAgents(client, msg.SpaceID, msg.Agents)
 	} else if msg.Type == "activity" {
@@ -41,11 +42,11 @@ func (s *RealtimeService) HandleClientMessage(client *RealtimeClient, payload []
 	}
 }
 
-func (s *RealtimeService) broadcastTyping(client *RealtimeClient, spaceID, conversationID string, active bool) {
-	if spaceID == "" {
+func (s *RealtimeService) broadcastTyping(client *RealtimeClient, spaceID, conversationID, threadID string, active bool) {
+	if spaceID == "" || len(threadID) > 128 || (threadID != "" && conversationID == "") {
 		return
 	}
-	scopeKey := spaceID + "\x00" + conversationID
+	scopeKey := spaceID + "\x00" + conversationID + "\x00" + threadID
 	s.Mu.Lock()
 	if client.typingScopes == nil {
 		client.typingScopes = map[string]bool{}
@@ -68,7 +69,20 @@ func (s *RealtimeService) broadcastTyping(client *RealtimeClient, spaceID, conve
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	recipients := map[string]bool{}
-	if conversationID == "" {
+	if threadID != "" {
+		readers, err := s.readersOf(threadID)
+		if err != nil {
+			return
+		}
+		reads := false
+		for _, userID := range readers {
+			recipients[userID] = true
+			reads = reads || userID == client.UserID
+		}
+		if !reads {
+			return
+		}
+	} else if conversationID == "" {
 		members, err := s.database.SpaceMembers(ctx, client.UserID, spaceID)
 		if err != nil {
 			return
@@ -97,10 +111,14 @@ func (s *RealtimeService) broadcastTyping(client *RealtimeClient, spaceID, conve
 		}
 	}
 	delete(recipients, client.UserID)
-	payload, err := json.Marshal(map[string]any{
+	frame := map[string]any{
 		"type": "typing", "space_id": spaceID, "conversation_id": conversationID,
 		"user_id": client.UserID, "active": active,
-	})
+	}
+	if threadID != "" {
+		frame["thread_id"] = threadID
+	}
+	payload, err := json.Marshal(frame)
 	if err != nil {
 		return
 	}

@@ -10,6 +10,16 @@ import (
 func TestAnAgentRepliesForTheMemberWhoseMentionAskedIt(t *testing.T) {
 	f := newAgentFixture(t, "agent-replies")
 	mention := []MessageSpan{{Type: "text", Text: "look into this "}, {Type: "mention", AgentID: threadAgentID, Label: "Scout"}}
+	if _, _, err := f.database.CreateSpaceMessageWithReferencesAndClientNonce(f.ctx, f.rest.ID, f.space.ID, mention, nil, nil, "", ""); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("mentioning an agent of a Project one isn't in = %v", err)
+	}
+	project, err := projectForAgents(f.ctx, f.database, f.crew.ID, f.space.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.database.AddProjectMember(f.ctx, f.crew.ID, f.space.ID, project, f.rest.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	asked, _, err := f.database.CreateSpaceMessageWithReferencesAndClientNonce(f.ctx, f.rest.ID, f.space.ID, mention, nil, nil, "", "")
 	if err != nil {
 		t.Fatalf("mentioning a teammate's agent: %v", err)

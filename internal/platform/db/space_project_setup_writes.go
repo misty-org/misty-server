@@ -191,32 +191,6 @@ func checkFieldValuesKeptTx(ctx context.Context, tx *sql.Tx, before, after Space
 	return rows.Err()
 }
 
-func replaceProjectRulesTx(ctx context.Context, tx *sql.Tx, spaceID, projectID string, rules []SpaceProjectRule) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM space_project_rules WHERE project_id=$1`, projectID); err != nil {
-		return err
-	}
-	seen := map[string]bool{}
-	for _, rule := range rules {
-		if !ruleEvents[rule.Event] || seen[rule.Event] {
-			return ErrSpaceInvalid
-		}
-		seen[rule.Event] = true
-		if rule.ColumnID == "" {
-			continue
-		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO space_project_rules(id,space_id,project_id,event,column_id)
-			SELECT $1,$2,$3,$4,id FROM space_project_columns WHERE project_id=$3 AND id=$5`,
-			"space_rule_"+uuid.NewString(), spaceID, projectID, rule.Event, rule.ColumnID)
-		if err != nil {
-			return err
-		}
-		if count, _ := res.RowsAffected(); count != 1 {
-			return ErrSpaceInvalid
-		}
-	}
-	return nil
-}
-
 func taskColumnTx(ctx context.Context, tx *sql.Tx, projectID, columnID string) (string, string, error) {
 	columnID = strings.TrimSpace(columnID)
 	if columnID == "" {

@@ -11,48 +11,35 @@ import (
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
-func TestABlockedPersonCannotAskToBeFriends(t *testing.T) {
+func TestABlockListsThePersonUntilUnblocked(t *testing.T) {
 	s := apitest.Start(t)
 	ana, ben := s.Person("ana"), s.Person("ben")
 	ben.Do(http.MethodPut, "/v1/blocks/"+ana.ID, nil).Want(http.StatusNoContent)
-	if !listed(friendsOf(ben).Blocked, ana.ID) {
-		t.Fatal("ben's block list misses ana")
-	}
-	ana.Do(http.MethodPost, "/v1/friends/requests", map[string]string{"username": ben.Username}).Want(http.StatusAccepted)
-	if listed(friendsOf(ben).Incoming, ana.ID) {
-		t.Fatal("a blocked person's request reached ben")
-	}
-	ben.Do(http.MethodPost, "/v1/friends/requests", map[string]string{"username": ana.Username}).Want(http.StatusAccepted)
-	if listed(friendsOf(ana).Incoming, ben.ID) {
-		t.Fatal("the blocker's request reached the blocked person")
-	}
-}
-
-func TestBlockingAFriendEndsTheFriendshipAndTheirDirectMessage(t *testing.T) {
-	s := apitest.Start(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
-	befriend(t, ana, ben)
-	dm := openDirect(t, ana, ben)
 	ben.Do(http.MethodPut, "/v1/blocks/"+ana.ID, nil).Want(http.StatusNoContent)
-	if listed(friendsOf(ana).Friends, ben.ID) {
-		t.Fatal("ana still lists ben as a friend")
+	if blocked := blockedBy(ben); len(blocked) != 1 || blocked[0].UserID != ana.ID || blocked[0].Username != ana.Username {
+		t.Fatalf("ben's block list = %+v, want ana", blocked)
 	}
-	ana.Do(http.MethodGet, "/v1/dms/"+dm.ID, nil).Want(http.StatusNotFound)
-	refused(t, ana.Do(http.MethodPost, "/v1/dms", map[string]string{"user_id": ben.ID}), "opening a DM with a blocker")
-}
-
-func TestUnblockingLetsThemAskAgain(t *testing.T) {
-	s := apitest.Start(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
-	ben.Do(http.MethodPut, "/v1/blocks/"+ana.ID, nil).Want(http.StatusNoContent)
+	if blocked := blockedBy(ana); len(blocked) != 0 {
+		t.Fatalf("ana's block list = %+v, want nobody", blocked)
+	}
 	ben.Do(http.MethodDelete, "/v1/blocks/"+ana.ID, nil).Want(http.StatusNoContent)
-	if listed(friendsOf(ben).Blocked, ana.ID) {
-		t.Fatal("ana is still blocked")
+	if blocked := blockedBy(ben); len(blocked) != 0 {
+		t.Fatalf("ben's block list after unblocking = %+v", blocked)
 	}
-	ana.Do(http.MethodPost, "/v1/friends/requests", map[string]string{"username": ben.Username}).Want(http.StatusAccepted)
-	if !listed(friendsOf(ben).Incoming, ana.ID) {
-		t.Fatal("an unblocked person could not ask")
-	}
+	s.Anonymous().Do(http.MethodGet, "/v1/blocks", nil).Want(http.StatusUnauthorized)
+}
+
+func TestABlockKeepsTheInvitationOutEitherWay(t *testing.T) {
+	s := apitest.Start(t)
+	ana, ben := s.Person("ana"), s.Person("ben")
+	space := ana.Space("Harbor")
+	ben.Do(http.MethodPut, "/v1/blocks/"+ana.ID, nil).Want(http.StatusNoContent)
+	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/invitations", map[string]string{"username": ben.Username}).Want(http.StatusForbidden)
+	ben.Do(http.MethodDelete, "/v1/blocks/"+ana.ID, nil).Want(http.StatusNoContent)
+	ana.Do(http.MethodPut, "/v1/blocks/"+ben.ID, nil).Want(http.StatusNoContent)
+	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/invitations", map[string]string{"username": ben.Username}).Want(http.StatusForbidden)
+	ana.Do(http.MethodDelete, "/v1/blocks/"+ben.ID, nil).Want(http.StatusNoContent)
+	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/invitations", map[string]string{"username": ben.Username}).Want(http.StatusCreated)
 }
 
 func TestNobodyCanBlockThemselvesOrSomeoneWhoDoesNotExist(t *testing.T) {
@@ -62,19 +49,9 @@ func TestNobodyCanBlockThemselvesOrSomeoneWhoDoesNotExist(t *testing.T) {
 	ana.Do(http.MethodPut, "/v1/blocks/00000000-0000-0000-0000-000000000000", nil).Want(http.StatusNotFound)
 }
 
-func TestMutualFriendsAndSharedSpacesShowOnlyWhatBothHave(t *testing.T) {
+func TestSharedSpacesShowOnlyWhatBothHave(t *testing.T) {
 	s := apitest.Start(t)
-	ana, ben, cai, dee := s.Person("ana"), s.Person("ben"), s.Person("cai"), s.Person("dee")
-	befriend(t, ana, cai)
-	befriend(t, ben, cai)
-	befriend(t, ana, dee)
-	var mutual struct {
-		Friends []listedPerson `json:"friends"`
-	}
-	ana.Do(http.MethodGet, "/v1/people/"+ben.ID+"/mutual-friends", nil).Want(http.StatusOK).Decode(&mutual)
-	if len(mutual.Friends) != 1 || mutual.Friends[0].UserID != cai.ID {
-		t.Fatalf("mutual friends %+v", mutual.Friends)
-	}
+	ana, ben := s.Person("ana"), s.Person("ben")
 	space := ana.Space("Harbor")
 	ana.Space("Private")
 	ana.Invite(space, ben)
@@ -87,11 +64,9 @@ func TestMutualFriendsAndSharedSpacesShowOnlyWhatBothHave(t *testing.T) {
 	if len(shared.Spaces) != 1 || shared.Spaces[0].ID != space {
 		t.Fatalf("shared spaces %+v", shared.Spaces)
 	}
-	ana.Do(http.MethodGet, "/v1/people/"+ana.ID+"/mutual-friends", nil).Want(http.StatusNotFound)
 	ana.Do(http.MethodGet, "/v1/people/"+ana.ID+"/shared-spaces", nil).Want(http.StatusNotFound)
-	ana.Do(http.MethodGet, "/v1/people/00000000-0000-0000-0000-000000000000/mutual-friends", nil).Want(http.StatusNotFound)
+	ana.Do(http.MethodGet, "/v1/people/00000000-0000-0000-0000-000000000000/shared-spaces", nil).Want(http.StatusNotFound)
 	s.Anonymous().Do(http.MethodGet, "/v1/people/"+ana.ID+"/shared-spaces", nil).Want(http.StatusUnauthorized)
-	s.Anonymous().Do(http.MethodGet, "/v1/people/"+ana.ID+"/mutual-friends", nil).Want(http.StatusUnauthorized)
 }
 
 func TestAStatusRoundTripsAndRejectsWhatItCannotHold(t *testing.T) {
@@ -125,7 +100,7 @@ func TestAStatusRoundTripsAndRejectsWhatItCannotHold(t *testing.T) {
 func TestStatusesAndNoticesBelongToTheSignedInPerson(t *testing.T) {
 	s := apitest.Start(t)
 	ana, ben := s.Person("ana"), s.Person("ben")
-	befriend(t, ana, ben)
+	ana.Invite(ana.Space("Harbor"), ben)
 	var statuses struct {
 		Statuses []map[string]any `json:"statuses"`
 	}
@@ -145,13 +120,12 @@ func TestStatusesAndNoticesBelongToTheSignedInPerson(t *testing.T) {
 	}
 	s.Anonymous().Do(http.MethodGet, "/v1/statuses", nil).Want(http.StatusUnauthorized)
 	s.Anonymous().Do(http.MethodGet, "/v1/me/notices", nil).Want(http.StatusUnauthorized)
-	s.Anonymous().Do(http.MethodGet, "/v1/me/privacy", nil).Want(http.StatusUnauthorized)
 }
 
 func addNotice(t *testing.T, s *apitest.Server, userID, id string) {
 	t.Helper()
 	err := s.Database.WithRLSContext(context.Background(), db.ServiceRLSSettings(), func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO account_notices(id,user_id,kind) VALUES($1,$2,'personal_space_private')`, id, userID)
+		_, err := tx.Exec(`INSERT INTO account_notices(id,user_id,kind) VALUES($1,$2,'space_removed')`, id, userID)
 		return err
 	})
 	if err != nil {

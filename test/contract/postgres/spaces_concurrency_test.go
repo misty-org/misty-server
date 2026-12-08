@@ -19,6 +19,8 @@ func TestConcurrentListSpacesNeverCrossesAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateUser(B) error = %v", err)
 	}
+	createTestSpace(t, database, ctx, userA.ID, "A's")
+	createTestSpace(t, database, ctx, userB.ID, "B's")
 
 	const iterationsPerUser = 40
 	var wg sync.WaitGroup
@@ -29,6 +31,10 @@ func TestConcurrentListSpacesNeverCrossesAccounts(t *testing.T) {
 		spaces, err := database.ListSpaces(ctx, userID)
 		if err != nil {
 			errs <- err
+			return
+		}
+		if len(spaces) != 1 {
+			errs <- fmt.Errorf("ListSpaces(%s) returned %d Spaces, want its own one", userID, len(spaces))
 			return
 		}
 		for _, space := range spaces {

@@ -17,7 +17,7 @@ type operatorLimits struct {
 	fields map[string]json.RawMessage
 }
 
-var retiredLimits = map[string]bool{"searches_per_month": true, "app_actions_per_month": true}
+var retiredLimits = map[string]bool{"searches_per_month": true, "app_actions_per_month": true, "friend_requests_per_day": true}
 
 func (l *operatorLimits) UnmarshalJSON(data []byte) error {
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
@@ -31,9 +31,8 @@ func (l operatorLimits) apply(base db.AccountLimits) (db.AccountLimits, error) {
 		"storage_bytes": &base.StorageBytes, "devices": &base.Devices,
 		"shared_spaces": &base.SharedSpaces, "space_members": &base.SpaceMembers,
 		"spaces": &base.Spaces, "upload_bytes": &base.UploadBytes,
-		"friend_requests_per_day": &base.FriendRequestsPerDay,
-		"integrations_per_space":  &base.IntegrationsPerSpace,
-		"tasks_per_space":         &base.TasksPerSpace,
+		"integrations_per_space": &base.IntegrationsPerSpace,
+		"tasks_per_space":        &base.TasksPerSpace,
 	}
 	for name, raw := range l.fields {
 		target, known := targets[name]
@@ -41,7 +40,7 @@ func (l operatorLimits) apply(base db.AccountLimits) (db.AccountLimits, error) {
 			continue
 		}
 		if !known {
-			return base, operatorInvalid("unknown limit " + strconv.Quote(name) + "; limits are storage_bytes, devices, shared_spaces, space_members, spaces, upload_bytes, friend_requests_per_day, integrations_per_space and tasks_per_space")
+			return base, operatorInvalid("unknown limit " + strconv.Quote(name) + "; limits are storage_bytes, devices, shared_spaces, space_members, spaces, upload_bytes, integrations_per_space and tasks_per_space")
 		}
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			*target = nil

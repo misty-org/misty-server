@@ -32,7 +32,7 @@ var removedRoutePrefixes = []string{
 	"/spaces/{spaceID}/agent-artifacts", "/spaces/{spaceID}/apps", "/spaces/{spaceID}/drive",
 	"/spaces/{spaceID}/chat-agents", "/spaces/{spaceID}/agents/{agentID}/runs", "/spaces/{spaceID}/sources",
 	"/spaces/{spaceID}/provider-resources", "/spaces/{spaceID}/integrations/{integrationID}/resources",
-	"/spaces/{spaceID}/conversations/direct",
+	"/spaces/{spaceID}/conversations/direct", "/projects/{projectID}/repo",
 }
 
 var removedRoutePaths = []string{"/spaces/{spaceID}/library"}
@@ -93,6 +93,7 @@ func TestNoAgentsChecksCatchWhatTheyClaimTo(t *testing.T) {
 		"/agent-runs/{runID}", "/devices/{deviceID}/agent-runtime/deliveries/claim", "/devices/{deviceID}/embeddings/claim",
 		"/devices/{deviceID}/workflow-node-jobs/claim", "/spaces/{spaceID}/prompts", "/runs/{id}/tool-results",
 		"/v1/spaces/{spaceID}/library", "/v1/me/apps/inbox/personal-connections", "/spaces/{spaceID}/automation-rules",
+		"/v1/projects/{projectID}/repo/packs/{packID}", "/v1/projects/{projectID}/repo/log",
 	} {
 		if routeProblem(path) == "" {
 			t.Errorf("%s passed the route check", path)

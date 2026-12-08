@@ -182,7 +182,7 @@ func TestASealedRoomRelaysAndKeepsSealedUpdatesByteForByteForTheProjectsMembersO
 	if err := plain.WriteMessage(websocket.TextMessage, raw); err != nil {
 		t.Fatal(err)
 	}
-	(&sealedConn{t: t, conn: plain}).closedWith(wire.CloseForbidden)
+	(&sealedConn{t: t, conn: plain}).closedWith(wire.CloseBadOpen)
 	if got := collabCall(service, http.MethodGet, roomPath(space, "sealed:"+created.ID), accessToken(t, ana), "", nil); got.Code != http.StatusForbidden {
 		t.Fatalf("reading a sealed room over HTTP = %d %s", got.Code, got.Body.String())
 	}

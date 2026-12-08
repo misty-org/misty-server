@@ -9,7 +9,6 @@ import (
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -230,22 +229,4 @@ func (s *CollabStore) DeleteDocument(ctx context.Context, roomID string) error {
 		_, err := tx.ExecContext(ctx, `UPDATE collab_rooms SET generation=generation+1,updated_at=NOW() WHERE id=$1`, roomID)
 		return err
 	})
-}
-
-func (s *CollabStore) LoadFileState(ctx context.Context, roomID string) (collabFileState, bool, error) {
-	var raw []byte
-	err := s.db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `SELECT state FROM collab_file_state WHERE room_id=$1`, roomID).Scan(&raw)
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return collabFileState{}, false, nil
-	}
-	if err != nil {
-		return collabFileState{}, false, err
-	}
-	var state collabFileState
-	if json.Unmarshal(raw, &state) != nil {
-		return collabFileState{}, false, nil
-	}
-	return state, true, nil
 }

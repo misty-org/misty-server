@@ -93,10 +93,6 @@ func TestMentioningANonReaderInAPrivateChannelReachesNobodyElse(t *testing.T) {
 func TestCanReadSpaceConversationFunctionMatchesTheAPI(t *testing.T) {
 	f := newRolesFixture(t, "roles-rls")
 	channel := f.privateChannel(t)
-	dm, err := f.database.DirectMemberConversation(f.ctx, f.crew.ID, f.space.ID, f.rest.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	outsider, err := f.database.CreateUser("roles-rls-outsider@example.com", "password123")
 	if err != nil {
 		t.Fatal(err)
@@ -116,8 +112,6 @@ func TestCanReadSpaceConversationFunctionMatchesTheAPI(t *testing.T) {
 		{"crew, private channel", channel.ID, f.crew.ID, true},
 		{"rest, private channel", channel.ID, f.rest.ID, false},
 		{"outsider, private channel", channel.ID, outsider.ID, false},
-		{"participant, DM", dm.ID, f.rest.ID, true},
-		{"owner outside the DM", dm.ID, f.owner.ID, false},
 		{"missing conversation", "nope", f.owner.ID, false},
 	} {
 		if got := canRead(check.conversationID, check.userID); got != check.want {
@@ -143,8 +137,8 @@ func TestCanReadSpaceConversationFunctionMatchesTheAPI(t *testing.T) {
 		t.Fatal("an administrator was kept out of the private channel")
 	}
 	listed, err := f.database.SpaceConversations(f.ctx, f.rest.ID, f.space.ID)
-	if err != nil || len(listed) != 2 {
-		t.Fatalf("SpaceConversations(administrator) = %#v, %v, want the channel and the DM", listed, err)
+	if err != nil || len(listed) != 1 || listed[0].ID != channel.ID {
+		t.Fatalf("SpaceConversations(administrator) = %#v, %v, want the channel", listed, err)
 	}
 }
 

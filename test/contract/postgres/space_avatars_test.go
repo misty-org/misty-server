@@ -77,32 +77,3 @@ func TestSpacePicturesNeedRenameRightsAndVersionForward(t *testing.T) {
 		t.Fatalf("member.updated events seen by a fellow member = %d, want 2", updates)
 	}
 }
-
-func TestGroupDirectPicturesBelongToTheirMembers(t *testing.T) {
-	f := newRolesFixture(t, "group-picture")
-	database := f.database
-	people := directPeople(t, database, "group_pic", 3)
-	host, friend, other := people[0], people[1], people[2]
-	makeFriends(t, database, f.ctx, host, friend)
-	makeFriends(t, database, f.ctx, host, other)
-	group, err := database.CreateGroupDirect(f.ctx, host.ID, []string{friend.ID, other.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if version, err := database.SetSpaceAvatar(f.ctx, friend.ID, group.ID, true); err != nil || version <= 0 {
-		t.Fatalf("a group member setting its picture = %d, %v", version, err)
-	}
-	if listed, err := database.Direct(f.ctx, other.ID, group.ID); err != nil || listed.AvatarVersion <= 0 {
-		t.Fatalf("Direct after the picture changed = %#v, %v", listed, err)
-	}
-	if _, err := database.SetSpaceAvatar(f.ctx, f.owner.ID, group.ID, true); err == nil {
-		t.Fatal("an outsider set a group DM's picture")
-	}
-	pair, err := database.OpenDirect(f.ctx, host.ID, friend.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := database.RequireSpacePictureAuthority(f.ctx, host.ID, pair.ID); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a pair DM's picture rights error = %v, want ErrSpaceInvalid", err)
-	}
-}

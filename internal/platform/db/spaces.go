@@ -30,9 +30,6 @@ func recordSpaceEventTx(ctx context.Context, tx *sql.Tx, spaceID, userID, eventT
 	if err != nil {
 		return 0, err
 	}
-	if err := auditSpaceEventTx(ctx, tx, spaceID, userID, eventType, entityID, payload); err != nil {
-		return 0, err
-	}
 	_, err = tx.ExecContext(ctx, `SELECT pg_notify('misty_space_events',$1)`, fmt.Sprint(id))
 	return id, err
 }
@@ -76,7 +73,7 @@ func notifySpaceControlTx(ctx context.Context, tx *sql.Tx, payload any) error {
 func (db *Database) ListSpaces(ctx context.Context, userID string) ([]Space, error) {
 	spaces := []Space{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT s.id,s.security_domain_id,s.owner_user_id,s.name,s.is_default,m.role,
+		rows, err := tx.QueryContext(ctx, `SELECT s.id,s.security_domain_id,s.owner_user_id,s.name,m.role,
 			(SELECT count(*) FROM space_members sm WHERE sm.space_id=s.id),
 			(SELECT count(*) FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW()
 			  AND si.revoked_at IS NULL AND si.consumed_at IS NULL),
@@ -84,13 +81,13 @@ func (db *Database) ListSpaces(ctx context.Context, userID string) ([]Space, err
 			 EXISTS(SELECT 1 FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW() AND si.revoked_at IS NULL AND si.consumed_at IS NULL)),
 			s.avatar_version,s.avatar_decoration,s.created_at,s.updated_at
 			FROM spaces s JOIN space_members m ON m.space_id=s.id
-			WHERE m.user_id=$1 AND s.lifecycle_state='active' AND s.kind='space' ORDER BY s.updated_at DESC`, userID)
+			WHERE m.user_id=$1 AND s.lifecycle_state='active' ORDER BY s.updated_at DESC`, userID)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var space Space
-			if err := rows.Scan(&space.ID, &space.SecurityDomainID, &space.OwnerUserID, &space.Name, &space.IsDefault, &space.Role, &space.MemberCount, &space.PendingCount, &space.IsShared, &space.AvatarVersion, &space.AvatarDecoration, &space.CreatedAt, &space.UpdatedAt); err != nil {
+			if err := rows.Scan(&space.ID, &space.SecurityDomainID, &space.OwnerUserID, &space.Name, &space.Role, &space.MemberCount, &space.PendingCount, &space.IsShared, &space.AvatarVersion, &space.AvatarDecoration, &space.CreatedAt, &space.UpdatedAt); err != nil {
 				rows.Close()
 				return err
 			}
@@ -118,7 +115,7 @@ func (db *Database) ListSpaces(ctx context.Context, userID string) ([]Space, err
 func (db *Database) SpaceByID(ctx context.Context, userID, spaceID string) (*Space, error) {
 	out := &Space{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `SELECT s.id,s.security_domain_id,s.owner_user_id,s.name,s.is_default,m.role,
+		if err := tx.QueryRowContext(ctx, `SELECT s.id,s.security_domain_id,s.owner_user_id,s.name,m.role,
 			(SELECT count(*) FROM space_members sm WHERE sm.space_id=s.id),
 			(SELECT count(*) FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW()
 			  AND si.revoked_at IS NULL AND si.consumed_at IS NULL),
@@ -126,7 +123,7 @@ func (db *Database) SpaceByID(ctx context.Context, userID, spaceID string) (*Spa
 			 EXISTS(SELECT 1 FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW() AND si.revoked_at IS NULL AND si.consumed_at IS NULL)),
 			s.avatar_version,s.avatar_decoration,s.created_at,s.updated_at
 			FROM spaces s JOIN space_members m ON m.space_id=s.id
-			WHERE s.id=$1 AND m.user_id=$2 AND s.lifecycle_state='active'`, spaceID, userID).Scan(&out.ID, &out.SecurityDomainID, &out.OwnerUserID, &out.Name, &out.IsDefault, &out.Role, &out.MemberCount, &out.PendingCount, &out.IsShared, &out.AvatarVersion, &out.AvatarDecoration, &out.CreatedAt, &out.UpdatedAt); err != nil {
+			WHERE s.id=$1 AND m.user_id=$2 AND s.lifecycle_state='active'`, spaceID, userID).Scan(&out.ID, &out.SecurityDomainID, &out.OwnerUserID, &out.Name, &out.Role, &out.MemberCount, &out.PendingCount, &out.IsShared, &out.AvatarVersion, &out.AvatarDecoration, &out.CreatedAt, &out.UpdatedAt); err != nil {
 			return err
 		}
 		permissions, err := spacePermissionListTx(ctx, tx, spaceID, userID)
@@ -169,13 +166,8 @@ func (db *Database) DeleteSpace(ctx context.Context, userID, spaceID, confirmati
 			return err
 		}
 		var name string
-		var isDefault bool
-		if err := tx.QueryRowContext(ctx, `SELECT s.name,s.is_default
-			FROM spaces s WHERE s.id=$1 FOR UPDATE`, spaceID).Scan(&name, &isDefault); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT s.name FROM spaces s WHERE s.id=$1 FOR UPDATE`, spaceID).Scan(&name); err != nil {
 			return err
-		}
-		if isDefault {
-			return ErrDefaultSpaceProtected
 		}
 		if confirmation != name {
 			return ErrSpaceInvalid

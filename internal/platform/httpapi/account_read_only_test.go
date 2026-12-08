@@ -32,7 +32,6 @@ func TestReadOnlyRequestsAreReadsTheListedPostsAndThePassword(t *testing.T) {
 		{http.MethodPost, "/v1/spaces/s1/notes/n1/history/v1/restore", false},
 		{http.MethodPost, "/v1/spaces/s1/library/items/i1/collaboration-ticket", false},
 		{http.MethodPost, "/v1/spaces/s1/conversations/c1/read", true},
-		{http.MethodPost, "/v1/spaces/s1/nodes/n1/resolve", true},
 		{http.MethodPost, "/v1/devices/dev1/heartbeat", false},
 		{http.MethodPost, "/v1/auth/handoff", false},
 		{http.MethodPost, "/v1/spaces", false},

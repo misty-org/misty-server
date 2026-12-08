@@ -111,16 +111,11 @@ func (db *Database) SetChosenStatusFields(ctx context.Context, userID string, st
 func (db *Database) StatusAudience(ctx context.Context, userID string) ([]string, error) {
 	out := []string{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT other FROM (
-				SELECT CASE WHEN user_low=$1 THEN user_high ELSE user_low END AS other
-				FROM friendships WHERE state='accepted' AND (user_low=$1 OR user_high=$1)
-				UNION
-				SELECT b.user_id FROM space_members a
-				JOIN space_members b ON b.space_id=a.space_id AND b.user_id<>a.user_id
-				JOIN spaces s ON s.id=a.space_id AND s.lifecycle_state='active' AND NOT s.is_default
-				WHERE a.user_id=$1
-			) people
-			WHERE NOT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=other) OR (blocker_id=other AND blocked_id=$1))`, userID)
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT b.user_id FROM space_members a
+			JOIN space_members b ON b.space_id=a.space_id AND b.user_id<>a.user_id
+			JOIN spaces s ON s.id=a.space_id AND s.lifecycle_state='active'
+			WHERE a.user_id=$1
+			  AND NOT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=b.user_id) OR (blocker_id=b.user_id AND blocked_id=$1))`, userID)
 		if err != nil {
 			return err
 		}
@@ -174,54 +169,8 @@ func (db *Database) MarkAccountNoticeSeen(ctx context.Context, userID, noticeID 
 }
 
 func (db *Database) CanJoinCall(ctx context.Context, userID, room string) (bool, error) {
-	if spaceID, channelID, ok := voiceRoomParts(room); ok {
-		return db.canJoinVoiceChannel(ctx, userID, spaceID, channelID)
-	}
-	if !strings.HasPrefix(room, "dm:") {
-		return false, nil
-	}
-	spaceID := strings.TrimPrefix(room, "dm:")
-	allowed := false
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, _, err := requireDirectMemberTx(ctx, tx, userID, spaceID); err != nil {
-			if errors.Is(err, ErrSpaceNotFound) {
-				return nil
-			}
-			return err
-		}
-		if err := requireDirectWritableTx(ctx, tx, userID, spaceID); err != nil {
-			if errors.Is(err, ErrNotFriends) {
-				return nil
-			}
-			return err
-		}
-		allowed = true
-		return nil
-	})
-	return allowed, err
-}
-
-func (db *Database) DirectMemberIDs(ctx context.Context, userID, spaceID string) ([]string, error) {
-	out := []string{}
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, _, err := requireDirectMemberTx(ctx, tx, userID, spaceID); err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT user_id FROM space_members WHERE space_id=$1`, spaceID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			out = append(out, id)
-		}
-		return rows.Err()
-	})
-	return out, err
+	grant, err := db.CallGrant(ctx, userID, room)
+	return grant.Join, err
 }
 
 func voiceRoomParts(room string) (spaceID, channelID string, ok bool) {
@@ -234,22 +183,4 @@ func voiceRoomParts(room string) (spaceID, channelID string, ok bool) {
 		return "", "", false
 	}
 	return spaceID, channelID, true
-}
-
-func (db *Database) canJoinVoiceChannel(ctx context.Context, userID, spaceID, channelID string) (bool, error) {
-	allowed := false
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		var voice bool
-		err := tx.QueryRowContext(ctx, `SELECT voice FROM space_conversations WHERE id=$1 AND space_id=$2`,
-			channelID, spaceID).Scan(&voice)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		if err != nil || !voice {
-			return err
-		}
-		allowed, err = conversationReadableTx(ctx, tx, userID, spaceID, channelID)
-		return err
-	})
-	return allowed, err
 }

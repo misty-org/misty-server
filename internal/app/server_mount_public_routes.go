@@ -68,9 +68,7 @@ func (s *Server) mountPublicFeatureRoutes(prefix string, deps *mountDeps) {
 	if s.Artifacts != nil {
 		s.mountArtifactRoutes(prefix, s.Artifacts)
 	}
-	if s.ProjectRepos != nil {
-		s.mountProjectRepoRoutes(prefix, s.ProjectRepos, api.NewProjectKeyService(s.Database))
-	}
+	s.mountProjectKeyRoutes(prefix, api.NewProjectKeyService(s.Database))
 }
 
 func (s *Server) mountOperationalRoutes(deps *mountDeps) {

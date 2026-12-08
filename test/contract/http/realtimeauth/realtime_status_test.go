@@ -91,17 +91,6 @@ func deviceID(n int) string { return fmt.Sprintf("dev_%08x-0000-4000-8000-000000
 
 func endpoint(n int) string { return strings.Repeat(fmt.Sprintf("%02x", n), 32) }
 
-func peers(m message) map[string]map[string]any {
-	out := map[string]map[string]any{}
-	list, _ := m["devices"].([]any)
-	for _, raw := range list {
-		device, _ := raw.(map[string]any)
-		id, _ := device["id"].(string)
-		out[id] = device
-	}
-	return out
-}
-
 func TestADeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 	l := startLive(t)
 	ana, bo := l.Person("ana"), l.Person("bo")
@@ -109,14 +98,11 @@ func TestADeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 	boS := l.connect(t, bo)
 
 	first.send(map[string]any{"type": "device.hello", "device_id": deviceID(1), "name": "Laptop", "platform": "macOS",
-		"endpoint_id": endpoint(1), "addrs": []string{"203.0.113.5:4000", "127.0.0.1:9", "[ff02::1]:9", "nonsense", "203.0.113.5:4000", "203.0.113.6:0"}})
-	got, _ := second.until(func(m message) bool { return m.kind() == "device.peers" && peers(m)[deviceID(1)] != nil })
-	laptop := peers(got)[deviceID(1)]
-	addrs, _ := laptop["addrs"].([]any)
-	if laptop["online"] != true || len(addrs) != 1 || addrs[0] != "203.0.113.5:4000" {
-		t.Fatalf("laptop %v", laptop)
-	}
-	none(t, boS.flush(), func(m message) bool { return m.kind() == "device.peers" }, "another account saw ana's computers")
+		"endpoint_id": endpoint(1)})
+	isDevice := func(m message) bool { return strings.HasPrefix(m.kind(), "device.") }
+	none(t, first.flush(), isDevice, "the computer's own hello was answered")
+	none(t, second.flush(), isDevice, "ana's other connection was told about the computer")
+	none(t, boS.flush(), isDevice, "another account saw ana's computers")
 
 	var listed struct {
 		Devices []map[string]any `json:"devices"`
@@ -139,9 +125,8 @@ func TestADeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 	}
 
 	ana.Do(http.MethodDelete, "/v1/me/devices/"+deviceID(1), nil).Want(http.StatusNoContent)
-	removed := first.waitType("device.removed")
-	if removed.text("device_id") != deviceID(1) {
-		t.Fatalf("removed %v", removed)
+	if !first.closed() {
+		t.Fatal("the removed computer's connection stayed signed in")
 	}
 }
 
@@ -154,7 +139,7 @@ func TestADeviceHelloPastTheAccountsLimitIsRefused(t *testing.T) {
 	operator.Do(http.MethodPatch, "/operator/v1/accounts/"+ana.ID, map[string]any{"limits": map[string]any{"devices": 1}}).Want(http.StatusOK)
 	first, second := l.connect(t, ana), l.connect(t, ana)
 	first.send(map[string]any{"type": "device.hello", "device_id": deviceID(1), "name": "One", "platform": "macos", "endpoint_id": endpoint(1)})
-	first.waitType("device.peers")
+	first.flush()
 	second.send(map[string]any{"type": "device.hello", "device_id": deviceID(2), "name": "Two", "platform": "macos", "endpoint_id": endpoint(2)})
 	refused := second.waitType("device.refused")
 	if refused.text("code") != "device_limit_reached" {

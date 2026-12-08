@@ -11,7 +11,7 @@ func (db *Database) UpdateSpaceConversation(ctx context.Context, userID, spaceID
 	if err != nil {
 		return nil, err
 	}
-	out := &SpaceConversation{ID: conversationID, SpaceID: spaceID, Title: title, Kind: "standard", VisibleToSpace: true}
+	out := &SpaceConversation{ID: conversationID, SpaceID: spaceID, Title: title, VisibleToSpace: true}
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
@@ -34,10 +34,11 @@ func (db *Database) UpdateSpaceConversation(ctx context.Context, userID, spaceID
 		if !permissions.Has(PermissionMessagesRead) {
 			return ErrSpaceNotFound
 		}
-		if conversationKind != "standard" || !permissions.Has(PermissionChannelsManage) {
+		if !isChannelKind(conversationKind) || !permissions.Has(PermissionChannelsManage) {
 			return ErrSpaceForbidden
 		}
 		out.CreatedByUserID = createdByUserID
+		out.Kind = conversationKind
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE space_conversations SET title=$1, updated_at=NOW() WHERE id=$2 AND space_id=$3`,
 			title, conversationID, spaceID,
@@ -45,8 +46,8 @@ func (db *Database) UpdateSpaceConversation(ctx context.Context, userID, spaceID
 			return err
 		}
 		if err := tx.QueryRowContext(ctx,
-			`SELECT voice, category_id, position, created_at, updated_at FROM space_conversations WHERE id=$1`, conversationID,
-		).Scan(&out.Voice, &out.CategoryID, &out.Position, &out.CreatedAt, &out.UpdatedAt); err != nil {
+			`SELECT agent_id, category_id, position, created_at, updated_at FROM space_conversations WHERE id=$1`, conversationID,
+		).Scan(&out.AgentID, &out.CategoryID, &out.Position, &out.CreatedAt, &out.UpdatedAt); err != nil {
 			return err
 		}
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "conversation.updated", conversationID,
@@ -57,7 +58,10 @@ func (db *Database) UpdateSpaceConversation(ctx context.Context, userID, spaceID
 		if err := loadSpaceConversationParticipantsTx(ctx, tx, out); err != nil {
 			return err
 		}
-		return fillConversationAccessTx(ctx, tx, access, out)
+		if err := fillConversationAccessTx(ctx, tx, access, out); err != nil {
+			return err
+		}
+		return fillAgentChannelTx(ctx, tx, userID, out)
 	})
 	return out, err
 }

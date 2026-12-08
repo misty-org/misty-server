@@ -129,35 +129,23 @@ func TestTalkAttachmentsGoOutOnceAndOnlyFromTheirUploader(t *testing.T) {
 	}
 }
 
-func TestTalkPairConversationsMentionOnlyTheirTwoPeople(t *testing.T) {
-	f := newChannelsFixture(t, "talk-pair-mentions")
-	pair, err := f.database.DirectMemberConversation(f.ctx, f.owner.ID, f.space.ID, f.crew.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mention := func(user *User) []MessageSpan {
-		return []MessageSpan{{Type: "text", Text: "hey "}, {Type: "mention", UserID: user.ID, Label: user.Username}}
-	}
-	if _, _, err := f.database.TestingCreateSpaceConversationMessageWithReferences(f.ctx, f.owner.ID, f.space.ID, pair.ID, mention(f.rest), nil, nil, ""); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("mentioning someone outside the pair: %v", err)
-	}
-	said, _, err := f.database.TestingCreateSpaceConversationMessageWithReferences(f.ctx, f.owner.ID, f.space.ID, pair.ID, mention(f.crew), nil, nil, "")
-	if err != nil || said.Content[1].UserID != f.crew.ID {
-		t.Fatalf("mentioning the other person = %#v, %v", said, err)
-	}
-	if _, err := f.database.UpdateSpaceConversationMessage(f.ctx, f.owner.ID, f.space.ID, pair.ID, said.ID, mention(f.rest), nil); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("editing in someone outside the pair: %v", err)
-	}
+func TestTalkEditingInARoleMentionNeedsTheRightToMentionIt(t *testing.T) {
+	f := newChannelsFixture(t, "talk-role-edit")
+	channel := f.channel(t, "general")
 	quiet := f.role(t, "Quiet")
 	roleMention := []MessageSpan{{Type: "text", Text: "hey "}, {Type: "mention", RoleID: quiet.ID, Label: quiet.Name}}
-	plain, _, err := f.database.TestingCreateSpaceConversationMessageWithReferences(f.ctx, f.crew.ID, f.space.ID, pair.ID, plainSpans("hey"), nil, nil, "")
+	plain, _, err := f.database.TestingCreateSpaceConversationMessageWithReferences(f.ctx, f.crew.ID, f.space.ID, channel.ID, plainSpans("hey"), nil, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.database.UpdateSpaceConversationMessage(f.ctx, f.crew.ID, f.space.ID, pair.ID, plain.ID, roleMention, nil); !errors.Is(err, ErrSpaceForbidden) {
+	if _, err := f.database.UpdateSpaceConversationMessage(f.ctx, f.crew.ID, f.space.ID, channel.ID, plain.ID, roleMention, nil); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a member editing in a role that can't be mentioned: %v", err)
 	}
-	if edited, err := f.database.UpdateSpaceConversationMessage(f.ctx, f.owner.ID, f.space.ID, pair.ID, said.ID, roleMention, nil); err != nil || edited.Content[1].RoleID != quiet.ID {
+	said, _, err := f.database.TestingCreateSpaceConversationMessageWithReferences(f.ctx, f.owner.ID, f.space.ID, channel.ID, plainSpans("hello"), nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited, err := f.database.UpdateSpaceConversationMessage(f.ctx, f.owner.ID, f.space.ID, channel.ID, said.ID, roleMention, nil); err != nil || edited.Content[1].RoleID != quiet.ID {
 		t.Fatalf("the owner editing in the role = %#v, %v", edited, err)
 	}
 }

@@ -51,8 +51,9 @@ func TestADeletedAccountLosesItsPicturesCallsAndConnections(t *testing.T) {
 	t.Setenv("SPACE_LINK_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(key))
 	s, fake := startWithLiveKit(t)
 	ana, ben := s.Person("ana"), s.Person("ben")
-	befriend(t, ana, ben)
-	dm := openDirect(t, ben, ana)
+	club := ben.Space("Club")
+	ben.Invite(club, ana)
+	room := voiceChannel(t, ben, club)
 	ana.Do(http.MethodPut, "/v1/me/avatar", pngOf(t, 32, 32), pngType).Want(http.StatusOK)
 	avatar, err := s.Database.GetUserAvatarReference(ana.ID)
 	if err != nil {
@@ -64,7 +65,7 @@ func TestADeletedAccountLosesItsPicturesCallsAndConnections(t *testing.T) {
 	workshop := ana.Space("Workshop")
 	credential(t, s, key, ana.ID, workshop, "cred_github_"+ana.ID, "github", "github", `{"Token":{"access_token":"x"}}`)
 	credential(t, s, key, ana.ID, workshop, "cred_google_"+ana.ID, "google", "google_calendar", `{"Token":{}}`)
-	fake.put("dm:"+dm.ID, ana.ID, ben.ID)
+	fake.put(room, ana.ID, ben.ID)
 	var started struct {
 		Request struct {
 			ID     string `json:"id"`
@@ -93,7 +94,7 @@ func TestADeletedAccountLosesItsPicturesCallsAndConnections(t *testing.T) {
 	if !errors.Is(err, api.ErrLibraryObjectNotFound) {
 		t.Fatal(err)
 	}
-	fake.waitFor("RemoveParticipant dm:" + dm.ID + " " + ana.ID)
+	fake.waitFor("RemoveParticipant " + room + " " + ana.ID)
 	status := revocationStatus(t, s, ana.ID)
 	want := map[string]string{
 		"onedrive:conn_onedrive_" + ana.ID:         "local_revocation",

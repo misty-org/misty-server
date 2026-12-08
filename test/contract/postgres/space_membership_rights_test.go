@@ -82,8 +82,8 @@ func TestMembersLeaveButTheOwnerCannot(t *testing.T) {
 	if err := f.database.LeaveSpace(f.ctx, f.rest.ID, f.space.ID); err == nil {
 		t.Fatal("leaving twice succeeded")
 	}
-	personal := personalSpace(t, f.database, f.ctx, f.crew.ID)
-	if err := f.database.LeaveSpace(f.ctx, f.crew.ID, personal.ID); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("leaving one's own Personal error = %v, want ErrSpaceInvalid", err)
+	own := createTestSpace(t, f.database, f.ctx, f.crew.ID, "Own")
+	if err := f.database.LeaveSpace(f.ctx, f.crew.ID, own.ID); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("leaving a Space one owns error = %v, want ErrSpaceInvalid", err)
 	}
 }

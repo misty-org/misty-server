@@ -22,7 +22,7 @@ func newUploadFixture(t *testing.T, prefix string) uploadFixture {
 	t.Helper()
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, prefix, 2)
+	people := newPeople(t, database, prefix, 2)
 	space := createTestSpace(t, database, ctx, people[0].ID, "Uploads")
 	return uploadFixture{database: database, ctx: ctx, owner: people[0], guest: people[1], space: space}
 }

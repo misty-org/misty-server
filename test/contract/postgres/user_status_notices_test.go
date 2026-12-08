@@ -16,7 +16,7 @@ import (
 func TestChosenStatusKeepsUntouchedFieldsAndExpiresCustomText(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "chosen", 2)
+	people := newPeople(t, database, "chosen", 2)
 	me, quiet := people[0], people[1]
 	statuses, err := database.ChosenStatuses(ctx, []string{me.ID, me.ID, " ", quiet.ID})
 	if err != nil || len(statuses) != 2 || statuses[me.ID].Chosen != "online" || statuses[quiet.ID].Chosen != "online" {
@@ -58,10 +58,10 @@ func TestChosenStatusKeepsUntouchedFieldsAndExpiresCustomText(t *testing.T) {
 	}
 }
 
-func TestStatusAudienceFollowsSharedSpacesNotPersonal(t *testing.T) {
+func TestStatusAudienceIsSharedSpacesLessBlocks(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "audience", 3)
+	people := newPeople(t, database, "audience", 3)
 	me, coworker, stranger := people[0], people[1], people[2]
 	space := createTestSpace(t, database, ctx, me.ID, "Studio")
 	join(t, database, ctx, me.ID, space.ID, coworker)
@@ -72,11 +72,21 @@ func TestStatusAudienceFollowsSharedSpacesNotPersonal(t *testing.T) {
 	if theirs, err := database.StatusAudience(ctx, stranger.ID); err != nil || len(theirs) != 0 {
 		t.Fatalf("StatusAudience(stranger) = %v, %v; want nobody", theirs, err)
 	}
-	makeFriends(t, database, ctx, me, coworker)
+	other := createTestSpace(t, database, ctx, coworker.ID, "Second")
+	join(t, database, ctx, coworker.ID, other.ID, me)
 	if audience, err := database.StatusAudience(ctx, me.ID); err != nil || len(audience) != 1 {
-		t.Fatalf("a friend in a shared Space counted twice: %v, %v", audience, err)
+		t.Fatalf("a coworker in two shared Spaces counted twice: %v, %v", audience, err)
 	}
-	if err := database.Unfriend(ctx, me.ID, coworker.ID); err != nil {
+	if err := database.Block(ctx, coworker.ID, me.ID); err != nil {
+		t.Fatal(err)
+	}
+	if audience, err := database.StatusAudience(ctx, me.ID); err != nil || len(audience) != 0 {
+		t.Fatalf("StatusAudience while blocked = %v, %v; want nobody", audience, err)
+	}
+	if err := database.Unblock(ctx, coworker.ID, me.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.LeaveSpace(ctx, me.ID, other.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.LeaveSpace(ctx, coworker.ID, space.ID); err != nil {
@@ -90,11 +100,11 @@ func TestStatusAudienceFollowsSharedSpacesNotPersonal(t *testing.T) {
 func TestAccountNoticesShowOnceToTheirOwner(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "notice", 2)
+	people := newPeople(t, database, "notice", 2)
 	me, other := people[0], people[1]
-	exec(t, database, `INSERT INTO account_notices(id,user_id,kind,payload) VALUES('notice_a',$1,'personal_space_private','{"owner_username":"old_friend"}')`, me.ID)
+	exec(t, database, `INSERT INTO account_notices(id,user_id,kind,payload) VALUES('notice_a',$1,'space_removed','{"space_name":"Studio"}')`, me.ID)
 	notices, err := database.AccountNotices(ctx, me.ID)
-	if err != nil || len(notices) != 1 || notices[0].Kind != "personal_space_private" || !strings.Contains(string(notices[0].Payload), "old_friend") {
+	if err != nil || len(notices) != 1 || notices[0].Kind != "space_removed" || !strings.Contains(string(notices[0].Payload), "Studio") {
 		t.Fatalf("AccountNotices = %#v, %v", notices, err)
 	}
 	if theirs, err := database.AccountNotices(ctx, other.ID); err != nil || len(theirs) != 0 {

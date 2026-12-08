@@ -180,9 +180,12 @@ func humanMemberIDsForConversationTx(ctx context.Context, tx *sql.Tx, conversati
 
 func (db *Database) DeleteOrClearSpaceConversation(ctx context.Context, userID, spaceID, conversationID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		permissions, err := messagePermissionsTx(ctx, tx, userID, spaceID, conversationID)
+		permissions, _, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
 		if err != nil {
 			return err
+		}
+		if !permissions.Has(PermissionMessagesRead) {
+			return ErrSpaceNotFound
 		}
 		var kind, creator string
 		if err := tx.QueryRowContext(ctx, `SELECT kind,created_by_user_id
@@ -193,7 +196,7 @@ func (db *Database) DeleteOrClearSpaceConversation(ctx context.Context, userID, 
 			}
 			return err
 		}
-		if kind != "standard" || !permissions.Has(PermissionChannelsManage) {
+		if !isChannelKind(kind) || !permissions.Has(PermissionChannelsManage) {
 			return ErrSpaceForbidden
 		}
 		participantUserIDs, err := humanMemberIDsForConversationTx(ctx, tx, conversationID)

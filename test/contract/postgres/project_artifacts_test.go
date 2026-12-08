@@ -18,7 +18,7 @@ func TestArtifactsAreSealedAndRefusedUnderAnOldEpoch(t *testing.T) {
 	crewDevice, restDevice := newKeyDevice(11), newKeyDevice(12)
 	roles.confirmSelf(t, roles.crew, crewDevice)
 	roles.confirmSelf(t, roles.rest, restDevice)
-	project, err := roles.database.CreateSpaceProject(roles.ctx, roles.crew.ID, roles.space.ID, SpaceProjectInput{Name: words("Sealed")})
+	project, err := roles.makeProject(t, roles.crew, projectNamed("Sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}

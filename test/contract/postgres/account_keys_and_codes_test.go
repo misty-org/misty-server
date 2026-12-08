@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,74 +11,10 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
-func publicKey(n int) string {
-	return fmt.Sprintf("%040d", n)
-}
-
-func TestCallKeysKeepTheNewestTenAndReachOnlyTheDirectsPeople(t *testing.T) {
-	database := openTestDatabase(t)
-	ctx := context.Background()
-	people := directPeople(t, database, "callkeys", 3)
-	ada, bo, cy := people[0], people[1], people[2]
-	if err := database.PutCallKey(ctx, ada.ID, "short", publicKey(1)); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a too-short key id error = %v, want ErrSpaceInvalid", err)
-	}
-	if err := database.PutCallKey(ctx, ada.ID, "laptop-key", "not a key!"); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a malformed public key error = %v, want ErrSpaceInvalid", err)
-	}
-	for n := 0; n < 11; n++ {
-		if err := database.PutCallKey(ctx, ada.ID, fmt.Sprintf("device-%02d", n), publicKey(n)); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	if err := database.PutCallKey(ctx, ada.ID, "device-05", publicKey(99)); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.PutCallKey(ctx, bo.ID, "bo-phone-1", publicKey(7)); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.PutCallKey(ctx, cy.ID, "cy-laptop-1", publicKey(8)); err != nil {
-		t.Fatal(err)
-	}
-	makeFriends(t, database, ctx, ada, bo)
-	direct, err := database.OpenDirect(ctx, ada.ID, bo.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keys, err := database.DirectCallKeys(ctx, bo.ID, direct.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	adaKeys := map[string]string{}
-	for _, key := range keys {
-		switch key.UserID {
-		case ada.ID:
-			adaKeys[key.KeyID] = key.PublicKey
-		case bo.ID:
-		default:
-			t.Fatalf("a key of someone outside the direct came back: %#v", key)
-		}
-	}
-	if len(adaKeys) != 10 || adaKeys["device-00"] != "" || adaKeys["device-05"] != publicKey(99) {
-		t.Fatalf("ada's keys = %v, want the newest ten with device-05 replaced", adaKeys)
-	}
-	if len(keys) != 11 {
-		t.Fatalf("keys = %d, want ada's ten and bo's one", len(keys))
-	}
-	if _, err := database.DirectCallKeys(ctx, cy.ID, direct.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("someone outside the direct read its keys: %v", err)
-	}
-	space := createTestSpace(t, database, ctx, ada.ID, "Shared")
-	if _, err := database.DirectCallKeys(ctx, ada.ID, space.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("a shared Space's keys were read as a direct's: %v", err)
-	}
-}
-
 func TestInviteCodesAreOnePerAccountAndEndWithIt(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "invitecode", 3)
+	people := newPeople(t, database, "invitecode", 3)
 	first, err := database.InviteCode(ctx, people[0].ID)
 	if err != nil || len(first) != 10 || strings.ToLower(first) != first {
 		t.Fatalf("InviteCode() = %q, %v", first, err)
@@ -120,7 +55,7 @@ func TestInviteCodesAreOnePerAccountAndEndWithIt(t *testing.T) {
 func TestDeviceSignInIsDeliveredOnlyToTheApproverWhileTheyMayStillSignIn(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "devicedeliver", 2)
+	people := newPeople(t, database, "devicedeliver", 2)
 	approver, other := people[0], people[1]
 	expires := time.Now().Add(time.Hour)
 	if outcome, err := database.CompleteDeviceSignIn(ctx, "no-such-request", approver.ID, security.HashToken("s0"), security.HashToken("r0"), expires); err != nil || outcome != DeviceSignInGone {

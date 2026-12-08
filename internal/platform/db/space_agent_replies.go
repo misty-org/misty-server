@@ -59,43 +59,25 @@ func mentionsAgent(content []MessageSpan, agentID string) bool {
 	return false
 }
 
-func agentAuthorTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID, agentID string) (*MessageAgentAuthor, error) {
-	author := &MessageAgentAuthor{AgentID: agentID, Steps: []string{}}
-	if conversationID != "" {
-		kind, people, err := directConversationSizeTx(ctx, tx, spaceID, conversationID)
-		if err != nil {
-			return nil, err
-		}
-		if kind == "dm" && people >= 3 {
-			var owner string
-			err := tx.QueryRowContext(ctx, `SELECT agent_name,owner_user_id FROM space_conversation_agents WHERE conversation_id=$1 AND agent_id=$2 LIMIT 1`,
-				conversationID, agentID).Scan(&author.Name, &owner)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, ErrSpaceInvalid
-			}
-			if err != nil {
-				return nil, err
-			}
-			var avatar []byte
-			if err := asServiceTx(ctx, tx, func() error {
-				err := tx.QueryRowContext(ctx, `SELECT agent_name,icon,avatar FROM space_agents WHERE agent_id=$1 AND owner_user_id=$2 LIMIT 1`,
-					agentID, owner).Scan(&author.Name, &author.Icon, &avatar)
-				if errors.Is(err, sql.ErrNoRows) {
-					return nil
-				}
-				return err
-			}); err != nil {
-				return nil, err
-			}
-			if len(avatar) > 0 {
-				author.Avatar = json.RawMessage(avatar)
-			}
-			return author, nil
-		}
+func requireAgentMentionTx(ctx context.Context, tx *sql.Tx, userID, spaceID, agentID string) error {
+	visible, err := agentVisibleTx(ctx, tx, userID, spaceID, agentID)
+	if err != nil {
+		return err
 	}
+	if !visible {
+		return ErrSpaceInvalid
+	}
+	return nil
+}
+
+func agentAuthorTx(ctx context.Context, tx *sql.Tx, userID, spaceID, agentID string) (*MessageAgentAuthor, error) {
+	if err := requireAgentMentionTx(ctx, tx, userID, spaceID, agentID); err != nil {
+		return nil, err
+	}
+	author := &MessageAgentAuthor{AgentID: agentID, Steps: []string{}}
 	var avatar []byte
-	err := tx.QueryRowContext(ctx, `SELECT agent_name,icon,avatar FROM space_agents WHERE space_id=$1 AND agent_id=$2 AND (visibility='public' OR owner_user_id=$3)`,
-		spaceID, agentID, userID).Scan(&author.Name, &author.Icon, &avatar)
+	err := tx.QueryRowContext(ctx, `SELECT agent_name,icon,avatar FROM space_agents WHERE space_id=$1 AND agent_id=$2`,
+		spaceID, agentID).Scan(&author.Name, &author.Icon, &avatar)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSpaceInvalid
 	}
@@ -154,9 +136,6 @@ func (db *Database) CreateAgentReply(ctx context.Context, userID, spaceID, conve
 		if err := requireSpaceChannelWriteTx(ctx, tx, userID, spaceID, conversationID); err != nil {
 			return err
 		}
-		if err := requireDirectWritableTx(ctx, tx, userID, spaceID); err != nil {
-			return err
-		}
 		if input.ClientNonce != "" {
 			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "spaces:message-nonce:"+userID+":"+input.ClientNonce); err != nil {
 				return err
@@ -195,7 +174,7 @@ func (db *Database) CreateAgentReply(ctx context.Context, userID, spaceID, conve
 		} else if depth >= maxAgentReplyChain {
 			return ErrSpaceConflict
 		}
-		author, err := agentAuthorTx(ctx, tx, userID, spaceID, conversationID, input.AgentID)
+		author, err := agentAuthorTx(ctx, tx, userID, spaceID, input.AgentID)
 		if err != nil {
 			return err
 		}
@@ -205,7 +184,7 @@ func (db *Database) CreateAgentReply(ctx context.Context, userID, spaceID, conve
 		out.ThreadRootID = threadRootID
 		for _, span := range input.Content {
 			if span.AgentID != "" {
-				if err := requireConversationAgentMentionTx(ctx, tx, userID, spaceID, conversationID, span.AgentID); err != nil {
+				if err := requireAgentMentionTx(ctx, tx, userID, spaceID, span.AgentID); err != nil {
 					return err
 				}
 			}

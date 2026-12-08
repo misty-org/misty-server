@@ -18,7 +18,6 @@ type Server struct {
 	LibraryStore  api.LibraryObjectStore
 	Library       *api.SpaceLibraryService
 	Artifacts     *api.SpaceArtifactService
-	ProjectRepos  *api.ProjectRepoService
 	Spaces        *api.SpacesService
 	Realtime      *api.RealtimeService
 	HealthMonitor *healthMonitor
@@ -50,10 +49,6 @@ func CreateServerWithStore(store api.LibraryObjectStore) (*Server, error) {
 	s.Artifacts, err = api.NewSpaceArtifactService(s.Database, s.LibraryStore)
 	if err != nil {
 		return nil, fmt.Errorf("configure Space artifacts: %w", err)
-	}
-	s.ProjectRepos, err = api.NewProjectRepoService(s.Database, s.LibraryStore)
-	if err != nil {
-		return nil, fmt.Errorf("configure Project repositories: %w", err)
 	}
 	s.Library, err = api.NewSpaceLibraryService(s.Database, s.LibraryStore, api.DefaultUploadLimits())
 	if err != nil {

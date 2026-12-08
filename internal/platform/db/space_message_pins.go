@@ -16,11 +16,7 @@ func requirePinRightTx(ctx context.Context, tx *sql.Tx, userID, spaceID, convers
 	if !permissions.Has(PermissionMessagesRead) {
 		return ErrSpaceForbidden
 	}
-	var kind string
-	if err := tx.QueryRowContext(ctx, `SELECT kind FROM spaces WHERE id=$1`, spaceID).Scan(&kind); err != nil {
-		return err
-	}
-	if kind == "direct" || permissions.Has(PermissionMessagesManage) {
+	if permissions.Has(PermissionMessagesPin) {
 		return nil
 	}
 	return ErrSpaceForbidden

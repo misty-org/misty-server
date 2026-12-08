@@ -19,9 +19,6 @@ func Run() {
 		panic(err)
 	}
 	defer server.Database.Stop()
-	if err := server.Database.MigrateSpaceDirectMessages(context.Background()); err != nil {
-		log.Printf("moving DMs out of Spaces: %v", err)
-	}
 	if err := server.MountHandlers(); err != nil {
 		panic(err)
 	}

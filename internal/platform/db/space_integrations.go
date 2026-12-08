@@ -73,10 +73,7 @@ func scanSpaceIntegration(row interface{ Scan(...any) error }, out *SpaceIntegra
 }
 
 func requireIntegrationManagerTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
-	if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, spaces.PermissionIntegrationsManage); err != nil {
-		return err
-	}
-	return requireShareableSpaceTx(ctx, tx, spaceID)
+	return requireSpaceAuthorityTx(ctx, tx, spaceID, userID, spaces.PermissionIntegrationsManage)
 }
 
 func listSpaceIntegrationsTx(ctx context.Context, tx *sql.Tx, spaceID string) ([]SpaceIntegration, error) {
@@ -292,7 +289,7 @@ func (db *Database) SpaceIntegrationByToken(ctx context.Context, tokenHash strin
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		err := scanSpaceIntegration(tx.QueryRowContext(ctx, `UPDATE space_integrations AS i SET last_used_at=now()
 			FROM spaces s
-			WHERE i.token_hash=$1 AND s.id=i.space_id AND s.lifecycle_state='active' AND s.kind='space' AND NOT s.is_default
+			WHERE i.token_hash=$1 AND s.id=i.space_id AND s.lifecycle_state='active'
 			RETURNING `+spaceIntegrationColumns, tokenHash), out)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound

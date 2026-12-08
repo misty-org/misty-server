@@ -27,7 +27,7 @@ func processingRequest(t *testing.T, database *Database, ctx context.Context, re
 func TestAccountDeletionWaitsForSharedSpacesToChangeHands(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "deleting", 2)
+	people := newPeople(t, database, "deleting", 2)
 	leaver, friend := people[0], people[1]
 	studio := createTestSpace(t, database, ctx, leaver.ID, "Studio")
 	join(t, database, ctx, leaver.ID, studio.ID, friend)
@@ -71,7 +71,7 @@ func TestAccountDeletionWaitsForSharedSpacesToChangeHands(t *testing.T) {
 func TestAccountDeletionRevokesConnectionsThenAnonymizes(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "anonymize", 3)
+	people := newPeople(t, database, "anonymize", 3)
 	leaver, host, other := people[0], people[1], people[2]
 	club := createTestSpace(t, database, ctx, host.ID, "Club")
 	join(t, database, ctx, host.ID, club.ID, leaver)
@@ -144,7 +144,7 @@ func TestAccountDeletionRevokesConnectionsThenAnonymizes(t *testing.T) {
 func TestClosingAnAccountKeepsTheFirstDateAndHandsSpacesOn(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "closing", 3)
+	people := newPeople(t, database, "closing", 3)
 	closer, early, late := people[0], people[1], people[2]
 	studio := createTestSpace(t, database, ctx, closer.ID, "Studio")
 	join(t, database, ctx, closer.ID, studio.ID, early)

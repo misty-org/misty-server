@@ -128,7 +128,7 @@ func channelReadersTx(ctx context.Context, tx *sql.Tx, spaceID string) (map[stri
 	for conversationID, overwrites := range state.channels {
 		readers := map[string]bool{}
 		for userID, member := range state.members {
-			if spaces.ChannelPermissions(bases[userID], state.everyoneRoleID, member.roleIDs, overwrites).Has(PermissionMessagesRead) {
+			if spaces.ChannelPermissions(bases[userID], state.everyoneRoleID, member.roleIDs, userID, overwrites).Has(PermissionMessagesRead) {
 				readers[userID] = true
 			}
 		}

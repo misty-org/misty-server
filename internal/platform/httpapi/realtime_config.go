@@ -1,8 +1,12 @@
 package api
 
 import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"sync"
@@ -24,6 +28,8 @@ const (
 type RealtimeClient struct {
 	UserID         string
 	SessionID      string
+	ConnectionID   string
+	agentLeases    map[string]bool
 	conn           *websocket.Conn
 	Send           chan []byte
 	Done           chan struct{}
@@ -56,9 +62,13 @@ type RealtimeService struct {
 	clientsByUser map[string]map[*RealtimeClient]struct{}
 	Viewers       map[string]map[*RealtimeClient]struct{}
 	lastStatus    map[string]string
-	devicePeersMu sync.Mutex
 	closed        chan struct{}
 	closeOnce     sync.Once
+	instanceID    string
+	instanceLock  *sql.Conn
+	connections   map[string]*RealtimeClient
+	threadReaders map[string]threadReaders
+	readersMu     sync.Mutex
 }
 
 func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
@@ -70,6 +80,9 @@ func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
 		Viewers:       map[string]map[*RealtimeClient]struct{}{},
 		lastStatus:    map[string]string{},
 		closed:        make(chan struct{}),
+		instanceID:    newRealtimeInstanceID(),
+		connections:   map[string]*RealtimeClient{},
+		threadReaders: map[string]threadReaders{},
 	}
 }
 
@@ -87,6 +100,9 @@ func (s *RealtimeService) Start() error {
 	if err := s.listener.Ping(); err != nil {
 		return err
 	}
+	if err := s.holdInstance(); err != nil {
+		return err
+	}
 	go s.listen()
 	return nil
 }
@@ -98,6 +114,9 @@ func (s *RealtimeService) Close() error {
 		if s.listener != nil {
 			err = s.listener.Close()
 		}
+		if s.instanceLock != nil {
+			_ = s.instanceLock.Close()
+		}
 		s.Mu.Lock()
 		for client := range s.clients {
 			_ = client.conn.Close()
@@ -105,6 +124,7 @@ func (s *RealtimeService) Close() error {
 		s.clients = map[*RealtimeClient]struct{}{}
 		s.clientsByUser = map[string]map[*RealtimeClient]struct{}{}
 		s.Viewers = map[string]map[*RealtimeClient]struct{}{}
+		s.connections = map[string]*RealtimeClient{}
 		s.Mu.Unlock()
 	})
 	return err
@@ -250,4 +270,13 @@ var realtimeUpgrader = websocket.Upgrader{
 	ReadBufferSize:  4096,
 	WriteBufferSize: 4096,
 	CheckOrigin:     func(_ *http.Request) bool { return true },
+}
+
+func randomToken() (string, string, error) {
+	raw := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, raw); err != nil {
+		return "", "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	return token, security.HashToken(token), nil
 }

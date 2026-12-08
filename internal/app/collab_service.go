@@ -14,7 +14,6 @@ import (
 
 	"github.com/misty-org/misty-server/internal/collab"
 	"github.com/misty-org/misty-server/internal/collab/admit"
-	"github.com/misty-org/misty-server/internal/collab/file"
 	"github.com/misty-org/misty-server/internal/collab/history"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
@@ -24,7 +23,6 @@ import (
 var (
 	_ collab.Store  = (*db.CollabStore)(nil)
 	_ history.Store = (*db.CollabStore)(nil)
-	_ file.Store    = (*db.CollabStore)(nil)
 )
 
 type CollabService struct {
@@ -91,9 +89,6 @@ func collabGate(database *db.Database, signer *security.SessionSigner, apiOrigin
 			return out, nil
 		},
 		SpaceExists: database.CollabSpaceExists,
-		File: func(context.Context, string, string, string) (admit.FileAccess, error) {
-			return admit.FileAccess{}, nil
-		},
 		Sealed: func(ctx context.Context, spaceID, projectID, artifactID, userID string) (admit.FileAccess, error) {
 			read, write, err := database.CollabSealedAccess(ctx, spaceID, projectID, artifactID, userID)
 			if err != nil {

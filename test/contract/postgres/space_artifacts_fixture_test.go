@@ -28,8 +28,7 @@ func newArtifactsFixture(t *testing.T, prefix string) artifactsFixture {
 
 func (f rolesFixture) sharedProject(t *testing.T) string {
 	t.Helper()
-	name := "Shared work"
-	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Name: &name})
+	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, projectNamed("Shared work"))
 	if err != nil {
 		t.Fatalf("CreateSpaceProject() error = %v", err)
 	}

@@ -4,14 +4,11 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/misty-org/misty-server/internal/platform/db"
@@ -68,36 +65,6 @@ func parseSpaceEncryptionKey(value string) ([]byte, error) {
 	return nil, errors.New("space link encryption key must be 32 bytes, base64, or hexadecimal")
 }
 
-func (s *SpacesService) EncryptTarget(target string) ([]byte, []byte, error) {
-	nonce := make([]byte, s.aead.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, nil, err
-	}
-	return s.aead.Seal(nil, nonce, []byte(target), []byte("misty-space-link-v1")), nonce, nil
-}
-
-func (s *SpacesService) DecryptTarget(ciphertext, nonce []byte) (string, error) {
-	plaintext, err := s.aead.Open(nil, nonce, ciphertext, []byte("misty-space-link-v1"))
-	if err != nil {
-		return "", err
-	}
-	return string(plaintext), nil
-}
-
-func ValidGoogleDriveTarget(raw string) (*url.URL, error) {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Host == "" {
-		return nil, db.ErrSpaceInvalid
-	}
-	host := strings.ToLower(parsed.Hostname())
-	allowed := host == "drive.google.com" || host == "docs.google.com" || host == "drive.usercontent.google.com" || host == "lh3.googleusercontent.com" || strings.HasSuffix(host, ".googleusercontent.com")
-	if !allowed {
-		return nil, db.ErrSpaceInvalid
-	}
-	parsed.Fragment = ""
-	return parsed, nil
-}
-
 func (s *SpacesService) MemberAvatar() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		requestingUserID, ok := authenticatedUser(w, r, s.database)
@@ -128,6 +95,8 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
 	case errors.Is(err, db.ErrSpaceInviteeNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "invitee_not_found"})
+	case errors.Is(err, db.ErrUserNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"code": "user_not_found"})
 	case errors.Is(err, db.ErrSpaceForbidden), errors.Is(err, db.ErrLibraryForbidden):
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
 	case errors.Is(err, db.ErrSpaceLimit):
@@ -144,16 +113,6 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "spaces_limit_reached"})
 	case errors.Is(err, db.ErrSpaceOwnershipLimit):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_ownership_limit_reached"})
-	case errors.Is(err, db.ErrSpaceNotShareable):
-		writeJSON(w, http.StatusForbidden, map[string]string{"code": "space_not_shareable"})
-	case errors.Is(err, db.ErrFriendRequestLimit):
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "friend_request_limit_reached"})
-	case errors.Is(err, db.ErrNotFriends):
-		writeJSON(w, http.StatusForbidden, map[string]string{"code": "not_friends"})
-	case errors.Is(err, db.ErrDefaultProjectProtected):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "default_project_protected"})
-	case errors.Is(err, db.ErrDefaultSpaceProtected):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "default_space_protected"})
 	case errors.Is(err, db.ErrSpacePeopleLimit):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_people_limit_reached"})
 	case errors.Is(err, db.ErrLibraryQuota):

@@ -185,10 +185,6 @@ func TestRenamingAndDeletingASpaceBelongToItsOwner(t *testing.T) {
 	if err := f.database.DeleteSpace(f.ctx, f.owner.ID, f.space.ID, "wrong name"); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("deleting without the Space's name error = %v, want ErrSpaceInvalid", err)
 	}
-	personal := personalSpace(t, f.database, f.ctx, f.owner.ID)
-	if err := f.database.DeleteSpace(f.ctx, f.owner.ID, personal.ID, personal.Name); !errors.Is(err, ErrDefaultSpaceProtected) {
-		t.Fatalf("deleting Personal error = %v, want ErrDefaultSpaceProtected", err)
-	}
 	if err := f.database.DeleteSpace(f.ctx, f.owner.ID, f.space.ID, f.space.Name); err != nil {
 		t.Fatalf("DeleteSpace(owner) error = %v", err)
 	}

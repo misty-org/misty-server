@@ -3,35 +3,12 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 
 	"github.com/lib/pq"
 
-	"github.com/misty-org/misty-server/internal/collab/file"
 	"github.com/misty-org/misty-server/internal/collab/history"
 )
-
-type collabFileState = file.State
-
-func (s *CollabStore) SaveFileState(ctx context.Context, roomID string, state file.State) error {
-	raw, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	return s.db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO collab_file_state(room_id,state,updated_at) VALUES($1,$2,NOW())
-			ON CONFLICT (room_id) DO UPDATE SET state=EXCLUDED.state,updated_at=EXCLUDED.updated_at`, roomID, raw)
-		return err
-	})
-}
-
-func (s *CollabStore) DeleteFileState(ctx context.Context, roomID string) error {
-	return s.db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM collab_file_state WHERE room_id=$1`, roomID)
-		return err
-	})
-}
 
 func (s *CollabStore) Versions(ctx context.Context, roomID string) ([]history.Version, error) {
 	versions := []history.Version{}

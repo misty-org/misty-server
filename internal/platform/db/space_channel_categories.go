@@ -228,7 +228,7 @@ func (db *Database) DeleteSpaceChannelCategory(ctx context.Context, userID, spac
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_conversations c SET category_id=$3,position=moved.n
 			FROM (SELECT id,(SELECT COALESCE(max(position)+1,0) FROM space_conversations
-			        WHERE space_id=$1 AND kind='standard' AND category_id=$3)
+			        WHERE space_id=$1 AND category_id=$3)
 			        + (row_number() OVER (ORDER BY position,created_at,id))::integer - 1 AS n
 			      FROM space_conversations WHERE space_id=$1 AND category_id=$2) moved
 			WHERE c.id=moved.id`, spaceID, categoryID, home); err != nil {
@@ -266,7 +266,7 @@ func (db *Database) PlaceSpaceChannel(ctx context.Context, userID, spaceID, conv
 		if !permissions.Has(PermissionMessagesRead) {
 			return ErrSpaceNotFound
 		}
-		if kind != "standard" || !permissions.Has(PermissionChannelsManage) {
+		if !isChannelKind(kind) || !permissions.Has(PermissionChannelsManage) {
 			return ErrSpaceForbidden
 		}
 		if categoryID == "" {
@@ -278,7 +278,7 @@ func (db *Database) PlaceSpaceChannel(ctx context.Context, userID, spaceID, conv
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM space_conversations
-			WHERE space_id=$1 AND kind='standard' AND category_id IS NOT DISTINCT FROM NULLIF($2,'') AND id<>$3
+			WHERE space_id=$1 AND category_id IS NOT DISTINCT FROM NULLIF($2,'') AND id<>$3
 			ORDER BY position,created_at,id`, spaceID, categoryID, conversationID)
 		if err != nil {
 			return err
@@ -316,7 +316,10 @@ func (db *Database) PlaceSpaceChannel(ctx context.Context, userID, spaceID, conv
 		if out, err = loadSpaceConversationTx(ctx, tx, spaceID, conversationID); err != nil {
 			return err
 		}
-		return fillConversationAccessTx(ctx, tx, access, out)
+		if err := fillConversationAccessTx(ctx, tx, access, out); err != nil {
+			return err
+		}
+		return fillAgentChannelTx(ctx, tx, userID, out)
 	})
 	return out, err
 }

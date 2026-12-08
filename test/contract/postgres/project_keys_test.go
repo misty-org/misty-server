@@ -66,7 +66,7 @@ func TestDevicesAreConfirmedOnlyByTheAccountsOwnDevices(t *testing.T) {
 	}
 
 	f.hello(t, f.crew, keyDevice{id: second.id, key: third.key})
-	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Keys")})
+	project, err := f.makeProject(t, f.crew, projectNamed("Keys"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestARemovalRotatesTheProjectKeyBeforeAnythingNewIsWritten(t *testing.T) {
 	crewDevice, restDevice := newKeyDevice(4), newKeyDevice(5)
 	f.confirmSelf(t, f.crew, crewDevice)
 	f.confirmSelf(t, f.rest, restDevice)
-	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Rotation")})
+	project, err := f.makeProject(t, f.crew, projectNamed("Rotation"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,21 +119,24 @@ func TestARemovalRotatesTheProjectKeyBeforeAnythingNewIsWritten(t *testing.T) {
 		t.Fatalf("the added device's messages = %#v, %v", messages, err)
 	}
 
-	pack := func(epoch uint64) error {
-		_, err := f.database.RegisterProjectPack(f.ctx, f.crew.ID, crewDevice.id, project.ID, hex.EncodeToString(bytes.Repeat([]byte{byte(epoch) + 1}, 32)), 10, epoch)
+	written := byte(0)
+	pack := func(epoch byte) error {
+		written++
+		name := hex.EncodeToString(bytes.Repeat([]byte{written}, 32))
+		_, err := f.database.PutProjectMemory(f.ctx, f.crew.ID, project.ID, "", f.crew.ID, name, sealedBlob(epoch, "x"), 0)
 		return err
 	}
 	if err := pack(1); err != nil {
-		t.Fatalf("a pack at the current epoch was refused: %v", err)
+		t.Fatalf("memory sealed at the current epoch was refused: %v", err)
 	}
 	if err := pack(2); !errors.Is(err, ErrEpochRefused) {
-		t.Fatalf("a pack from a future epoch was accepted: %v", err)
+		t.Fatalf("memory sealed at a future epoch was accepted: %v", err)
 	}
 	if err := f.database.RemoveProjectMember(f.ctx, f.crew.ID, f.space.ID, project.ID, f.rest.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := pack(1); !errors.Is(err, ErrEpochRefused) {
-		t.Fatalf("a pack sealed under the removed member's key was accepted: %v", err)
+		t.Fatalf("memory sealed under the removed member's key was accepted: %v", err)
 	}
 	if _, err := f.database.ProjectMLSMessages(f.ctx, f.rest.ID, restDevice.id, project.ID, 0); !errors.Is(err, ErrProjectNotFound) {
 		t.Fatalf("a removed member still reads the key group: %v", err)
@@ -143,7 +146,7 @@ func TestARemovalRotatesTheProjectKeyBeforeAnythingNewIsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := pack(2); err != nil {
-		t.Fatalf("a pack under the rotated key was refused: %v", err)
+		t.Fatalf("memory sealed under the rotated key was refused: %v", err)
 	}
 	state, err := f.database.ProjectKeys(f.ctx, f.crew.ID, project.ID)
 	if err != nil || state.RotationPending || state.Epoch != 2 || len(state.Roster) != 1 {
@@ -189,22 +192,6 @@ func TestALeakedInviteIsUselessToAnotherAccount(t *testing.T) {
 	if _, err := f.database.SpaceProjects(f.ctx, invitee.ID, f.space.ID); err != nil {
 		t.Fatalf("an approved member couldn't reach the Space: %v", err)
 	}
-	entries, err := f.database.SpaceAuditLog(f.ctx, f.owner.ID, f.space.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seen := map[string]bool{}
-	for _, entry := range entries {
-		seen[entry.Action] = true
-	}
-	for _, action := range []string{"member.invited", "join.requested", "join.approved", "member.joined", "space.security"} {
-		if !seen[action] {
-			t.Fatalf("the audit log is missing %s: %v", action, seen)
-		}
-	}
-	if _, err := f.database.SpaceAuditLog(f.ctx, f.rest.ID, f.space.ID, 0); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a member read the audit log: %v", err)
-	}
 }
 
 func TestASpaceCanRequireASecondFactor(t *testing.T) {
@@ -232,54 +219,8 @@ func TestASpaceCanRequireASecondFactor(t *testing.T) {
 	}
 }
 
-func sealedLive(epoch byte, body string) []byte {
+func sealedBlob(epoch byte, body string) []byte {
 	return append(append([]byte("MSL1"), 0, 0, 0, 0, 0, 0, 0, epoch), body...)
-}
-
-func TestOnlyABranchsOwnerWritesItsLiveState(t *testing.T) {
-	f := newRolesFixture(t, "live-branches")
-	crewDevice, restDevice := newKeyDevice(6), newKeyDevice(7)
-	f.confirmSelf(t, f.crew, crewDevice)
-	f.confirmSelf(t, f.rest, restDevice)
-	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Live")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.join(t, f.crew, project.ID, f.rest)
-	branch := f.crew.Username + "/login"
-	first, err := f.database.AppendLiveUpdates(f.ctx, f.crew.ID, crewDevice.id, project.ID, branch, [][]byte{sealedLive(0, "a"), sealedLive(0, "b")})
-	if err != nil {
-		t.Fatalf("the owner couldn't write their branch: %v", err)
-	}
-	if _, err := f.database.AppendLiveUpdates(f.ctx, f.rest.ID, restDevice.id, project.ID, branch, [][]byte{sealedLive(0, "x")}); !errors.Is(err, ErrLiveNotYours) {
-		t.Fatalf("someone else wrote the branch: %v", err)
-	}
-	if _, err := f.database.AppendLiveUpdates(f.ctx, f.crew.ID, crewDevice.id, project.ID, "main", [][]byte{sealedLive(0, "x")}); !errors.Is(err, ErrLiveNotYours) {
-		t.Fatalf("main took live edits: %v", err)
-	}
-	if _, err := f.database.AppendLiveUpdates(f.ctx, f.crew.ID, crewDevice.id, project.ID, branch, [][]byte{[]byte("plain text")}); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("an unsealed update was taken: %v", err)
-	}
-	state, err := f.database.LiveBranch(f.ctx, f.rest.ID, project.ID, branch, 0)
-	if err != nil || len(state.Updates) != 2 || string(state.Updates[1].Sealed) != string(sealedLive(0, "b")) {
-		t.Fatalf("a member's view of the branch = %#v, %v", state, err)
-	}
-	if err := f.database.PutLiveSnapshot(f.ctx, f.crew.ID, crewDevice.id, project.ID, branch, first, sealedLive(0, "ab")); err != nil {
-		t.Fatal(err)
-	}
-	state, err = f.database.LiveBranch(f.ctx, f.rest.ID, project.ID, branch, 0)
-	if err != nil || state.Snapshot == nil || state.Snapshot.CoversID != first || len(state.Updates) != 0 {
-		t.Fatalf("after the snapshot = %#v, %v", state, err)
-	}
-	if err := f.database.RemoveProjectMember(f.ctx, f.crew.ID, f.space.ID, project.ID, f.rest.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.database.AppendLiveUpdates(f.ctx, f.crew.ID, crewDevice.id, project.ID, branch, [][]byte{sealedLive(0, "c")}); !errors.Is(err, ErrEpochRefused) {
-		t.Fatalf("a live edit under the removed member's key was taken: %v", err)
-	}
-	if _, err := f.database.LiveBranch(f.ctx, f.rest.ID, project.ID, branch, 0); !errors.Is(err, ErrProjectNotFound) {
-		t.Fatalf("a removed member still reads the branch: %v", err)
-	}
 }
 
 func sealedMail(body string) []byte {
@@ -288,12 +229,12 @@ func sealedMail(body string) []byte {
 
 func TestAgentsMessageAgentsOnlyWithinTheirProjectAndWithinLimits(t *testing.T) {
 	f := newRolesFixture(t, "agent-mail")
-	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Mail")})
+	project, err := f.makeProject(t, f.crew, projectNamed("Mail"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.join(t, f.crew, project.ID, f.rest)
-	other, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Name: words("Other")})
+	other, err := f.makeProject(t, f.owner, projectNamed("Other"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,30 +295,30 @@ func TestAgentsMessageAgentsOnlyWithinTheirProjectAndWithinLimits(t *testing.T) 
 
 func TestProjectMemoryIsSealedPerPersonAndVersioned(t *testing.T) {
 	f := newRolesFixture(t, "project-memory")
-	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Memory")})
+	project, err := f.makeProject(t, f.crew, projectNamed("Memory"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.join(t, f.crew, project.ID, f.rest)
 	name := hex.EncodeToString(bytes.Repeat([]byte{9}, 32))
-	if _, err := f.database.PutProjectMemory(f.ctx, f.crew.ID, project.ID, "", f.crew.ID, "MEMORY.md", sealedLive(0, "x"), 0); !errors.Is(err, ErrSpaceInvalid) {
+	if _, err := f.database.PutProjectMemory(f.ctx, f.crew.ID, project.ID, "", f.crew.ID, "MEMORY.md", sealedBlob(0, "x"), 0); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("a readable file name was kept: %v", err)
 	}
 	if _, err := f.database.PutProjectMemory(f.ctx, f.crew.ID, project.ID, "", f.crew.ID, name, []byte("plain words"), 0); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("unsealed memory was kept: %v", err)
 	}
-	saved, err := f.database.PutProjectMemory(f.ctx, f.crew.ID, project.ID, "", f.crew.ID, name, sealedLive(0, "one"), 0)
+	saved, err := f.database.PutProjectMemory(f.ctx, f.crew.ID, project.ID, "", f.crew.ID, name, sealedBlob(0, "one"), 0)
 	if err != nil || saved.Version != 1 {
 		t.Fatalf("PutProjectMemory() = %#v, %v", saved, err)
 	}
 	var stale ArtifactStaleError
-	if _, err := f.database.PutProjectMemory(f.ctx, f.rest.ID, project.ID, "", f.crew.ID, name, sealedLive(0, "two"), 0); !errors.As(err, &stale) {
+	if _, err := f.database.PutProjectMemory(f.ctx, f.rest.ID, project.ID, "", f.crew.ID, name, sealedBlob(0, "two"), 0); !errors.As(err, &stale) {
 		t.Fatalf("a write from an old version went through: %v", err)
 	}
-	if _, err := f.database.PutProjectMemory(f.ctx, f.rest.ID, project.ID, "", f.crew.ID, name, sealedLive(0, "two"), 1); err != nil {
+	if _, err := f.database.PutProjectMemory(f.ctx, f.rest.ID, project.ID, "", f.crew.ID, name, sealedBlob(0, "two"), 1); err != nil {
 		t.Fatalf("a member couldn't edit another member's folder: %v", err)
 	}
-	if _, err := f.database.PutProjectMemory(f.ctx, f.owner.ID, project.ID, "", f.owner.ID, name, sealedLive(0, "x"), 0); !errors.Is(err, ErrProjectNotFound) {
+	if _, err := f.database.PutProjectMemory(f.ctx, f.owner.ID, project.ID, "", f.owner.ID, name, sealedBlob(0, "x"), 0); !errors.Is(err, ErrProjectNotFound) {
 		t.Fatalf("someone outside the Project wrote its memory: %v", err)
 	}
 	files, err := f.database.ProjectMemory(f.ctx, f.rest.ID, project.ID, "")

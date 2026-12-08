@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/go-chi/chi/v5"
 
@@ -18,26 +17,6 @@ func writeSecurityError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusAccepted, map[string]string{"code": "join_pending"})
 	default:
 		writeSpaceError(w, err)
-	}
-}
-
-func (s *SpacesService) SpaceAuditLog() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		before, err := strconv.ParseInt(defaultZero(r.URL.Query().Get("before")), 10, 64)
-		if err != nil || before < 0 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_cursor"})
-			return
-		}
-		entries, err := s.database.SpaceAuditLog(r.Context(), userID, chi.URLParam(r, "spaceID"), before)
-		if err != nil {
-			writeSecurityError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
 	}
 }
 

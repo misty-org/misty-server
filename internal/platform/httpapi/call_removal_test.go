@@ -51,38 +51,6 @@ func TestLiveKitDeletesOnlyTheDeletedVoiceChannelsRoom(t *testing.T) {
 	}
 }
 
-func TestLiveKitRemovesWhoLeftADirectMessageFromOnlyItsCall(t *testing.T) {
-	h := newLiveKitHarness(t)
-	h.fake.setRoom("dm:1", "PA", "PB", "PC")
-	h.fake.setRoom("dm:10", "PA", "PB")
-
-	if err := h.watcher.removeFromRoom(context.Background(), "dm:1", []string{"user-PA"}); err != nil {
-		t.Fatal(err)
-	}
-	h.fake.mu.Lock()
-	defer h.fake.mu.Unlock()
-	if len(h.fake.removed) != 1 || h.fake.removed[0] != "dm:1/user-PA" {
-		t.Fatalf("removed %v, want only user-PA from dm:1", h.fake.removed)
-	}
-}
-
-func TestLiveKitLeavesAMissingDirectCallAlone(t *testing.T) {
-	h := newLiveKitHarness(t)
-	h.fake.setRoom("dm:10", "PA")
-
-	if err := h.watcher.removeFromRoom(context.Background(), "dm:1", []string{"user-PA"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.watcher.deleteRoomIfOpen(context.Background(), "dm:1"); err != nil {
-		t.Fatal(err)
-	}
-	h.fake.mu.Lock()
-	defer h.fake.mu.Unlock()
-	if len(h.fake.removed) != 0 || len(h.fake.deleted) != 0 {
-		t.Fatalf("removed %v and deleted %v for a room with no call", h.fake.removed, h.fake.deleted)
-	}
-}
-
 func TestLiveKitRoomMissingReadsLiveKitsNotFound(t *testing.T) {
 	if !liveKitRoomMissing(fmt.Errorf("list participants: %w", errors.New("livekit answered 404: room not found"))) {
 		t.Fatal("a 404 from LiveKit should read as a missing room")

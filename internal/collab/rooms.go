@@ -168,7 +168,7 @@ func (rs *Rooms) check(ctx context.Context, who admit.Who, spaceID, key string, 
 		}
 		return rs.gate.CheckSealed(ctx, who, spaceID, options.Project, options.File)
 	}
-	return rs.gate.Check(ctx, who, spaceID, key, options.File)
+	return rs.gate.Check(ctx, who, spaceID, key)
 }
 
 func (rs *Rooms) enter(ctx context.Context, token, spaceID, key string, rawOptions json.RawMessage) (*Room, admit.Grant, int64, error) {

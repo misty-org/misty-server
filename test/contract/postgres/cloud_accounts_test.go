@@ -236,8 +236,11 @@ func TestSpacesLimitCountsOwnAndJoinedSpaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if spaces, err := database.ListSpaces(ctx, member.ID); err != nil || len(spaces) != 1 {
-		t.Fatalf("personal Space = %d %v", len(spaces), err)
+	if spaces, err := database.ListSpaces(ctx, member.ID); err != nil || len(spaces) != 0 {
+		t.Fatalf("Spaces at sign-up = %d %v", len(spaces), err)
+	}
+	if _, err := database.TestingCreateSpace(ctx, member.ID, "Mine"); err != nil {
+		t.Fatalf("the first own Space = %v", err)
 	}
 	invite := func(name string) string {
 		space, err := database.TestingCreateSpace(ctx, owner.ID, name)

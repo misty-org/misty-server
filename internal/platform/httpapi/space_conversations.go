@@ -33,54 +33,19 @@ func (s *SpacesService) Conversations() http.HandlerFunc {
 			Title        string                          `json:"title"`
 			Participants []db.SpaceActorRef              `json:"participants"`
 			Overwrites   []db.SpaceConversationOverwrite `json:"overwrites"`
-			Voice        bool                            `json:"voice"`
+			Kind         string                          `json:"kind"`
+			AgentID      string                          `json:"agent_id"`
 			CategoryID   string                          `json:"category_id"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
-		participants := body.Participants
-		if body.Voice {
-			participants = nil
-		}
-		item, err := s.database.CreateSpaceChannelInCategory(r.Context(), userID, spaceID, body.Title, participants, body.Overwrites, body.Voice, body.CategoryID)
+		item, err := s.database.CreateSpaceChannelInCategory(r.Context(), userID, spaceID, body.Title, body.Participants, body.Overwrites, body.Kind, body.AgentID, body.CategoryID)
 		if err != nil {
 			writeSpaceError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, item)
-	}
-}
-
-func (s *SpacesService) DirectConversation() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		var body struct {
-			UserID  string   `json:"user_id"`
-			UserIDs []string `json:"user_ids"`
-		}
-		if decodeJSON(w, r, &body) != nil {
-			return
-		}
-		var item *db.SpaceConversation
-		var err error
-		if len(body.UserIDs) > 1 {
-			item, err = s.database.CreateGroupDirectConversation(r.Context(), userID, chi.URLParam(r, "spaceID"), body.UserIDs)
-		} else {
-			target := body.UserID
-			if len(body.UserIDs) == 1 {
-				target = body.UserIDs[0]
-			}
-			item, err = s.database.DirectMemberConversation(r.Context(), userID, chi.URLParam(r, "spaceID"), target)
-		}
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, item)
 	}
 }
 

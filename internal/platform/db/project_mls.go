@@ -362,9 +362,6 @@ func (db *Database) RestartProjectKeys(ctx context.Context, actorID, deviceID, p
 			WHERE project_id=$1`, projectID, restart.Generation, base, actorID, deviceID, epoch, restart.Signature); err != nil {
 			return err
 		}
-		if err := recordAuditTx(ctx, tx, member.spaceID, actorID, "project.keys_restarted", actorID, projectID); err != nil {
-			return err
-		}
 		_, err = recordSpaceEventTx(ctx, tx, member.spaceID, actorID, "project.keys", projectID, map[string]any{"project_id": projectID, "epoch": base})
 		return err
 	})

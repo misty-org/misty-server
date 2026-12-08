@@ -15,7 +15,6 @@ var readOnlyPosts = []*regexp.Regexp{
 	regexp.MustCompile(`^/realtime/tickets?$`),
 	regexp.MustCompile(`^/spaces/[^/]+/notes/[^/]+/collaboration-ticket$`),
 	regexp.MustCompile(`^/spaces/[^/]+/apps/[^/]+/rooms/[^/]+/collaboration-ticket$`),
-	regexp.MustCompile(`^/spaces/[^/]+/nodes/[^/]+/resolve$`),
 	regexp.MustCompile(`^/spaces/[^/]+/(conversations/[^/]+/)?read$`),
 }
 

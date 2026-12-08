@@ -18,18 +18,18 @@ const (
 )
 
 var (
-	ErrSpaceNotFound         = errors.New("space not found")
-	ErrSpaceForbidden        = errors.New("space permission denied")
-	ErrSpaceLimit            = errors.New("space limit reached")
-	ErrSpaceOwnershipLimit   = errors.New("space ownership limit reached")
-	ErrSpaceCountLimit       = errors.New("spaces limit reached")
-	ErrSpacePeopleLimit      = errors.New("space member limit reached")
-	ErrSpaceConflict         = errors.New("space resource version conflict")
-	ErrSpaceInviteNotFound   = errors.New("space invitation not found")
-	ErrSpaceInviteeNotFound  = errors.New("no misty account found for invitee email")
-	ErrSpaceInviteExpired    = errors.New("space invitation expired")
-	ErrSpaceInvalid          = errors.New("invalid space data")
-	ErrDefaultSpaceProtected = errors.New("default space cannot be deleted or transferred")
+	ErrSpaceNotFound        = errors.New("space not found")
+	ErrSpaceForbidden       = errors.New("space permission denied")
+	ErrSpaceLimit           = errors.New("space limit reached")
+	ErrSpaceOwnershipLimit  = errors.New("space ownership limit reached")
+	ErrSpaceCountLimit      = errors.New("spaces limit reached")
+	ErrSpacePeopleLimit     = errors.New("space member limit reached")
+	ErrSpaceConflict        = errors.New("space resource version conflict")
+	ErrSpaceInviteNotFound  = errors.New("space invitation not found")
+	ErrSpaceInviteeNotFound = errors.New("no misty account found for invitee email")
+	ErrSpaceInviteExpired   = errors.New("space invitation expired")
+	ErrSpaceInvalid         = errors.New("invalid space data")
+	ErrUserNotFound         = errors.New("user not found")
 )
 
 type Space struct {
@@ -37,7 +37,6 @@ type Space struct {
 	SecurityDomainID string             `json:"security_domain_id"`
 	OwnerUserID      string             `json:"owner_user_id"`
 	Name             string             `json:"name"`
-	IsDefault        bool               `json:"is_default"`
 	Role             string             `json:"role"`
 	MemberCount      int                `json:"member_count"`
 	PendingCount     int                `json:"pending_count"`
@@ -144,24 +143,6 @@ type SpaceMessageReaction struct {
 	Emoji       string `json:"emoji"`
 	Count       int    `json:"count"`
 	ReactedByMe bool   `json:"reacted_by_me,omitempty"`
-}
-
-type SpaceNode struct {
-	ID             string          `json:"id"`
-	SpaceID        string          `json:"space_id"`
-	ParentID       string          `json:"parent_id,omitempty"`
-	Kind           string          `json:"kind"`
-	DisplayName    string          `json:"display_name"`
-	UploaderUserID string          `json:"uploader_user_id"`
-	MIMEType       string          `json:"mime_type"`
-	SizeBytes      *int64          `json:"size_bytes,omitempty"`
-	Stale          bool            `json:"stale"`
-	Metadata       json.RawMessage `json:"metadata"`
-	CreatedAt      time.Time       `json:"created_at"`
-	UpdatedAt      time.Time       `json:"updated_at"`
-	TargetCipher   []byte          `json:"-"`
-	TargetNonce    []byte          `json:"-"`
-	KeyVersion     int16           `json:"-"`
 }
 
 type SpaceEvent struct {

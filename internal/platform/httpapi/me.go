@@ -73,6 +73,8 @@ func GetMe(database *db.Database) http.HandlerFunc {
 
 		levels, _ := db.SpaceLevelsConfigured()
 
+		secondFactor, found, _ := database.SecondFactor(r.Context(), userID)
+
 		writeJSON(w, http.StatusOK, map[string]any{
 			"id":                user.ID,
 			"username":          user.Username,
@@ -86,6 +88,7 @@ func GetMe(database *db.Database) http.HandlerFunc {
 			"server_owner":      owner,
 			"devices_allowed":   devicesAllowed,
 			"space_levels":      levels != nil,
+			"second_factor":     found && secondFactor.Confirmed,
 		})
 	}
 }

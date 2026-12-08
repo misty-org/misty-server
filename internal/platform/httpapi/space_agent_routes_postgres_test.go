@@ -173,11 +173,32 @@ func TestSpaceSearchRoutesShowOnlyWhatThePersonCanSeePostgres(t *testing.T) {
 		return message.ID
 	}
 	chat := send(f.owner, "", "Budget is due on Friday")
-	dm, err := f.database.DirectMemberConversation(ctx, f.owner, f.space.ID, f.member)
+	roles, err := f.database.SpaceRoles(ctx, f.owner, f.space.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	private := send(f.owner, dm.ID, "keep the budget between us")
+	everyoneID := ""
+	for _, role := range roles {
+		if role.IsDefault {
+			everyoneID = role.ID
+		}
+	}
+	pairName := "Pair"
+	pair, err := f.database.CreateSpaceRole(ctx, f.owner, f.space.ID, db.SpaceRoleInput{Name: &pairName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.database.SetSpaceMemberRoles(ctx, f.owner, f.space.ID, f.member, []string{pair.ID}); err != nil {
+		t.Fatal(err)
+	}
+	between, err := f.database.CreateSpaceConversationWithOverwrites(ctx, f.owner, f.space.ID, "Between us", nil, []db.SpaceConversationOverwrite{
+		{RoleID: everyoneID, Deny: []string{db.PermissionMessagesRead}},
+		{RoleID: pair.ID, Allow: []string{db.PermissionMessagesRead}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := send(f.owner, between.ID, "keep the budget between us")
 	send(f.owner, "", "nothing to see")
 
 	notes := "/spaces/" + f.space.ID + "/notes?q="
@@ -199,7 +220,7 @@ func TestSpaceSearchRoutesShowOnlyWhatThePersonCanSeePostgres(t *testing.T) {
 		t.Fatalf("member messages = %v", got)
 	}
 	if got := f.ids(f.do(f.other, "GET", messages+"budget", nil), "messages"); !sameIDs(got, chat) {
-		t.Fatalf("a DM must stay between its two people: %v", got)
+		t.Fatalf("a private channel must stay between its two people: %v", got)
 	}
 	if got := f.ids(f.do(f.other, "GET", messages+"text", nil), "messages"); len(got) != 0 {
 		t.Fatalf("a span's type is not a word in the message: %v", got)

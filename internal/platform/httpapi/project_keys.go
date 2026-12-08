@@ -21,6 +21,24 @@ func NewProjectKeyService(database *db.Database) *ProjectKeyService {
 	return &ProjectKeyService{database: database}
 }
 
+func defaultZero(value string) string {
+	if value == "" {
+		return "0"
+	}
+	return value
+}
+
+func writeProjectError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, db.ErrProjectNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
+	case errors.Is(err, db.ErrEpochRefused):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "key_rotation_needed"})
+	default:
+		writeSpaceError(w, err)
+	}
+}
+
 func deviceOf(r *http.Request) string {
 	return strings.ToLower(strings.TrimSpace(r.Header.Get(DeviceHeader)))
 }
@@ -36,7 +54,7 @@ func writeKeyError(w http.ResponseWriter, err error) {
 	case errors.Is(err, db.ErrKeyGroupHeld):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "group_held"})
 	default:
-		writeProjectRepoError(w, err)
+		writeProjectError(w, err)
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
-func TestALiveFileRoomOverASealedArtifactIsRefusedEvenToItsMaker(t *testing.T) {
+func TestAPlainFileRoomOverAnArtifactCannotBeOpenedEvenByItsMaker(t *testing.T) {
 	s := apitest.Start(t)
 	service := startCollab(t, s)
 	server := httptest.NewServer(service.Router)
@@ -27,10 +27,10 @@ func TestALiveFileRoomOverASealedArtifactIsRefusedEvenToItsMaker(t *testing.T) {
 	key := "file:" + created.ID
 	options := "?options=" + url.QueryEscape(`{"file":"`+created.ID+`"}`)
 	token := accessToken(t, ana)
-	if got := collabCall(service, http.MethodPost, roomPath(space, key)+options, token, "application/octet-stream", fileTextUpdate(t, 1, "changed over HTTP")); got.Code != http.StatusForbidden {
+	if got := collabCall(service, http.MethodPost, roomPath(space, key)+options, token, "application/octet-stream", fileTextUpdate(t, 1, "changed over HTTP")); got.Code != http.StatusBadRequest {
 		t.Fatalf("changing a file room over HTTP = %d %s", got.Code, got.Body.String())
 	}
-	if got := collabCall(service, http.MethodGet, roomPath(space, key), token, "", nil); got.Code != http.StatusNotFound && got.Code != http.StatusForbidden {
+	if got := collabCall(service, http.MethodGet, roomPath(space, key), token, "", nil); got.Code != http.StatusNotFound {
 		t.Fatalf("reading a file room = %d %s", got.Code, got.Body.String())
 	}
 
@@ -49,7 +49,7 @@ func TestALiveFileRoomOverASealedArtifactIsRefusedEvenToItsMaker(t *testing.T) {
 			continue
 		}
 		var closed *websocket.CloseError
-		if !errors.As(err, &closed) || closed.Code != wire.CloseForbidden {
+		if !errors.As(err, &closed) || closed.Code != wire.CloseBadOpen {
 			t.Fatalf("the file room closed with %v", err)
 		}
 		break

@@ -100,25 +100,24 @@ func TestOnlyTheOwnerDeletesASpaceAfterTypingItsName(t *testing.T) {
 	refused(t, ben.Do(http.MethodGet, "/v1/spaces/"+space, nil))
 }
 
-func TestPersonalCannotBeDeletedOrTransferred(t *testing.T) {
+func TestANewAccountHasNoSpaceUntilItMakesOne(t *testing.T) {
 	s := apitest.Start(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
+	ana := s.Person("ana")
 	var list struct {
-		Spaces []struct {
-			ID        string `json:"id"`
-			Name      string `json:"name"`
-			IsDefault bool   `json:"is_default"`
-		} `json:"spaces"`
+		Spaces []map[string]any `json:"spaces"`
 	}
 	ana.Do(http.MethodGet, "/v1/spaces", nil).Want(http.StatusOK).Decode(&list)
-	for _, item := range list.Spaces {
-		if !item.IsDefault {
-			continue
-		}
-		ana.Do(http.MethodDelete, "/v1/spaces/"+item.ID, map[string]string{"confirmation": item.Name}).Want(http.StatusConflict)
-		ana.Do(http.MethodPost, "/v1/spaces/"+item.ID+"/transfer", map[string]string{"user_id": ben.ID}).Want(http.StatusConflict)
-		refused(t, ana.Do(http.MethodPost, "/v1/spaces/"+item.ID+"/invitations", map[string]string{"email": ben.Email}))
-		return
+	if len(list.Spaces) != 0 {
+		t.Fatalf("a new account came with Spaces: %+v", list.Spaces)
 	}
-	t.Skip("this account has no Personal Space yet")
+	space := ana.Space("Harbor")
+	ana.Do(http.MethodGet, "/v1/spaces", nil).Want(http.StatusOK).Decode(&list)
+	if len(list.Spaces) != 1 || list.Spaces[0]["id"] != space {
+		t.Fatalf("Spaces after making one = %+v", list.Spaces)
+	}
+	for _, gone := range []string{"is_default", "kind"} {
+		if _, ok := list.Spaces[0][gone]; ok {
+			t.Fatalf("a Space still carries %q: %+v", gone, list.Spaces[0])
+		}
+	}
 }

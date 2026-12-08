@@ -193,13 +193,12 @@ type testWorld struct {
 	store   *memoryStore
 	rooms   *Rooms
 	members map[string]bool
-	files   map[string]admit.FileAccess
 	hold    chan struct{}
 }
 
 func newWorld(t *testing.T) *testWorld {
 	t.Helper()
-	w := &testWorld{store: newMemoryStore(), members: map[string]bool{"ana": true, "sam": true}, files: map[string]admit.FileAccess{}}
+	w := &testWorld{store: newMemoryStore(), members: map[string]bool{"ana": true, "sam": true}}
 	gate := admit.Gate{
 		VerifyPerson: func(token string) (admit.PersonToken, error) {
 			user, ok := strings.CutPrefix(token, "person-")
@@ -213,7 +212,11 @@ func newWorld(t *testing.T) *testWorld {
 			if !ok {
 				return admit.IntegrationToken{}, admit.ErrUnauthorized
 			}
-			return admit.IntegrationToken{ID: id, SpaceID: "sp_one", Access: []string{admit.AccessRoomsWrite}, KeyPrefix: "bot:"}, nil
+			access := admit.AccessRoomsWrite
+			if id == "reader" {
+				access = admit.AccessRoomsRead
+			}
+			return admit.IntegrationToken{ID: id, SpaceID: "sp_one", Access: []string{access}, KeyPrefix: "bot:"}, nil
 		},
 		Member: func(ctx context.Context, spaceID, userID string) (admit.Member, error) {
 			if w.hold != nil {
@@ -228,13 +231,6 @@ func newWorld(t *testing.T) *testWorld {
 			return admit.Member{Name: userID}, nil
 		},
 		SpaceExists: func(ctx context.Context, spaceID string) (bool, error) { return spaceID == "sp_one", nil },
-		File: func(ctx context.Context, spaceID, itemID, userID string) (admit.FileAccess, error) {
-			access, ok := w.files[itemID]
-			if !ok {
-				return admit.FileAccess{}, admit.ErrFileMissing
-			}
-			return access, nil
-		},
 	}
 	w.rooms = New(Config{Store: w.store, Gate: gate, SelfURL: "https://self.example", PublicURL: "https://public.example",
 		Logf: func(string, ...any) {}})

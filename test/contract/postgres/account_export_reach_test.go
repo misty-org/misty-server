@@ -59,7 +59,7 @@ func TestAccountExportCarriesOwnAssetsAndLiveConnectionsOnly(t *testing.T) {
 
 func TestCreatingASpaceTwiceWithOneKeyMakesOne(t *testing.T) {
 	database := openTestDatabase(t)
-	people := directPeople(t, database, "create_once", 2)
+	people := newPeople(t, database, "create_once", 2)
 	ctx := t.Context()
 	first, err := database.CreateSpace(ctx, people[0].ID, "Launch", "request-1")
 	if err != nil {

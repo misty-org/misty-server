@@ -210,6 +210,18 @@ func requireMemberRemovalTx(ctx context.Context, tx *sql.Tx, actorID, spaceID, m
 	if !access.base.Has(PermissionMembersRemove) {
 		return ErrSpaceForbidden
 	}
+	return outrankedMemberTx(ctx, tx, access, actorID, spaceID, memberID)
+}
+
+func requireOutrankedMemberTx(ctx context.Context, tx *sql.Tx, actorID, spaceID, memberID string) error {
+	access, err := memberAccessTx(ctx, tx, spaceID, actorID)
+	if err != nil {
+		return err
+	}
+	return outrankedMemberTx(ctx, tx, access, actorID, spaceID, memberID)
+}
+
+func outrankedMemberTx(ctx context.Context, tx *sql.Tx, access *memberAccess, actorID, spaceID, memberID string) error {
 	if actorID == memberID {
 		return ErrSpaceInvalid
 	}

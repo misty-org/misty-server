@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/misty-org/misty-server/internal/collab"
-	"github.com/misty-org/misty-server/internal/collab/file"
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
@@ -22,7 +21,7 @@ func TestCollabRoomsAreOnePerKeyInALiveSpace(t *testing.T) {
 	f := newRolesFixture(t, "collab-rooms")
 	store := f.database.CollabStore()
 	defer store.Close()
-	options := collab.Options{File: "art_1", History: true, GC: true}
+	options := collab.Options{History: true, GC: true}
 	room, err := store.CreateRoom(f.ctx, f.space.ID, "artifact:one", options)
 	if err != nil || !strings.HasPrefix(room.ID, "rm_") || room.SpaceID != f.space.ID || room.Key != "artifact:one" ||
 		room.Options != options || room.Generation != 0 || room.Purged {
@@ -99,24 +98,6 @@ func TestCollabDocumentsRoundTripAndRejectDamage(t *testing.T) {
 	}
 	if reset, err := store.RoomByID(f.ctx, room.ID); err != nil || reset.Generation != room.Generation+1 {
 		t.Fatalf("deleting the document didn't start a new generation: %#v, %v", reset, err)
-	}
-
-	if _, found, err := store.LoadFileState(f.ctx, room.ID); err != nil || found {
-		t.Fatalf("a fresh room has file state: %v, %v", found, err)
-	}
-	saved := file.State{SavedFingerprint: "abc", BaseVersion: 3, Generation: "g1", Editors: []string{f.crew.ID}}
-	if err := store.SaveFileState(f.ctx, room.ID, saved); err != nil {
-		t.Fatal(err)
-	}
-	got, found, err := store.LoadFileState(f.ctx, room.ID)
-	if err != nil || !found || got.BaseVersion != 3 || got.Generation != "g1" || len(got.Editors) != 1 || got.Editors[0] != f.crew.ID {
-		t.Fatalf("LoadFileState() = %#v, %v, %v", got, found, err)
-	}
-	if err := store.DeleteFileState(f.ctx, room.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, found, _ := store.LoadFileState(f.ctx, room.ID); found {
-		t.Fatal("deleted file state still loads")
 	}
 }
 

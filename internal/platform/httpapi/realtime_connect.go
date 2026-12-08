@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -68,7 +67,7 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 		if !resync {
 			events = append(recent, events...)
 		}
-		replayMessage := map[string]any{"type": "replay", "events": events, "resync_required": resync}
+		replayMessage := map[string]any{"type": "replay", "events": events, "resync_required": resync, "connection_id": client.ConnectionID}
 		if resync && newest > 0 {
 			replayMessage["newest_event_id"] = newest
 		}
@@ -85,6 +84,10 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 
 func (s *RealtimeService) Register(client *RealtimeClient) {
 	s.Mu.Lock()
+	if client.ConnectionID == "" {
+		client.ConnectionID = s.newConnectionID()
+	}
+	s.connections[client.ConnectionID] = client
 	s.clients[client] = struct{}{}
 	if s.clientsByUser[client.UserID] == nil {
 		s.clientsByUser[client.UserID] = map[*RealtimeClient]struct{}{}
@@ -104,15 +107,18 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 		}
 		client.once.Do(func() { close(client.Done) })
 	}
+	if s.connections[client.ConnectionID] == client {
+		delete(s.connections, client.ConnectionID)
+	}
+	leases := make([]string, 0, len(client.agentLeases))
+	for threadID := range client.agentLeases {
+		leases = append(leases, threadID)
+	}
+	client.agentLeases = nil
 	previousSpaceID := client.viewingSpaceID
 	if previousSpaceID != "" {
 		s.removeViewerLocked(previousSpaceID, client)
 		client.viewingSpaceID = ""
-	}
-	hadDevice := client.device != nil
-	leftDevice := ""
-	if hadDevice {
-		leftDevice = client.device.ID
 	}
 	client.device = nil
 	typing := make([]string, 0, len(client.typingScopes))
@@ -133,9 +139,8 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 	if previousSpaceID != "" {
 		s.broadcastPresence(previousSpaceID)
 	}
-	if hadDevice {
-		go s.PublishDevicePeers(client.UserID)
-		go s.clearLivePresence(client.UserID, leftDevice)
+	if len(leases) > 0 {
+		go s.releaseAgentLeases(client.ConnectionID, leases)
 	}
 	go s.leaveVoice(client)
 	go s.PublishStatus(client.UserID)
@@ -143,7 +148,8 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 
 func (s *RealtimeService) clearLeftovers(client *RealtimeClient, typing []string, agentSpaces map[string]bool) {
 	for _, scope := range typing {
-		spaceID, conversationID, _ := strings.Cut(scope, "\x00")
+		spaceID, rest, _ := strings.Cut(scope, "\x00")
+		conversationID, threadID, _ := strings.Cut(rest, "\x00")
 		s.Mu.Lock()
 		if s.otherClientHoldsLocked(client, func(other *RealtimeClient) bool { return other.typingScopes[scope] }) {
 			s.Mu.Unlock()
@@ -155,7 +161,7 @@ func (s *RealtimeService) clearLeftovers(client *RealtimeClient, typing []string
 		client.typingScopes[scope] = true
 		client.lastTypingAt = time.Time{}
 		s.Mu.Unlock()
-		s.broadcastTyping(client, spaceID, conversationID, false)
+		s.broadcastTyping(client, spaceID, conversationID, threadID, false)
 	}
 	for spaceID := range agentSpaces {
 		prefix := spaceID + "\x00"
@@ -241,20 +247,4 @@ func (s *RealtimeService) ConnectionCount() int {
 	s.Mu.RLock()
 	defer s.Mu.RUnlock()
 	return len(s.clients)
-}
-
-func (s *RealtimeService) clearLivePresence(userID, deviceID string) {
-	s.Mu.RLock()
-	for other := range s.clientsByUser[userID] {
-		if other.device != nil && other.device.ID == deviceID {
-			s.Mu.RUnlock()
-			return
-		}
-	}
-	s.Mu.RUnlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := s.database.ClearLivePresence(ctx, userID, deviceID); err != nil {
-		log.Printf("live presence clear: %v", err)
-	}
 }

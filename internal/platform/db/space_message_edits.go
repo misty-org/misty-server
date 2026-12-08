@@ -90,7 +90,7 @@ func (db *Database) updateSpaceMessage(ctx context.Context, userID, spaceID, con
 			if span.AgentID == "" || mentionedAgents[span.AgentID] {
 				continue
 			}
-			if err := requireConversationAgentMentionTx(ctx, tx, userID, spaceID, conversationID, span.AgentID); err != nil {
+			if err := requireAgentMentionTx(ctx, tx, userID, spaceID, span.AgentID); err != nil {
 				return err
 			}
 			mentionedAgents[span.AgentID] = true
@@ -212,7 +212,7 @@ func (db *Database) setSpaceMessageReaction(ctx context.Context, userID, spaceID
 		return nil, err
 	}
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireSpaceChannelWriteTx(ctx, tx, userID, spaceID, conversationID); err != nil {
+		if err := requireSpaceChannelReactTx(ctx, tx, userID, spaceID, conversationID); err != nil {
 			return err
 		}
 		var locked string

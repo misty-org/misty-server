@@ -35,10 +35,9 @@ func TestAdminAccountsOnTheirWayOutNeitherBoostNorGetInvited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	makeFriends(t, f.database, f.ctx, f.owner, friend)
 	exec(t, f.database, `UPDATE users SET lifecycle_state='pending_deletion',deletion_requested_at=NOW() WHERE id=$1`, friend.ID)
-	if _, err := f.database.InviteFriendToSpaceWithToken(f.ctx, f.owner.ID, f.space.ID, friend.ID, "token-leaving"); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("inviting a friend whose account is closing = %v, want ErrSpaceInvalid", err)
+	if _, err := f.database.InviteUsernameToSpaceWithToken(f.ctx, f.owner.ID, f.space.ID, friend.Username, "token-leaving"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("inviting someone whose account is closing = %v, want ErrUserNotFound", err)
 	}
 	if got := count(t, f.database, `SELECT count(*) FROM space_invitations WHERE space_id=$1 AND by_account`, f.space.ID); got != 0 {
 		t.Fatalf("invitations by account = %d, want none", got)

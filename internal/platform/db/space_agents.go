@@ -230,6 +230,9 @@ func (db *Database) PutSpaceAgent(ctx context.Context, userID, spaceID, agentID 
 			if def.Revision != 0 {
 				return ErrSpaceNotFound
 			}
+			if def.ProjectID == "" {
+				return ErrSpaceInvalid
+			}
 			if err := projectSpaceTx(ctx, tx, userID, spaceID, def.ProjectID); err != nil {
 				return err
 			}
@@ -328,6 +331,9 @@ func (db *Database) RemoveSpaceAgent(ctx context.Context, userID, spaceID, agent
 		}
 		if !canEditSpaceAgent(role, ownerID, userID) {
 			return ErrSpaceNotFound
+		}
+		if err := deleteAgentChannelsTx(ctx, tx, spaceID, userID, agentID); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_agents WHERE space_id=$1 AND agent_id=$2`, spaceID, agentID); err != nil {
 			return err

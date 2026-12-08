@@ -35,22 +35,22 @@ func (db *Database) InviteToSpaceWithToken(
 	return db.inviteToSpace(ctx, ownerID, spaceID, normalizeEmail(email), "", tokenHash)
 }
 
-func (db *Database) InviteFriendToSpaceWithToken(
+func (db *Database) InviteUsernameToSpaceWithToken(
 	ctx context.Context,
-	ownerID, spaceID, friendID, tokenHash string,
+	ownerID, spaceID, username, tokenHash string,
 ) (*SpaceInvitation, error) {
-	friendID = strings.TrimSpace(friendID)
-	if friendID == "" {
+	username = strings.ToLower(strings.TrimSpace(username))
+	if username == "" || len(username) > 30 {
 		return nil, ErrSpaceInvalid
 	}
-	return db.inviteToSpace(ctx, ownerID, spaceID, "", friendID, tokenHash)
+	return db.inviteToSpace(ctx, ownerID, spaceID, "", username, tokenHash)
 }
 
 func (db *Database) inviteToSpace(
 	ctx context.Context,
-	ownerID, spaceID, email, friendID, tokenHash string,
+	ownerID, spaceID, email, username, tokenHash string,
 ) (*SpaceInvitation, error) {
-	byAccount := friendID != ""
+	byAccount := username != ""
 	tokenHash = strings.TrimSpace(tokenHash)
 	if (email == "" && !byAccount) || tokenHash == "" {
 		return nil, ErrSpaceInvalid
@@ -62,9 +62,6 @@ func (db *Database) inviteToSpace(
 	}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, ownerID, PermissionSpaceInvite); err != nil {
-			return err
-		}
-		if err := requireShareableSpaceTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
 		var spaceOwnerID string
@@ -82,24 +79,20 @@ func (db *Database) inviteToSpace(
 			return err
 		}
 		if byAccount {
-			friends, err := areFriendsTx(ctx, tx, ownerID, friendID)
-			if err != nil {
-				return err
-			}
-			blocked, err := blockedEitherWayTx(ctx, tx, ownerID, friendID)
-			if err != nil {
-				return err
-			}
-			if !friends || blocked {
-				return ErrSpaceForbidden
-			}
-			var found string
-			err = tx.QueryRowContext(ctx, `SELECT email FROM users WHERE id=$1 AND lifecycle_state='active'`, friendID).Scan(&found)
+			var inviteeID, found string
+			err := tx.QueryRowContext(ctx, `SELECT id,email FROM users WHERE lower(username)=$1 AND lifecycle_state='active'`, username).Scan(&inviteeID, &found)
 			if errors.Is(err, sql.ErrNoRows) {
-				return ErrSpaceInvalid
+				return ErrUserNotFound
 			}
 			if err != nil {
 				return err
+			}
+			blocked, err := blockedEitherWayTx(ctx, tx, ownerID, inviteeID)
+			if err != nil {
+				return err
+			}
+			if blocked {
+				return ErrSpaceForbidden
 			}
 			if email = normalizeEmail(found); email == "" {
 				return ErrSpaceInvalid
@@ -109,6 +102,15 @@ func (db *Database) inviteToSpace(
 			Scan(&out.InvitedUserID, &out.InvitedUserName, &out.InvitedEmail)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+		if !byAccount && out.InvitedUserID != nil {
+			blocked, err := blockedEitherWayTx(ctx, tx, ownerID, *out.InvitedUserID)
+			if err != nil {
+				return err
+			}
+			if blocked {
+				return ErrSpaceForbidden
+			}
 		}
 		var already bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(

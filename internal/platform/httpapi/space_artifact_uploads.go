@@ -12,7 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/misty-org/misty-server/internal/platform/db"
-	"github.com/misty-org/misty-server/internal/projectrepo"
+	"github.com/misty-org/misty-server/internal/seals"
 )
 
 type artifactUploadTarget struct {
@@ -247,7 +247,7 @@ func (s *SpaceArtifactService) uploadHeader(ctx context.Context, userID, spaceID
 		return nil, err
 	}
 	defer body.Close()
-	header := make([]byte, projectrepo.ArtifactHeaderSize)
+	header := make([]byte, seals.ArtifactHeaderSize)
 	if _, err := io.ReadFull(body, header); err != nil {
 		return nil, db.ErrLibraryInvalid
 	}

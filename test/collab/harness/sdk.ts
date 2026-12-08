@@ -73,14 +73,10 @@ export interface Client {
   room: RoomClient;
   doc: Y.Doc;
   messages: Recorder<Record<string, unknown>>;
-  file: Recorder<Record<string, unknown>>;
   closes: Recorder<Closes>;
   opens: Recorder<string>;
   frames: Recorder<string>;
   problems: Recorder<{ code: string; message: string }>;
-  fileAtClose: number[];
-  send(message: Record<string, unknown>): boolean;
-  last(type: string): Record<string, unknown> | undefined;
   close(): void;
 }
 
@@ -106,27 +102,17 @@ export function client(options: ClientOptions): Client {
     ...(options.doc ? { doc: options.doc } : {}),
   });
   const messages = new Recorder<Record<string, unknown>>();
-  const file = new Recorder<Record<string, unknown>>();
   const problems = new Recorder<{ code: string; message: string }>();
-  room.onMessage((message) => {
-    messages.push(message);
-    if (message.option === "file") file.push(message);
-  });
+  room.onMessage((message) => messages.push(message));
   room.onProblem((problem) => problems.push({ code: problem.code, message: problem.message }));
-  const fileAtClose: number[] = [];
-  watched.closes.source(() => fileAtClose.push(file.items.length));
   return {
     room,
     doc: room.doc,
     messages,
-    file,
     closes: watched.closes,
     opens: watched.opens,
     frames: watched.frames,
     problems,
-    fileAtClose,
-    send: (message) => room.send({ option: "file", ...message }),
-    last: (type) => file.items.filter((message) => message.type === type).at(-1),
     close: () => room.close(),
   };
 }

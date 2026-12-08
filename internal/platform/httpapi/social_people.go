@@ -43,21 +43,6 @@ func (s *SocialService) PersonBanner(store LibraryObjectStore) http.HandlerFunc 
 	}
 }
 
-func (s *SocialService) MutualFriends() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		people, err := s.database.MutualFriends(r.Context(), userID, chi.URLParam(r, "userID"))
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"friends": people})
-	}
-}
-
 func (s *SocialService) SharedSpaces() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)

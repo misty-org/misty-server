@@ -25,9 +25,9 @@ func TestAChannelIsCreatedRenamedAndDeleted(t *testing.T) {
 	space := ana.Space("Harbor")
 	ana.Invite(space, ben)
 	created := newChannel(ana, space, map[string]any{"title": "general"})
-	voice := newChannel(ana, space, map[string]any{"title": "lounge", "voice": true, "participants": []map[string]string{{"kind": "user", "user_id": ben.ID}}})
-	if !voice.Voice || created.Voice {
-		t.Fatalf("voice flags %+v %+v", created, voice)
+	voice := newChannel(ana, space, map[string]any{"title": "lounge", "kind": "voice", "participants": []map[string]string{{"kind": "user", "user_id": ben.ID}}})
+	if voice.Kind != "voice" || created.Kind != "text" {
+		t.Fatalf("channel kinds %+v %+v", created, voice)
 	}
 	list, _ := channels(ben, space)
 	if !hasChannel(list, created.ID) || !hasChannel(list, voice.ID) {
@@ -63,7 +63,6 @@ func TestAChannelNeedsAValidTitleAndKnownRoles(t *testing.T) {
 		Want(http.StatusBadRequest)
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/conversations", map[string]any{"title": "general", "category_id": "category_missing"}).
 		Want(http.StatusBadRequest)
-	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/conversations/dm", map[string]any{"user_id": ana.ID}).Want(http.StatusGone)
 }
 
 func TestAMemberWithoutChannelPermissionCannotManageChannels(t *testing.T) {
@@ -164,24 +163,5 @@ func TestCategoriesHoldChannelsInOrder(t *testing.T) {
 	list, categories := channels(ana, space)
 	if len(categories) != 2 || !hasChannel(list, loose.ID) || !hasChannel(list, inDocks.ID) {
 		t.Fatalf("deleting a category lost its channels: %+v %+v", list, categories)
-	}
-}
-
-func TestGroupDirectToolsDoNotApplyToAChannel(t *testing.T) {
-	s := apitest.Start(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
-	space := ana.Space("Harbor")
-	ana.Invite(space, ben)
-	created := newChannel(ana, space, map[string]any{"title": "general"})
-	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/conversations/"+created.ID+"/members", map[string]any{"user_ids": []string{ben.ID}}).
-		Want(http.StatusBadRequest)
-	if code := ben.Do(http.MethodDelete, "/v1/spaces/"+space+"/conversations/"+created.ID+"/members/me", nil).Code; code < 400 || code >= 500 {
-		t.Fatalf("leaving a channel as if it were a group gave %d", code)
-	}
-	if code := ana.Do(http.MethodPut, "/v1/spaces/"+space+"/conversations/"+created.ID+"/agents/agent_missing", map[string]string{"name": "Scout"}).Code; code < 400 || code >= 500 {
-		t.Fatalf("adding a missing agent gave %d", code)
-	}
-	if code := ana.Do(http.MethodDelete, "/v1/spaces/"+space+"/conversations/"+created.ID+"/agents/agent_missing", nil).Code; code < 400 || code >= 500 {
-		t.Fatalf("removing a missing agent gave %d", code)
 	}
 }

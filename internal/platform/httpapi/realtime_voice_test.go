@@ -48,8 +48,8 @@ func TestVoiceChannelHoldsEightPeople(t *testing.T) {
 	if s.VoiceRoomFull(voiceRoom("spc_1", "cnv_other"), "ninth") {
 		t.Fatal("a channel of one was full")
 	}
-	if s.VoiceRoomFull("dm:spc_1", "ninth") {
-		t.Fatal("a DM's call is held by LiveKit's own limit, never refused here")
+	if s.VoiceRoomFull("other:spc_1", "ninth") {
+		t.Fatal("a room that is no voice channel was refused here")
 	}
 }
 
@@ -60,7 +60,7 @@ func TestVoiceRoomNamesParseOnlyWhole(t *testing.T) {
 		ok             bool
 	}{
 		{"space:spc_1:voice:cnv_2", "spc_1", "cnv_2", true},
-		{"dm:spc_1", "", "", false},
+		{"other:spc_1", "", "", false},
 		{"space:spc_1", "", "", false},
 		{"space::voice:cnv_2", "", "", false},
 		{"space:spc 1:voice:cnv_2", "spc 1", "cnv_2", false},

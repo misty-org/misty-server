@@ -162,19 +162,21 @@ func TestAnInvitationNeedsSomeoneToInvite(t *testing.T) {
 	ana, ben := s.Person("ana"), s.Person("ben")
 	space := ana.Space("Harbor")
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/invitations", map[string]string{"email": ""}).Want(http.StatusBadRequest)
-	refused(t, ana.Do(http.MethodPost, "/v1/spaces/"+space+"/invitations", map[string]string{"user_id": ben.ID}))
+	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/invitations", map[string]string{"user_id": ben.ID}).Want(http.StatusBadRequest)
+	if code := ana.Do(http.MethodPost, "/v1/spaces/"+space+"/invitations", map[string]string{"username": "nobody_by_that_name"}).
+		Want(http.StatusNotFound).Map()["code"]; code != "user_not_found" {
+		t.Fatalf("an unknown username answered %v", code)
+	}
 	s.Anonymous().Do(http.MethodPost, "/v1/spaces/"+space+"/invitations", map[string]string{"email": ben.Email}).
 		Want(http.StatusUnauthorized)
 }
 
-func TestAFriendIsInvitedByAccountWithoutAnEmailOrLink(t *testing.T) {
+func TestAUsernameIsInvitedByAccountWithoutAnEmailOrLink(t *testing.T) {
 	s := apitest.Start(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
+	ana, ben, cai := s.Person("ana"), s.Person("ben"), s.Person("cai")
 	space := ana.Space("Harbor")
-	ana.Do(http.MethodPost, "/v1/friends/requests", map[string]string{"username": ben.Username}).Want(http.StatusAccepted)
-	ben.Do(http.MethodPost, "/v1/friends/requests/"+ana.ID+"/accept", nil).Want(http.StatusNoContent)
 	var sent invitation
-	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/invitations", map[string]string{"user_id": ben.ID}).
+	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/invitations", map[string]string{"username": ben.Username}).
 		Want(http.StatusCreated).Decode(&sent)
 	if !sent.ByAccount || sent.Link != "" || sent.InvitedEmail != "" {
 		t.Fatalf("an account invitation carried an email or link: %+v", sent)
@@ -184,6 +186,7 @@ func TestAFriendIsInvitedByAccountWithoutAnEmailOrLink(t *testing.T) {
 	if again.Link != "" {
 		t.Fatalf("resending an account invitation made a link: %+v", again)
 	}
+	refused(t, cai.Do(http.MethodPost, "/v1/spaces/invitations/"+sent.ID+"/accept", nil))
 	ben.Do(http.MethodPost, "/v1/spaces/invitations/"+sent.ID+"/accept", nil).Want(http.StatusOK)
 	ben.Do(http.MethodGet, "/v1/spaces/"+space, nil).Want(http.StatusOK)
 }

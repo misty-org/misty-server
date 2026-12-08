@@ -106,14 +106,9 @@ func TestSpaceIntegrationTokensExchangeReplaceAndEnd(t *testing.T) {
 	}
 }
 
-func TestSpaceIntegrationsStayOutOfPersonalAndUnderTheLimit(t *testing.T) {
+func TestSpaceIntegrationsStayUnderTheLimit(t *testing.T) {
 	f := newRolesFixture(t, "integration-limits")
-	personal := personalSpace(t, f.database, f.ctx, f.owner.ID)
 	_, hash := newIntegrationToken(t)
-	if _, err := f.database.CreateSpaceIntegration(f.ctx, f.owner.ID, personal.ID,
-		SpaceIntegrationInput{Name: "Mine", Access: []string{"rooms.read"}}, hash); !errors.Is(err, ErrSpaceNotShareable) {
-		t.Fatalf("an integration was made in Personal: %v", err)
-	}
 	one := int64(1)
 	if err := f.database.SetAccountLimits(f.ctx, f.owner.ID, AccountLimits{IntegrationsPerSpace: &one}); err != nil {
 		t.Fatal(err)

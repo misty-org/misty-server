@@ -52,19 +52,6 @@ func TestUpdateSpaceConversationRestrictedToCreator(t *testing.T) {
 	if err != nil || len(everyone) != 1 || everyone[0].ID != conversation.ID {
 		t.Fatalf("SpaceConversations(another member) = %#v, %v", everyone, err)
 	}
-
-	dm, err := database.DirectMemberConversation(ctx, member.ID, space.ID, outsider.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, user := range []string{owner.ID, member.ID} {
-		if _, err := database.UpdateSpaceConversation(ctx, user, space.ID, dm.ID, "Hijacked name"); !errors.Is(err, ErrSpaceForbidden) {
-			t.Fatalf("UpdateSpaceConversation(DM) error = %v, want ErrSpaceForbidden", err)
-		}
-	}
-	if _, err := database.SpaceConversationMessages(ctx, owner.ID, space.ID, dm.ID, 0, 20); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("SpaceConversationMessages(owner outside the DM) error = %v, want ErrSpaceForbidden", err)
-	}
 }
 
 func containsSpaceEvent(events []SpaceEvent, eventType, entityID string) bool {

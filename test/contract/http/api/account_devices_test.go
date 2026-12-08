@@ -16,21 +16,19 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
-type devicePeersMessage struct {
-	Type     string       `json:"type"`
-	DeviceID string       `json:"device_id"`
-	Code     string       `json:"code"`
-	Devices  []DevicePeer `json:"devices"`
+type deviceMessage struct {
+	Type     string `json:"type"`
+	DeviceID string `json:"device_id"`
+	Code     string `json:"code"`
 }
 
-func deviceHello(n int, addrs ...string) []byte {
+func deviceHello(n int) []byte {
 	payload, _ := json.Marshal(map[string]any{
 		"type":        "device.hello",
 		"device_id":   deviceTestID(n),
 		"name":        fmt.Sprintf("Computer %d", n),
 		"platform":    "macos",
 		"endpoint_id": deviceTestEndpoint(n),
-		"addrs":       addrs,
 	})
 	return payload
 }
@@ -45,13 +43,13 @@ func registeredClient(service *RealtimeService, userID, sessionID string) *Realt
 	return client
 }
 
-func waitForDeviceMessage(t *testing.T, client *RealtimeClient, kind string) devicePeersMessage {
+func waitForDeviceMessage(t *testing.T, client *RealtimeClient, kind string) deviceMessage {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
 		select {
 		case payload := <-client.Send:
-			var msg devicePeersMessage
+			var msg deviceMessage
 			if err := json.Unmarshal(payload, &msg); err != nil {
 				t.Fatalf("unmarshal %s: %v", payload, err)
 			}
@@ -60,7 +58,7 @@ func waitForDeviceMessage(t *testing.T, client *RealtimeClient, kind string) dev
 			}
 		case <-deadline:
 			t.Fatalf("no %s message", kind)
-			return devicePeersMessage{}
+			return deviceMessage{}
 		}
 	}
 }
@@ -89,7 +87,7 @@ func peerByID(peers []DevicePeer, id string) (DevicePeer, bool) {
 	return DevicePeer{}, false
 }
 
-func TestDeviceHelloPushesTheAccountsPeersToEveryConnection(t *testing.T) {
+func TestDeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 	database := openPresenceTestDatabase(t)
 	owner, err := database.CreateUser(uniqueTestEmail("devices-owner"), "password123")
 	if err != nil {
@@ -99,46 +97,42 @@ func TestDeviceHelloPushesTheAccountsPeersToEveryConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctx := context.Background()
 	service := NewRealtimeService(database, "")
 	laptop := registeredClient(service, owner.ID, "")
 	desktop := registeredClient(service, owner.ID, "")
 	outsider := registeredClient(service, stranger.ID, "")
 
-	service.HandleClientMessage(laptop, deviceHello(1, "192.168.1.20:41000", "[2001:db8::1]:41000", "127.0.0.1:41000",
-		"0.0.0.0:1", "not an address", "192.168.1.20:41000", "[fe80::1%en0]:41000", "10.0.0.5:0"))
-	for _, client := range []*RealtimeClient{laptop, desktop} {
-		msg := waitForDeviceMessage(t, client, "device.peers")
-		peer, found := peerByID(msg.Devices, deviceTestID(1))
-		if len(msg.Devices) != 1 || !found || !peer.Online || peer.EndpointID != deviceTestEndpoint(1) || peer.Platform != "macos" {
-			t.Fatalf("peers after the first hello = %#v", msg.Devices)
-		}
-		if strings.Join(peer.Addrs, " ") != "192.168.1.20:41000 [2001:db8::1]:41000" {
-			t.Fatalf("addresses = %v, want the two reachable ones, once each", peer.Addrs)
-		}
+	service.HandleClientMessage(laptop, deviceHello(1))
+	peers, err := service.DevicePeers(ctx, owner.ID)
+	peer, found := peerByID(peers, deviceTestID(1))
+	if err != nil || len(peers) != 1 || !found || !peer.Online || peer.EndpointID != deviceTestEndpoint(1) || peer.Platform != "macos" {
+		t.Fatalf("peers after the first hello = %#v, %v", peers, err)
 	}
+	assertNoDeviceMessage(t, desktop, 200*time.Millisecond)
 	assertNoDeviceMessage(t, outsider, 200*time.Millisecond)
-
-	service.HandleClientMessage(desktop, deviceHello(2, "192.168.1.30:42000"))
-	msg := waitForDeviceMessage(t, laptop, "device.peers")
-	if len(msg.Devices) != 2 {
-		t.Fatalf("peers after the second hello = %#v", msg.Devices)
+	if theirs, err := service.DevicePeers(ctx, stranger.ID); err != nil || len(theirs) != 0 {
+		t.Fatalf("another account lists this account's computers: %#v, %v", theirs, err)
 	}
-	waitForDeviceMessage(t, desktop, "device.peers")
 
-	service.HandleClientMessage(desktop, deviceHello(2, "192.168.1.30:42000"))
-	assertNoDeviceMessage(t, laptop, 200*time.Millisecond)
+	service.HandleClientMessage(desktop, deviceHello(2))
+	if peers, err = service.DevicePeers(ctx, owner.ID); err != nil || len(peers) != 2 {
+		t.Fatalf("peers after the second hello = %#v, %v", peers, err)
+	}
 
 	service.Unregister(laptop)
-	msg = waitForDeviceMessage(t, desktop, "device.peers")
-	gone, found := peerByID(msg.Devices, deviceTestID(1))
-	if !found || gone.Online || len(gone.Addrs) != 0 {
-		t.Fatalf("a dropped computer must stay listed, offline and without addresses: %#v", msg.Devices)
+	peers, err = service.DevicePeers(ctx, owner.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if here, _ := peerByID(msg.Devices, deviceTestID(2)); !here.Online || strings.Join(here.Addrs, " ") != "192.168.1.30:42000" {
+	if gone, found := peerByID(peers, deviceTestID(1)); !found || gone.Online {
+		t.Fatalf("a dropped computer must stay listed, offline: %#v", peers)
+	}
+	if here, _ := peerByID(peers, deviceTestID(2)); !here.Online {
 		t.Fatalf("the connected computer = %#v", here)
 	}
 
-	stored, err := database.AccountDevices(context.Background(), owner.ID)
+	stored, err := database.AccountDevices(ctx, owner.ID)
 	if err != nil || len(stored) != 2 {
 		t.Fatalf("stored devices = %#v, %v", stored, err)
 	}
@@ -157,7 +151,7 @@ func TestDeviceHelloPastTheLimitIsRefused(t *testing.T) {
 	service := NewRealtimeService(database, "")
 	client := registeredClient(service, user.ID, "")
 
-	service.HandleClientMessage(client, deviceHello(1, "192.168.1.20:41000"))
+	service.HandleClientMessage(client, deviceHello(1))
 	msg := waitForDeviceMessage(t, client, "device.refused")
 	if msg.Code != "device_limit_reached" || msg.DeviceID != deviceTestID(1) {
 		t.Fatalf("refusal = %#v", msg)
@@ -204,8 +198,7 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	service := NewRealtimeService(database, "")
 	laptop := registeredClient(service, user.ID, security.SessionPublicID(laptopSID))
 	desktop := registeredClient(service, user.ID, "")
-	service.HandleClientMessage(laptop, deviceHello(1, "192.168.1.20:41000"))
-	waitForDeviceMessage(t, desktop, "device.peers")
+	service.HandleClientMessage(laptop, deviceHello(1))
 
 	router := chi.NewRouter()
 	router.Get("/v1/me/devices", ListDevices(database, service))
@@ -246,9 +239,10 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	if removed := waitForDeviceMessage(t, laptop, "device.removed"); removed.DeviceID != deviceTestID(1) {
 		t.Fatalf("removed = %#v", removed)
 	}
-	if peers := waitForDeviceMessage(t, desktop, "device.peers"); len(peers.Devices) != 0 {
-		t.Fatalf("peers after removal = %#v", peers.Devices)
+	if peers, err := service.DevicePeers(ctx, user.ID); err != nil || len(peers) != 0 {
+		t.Fatalf("peers after removal = %#v, %v", peers, err)
 	}
+	assertNoDeviceMessage(t, desktop, 200*time.Millisecond)
 	sessions, err := database.AccountSessions(ctx, user.ID, "")
 	if err != nil {
 		t.Fatal(err)

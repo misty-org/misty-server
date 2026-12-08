@@ -40,33 +40,6 @@ func (s *SpacesService) SpaceProjectSetup() http.HandlerFunc {
 	}
 }
 
-func (s *SpacesService) SpaceTaskTime() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var input db.SpaceTaskTimeInput
-		if err := decodeJSONUpTo(w, r, &input, db.MaxSpaceTaskBodyBytes); err != nil {
-			return
-		}
-		s.spaceTaskAction(w, r, func(userID, spaceID, taskID string) (*db.SpaceTask, error) {
-			return s.database.LogSpaceTaskTime(r.Context(), userID, spaceID, taskID, input)
-		})
-	}
-}
-
-func (s *SpacesService) SpaceTaskTimeEntry() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var input db.SpaceTaskTimeInput
-		remove := r.Method == http.MethodDelete
-		if !remove {
-			if err := decodeJSONUpTo(w, r, &input, db.MaxSpaceTaskBodyBytes); err != nil {
-				return
-			}
-		}
-		s.spaceTaskAction(w, r, func(userID, spaceID, taskID string) (*db.SpaceTask, error) {
-			return s.database.UpdateSpaceTaskTime(r.Context(), userID, spaceID, taskID, chi.URLParam(r, "entryID"), input, remove)
-		})
-	}
-}
-
 func (s *SpacesService) SpaceTaskSearch() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)

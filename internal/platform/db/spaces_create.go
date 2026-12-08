@@ -62,11 +62,8 @@ func (db *Database) CreateSpace(ctx context.Context, userID, name, idempotencyKe
 		if _, err := tx.ExecContext(ctx, `INSERT INTO security_domains(id,kind,owner_user_id,space_id) VALUES($1,'space',$2,$3)`, result.Space.SecurityDomainID, userID, result.Space.ID); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO spaces(id,owner_user_id,name,security_domain_id,is_default)
-			SELECT $1,$2,$3,$4,NOT EXISTS(
-				SELECT 1 FROM spaces WHERE owner_user_id=$2 AND is_default AND lifecycle_state='active'
-			)
-			RETURNING is_default,created_at,updated_at`, result.Space.ID, userID, name, result.Space.SecurityDomainID).Scan(&result.Space.IsDefault, &result.Space.CreatedAt, &result.Space.UpdatedAt); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO spaces(id,owner_user_id,name,security_domain_id)
+			VALUES($1,$2,$3,$4) RETURNING created_at,updated_at`, result.Space.ID, userID, name, result.Space.SecurityDomainID).Scan(&result.Space.CreatedAt, &result.Space.UpdatedAt); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_storage_usage(space_id) VALUES($1)`, result.Space.ID); err != nil {
@@ -80,11 +77,6 @@ func (db *Database) CreateSpace(ctx context.Context, userID, name, idempotencyKe
 		}
 		if _, err := defaultChannelCategoryTx(ctx, tx, result.Space.ID); err != nil {
 			return err
-		}
-		if result.Space.IsDefault {
-			if err := createDefaultProjectTx(ctx, tx, result.Space.ID, userID); err != nil {
-				return err
-			}
 		}
 		if _, err := recordSpaceEventTx(ctx, tx, result.Space.ID, userID, "space.created", result.Space.ID, map[string]any{"name": name}); err != nil {
 			return err
@@ -120,7 +112,7 @@ func (db *Database) SpacePeople(ctx context.Context, userID string) ([]SpacePers
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username,u.email
 			FROM space_members mine
-			JOIN spaces s ON s.id=mine.space_id AND s.lifecycle_state='active' AND s.kind='space'
+			JOIN spaces s ON s.id=mine.space_id AND s.lifecycle_state='active'
 			JOIN space_members other ON other.space_id=mine.space_id AND other.user_id<>mine.user_id
 			JOIN users u ON u.id=other.user_id
 			WHERE mine.user_id=$1

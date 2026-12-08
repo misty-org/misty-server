@@ -60,9 +60,6 @@ func TestAttachmentDownloadsFollowTheMessageTheyAreIn(t *testing.T) {
 	if _, err := f.database.MessageAttachmentDownload(f.ctx, f.owner.ID, f.space.ID, "attachment_missing"); !errors.Is(err, ErrLibraryNotFound) {
 		t.Fatalf("a missing attachment error = %v, want ErrLibraryNotFound", err)
 	}
-	if _, err := f.database.DirectAttachmentDownload(f.ctx, f.owner.ID, f.space.ID, id); err == nil {
-		t.Fatal("a shared Space's attachment opened as a direct message's")
-	}
 }
 
 func TestFinishingAnUploadIsIdempotentAndChecksWhatArrived(t *testing.T) {

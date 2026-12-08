@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 
-	"github.com/misty-org/misty-server/internal/projectrepo"
+	"github.com/misty-org/misty-server/internal/seals"
 )
 
 var (
@@ -188,7 +188,7 @@ func artifactMetaEpoch(meta []byte) (uint64, error) {
 	if len(meta) > MaxArtifactMetaBytes {
 		return 0, ErrLibraryInvalid
 	}
-	epoch, ok := projectrepo.ArtifactMetaEpoch(meta)
+	epoch, ok := seals.ArtifactMetaEpoch(meta)
 	if !ok {
 		return 0, ErrLibraryInvalid
 	}
@@ -196,7 +196,7 @@ func artifactMetaEpoch(meta []byte) (uint64, error) {
 }
 
 func artifactContentEpoch(header []byte) (uint64, error) {
-	epoch, ok := projectrepo.ArtifactEpoch(header)
+	epoch, ok := seals.ArtifactEpoch(header)
 	if !ok {
 		return 0, ErrLibraryInvalid
 	}

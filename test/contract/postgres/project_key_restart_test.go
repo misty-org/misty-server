@@ -42,7 +42,7 @@ func TestAProjectsKeysRestartOnlyWhenNoDeviceInItsGroupIsLeft(t *testing.T) {
 	crewOld, restOld := newKeyDevice(11), newKeyDevice(12)
 	f.confirmSelf(t, f.crew, crewOld)
 	f.confirmSelf(t, f.rest, restOld)
-	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Restart")})
+	project, err := f.makeProject(t, f.crew, projectNamed("Restart"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,8 +117,9 @@ func TestAProjectsKeysRestartOnlyWhenNoDeviceInItsGroupIsLeft(t *testing.T) {
 	if err != nil || string(history[1]) != "h1" || string(history[2]) != "link" {
 		t.Fatalf("the sealed history chain after the restart = %#v, %v", history, err)
 	}
-	if _, err := f.database.RegisterProjectPack(f.ctx, f.crew.ID, crewNew.id, project.ID, hex.EncodeToString(bytes.Repeat([]byte{9}, 32)), 10, 1); !errors.Is(err, ErrEpochRefused) {
-		t.Fatalf("a pack sealed under the old group's key was taken: %v", err)
+	if _, err := f.database.PutProjectMemory(f.ctx, f.crew.ID, project.ID, "", f.crew.ID, hex.EncodeToString(bytes.Repeat([]byte{1}, 32)),
+		sealedBlob(1, "x"), 0); !errors.Is(err, ErrEpochRefused) {
+		t.Fatalf("memory sealed under the old group's key was taken: %v", err)
 	}
 	if epoch, err := f.database.PostProjectCommit(f.ctx, f.crew.ID, crewNew.id, project.ID, MLSCommit{Epoch: 2, Commit: []byte("c3"), History: []byte("h3"),
 		Welcomes: []MLSWelcome{{UserID: f.rest.ID, DeviceID: restNew.id, Payload: []byte("w3")}}}); err != nil || epoch != 3 {
@@ -127,19 +128,5 @@ func TestAProjectsKeysRestartOnlyWhenNoDeviceInItsGroupIsLeft(t *testing.T) {
 	if _, err := f.database.RestartProjectKeys(f.ctx, f.rest.ID, restNew.id, project.ID,
 		restartFor(f.rest, project.ID, restNew, restRecovery, 2, 4, 3)); !errors.Is(err, ErrKeyGroupHeld) {
 		t.Fatalf("the keys restarted again while the new group was held: %v", err)
-	}
-
-	entries, err := f.database.SpaceAuditLog(f.ctx, f.owner.ID, f.space.ID, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	restarted := false
-	for _, entry := range entries {
-		if entry.Action == "project.keys_restarted" && entry.SubjectID == project.ID && entry.ActorUserID == f.crew.ID {
-			restarted = true
-		}
-	}
-	if !restarted {
-		t.Fatal("the restart is missing from the audit log")
 	}
 }

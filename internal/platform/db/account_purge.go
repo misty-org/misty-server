@@ -14,7 +14,6 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"google_sign_in_flows", "user_id"},
 	{"google_sign_in_flows", "reauthenticate_user_id"},
 	{"realtime_tickets", "user_id"},
-	{"space_resolve_tickets", "user_id"},
 	{"account_setup_keys", "user_id"},
 	{"email_outbox", "user_id"},
 	{"account_controls", "user_id"},
@@ -23,7 +22,6 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"space_personal_item_state", "user_id"},
 	{"space_conversation_reads", "user_id"},
 	{"space_conversation_members", "user_id"},
-	{"space_conversation_agents", "owner_user_id"},
 	{"space_thread_reads", "user_id"},
 	{"space_invitations", "invited_user_id"},
 	{"space_invitations", "invited_by_user_id"},
@@ -35,11 +33,11 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"account_sealed_project_keys", "user_id"},
 	{"account_recovery_keys", "user_id"},
 	{"device_key_packages", "user_id"},
-	{"project_live_presence", "user_id"},
-	{"project_chat_snapshots", "author_user_id"},
 	{"space_join_requests", "user_id"},
 	{"space_join_requests", "invited_by_user_id"},
 	{"project_members", "user_id"},
+	{"space_agent_thread_reads", "user_id"},
+	{"space_agent_thread_members", "user_id"},
 }
 
 var accountPurgeKept = map[string]string{
@@ -51,18 +49,14 @@ var accountPurgeKept = map[string]string{
 	"space_conversations.created_by_user_id":     "chats in those Spaces",
 	"space_notes.creator_user_id":                "notes in those Spaces",
 	"space_note_assets.uploader_user_id":         "files in those notes",
-	"space_nodes.uploader_user_id":               "files in those Spaces",
 	"space_item_aliases.created_by_user_id":      "links in those Spaces",
 	"space_library_uploads.user_id":              "uploads that became those files",
 	"space_artifacts.created_by":                 "artifacts in those Spaces",
 	"space_artifacts.updated_by":                 "artifacts in those Spaces",
 	"space_artifact_versions.saved_by_user_id":   "the versions of those artifacts",
 	"project_members.added_by_user_id":           "who added the Project's members",
-	"project_repo_packs.uploaded_by_user_id":     "the encrypted packs of those Projects",
-	"project_branches.owner_user_id":             "the branches in those Projects",
 	"project_memory.updated_by":                  "the sealed memory of those Projects",
 	"project_memory.person_user_id":              "the sealed memory folders of those Projects",
-	"project_branch_comments.author_user_id":     "the sealed comments on those Projects' branches",
 	"space_storage_contributions.user_id":        "the storage those items count against",
 	"space_upload_reservations.user_id":          "reservations in those Spaces",
 	"library_files.uploader_user_id":             "those attachments' and notes' files",
@@ -79,7 +73,6 @@ var accountPurgeKept = map[string]string{
 	"space_task_activity.actor_user_id":          "the history of those tasks",
 	"space_task_relations.created_by_user_id":    "links between those tasks",
 	"space_task_links.created_by_user_id":        "links on those tasks",
-	"space_task_time_entries.user_id":            "time logged on those tasks",
 }
 
 func AccountPurgeKept() map[string]string { return accountPurgeKept }

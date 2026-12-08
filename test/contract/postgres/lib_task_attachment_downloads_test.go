@@ -11,8 +11,7 @@ import (
 
 func TestLibATaskFileDownloadsOnlyForThoseWhoSeeItsProject(t *testing.T) {
 	f := newChannelsFixture(t, "lib-task-files")
-	name := "Secret launch"
-	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Name: &name})
+	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, projectNamed("Secret launch"))
 	if err != nil {
 		t.Fatal(err)
 	}

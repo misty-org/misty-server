@@ -78,7 +78,7 @@ func TestAMemberCannotDeleteSomeoneElsesChannelMessageWithoutPermission(t *testi
 	path := "/v1/spaces/" + space + "/conversations/" + general.ID + "/messages/" + sent.ID
 	refused(t, cat.Do(http.MethodDelete, path, nil))
 	refused(t, cat.Do(http.MethodPut, path+"/pin", nil))
-	moderators := role(ana, space, "Moderators", "messages.manage")
+	moderators := role(ana, space, "Moderators", "messages.manage", "messages.pin")
 	grant(ana, space, cat, moderators)
 	cat.Do(http.MethodPut, path+"/pin", nil).Want(http.StatusNoContent)
 	cat.Do(http.MethodDelete, path, nil).Want(http.StatusNoContent)

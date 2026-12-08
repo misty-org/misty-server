@@ -116,10 +116,14 @@ func spaceEvent(spaceID string) func(message) bool {
 
 func channel(t *testing.T, owner *apitest.Person, spaceID, title string, voice bool) string {
 	t.Helper()
+	kind := "text"
+	if voice {
+		kind = "voice"
+	}
 	var created struct {
 		ID string `json:"id"`
 	}
-	owner.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/conversations", map[string]any{"title": title, "voice": voice}, apitest.Key()).
+	owner.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/conversations", map[string]any{"title": title, "kind": kind}, apitest.Key()).
 		Want(http.StatusCreated).Decode(&created)
 	if created.ID == "" {
 		t.Fatal("the channel has no id")

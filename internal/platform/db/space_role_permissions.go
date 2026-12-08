@@ -17,9 +17,18 @@ const (
 	PermissionMembersRemove  = spaces.PermissionMembersRemove
 	PermissionSpaceInvite    = spaces.PermissionSpaceInvite
 	PermissionSpaceRename    = spaces.PermissionSpaceRename
+	PermissionMessagesReact  = spaces.PermissionMessagesReact
+	PermissionMessagesPin    = spaces.PermissionMessagesPin
+	PermissionThreadsCreate  = spaces.PermissionThreadsCreate
+	PermissionVoiceConnect   = spaces.PermissionVoiceConnect
+	PermissionVoiceSpeak     = spaces.PermissionVoiceSpeak
+	PermissionVoiceVideo     = spaces.PermissionVoiceVideo
+	PermissionVoiceScreen    = spaces.PermissionVoiceScreen
+	PermissionVoiceMute      = spaces.PermissionVoiceMute
 )
 
 type memberAccess struct {
+	userID         string
 	owner          bool
 	everyoneRoleID string
 	roleIDs        []string
@@ -39,7 +48,7 @@ func memberAccessTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (*m
 		return nil, err
 	}
 	defer rows.Close()
-	access := &memberAccess{owner: role == "owner"}
+	access := &memberAccess{userID: userID, owner: role == "owner"}
 	roles := []spaces.Role{}
 	for rows.Next() {
 		var item spaces.Role
@@ -110,14 +119,14 @@ func channelPermissionsForTx(ctx context.Context, tx *sql.Tx, access *memberAcce
 	if !open {
 		return nil, "", ErrSpaceForbidden
 	}
-	if kind != "standard" {
+	if !isChannelKind(kind) {
 		return spaces.DirectPermissions(access.base), kind, nil
 	}
 	overwrites, err := conversationOverwritesTx(ctx, tx, conversationID)
 	if err != nil {
 		return nil, "", err
 	}
-	return spaces.ChannelPermissions(access.base, access.everyoneRoleID, access.roleIDs, domainOverwrites(overwrites)), kind, nil
+	return spaces.ChannelPermissions(access.base, access.everyoneRoleID, access.roleIDs, access.userID, domainOverwrites(overwrites)), kind, nil
 }
 
 func channelPermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (spaces.PermissionSet, string, error) {
@@ -132,12 +141,15 @@ func requireSpaceChannelPermissionTx(ctx context.Context, tx *sql.Tx, userID, sp
 	if conversationID == "" {
 		return requireSpacePermissionTx(ctx, tx, userID, spaceID, permission)
 	}
-	permissions, _, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
+	permissions, kind, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
 	if err != nil {
 		return err
 	}
 	if !permissions.Has(PermissionMessagesRead) {
 		return ErrSpaceNotFound
+	}
+	if permissions, err = agentChannelMessagePermissionsTx(ctx, tx, userID, conversationID, kind, permissions); err != nil {
+		return err
 	}
 	if !permissions.Has(permission) {
 		return ErrSpaceForbidden
@@ -152,6 +164,16 @@ func requireSpaceChannelWriteTx(ctx context.Context, tx *sql.Tx, userID, spaceID
 	return requireSpaceChannelPermissionTx(ctx, tx, userID, spaceID, conversationID, PermissionMessagesWrite)
 }
 
+func requireSpaceChannelReactTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) error {
+	if conversationID == "" {
+		if err := requireSpacePermissionTx(ctx, tx, userID, spaceID, PermissionMessagesRead); err != nil {
+			return err
+		}
+		return requireSpacePermissionTx(ctx, tx, userID, spaceID, PermissionMessagesReact)
+	}
+	return requireSpaceChannelPermissionTx(ctx, tx, userID, spaceID, conversationID, PermissionMessagesReact)
+}
+
 func messagePermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (spaces.PermissionSet, error) {
 	if conversationID == "" {
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
@@ -160,20 +182,21 @@ func messagePermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conv
 		}
 		return access.base, nil
 	}
-	permissions, _, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
+	permissions, kind, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
 	if err != nil {
 		return nil, err
 	}
 	if !permissions.Has(PermissionMessagesRead) {
 		return nil, ErrSpaceNotFound
 	}
-	return permissions, nil
+	return agentChannelMessagePermissionsTx(ctx, tx, userID, conversationID, kind, permissions)
 }
 
 func spaceChannelOverwritesTx(ctx context.Context, tx *sql.Tx, spaceID string, spaceWideOnly bool) (map[string][]spaces.Overwrite, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT c.id,COALESCE(o.role_id::text,''),COALESCE(o.allow,'{}'::text[]),COALESCE(o.deny,'{}'::text[])
+	rows, err := tx.QueryContext(ctx, `SELECT c.id,COALESCE(o.role_id::text,''),COALESCE(o.user_id,''),
+		COALESCE(o.allow,'{}'::text[]),COALESCE(o.deny,'{}'::text[])
 		FROM space_conversations c LEFT JOIN space_conversation_overwrites o ON o.conversation_id=c.id
-		WHERE c.space_id=$1 AND c.kind='standard' AND (NOT $2 OR c.visible_to_space)`, spaceID, spaceWideOnly)
+		WHERE c.space_id=$1 AND (NOT $2 OR c.visible_to_space)`, spaceID, spaceWideOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -182,13 +205,13 @@ func spaceChannelOverwritesTx(ctx context.Context, tx *sql.Tx, spaceID string, s
 	for rows.Next() {
 		var conversationID string
 		var overwrite spaces.Overwrite
-		if err := rows.Scan(&conversationID, &overwrite.RoleID, pq.Array(&overwrite.Allow), pq.Array(&overwrite.Deny)); err != nil {
+		if err := rows.Scan(&conversationID, &overwrite.RoleID, &overwrite.UserID, pq.Array(&overwrite.Allow), pq.Array(&overwrite.Deny)); err != nil {
 			return nil, err
 		}
 		if _, ok := out[conversationID]; !ok {
 			out[conversationID] = []spaces.Overwrite{}
 		}
-		if overwrite.RoleID != "" {
+		if overwrite.RoleID != "" || overwrite.UserID != "" {
 			out[conversationID] = append(out[conversationID], overwrite)
 		}
 	}

@@ -24,9 +24,6 @@ func requireHidden(t *testing.T, database *Database, ctx context.Context, viewer
 	if _, err := database.PersonBannerReference(ctx, viewer.ID, other.ID); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("%s: banner error = %v, want ErrSpaceNotFound", why, err)
 	}
-	if _, err := database.MutualFriends(ctx, viewer.ID, other.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("%s: mutual friends error = %v, want ErrSpaceNotFound", why, err)
-	}
 	if _, err := database.SharedSpaces(ctx, viewer.ID, other.ID); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("%s: shared Spaces error = %v, want ErrSpaceNotFound", why, err)
 	}
@@ -57,24 +54,28 @@ func TestPersonProfileIsPublicToSignedInPeople(t *testing.T) {
 	if banner.Version == 0 || banner.ObjectKey != "banners/"+ben.ID+"-test" {
 		t.Fatalf("a stranger's banner = %#v, want the uploaded one", banner)
 	}
-	if mutual, err := database.MutualFriends(ctx, ana.ID, ben.ID); err != nil || len(mutual) != 0 {
-		t.Fatalf("MutualFriends(strangers) = %#v, %v; want none", mutual, err)
-	}
 	if spaces, err := database.SharedSpaces(ctx, ana.ID, ben.ID); err != nil || len(spaces) != 0 {
 		t.Fatalf("SharedSpaces(strangers) = %#v, %v; want none", spaces, err)
 	}
-
-	makeFriends(t, database, ctx, ana, ben)
-	list, err := database.Friends(ctx, ana.ID)
-	if err != nil {
+	if err := database.Block(ctx, ana.ID, ben.ID); err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Friends) != 1 || list.Friends[0].BannerVersion != banner.Version {
-		t.Fatalf("Friends() = %#v, want ben with banner_version %d", list.Friends, banner.Version)
+	blocked, err := database.Blocked(ctx, ana.ID)
+	if err != nil || len(blocked) != 1 || blocked[0].UserID != ben.ID || blocked[0].BannerVersion != banner.Version {
+		t.Fatalf("Blocked() = %#v, %v; want ben with banner_version %d", blocked, err, banner.Version)
+	}
+	if theirs, err := database.Blocked(ctx, ben.ID); err != nil || len(theirs) != 0 {
+		t.Fatalf("Blocked(ben) = %#v, %v; want nobody", theirs, err)
+	}
+	if err := database.Unblock(ctx, ana.ID, ben.ID); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, err := database.Blocked(ctx, ana.ID); err != nil || len(blocked) != 0 {
+		t.Fatalf("Blocked() after unblocking = %#v, %v; want nobody", blocked, err)
 	}
 }
 
-func TestPersonProfileListsMutualFriendsAndSharedSpacesOnly(t *testing.T) {
+func TestPersonProfileListsSharedSpacesOnly(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
 	ana, err := database.CreateUserWithUsername("mutual_ana", "mutual-ana@example.com", "password123")
@@ -89,30 +90,14 @@ func TestPersonProfileListsMutualFriendsAndSharedSpacesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dee, err := database.CreateUserWithUsername("mutual_dee", "mutual-dee@example.com", "password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	makeFriends(t, database, ctx, ana, ben)
-	makeFriends(t, database, ctx, ana, cam)
-	makeFriends(t, database, ctx, ben, cam)
-	makeFriends(t, database, ctx, ana, dee)
-
 	both := createTestSpace(t, database, ctx, ana.ID, "Both of us")
 	joinTestSpace(t, database, ctx, ana, ben, both)
 	onlyAna := createTestSpace(t, database, ctx, ana.ID, "Ana alone")
 	joinTestSpace(t, database, ctx, ana, cam, onlyAna)
-	dm, err := database.OpenDirect(ctx, ana.ID, ben.ID)
-	if err != nil {
+	gone := createTestSpace(t, database, ctx, ana.ID, "Gone")
+	joinTestSpace(t, database, ctx, ana, ben, gone)
+	if err := database.DeleteSpace(ctx, ana.ID, gone.ID, gone.Name); err != nil {
 		t.Fatal(err)
-	}
-
-	mutual, err := database.MutualFriends(ctx, ana.ID, ben.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(mutual) != 1 || mutual[0].UserID != cam.ID {
-		t.Fatalf("MutualFriends(ana, ben) = %#v, want only cam", mutual)
 	}
 
 	spaces, err := database.SharedSpaces(ctx, ana.ID, ben.ID)
@@ -121,11 +106,6 @@ func TestPersonProfileListsMutualFriendsAndSharedSpacesOnly(t *testing.T) {
 	}
 	if len(spaces) != 1 || spaces[0].ID != both.ID || spaces[0].Name != "Both of us" {
 		t.Fatalf("SharedSpaces(ana, ben) = %#v, want only %q", spaces, both.Name)
-	}
-	for _, space := range spaces {
-		if space.ID == dm.ID || space.ID == personalSpaceOf(t, database, ctx, ana.ID).ID || space.ID == personalSpaceOf(t, database, ctx, ben.ID).ID {
-			t.Fatalf("SharedSpaces lists a Personal or direct Space %s", space.ID)
-		}
 	}
 }
 

@@ -22,7 +22,7 @@ type SpaceProject struct {
 	Key         string     `json:"key"`
 	Description string     `json:"description"`
 	Position    int        `json:"position"`
-	IsDefault   bool       `json:"is_default"`
+	OwnerUserID string     `json:"owner_user_id"`
 	Role        string     `json:"role"`
 	TaskCount   int        `json:"task_count"`
 	DoneCount   int        `json:"done_count"`
@@ -48,14 +48,22 @@ const maxSpaceProjects = 500
 
 var spaceProjectKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,4}$`)
 
-const spaceProjectColumns = `p.id,p.space_id,p.name,p.key,p.description,p.position,p.is_default,
+const spaceProjectColumns = `p.id,p.space_id,p.name,p.key,p.description,p.position,
 	(SELECT count(*) FROM space_tasks t WHERE t.project_id=p.id AND t.archived_at IS NULL AND t.parent_task_id IS NULL AND t.status<>'canceled'),
 	(SELECT count(*) FROM space_tasks t WHERE t.project_id=p.id AND t.archived_at IS NULL AND t.parent_task_id IS NULL AND t.status='done'),
 	COALESCE(p.created_by_user_id,''),p.revision,p.archived_at,p.created_at,p.updated_at`
 
 func scanSpaceProject(row interface{ Scan(...any) error }, out *SpaceProject, creator *string) error {
-	return row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.Key, &out.Description, &out.Position, &out.IsDefault,
-		&out.TaskCount, &out.DoneCount, creator, &out.Revision, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt)
+	if err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.Key, &out.Description, &out.Position,
+		&out.TaskCount, &out.DoneCount, creator, &out.Revision, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt); err != nil {
+		return err
+	}
+	out.OwnerUserID = *creator
+	return nil
+}
+
+func canCreateProjects(access *memberAccess) bool {
+	return access.owner || access.base.Has(PermissionProjectsCreate)
 }
 
 func canManageTaskContent(access *memberAccess, creatorID, userID string) bool {
@@ -228,6 +236,9 @@ func (db *Database) CreateSpaceProject(ctx context.Context, userID, spaceID stri
 		if err != nil {
 			return err
 		}
+		if !canCreateProjects(access) {
+			return ErrSpaceForbidden
+		}
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "space-projects:"+spaceID); err != nil {
 			return err
 		}
@@ -276,8 +287,7 @@ func (db *Database) UpdateSpaceProject(ctx context.Context, userID, spaceID, pro
 			return err
 		}
 		var revision int64
-		var isDefault bool
-		err = tx.QueryRowContext(ctx, `SELECT revision,is_default FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&revision, &isDefault)
+		err = tx.QueryRowContext(ctx, `SELECT revision FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&revision)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
@@ -337,7 +347,7 @@ func (db *Database) UpdateSpaceProject(ctx context.Context, userID, spaceID, pro
 			}
 		}
 		if input.Archived != nil {
-			if !admin || isDefault {
+			if !admin {
 				return ErrSpaceForbidden
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE space_projects SET archived_at=CASE WHEN $3 THEN COALESCE(archived_at,now()) END WHERE space_id=$1 AND id=$2`, spaceID, projectID, *input.Archived); err != nil {
@@ -365,8 +375,8 @@ func (db *Database) DeleteSpaceProject(ctx context.Context, userID, spaceID, pro
 		if err != nil {
 			return err
 		}
-		var isDefault bool
-		err = tx.QueryRowContext(ctx, `SELECT is_default FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&isDefault)
+		var exists bool
+		err = tx.QueryRowContext(ctx, `SELECT true FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&exists)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
@@ -376,8 +386,8 @@ func (db *Database) DeleteSpaceProject(ctx context.Context, userID, spaceID, pro
 		if err := requireProjectAdminTx(ctx, tx, projectID, userID); err != nil {
 			return err
 		}
-		if isDefault {
-			return ErrDefaultProjectProtected
+		if err := deleteProjectAgentChannelsTx(ctx, tx, spaceID, userID, projectID); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_projects WHERE space_id=$1 AND id=$2`, spaceID, projectID); err != nil {
 			return err

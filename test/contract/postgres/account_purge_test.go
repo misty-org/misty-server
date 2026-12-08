@@ -24,8 +24,8 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	personal := personalSpace(t, database, ctx, alice.ID)
-	photo := createTestImage(t, database, alice.ID, personal.ID, "photo.jpg", "a")
+	home := createTestSpace(t, database, ctx, alice.ID, "Home")
+	photo := createTestImage(t, database, alice.ID, home.ID, "photo.jpg", "a")
 
 	studio := createTestSpace(t, database, ctx, alice.ID, "Studio")
 	join(t, database, ctx, alice.ID, studio.ID, bob)
@@ -36,13 +36,13 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	exec(t, database, `INSERT INTO space_notes(id,space_id,creator_user_id,visibility) VALUES('note-1',$1,$2,'private')`, personal.ID, alice.ID)
+	exec(t, database, `INSERT INTO space_notes(id,space_id,creator_user_id,visibility) VALUES('note-1',$1,$2,'private')`, home.ID, alice.ID)
 	if _, err := addTestSpaceAgent(ctx, database, alice.ID, club.ID, "agent-1", "Writer"); err != nil {
 		t.Fatal(err)
 	}
 
 	before := map[string][]any{
-		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`: {personal.SecurityDomainID},
+		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`: {home.SecurityDomainID},
 	}
 	for query, args := range before {
 		if n := count(t, database, query, args...); n == 0 {
@@ -70,16 +70,16 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 	if err := database.CompleteAccountDeletion(ctx, requestID); err != nil {
 		t.Fatal(err)
 	}
-	purgeSpaces(t, database, ctx, personal.ID)
+	purgeSpaces(t, database, ctx, home.ID)
 
 	if owner := text(t, database, `SELECT owner_user_id FROM spaces WHERE id=$1`, studio.ID); owner != bob.ID {
 		t.Fatalf("Studio's owner = %v", owner)
 	}
 	gone := map[string][]any{
-		`SELECT count(*) FROM spaces WHERE id=$1`:                        {personal.ID},
+		`SELECT count(*) FROM spaces WHERE id=$1`:                        {home.ID},
 		`SELECT count(*) FROM space_message_attachments WHERE id=$1`:     {photo.ID},
-		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`: {personal.SecurityDomainID},
-		`SELECT count(*) FROM security_domains WHERE id=$1`:              {personal.SecurityDomainID},
+		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`: {home.SecurityDomainID},
+		`SELECT count(*) FROM security_domains WHERE id=$1`:              {home.SecurityDomainID},
 		`SELECT count(*) FROM space_members WHERE user_id=$1`:            {alice.ID},
 		`SELECT count(*) FROM space_notes WHERE id=$1`:                   {"note-1"},
 	}
@@ -161,7 +161,7 @@ func join(t *testing.T, database *Database, ctx context.Context, ownerID, spaceI
 	}
 }
 
-func purgeSpaces(t *testing.T, database *Database, ctx context.Context, personalID string) {
+func purgeSpaces(t *testing.T, database *Database, ctx context.Context, ownedID string) {
 	t.Helper()
 	ids, err := database.DueSpacePurges(ctx, 100)
 	if err != nil {
@@ -173,8 +173,8 @@ func purgeSpaces(t *testing.T, database *Database, ctx context.Context, personal
 		}
 		if keys, err := database.SpacePurgeObjectKeys(ctx, id); err != nil {
 			t.Fatal(err)
-		} else if id == personalID && len(keys) == 0 {
-			t.Fatal("the personal Space's Library objects were not listed for deletion")
+		} else if id == ownedID && len(keys) == 0 {
+			t.Fatal("the owned Space's Library objects were not listed for deletion")
 		}
 		if err := database.DeleteSpaceData(ctx, id); err != nil {
 			t.Fatalf("delete Space %s: %v", id, err)

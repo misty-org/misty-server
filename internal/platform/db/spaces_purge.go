@@ -15,7 +15,6 @@ func (db *Database) PurgeExpiredSpaceData(ctx context.Context, limit int) (int64
 			{"space_messages", "expires_at<=NOW()"},
 			{"space_invitations", "expires_at<=NOW()"},
 			{"realtime_tickets", "expires_at<=NOW() OR consumed_at IS NOT NULL"},
-			{"space_resolve_tickets", "expires_at<=NOW() OR consumed_at IS NOT NULL"},
 		} {
 			result, err := tx.ExecContext(ctx, `DELETE FROM `+expired.table+` WHERE ctid IN (SELECT ctid FROM `+expired.table+` WHERE `+expired.condition+` LIMIT $1)`, limit)
 			if err != nil {

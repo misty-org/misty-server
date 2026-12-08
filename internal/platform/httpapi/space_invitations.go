@@ -35,8 +35,8 @@ func (s *SpacesService) Invite() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			Email  string `json:"email"`
-			UserID string `json:"user_id"`
+			Email    string `json:"email"`
+			Username string `json:"username"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
@@ -47,9 +47,9 @@ func (s *SpacesService) Invite() http.HandlerFunc {
 			return
 		}
 		var invite *db.SpaceInvitation
-		if body.UserID != "" {
-			invite, err = s.database.InviteFriendToSpaceWithToken(
-				r.Context(), userID, spaceID, body.UserID, security.HashToken(token),
+		if strings.TrimSpace(body.Username) != "" {
+			invite, err = s.database.InviteUsernameToSpaceWithToken(
+				r.Context(), userID, spaceID, body.Username, security.HashToken(token),
 			)
 		} else {
 			invite, err = s.database.InviteToSpaceWithToken(

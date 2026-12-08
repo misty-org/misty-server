@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"net/http"
 	"net/url"
@@ -10,67 +9,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/misty-org/misty-server/internal/platform/db"
 )
-
-func (s *SocialService) DirectCall() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		var body struct {
-			State       string            `json:"state"`
-			Video       bool              `json:"video"`
-			SealedKeys  map[string]string `json:"sealed_keys"`
-			SenderKeyID string            `json:"sender_key_id"`
-		}
-		if decodeJSON(w, r, &body) != nil {
-			return
-		}
-		if !directCallStates[body.State] ||
-			len(body.SealedKeys) > 100 || len(body.SenderKeyID) > 64 {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
-			return
-		}
-		for keyID, sealed := range body.SealedKeys {
-			if len(keyID) > 64 || len(sealed) > 512 {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
-				return
-			}
-		}
-		dmID := chi.URLParam(r, "dmID")
-		allowed, err := s.database.CanJoinCall(r.Context(), userID, "dm:"+dmID)
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		if !allowed {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
-			return
-		}
-		members, err := s.database.DirectMemberIDs(r.Context(), userID, dmID)
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		others := []string{}
-		for _, id := range members {
-			if id != userID || body.State == "answered" {
-				others = append(others, id)
-			}
-		}
-		payload, _ := json.Marshal(map[string]any{"type": "call", "dm_id": dmID, "room": "dm:" + dmID, "from": userID,
-			"state": body.State, "video": body.Video, "sealed_keys": body.SealedKeys, "sender_key_id": body.SenderKeyID})
-		if s.realtime != nil {
-			s.realtime.SendToUsers(others, payload)
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}
-}
-
-var directCallStates = map[string]bool{
-	"ringing": true, "ended": true, "declined": true, "answered": true, "busy": true,
-}
 
 const callRoomCheckTimeout = 3 * time.Second
 
@@ -94,12 +35,12 @@ func (s *SocialService) CallToken() http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_room"})
 			return
 		}
-		allowed, err := s.database.CanJoinCall(r.Context(), userID, room)
+		grant, err := s.database.CallGrant(r.Context(), userID, room)
 		if err != nil {
 			writeSpaceError(w, err)
 			return
 		}
-		if !allowed {
+		if !grant.Join {
 			writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
 			return
 		}
@@ -118,16 +59,21 @@ func (s *SocialService) CallToken() http.HandlerFunc {
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "room_full"})
 			return
 		}
+		sources := callPublishSources(grant)
+		video := map[string]any{
+			"room": room, "roomJoin": true, "canPublish": len(sources) > 0, "canSubscribe": true, "canPublishData": true,
+			"canUpdateOwnMetadata": true,
+		}
+		if len(sources) > 0 {
+			video["canPublishSources"] = sources
+		}
 		now := time.Now()
 		claims := jwt.MapClaims{
-			"iss": s.liveKitKey,
-			"sub": userID,
-			"nbf": now.Add(-10 * time.Second).Unix(),
-			"exp": now.Add(10 * time.Minute).Unix(),
-			"video": map[string]any{
-				"room": room, "roomJoin": true, "canPublish": true, "canSubscribe": true, "canPublishData": true,
-				"canUpdateOwnMetadata": true,
-			},
+			"iss":   s.liveKitKey,
+			"sub":   userID,
+			"nbf":   now.Add(-10 * time.Second).Unix(),
+			"exp":   now.Add(10 * time.Minute).Unix(),
+			"video": video,
 		}
 		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(s.liveKitSecret))
 		if err != nil {
@@ -142,37 +88,16 @@ func (s *SocialService) CallToken() http.HandlerFunc {
 	}
 }
 
-func (s *SocialService) CallKey() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		var body struct {
-			PublicKey string `json:"public_key"`
-		}
-		if decodeJSON(w, r, &body) != nil {
-			return
-		}
-		if err := s.database.PutCallKey(r.Context(), userID, chi.URLParam(r, "keyID"), body.PublicKey); err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
+func callPublishSources(grant db.CallGrant) []string {
+	sources := []string{}
+	if grant.Speak {
+		sources = append(sources, "microphone")
 	}
-}
-
-func (s *SocialService) DirectCallKeys() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		keys, err := s.database.DirectCallKeys(r.Context(), userID, chi.URLParam(r, "dmID"))
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
+	if grant.Video {
+		sources = append(sources, "camera")
 	}
+	if grant.Screen {
+		sources = append(sources, "screen_share", "screen_share_audio")
+	}
+	return sources
 }

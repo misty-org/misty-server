@@ -62,13 +62,13 @@ func projectForAgents(ctx context.Context, database *Database, userID, spaceID s
 	if err != nil {
 		return "", err
 	}
-	for _, project := range projects {
-		if !project.IsDefault {
-			return project.ID, nil
-		}
+	if len(projects) > 0 {
+		return projects[0].ID, nil
 	}
-	name := "Agents"
-	project, err := database.CreateSpaceProject(ctx, userID, spaceID, SpaceProjectInput{Name: &name})
+	if err := letMakeProjects(ctx, database, spaceID, userID); err != nil {
+		return "", err
+	}
+	project, err := database.CreateSpaceProject(ctx, userID, spaceID, projectNamed("Agents"))
 	if err != nil {
 		return "", err
 	}

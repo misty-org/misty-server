@@ -22,7 +22,7 @@ func pinnedIDs(t *testing.T, f channelsFixture, user *User, conversationID strin
 	return out
 }
 
-func TestPinningIsForThoseWhoManageMessages(t *testing.T) {
+func TestPinningIsForThoseWhoMayPin(t *testing.T) {
 	f := newChannelsFixture(t, "pins-rights")
 	channel := f.channel(t, "announcements")
 	first := f.say(t, f.rest, channel.ID, "first")
@@ -40,7 +40,11 @@ func TestPinningIsForThoseWhoManageMessages(t *testing.T) {
 	if err := f.database.SetSpaceMessagePinned(f.ctx, f.owner.ID, f.space.ID, other.ID, first.ID, true); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("pinning a message in another channel: %v", err)
 	}
-	f.grant(t, f.crew, "Moderators", spaces.PermissionMessagesManage)
+	f.grant(t, f.crew, "Managers", spaces.PermissionMessagesManage)
+	if err := f.database.SetSpaceMessagePinned(f.ctx, f.crew.ID, f.space.ID, channel.ID, first.ID, true); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("managing messages without messages.pin pinned: %v", err)
+	}
+	f.grant(t, f.crew, "Moderators", spaces.PermissionMessagesPin)
 	for _, message := range []*SpaceMessage{first, second, first} {
 		if err := f.database.SetSpaceMessagePinned(f.ctx, f.crew.ID, f.space.ID, channel.ID, message.ID, true); err != nil {
 			t.Fatalf("a moderator pinned: %v", err)
@@ -96,24 +100,5 @@ func TestAChannelHoldsAtMostFiftyPins(t *testing.T) {
 	}
 	if got := pinnedIDs(t, f, f.crew, channel.ID); len(got) != 50 {
 		t.Fatalf("pins = %d", len(got))
-	}
-}
-
-func TestPinsInASharedSpaceGroupStillNeedAModerator(t *testing.T) {
-	f := newChannelsFixture(t, "pins-group")
-	group, err := f.database.CreateGroupDirectConversation(f.ctx, f.rest.ID, f.space.ID, []string{f.crew.ID, f.owner.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	message := f.say(t, f.crew, group.ID, "remember this")
-	err = f.database.SetSpaceMessagePinned(f.ctx, f.rest.ID, f.space.ID, group.ID, message.ID, true)
-	if !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a group in a shared Space still needs messages.manage to pin: %v", err)
-	}
-	if err := f.database.SetSpaceMessagePinned(f.ctx, f.owner.ID, f.space.ID, group.ID, message.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if got := pinnedIDs(t, f, f.rest, group.ID); len(got) != 1 {
-		t.Fatalf("group pins = %v", got)
 	}
 }

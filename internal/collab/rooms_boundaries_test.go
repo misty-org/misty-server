@@ -42,19 +42,18 @@ func TestAPurgedRoomClosesEveryoneAndOnlyThatRoom(t *testing.T) {
 	}
 }
 
-func TestALoweredFileAccessClosesAnEditorButLeavesAViewer(t *testing.T) {
+func TestARecheckClosesOnlyWhoeverLostAccess(t *testing.T) {
 	w := newWorld(t)
-	w.files["drv_a"] = admit.FileAccess{Read: true, Write: true}
-	editor, _ := opened(t, w, "editor", "person-ana", "drv_a", map[string]any{"file": "drv_a"})
-	w.files["drv_a"] = admit.FileAccess{Read: true}
-	viewer, _ := opened(t, w, "viewer", "person-sam", "drv_a", nil)
+	leaving, _ := opened(t, w, "leaving", "person-sam", "shared", nil)
+	staying, _ := opened(t, w, "staying", "person-ana", "shared", nil)
+	w.members["sam"] = false
 	w.rooms.Control([]byte(`{"type":"collab.access_recheck"}`))
-	if code := editor.waitClosed(t); code != wire.CloseAccessChanged {
-		t.Fatalf("a lowered editor closed with %d", code)
+	if code := leaving.waitClosed(t); code != wire.CloseAccessChanged {
+		t.Fatalf("a removed member closed with %d", code)
 	}
 	select {
-	case <-viewer.closed:
-		t.Fatal("a viewer whose access held was closed")
+	case <-staying.closed:
+		t.Fatal("a member whose access held was closed")
 	case <-time.After(200 * time.Millisecond):
 	}
 }
@@ -161,9 +160,11 @@ func TestReadingARoomNobodyHoldsLoadsItsSavedDocument(t *testing.T) {
 func TestOnlyAnEditorChangesARoomAndOnlyWithinTheFrameLimit(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	w.files["drv_view"] = admit.FileAccess{Read: true}
-	if err := w.rooms.Change(ctx, "person-ana", "sp_one", "drv_view", textUpdate(t, "x"), []byte(`{"file":"drv_view"}`)); admit.CodeOf(err) != wire.CloseForbidden {
-		t.Fatalf("a viewer changed a file room: %v", err)
+	if err := w.rooms.Change(ctx, "integration-reader", "sp_one", "bot:view", textUpdate(t, "x"), nil); admit.CodeOf(err) != wire.CloseForbidden {
+		t.Fatalf("a viewer changed a room: %v", err)
+	}
+	if err := w.rooms.Change(ctx, "person-ana", "sp_one", "file", textUpdate(t, "x"), []byte(`{"file":"drv_a"}`)); admit.CodeOf(err) != wire.CloseBadOpen {
+		t.Fatalf("a plain file room was changed: %v", err)
 	}
 	if err := w.rooms.Change(ctx, "person-ana", "sp_one", "big", make([]byte, wire.MaxFrameBytes+1), nil); admit.CodeOf(err) != wire.CloseTooLarge {
 		t.Fatalf("an oversized change was taken: %v", err)

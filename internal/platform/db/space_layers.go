@@ -16,7 +16,6 @@ func validVisibility(visibility string) bool {
 }
 
 var visibilityTables = withSpaceItemVisibility(map[string][3]string{
-	"node":  {"space_nodes", "uploader_user_id", "id"},
 	"agent": {"space_agents", "owner_user_id", "agent_id"},
 })
 
@@ -69,9 +68,6 @@ func purgeSpaceMemberTx(ctx context.Context, tx *sql.Tx, spaceID, userID string)
 			WHERE note_id=$1 AND lifecycle_state IN ('ready','unreferenced')`, noteID); err != nil {
 			return err
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM space_nodes WHERE space_id=$1 AND uploader_user_id=$2 AND visibility='private'`, spaceID, userID); err != nil {
-		return err
 	}
 	return nil
 }

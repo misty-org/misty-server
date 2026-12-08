@@ -110,9 +110,9 @@ func TestOwnershipPassesOnlyFromTheOwnerToAMember(t *testing.T) {
 	if err := f.database.TransferSpaceOwnership(f.ctx, f.owner.ID, f.space.ID, f.stranger.ID); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("the Space went to a stranger: %v", err)
 	}
-	personal := personalSpace(t, f.database, f.ctx, f.owner.ID)
-	if err := f.database.TransferSpaceOwnership(f.ctx, f.owner.ID, personal.ID, f.crew.ID); !errors.Is(err, ErrDefaultSpaceProtected) {
-		t.Fatalf("Personal changed hands: %v", err)
+	own := createTestSpace(t, f.database, f.ctx, f.owner.ID, "Own")
+	if err := f.database.TransferSpaceOwnership(f.ctx, f.owner.ID, own.ID, f.crew.ID); !errors.Is(err, ErrSpaceNotFound) {
+		t.Fatalf("a Space went to someone who isn't in it: %v", err)
 	}
 	if err := f.database.TransferSpaceOwnership(f.ctx, f.owner.ID, f.space.ID, f.crew.ID); err != nil {
 		t.Fatal(err)

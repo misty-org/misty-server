@@ -109,19 +109,12 @@ func TestAPrivateChannelsDeletionIsToldOnlyToItsReaders(t *testing.T) {
 	}
 }
 
-func TestChannelManagersDeleteChannelsButNeverDirectConversations(t *testing.T) {
+func TestChannelManagersDeleteChannels(t *testing.T) {
 	f := newChannelsFixture(t, "channel-delete-direct")
 	f.grant(t, f.crew, "Builders", spaces.PermissionChannelsManage)
 	channel := f.channel(t, "Builds")
 	if err := f.database.DeleteOrClearSpaceConversation(f.ctx, f.crew.ID, f.space.ID, channel.ID); err != nil {
 		t.Fatalf("a channel manager deleted a channel: %v", err)
-	}
-	direct, err := f.database.DirectMemberConversation(f.ctx, f.owner.ID, f.space.ID, f.rest.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.database.DeleteOrClearSpaceConversation(f.ctx, f.owner.ID, f.space.ID, direct.ID); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("the owner deleted a direct conversation: %v", err)
 	}
 }
 

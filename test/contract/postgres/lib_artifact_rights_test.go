@@ -216,8 +216,7 @@ func TestLibArtifactsKeepTheAgentAndProjectThatMadeThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := "Launch"
-	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: &name})
+	project, err := f.makeProject(t, f.crew, projectNamed("Launch"))
 	if err != nil {
 		t.Fatal(err)
 	}

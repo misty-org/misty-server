@@ -53,7 +53,6 @@ type SpaceTaskDetail struct {
 	Links       []SpaceTaskLink       `json:"links"`
 	Attachments []SpaceTaskAttachment `json:"attachments"`
 	Ancestors   []SpaceTaskSummary    `json:"ancestors"`
-	TimeEntries []SpaceTaskTimeEntry  `json:"time_entries"`
 }
 
 type SpaceTaskQuery struct {
@@ -210,7 +209,7 @@ func (db *Database) SpaceTasks(ctx context.Context, userID, spaceID string, quer
 
 func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID string) (*SpaceTaskDetail, error) {
 	out := &SpaceTaskDetail{Subtasks: []SpaceTask{}, Comments: []SpaceTaskComment{}, Activity: []SpaceTaskActivity{},
-		Relations: []SpaceTaskRelation{}, Links: []SpaceTaskLink{}, Attachments: []SpaceTaskAttachment{}, Ancestors: []SpaceTaskSummary{}, TimeEntries: []SpaceTaskTimeEntry{}}
+		Relations: []SpaceTaskRelation{}, Links: []SpaceTaskLink{}, Attachments: []SpaceTaskAttachment{}, Ancestors: []SpaceTaskSummary{}}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
 			return err
@@ -253,8 +252,7 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 				return err
 			}
 		}
-		out.TimeEntries, err = spaceTaskTimeTx(ctx, tx, taskID)
-		return err
+		return nil
 	})
 	if err != nil {
 		return nil, err

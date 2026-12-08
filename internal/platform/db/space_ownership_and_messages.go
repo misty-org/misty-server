@@ -15,12 +15,8 @@ func (db *Database) TransferSpaceOwnership(ctx context.Context, ownerID, spaceID
 		if err := requireSpaceOwnerTx(ctx, tx, spaceID, ownerID); err != nil {
 			return err
 		}
-		var isDefault bool
-		if err := tx.QueryRowContext(ctx, `SELECT is_default FROM spaces WHERE id=$1 FOR UPDATE`, spaceID).Scan(&isDefault); err != nil {
+		if _, err := tx.ExecContext(ctx, `SELECT 1 FROM spaces WHERE id=$1 FOR UPDATE`, spaceID); err != nil {
 			return err
-		}
-		if isDefault {
-			return ErrDefaultSpaceProtected
 		}
 		var role string
 		if err := tx.QueryRowContext(ctx, `SELECT role FROM space_members WHERE space_id=$1 AND user_id=$2 FOR UPDATE`, spaceID, memberID).Scan(&role); errors.Is(err, sql.ErrNoRows) {

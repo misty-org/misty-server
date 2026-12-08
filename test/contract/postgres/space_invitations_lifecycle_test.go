@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
@@ -24,7 +25,7 @@ func pendingInviteIDs(t *testing.T, database *Database, ctx context.Context, act
 func TestInvitationLinksPreviewRefreshAndRevoke(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "invite_link", 2)
+	people := newPeople(t, database, "invite_link", 2)
 	owner, outsider := people[0], people[1]
 	space := createTestSpace(t, database, ctx, owner.ID, "Garden club")
 	if _, err := database.InviteToSpaceWithToken(ctx, owner.ID, space.ID, "", "token-blank"); !errors.Is(err, ErrSpaceInvalid) {
@@ -90,7 +91,7 @@ func TestInvitationLinksPreviewRefreshAndRevoke(t *testing.T) {
 func TestInvitationsAnswerOnlyTheirInviteeOnce(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "invite_answer", 3)
+	people := newPeople(t, database, "invite_answer", 3)
 	owner, guest, other := people[0], people[1], people[2]
 	space := createTestSpace(t, database, ctx, owner.ID, "Book club")
 	invite, err := database.InviteToSpaceWithToken(ctx, owner.ID, space.ID, guest.Email, "token-guest")
@@ -143,29 +144,46 @@ func TestInvitationsAnswerOnlyTheirInviteeOnce(t *testing.T) {
 	}
 }
 
-func TestFriendInvitationsKeepTheEmailPrivate(t *testing.T) {
+func TestUsernameInvitationsKeepTheEmailPrivate(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := directPeople(t, database, "invite_friend", 3)
-	owner, friend, stranger := people[0], people[1], people[2]
+	people := newPeople(t, database, "invite_friend", 4)
+	owner, friend, stranger, blocker := people[0], people[1], people[2], people[3]
 	space := createTestSpace(t, database, ctx, owner.ID, "Band")
-	if _, err := database.InviteFriendToSpaceWithToken(ctx, owner.ID, space.ID, " ", "token-none"); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("inviting no friend error = %v, want ErrSpaceInvalid", err)
+	if _, err := database.InviteUsernameToSpaceWithToken(ctx, owner.ID, space.ID, " ", "token-none"); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("inviting no username error = %v, want ErrSpaceInvalid", err)
 	}
-	if _, err := database.InviteFriendToSpaceWithToken(ctx, owner.ID, space.ID, stranger.ID, "token-stranger"); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("inviting a stranger by account error = %v, want ErrSpaceForbidden", err)
+	if _, err := database.InviteUsernameToSpaceWithToken(ctx, owner.ID, space.ID, "nobody_here", "token-nobody"); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("inviting an unknown username error = %v, want ErrUserNotFound", err)
 	}
-	makeFriends(t, database, ctx, owner, friend)
-	invite, err := database.InviteFriendToSpaceWithToken(ctx, owner.ID, space.ID, friend.ID, "token-friend")
+	if err := database.Block(ctx, blocker.ID, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.InviteUsernameToSpaceWithToken(ctx, owner.ID, space.ID, blocker.Username, "token-blocked"); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("inviting someone who blocked the inviter error = %v, want ErrSpaceForbidden", err)
+	}
+	if _, err := database.InviteToSpaceWithToken(ctx, owner.ID, space.ID, blocker.Email, "token-blocked-email"); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("inviting someone who blocked the inviter by email error = %v, want ErrSpaceForbidden", err)
+	}
+	if err := database.Block(ctx, owner.ID, stranger.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.InviteUsernameToSpaceWithToken(ctx, owner.ID, space.ID, stranger.Username, "token-stranger"); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("inviting someone the inviter blocked error = %v, want ErrSpaceForbidden", err)
+	}
+	invite, err := database.InviteUsernameToSpaceWithToken(ctx, owner.ID, space.ID, " "+strings.ToUpper(friend.Username)+" ", "token-friend")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !invite.ByAccount || invite.InvitedEmail != "" || invite.InvitedUserID == nil || *invite.InvitedUserID != friend.ID {
-		t.Fatalf("friend invite = %#v, want by account with the email hidden", invite)
+		t.Fatalf("username invite = %#v, want by account with the email hidden", invite)
 	}
 	pending, err := database.PendingSpaceInvitations(ctx, owner.ID, space.ID)
 	if err != nil || len(pending) != 1 || pending[0].InvitedEmail != "" || !pending[0].ByAccount {
-		t.Fatalf("PendingSpaceInvitations = %#v, %v; want the friend's email hidden", pending, err)
+		t.Fatalf("PendingSpaceInvitations = %#v, %v; want the invitee's email hidden", pending, err)
+	}
+	if _, err := database.RespondToSpaceInvite(ctx, stranger.ID, invite.ID, true); err == nil {
+		t.Fatal("someone else answered an invitation bound to another account")
 	}
 	if _, err := database.RespondToSpaceInvite(ctx, friend.ID, invite.ID, true); err != nil {
 		t.Fatal(err)

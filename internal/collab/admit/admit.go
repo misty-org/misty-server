@@ -56,7 +56,6 @@ type Gate struct {
 	VerifyIntegration func(token string) (IntegrationToken, error)
 	Member            func(ctx context.Context, spaceID, userID string) (Member, error)
 	SpaceExists       func(ctx context.Context, spaceID string) (bool, error)
-	File              func(ctx context.Context, spaceID, itemID, userID string) (FileAccess, error)
 	Sealed            func(ctx context.Context, spaceID, projectID, fileID, userID string) (FileAccess, error)
 }
 
@@ -110,7 +109,7 @@ func (g Gate) Authenticate(token string) (Who, error) {
 	return Who{}, Refuse(wire.CloseUnauthorized, "the token is missing, expired or not recognized")
 }
 
-func (g Gate) Check(ctx context.Context, who Who, spaceID, key, fileID string) (Grant, error) {
+func (g Gate) Check(ctx context.Context, who Who, spaceID, key string) (Grant, error) {
 	grant := Grant{Who: who, Role: RoleEdit}
 	switch who.Kind {
 	case KindPerson:
@@ -121,9 +120,6 @@ func (g Gate) Check(ctx context.Context, who Who, spaceID, key, fileID string) (
 		grant.Who.Identity.Name, grant.Who.Identity.Avatar, grant.Who.Identity.Tone = member.Name, member.Avatar, member.Tone
 	case KindIntegration:
 		integration := who.Integration
-		if fileID != "" {
-			return Grant{}, Refuse(wire.CloseForbidden, "an integration has rooms only, not the drive")
-		}
 		if integration.SpaceID != spaceID || !strings.HasPrefix(key, integration.KeyPrefix) {
 			return Grant{}, Refuse(wire.CloseForbidden, "this integration has no access to this room")
 		}
@@ -150,23 +146,6 @@ func (g Gate) Check(ctx context.Context, who Who, spaceID, key, fileID string) (
 	default:
 		return Grant{}, Refuse(wire.CloseUnauthorized, "the token is not recognized")
 	}
-	if fileID == "" {
-		return grant, nil
-	}
-	userID := ""
-	if who.Kind == KindPerson {
-		userID = who.ID
-	}
-	access, err := g.File(ctx, spaceID, fileID, userID)
-	if err != nil {
-		return Grant{}, spaceRefusal(err)
-	}
-	if !access.Read {
-		return Grant{}, Refuse(wire.CloseForbidden, "no access to this file")
-	}
-	if !access.Write {
-		grant.Role = RoleView
-	}
 	return grant, nil
 }
 
@@ -177,7 +156,7 @@ func (g Gate) CheckSealed(ctx context.Context, who Who, spaceID, projectID, file
 	if g.Sealed == nil || projectID == "" || fileID == "" {
 		return Grant{}, Refuse(wire.CloseForbidden, "sealed rooms aren't open here")
 	}
-	grant, err := g.Check(ctx, who, spaceID, "", "")
+	grant, err := g.Check(ctx, who, spaceID, "")
 	if err != nil {
 		return Grant{}, err
 	}

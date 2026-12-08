@@ -57,7 +57,7 @@ func spaceMessages(p *apitest.Person, space string) []message {
 type conversation struct {
 	ID          string   `json:"id"`
 	Title       string   `json:"title"`
-	Voice       bool     `json:"voice"`
+	Kind        string   `json:"kind"`
 	CategoryID  *string  `json:"category_id"`
 	Position    int      `json:"position"`
 	Permissions []string `json:"permissions"`

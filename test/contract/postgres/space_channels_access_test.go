@@ -68,14 +68,6 @@ func TestChannelManagersRenameAndRestrictButCannotGrantWhatTheyLack(t *testing.T
 	if _, err := f.database.SetSpaceConversationOverwrites(f.ctx, f.crew.ID, f.space.ID, channel.ID, nil); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("a manager who can't read it reopened a hidden channel: %v", err)
 	}
-
-	pair, err := f.database.DirectMemberConversation(f.ctx, f.owner.ID, f.space.ID, f.crew.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.database.SetSpaceConversationOverwrites(f.ctx, f.owner.ID, f.space.ID, pair.ID, nil); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("overwrites on a direct conversation: %v", err)
-	}
 }
 
 func TestNoteAccessFollowsItsVisibility(t *testing.T) {
@@ -121,18 +113,67 @@ func TestNoteAccessFollowsItsVisibility(t *testing.T) {
 	}
 }
 
-func TestSpaceNodesAreForMembersWhoRead(t *testing.T) {
-	f := newChannelsFixture(t, "space-nodes")
-	if nodes, err := f.database.SpaceNodes(f.ctx, f.rest.ID, f.space.ID); err != nil || len(nodes) != 0 {
-		t.Fatalf("a new Space's nodes = %#v, %v", nodes, err)
+func TestMemberOverwritesLetOnePersonInOrKeepThemOut(t *testing.T) {
+	f := newChannelsFixture(t, "member-overwrites")
+	channel := f.channel(t, "backroom")
+	everyone := f.everyone(t)
+	if _, err := f.database.SetSpaceConversationOverwrites(f.ctx, f.owner.ID, f.space.ID, channel.ID, []SpaceConversationOverwrite{
+		{UserID: f.stranger.ID, Allow: []string{spaces.PermissionMessagesRead}},
+	}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("an overwrite for someone outside the Space: %v", err)
 	}
-	if _, err := f.database.SpaceNodes(f.ctx, f.stranger.ID, f.space.ID); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a stranger listed nodes: %v", err)
+	if _, err := f.database.SetSpaceConversationOverwrites(f.ctx, f.owner.ID, f.space.ID, channel.ID, []SpaceConversationOverwrite{
+		{RoleID: everyone.ID, UserID: f.crew.ID, Allow: []string{spaces.PermissionMessagesRead}},
+	}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("an overwrite naming a role and a member at once: %v", err)
 	}
-	if _, err := f.database.SpaceNodeSecret(f.ctx, f.rest.ID, f.space.ID, "node_missing"); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("a missing node's secret: %v", err)
+	set, err := f.database.SetSpaceConversationOverwrites(f.ctx, f.owner.ID, f.space.ID, channel.ID, []SpaceConversationOverwrite{
+		{RoleID: everyone.ID, Deny: []string{spaces.PermissionMessagesRead}},
+		{UserID: f.crew.ID, Allow: []string{spaces.PermissionMessagesRead}, Deny: []string{spaces.PermissionMessagesReact}},
+	})
+	if err != nil || len(set.Overwrites) != 2 || set.Overwrites[0].RoleID != everyone.ID || set.Overwrites[1].UserID != f.crew.ID ||
+		set.Overwrites[1].RoleID != "" {
+		t.Fatalf("setting a role's and a member's overwrites = %#v, %v", set, err)
 	}
-	if _, err := f.database.SpaceNodeSecret(f.ctx, f.stranger.ID, f.space.ID, "node_missing"); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a stranger asked for a node's secret: %v", err)
+	message, _, err := f.database.TestingCreateSpaceConversationMessageWithReferences(f.ctx, f.crew.ID, f.space.ID, channel.ID, []MessageSpan{{Type: "text", Text: "in"}}, nil, nil, "")
+	if err != nil {
+		t.Fatalf("the member let in by name couldn't post: %v", err)
+	}
+	if _, err := f.database.AddSpaceConversationMessageReaction(f.ctx, f.crew.ID, f.space.ID, channel.ID, message.ID, "👍"); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("a member denied reactions by name reacted: %v", err)
+	}
+	if _, _, err := f.database.TestingCreateSpaceConversationMessageWithReferences(f.ctx, f.rest.ID, f.space.ID, channel.ID, []MessageSpan{{Type: "text", Text: "out"}}, nil, nil, ""); !errors.Is(err, ErrSpaceNotFound) {
+		t.Fatalf("another member reached a channel opened to one person: %v", err)
+	}
+	crewRole := f.role(t, "Insiders")
+	if _, err := f.database.SetSpaceMemberRoles(f.ctx, f.owner.ID, f.space.ID, f.rest.ID, []string{crewRole.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.database.SetSpaceConversationOverwrites(f.ctx, f.owner.ID, f.space.ID, channel.ID, []SpaceConversationOverwrite{
+		{RoleID: everyone.ID, Deny: []string{spaces.PermissionMessagesRead}},
+		{RoleID: crewRole.ID, Allow: []string{spaces.PermissionMessagesRead}},
+		{UserID: f.rest.ID, Deny: []string{spaces.PermissionMessagesRead}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.database.SpacePinnedMessages(f.ctx, f.rest.ID, f.space.ID, channel.ID); !errors.Is(err, ErrSpaceNotFound) {
+		t.Fatalf("a member kept out by name read through a role's allow: %v", err)
+	}
+	if _, err := f.database.SetSpaceConversationOverwrites(f.ctx, f.owner.ID, f.space.ID, channel.ID, []SpaceConversationOverwrite{
+		{UserID: f.crew.ID, Deny: []string{spaces.PermissionMessagesWrite}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.database.LeaveSpace(f.ctx, f.crew.ID, f.space.ID); err != nil {
+		t.Fatal(err)
+	}
+	conversations, err := f.database.SpaceConversations(f.ctx, f.owner.ID, f.space.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, conversation := range conversations {
+		if conversation.ID == channel.ID && len(conversation.Overwrites) != 0 {
+			t.Fatalf("a member's overwrites outlived their leaving: %#v", conversation.Overwrites)
+		}
 	}
 }

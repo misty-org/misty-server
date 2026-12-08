@@ -8,7 +8,7 @@ import (
 
 	"github.com/misty-org/misty-server/internal/collab/admit"
 	"github.com/misty-org/misty-server/internal/collab/wire"
-	"github.com/misty-org/misty-server/internal/projectrepo"
+	"github.com/misty-org/misty-server/internal/seals"
 )
 
 const (
@@ -96,7 +96,7 @@ func (r *Room) refreshEpochs() {
 }
 
 func sealedEpoch(sealed []byte) (uint64, bool) {
-	return projectrepo.RoomEpoch(sealed)
+	return seals.RoomEpoch(sealed)
 }
 
 func (r *Room) joinSealed(s *Session) bool {

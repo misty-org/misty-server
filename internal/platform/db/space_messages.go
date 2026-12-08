@@ -26,9 +26,6 @@ func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID
 		if err := requireSpaceChannelWriteTx(ctx, tx, userID, spaceID, conversationID); err != nil {
 			return err
 		}
-		if err := requireDirectWritableTx(ctx, tx, userID, spaceID); err != nil {
-			return err
-		}
 		if err := validateRoleMentionsTx(ctx, tx, userID, spaceID, content, nil); err != nil {
 			return err
 		}
@@ -58,6 +55,15 @@ func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID
 			var exists bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_messages WHERE id=$1 AND space_id=$2 AND COALESCE(conversation_id,'')=$3 AND thread_root_id IS NULL)`, threadRootID, spaceID, conversationID).Scan(&exists); err != nil || !exists {
 				return ErrSpaceInvalid
+			}
+			var started bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_messages WHERE thread_root_id=$1)`, threadRootID).Scan(&started); err != nil {
+				return err
+			}
+			if !started {
+				if err := requireSpaceChannelPermissionTx(ctx, tx, userID, spaceID, conversationID, PermissionThreadsCreate); err != nil {
+					return err
+				}
 			}
 		}
 		if replyToMessageID != "" {
@@ -91,7 +97,7 @@ func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID
 				}
 			}
 			if span.AgentID != "" {
-				if err := requireConversationAgentMentionTx(ctx, tx, userID, spaceID, conversationID, span.AgentID); err != nil {
+				if err := requireAgentMentionTx(ctx, tx, userID, spaceID, span.AgentID); err != nil {
 					return err
 				}
 				agentMentions = append(agentMentions, span.AgentID)

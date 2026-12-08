@@ -51,7 +51,7 @@ func TestOwnedSpaceLimitDoesNotLimitJoining(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(standardSpaces(spaces)); got != spaceCountSample+1+(spaceCountSample+2) {
+	if got := len(spaces); got != spaceCountSample+1+(spaceCountSample+2) {
 		t.Fatalf("standard memberships = %d", got)
 	}
 }
@@ -119,8 +119,8 @@ func TestOwnershipDowngradeDoesNotRestrictSpaces(t *testing.T) {
 		}
 	}
 	spaces, err := database.ListSpaces(ctx, user.ID)
-	if err != nil || len(standardSpaces(spaces)) != spaceCountSample+1 {
-		t.Fatalf("Spaces after downgrade = %d, %v", len(standardSpaces(spaces)), err)
+	if err != nil || len(spaces) != spaceCountSample+1 {
+		t.Fatalf("Spaces after downgrade = %d, %v", len(spaces), err)
 	}
 	if _, err := database.TestingCreateSpace(ctx, user.ID, "Blocked after downgrade"); err != nil {
 		t.Fatalf("create after downgrade error = %v", err)

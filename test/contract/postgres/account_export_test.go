@@ -51,7 +51,7 @@ func TestAccountPortableExportIncludesAuthoredDataAndNoSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if export.FormatVersion != 3 || len(export.Spaces) != 3 ||
+	if export.FormatVersion != 3 || len(export.Spaces) != 2 ||
 		len(export.Journal) != 1 || export.Journal[0].Kind != "note" || len(export.Messages) != 1 ||
 		len(export.Assets) != 1 || export.Assets[0].Kind != "message_attachment" ||
 		len(export.Agents) != 1 || export.Agents[0].Name != "Writer" || export.Agents[0].SpaceID != fixture.spaceID {

@@ -61,3 +61,43 @@ func TestVoiceChannelCallsFollowWhoMayReadTheChannel(t *testing.T) {
 		}
 	}
 }
+
+func TestVoiceChannelPermissionsShapeWhatACallGrants(t *testing.T) {
+	f := newRolesFixture(t, "voice-grants")
+	everyone := f.everyone(t)
+	lounge, err := f.database.CreateSpaceVoiceChannel(f.ctx, f.owner.ID, f.space.ID, "Lounge", []SpaceConversationOverwrite{
+		{RoleID: everyone.ID, Deny: []string{spaces.PermissionVoiceVideo, spaces.PermissionVoiceScreen}},
+		{UserID: f.crew.ID, Deny: []string{spaces.PermissionVoiceConnect}},
+		{UserID: f.owner.ID, Deny: []string{spaces.PermissionVoiceSpeak}},
+	})
+	if err != nil {
+		t.Fatalf("CreateSpaceVoiceChannel error = %v", err)
+	}
+	room := "space:" + f.space.ID + ":voice:" + lounge.ID
+	grant, err := f.database.CallGrant(f.ctx, f.rest.ID, room)
+	if err != nil || grant != (CallGrant{Join: true, Speak: true}) {
+		t.Fatalf("a member's grant = %#v, %v, want joining and speaking only", grant, err)
+	}
+	if grant, err := f.database.CallGrant(f.ctx, f.crew.ID, room); err != nil || grant != (CallGrant{}) {
+		t.Fatalf("a member denied voice.connect = %#v, %v", grant, err)
+	}
+	if joined, err := f.database.CanJoinCall(f.ctx, f.crew.ID, room); err != nil || joined {
+		t.Fatalf("a member denied voice.connect joined: %v, %v", joined, err)
+	}
+	if grant, err := f.database.CallGrant(f.ctx, f.owner.ID, room); err != nil || grant != (CallGrant{Join: true, Speak: true, Video: true, Screen: true}) {
+		t.Fatalf("the owner's grant = %#v, %v, want everything", grant, err)
+	}
+	if err := f.database.RequireCallModerator(f.ctx, f.rest.ID, room, f.crew.ID); err == nil {
+		t.Fatal("a member without voice.mute moderated a call")
+	}
+	moderators := f.role(t, "Moderators", spaces.PermissionVoiceMute)
+	if _, err := f.database.SetSpaceMemberRoles(f.ctx, f.owner.ID, f.space.ID, f.rest.ID, []string{moderators.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.database.RequireCallModerator(f.ctx, f.rest.ID, room, f.crew.ID); err != nil {
+		t.Fatalf("a member with voice.mute couldn't moderate someone below them: %v", err)
+	}
+	if err := f.database.RequireCallModerator(f.ctx, f.rest.ID, room, f.owner.ID); err == nil {
+		t.Fatal("a moderator moderated the owner")
+	}
+}

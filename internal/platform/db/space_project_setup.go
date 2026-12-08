@@ -29,18 +29,13 @@ type SpaceProjectField struct {
 	Position      int      `json:"position"`
 }
 
-type SpaceProjectRule struct {
-	Event    string `json:"event"`
-	ColumnID string `json:"column_id"`
-}
-
 type SpaceProjectSetup struct {
 	ProjectID       string               `json:"project_id"`
 	Icon            string               `json:"icon"`
 	IncludeSubtasks bool                 `json:"include_subtasks"`
 	Columns         []SpaceProjectColumn `json:"columns"`
 	Fields          []SpaceProjectField  `json:"fields"`
-	Rules           []SpaceProjectRule   `json:"rules"`
+	Templates       []SpaceTaskTemplate  `json:"templates"`
 }
 
 type SpaceProjectColumnInput struct {
@@ -64,12 +59,11 @@ type SpaceProjectSetupInput struct {
 	IncludeSubtasks *bool                      `json:"include_subtasks"`
 	Columns         *[]SpaceProjectColumnInput `json:"columns"`
 	Fields          *[]SpaceProjectFieldInput  `json:"fields"`
-	Rules           *[]SpaceProjectRule        `json:"rules"`
+	Templates       *[]SpaceTaskTemplateInput  `json:"templates"`
 }
 
 var columnKinds = map[string]bool{"todo": true, "in_progress": true, "in_review": true, "done": true}
 var fieldKinds = map[string]bool{"text": true, "number": true, "date": true, "select": true, "multiselect": true, "checkbox": true}
-var ruleEvents = map[string]bool{"branch_opened": true, "branch_merged": true}
 
 const maxProjectColumns = 20
 const maxProjectFields = 30
@@ -86,7 +80,7 @@ func defaultProjectColumns() []SpaceProjectColumn {
 
 func projectSetupTx(ctx context.Context, tx *sql.Tx, projectID string) (SpaceProjectSetup, error) {
 	setup := SpaceProjectSetup{ProjectID: projectID, IncludeSubtasks: true,
-		Columns: []SpaceProjectColumn{}, Fields: []SpaceProjectField{}, Rules: []SpaceProjectRule{}}
+		Columns: []SpaceProjectColumn{}, Fields: []SpaceProjectField{}, Templates: []SpaceTaskTemplate{}}
 	err := tx.QueryRowContext(ctx, `SELECT icon,include_subtasks FROM space_project_setups WHERE project_id=$1`, projectID).Scan(&setup.Icon, &setup.IncludeSubtasks)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return setup, err
@@ -129,19 +123,8 @@ func projectSetupTx(ctx context.Context, tx *sql.Tx, projectID string) (SpacePro
 	if err := fields.Close(); err != nil {
 		return setup, err
 	}
-	rules, err := tx.QueryContext(ctx, `SELECT event,column_id FROM space_project_rules WHERE project_id=$1 ORDER BY event`, projectID)
-	if err != nil {
-		return setup, err
-	}
-	defer rules.Close()
-	for rules.Next() {
-		var rule SpaceProjectRule
-		if err := rules.Scan(&rule.Event, &rule.ColumnID); err != nil {
-			return setup, err
-		}
-		setup.Rules = append(setup.Rules, rule)
-	}
-	return setup, rules.Err()
+	setup.Templates, err = taskTemplatesTx(ctx, tx, projectID, setup.Fields)
+	return setup, err
 }
 
 func (db *Database) SpaceProjectSetups(ctx context.Context, userID, spaceID string) ([]SpaceProjectSetup, error) {
@@ -312,8 +295,8 @@ func (db *Database) UpdateSpaceProjectSetup(ctx context.Context, userID, spaceID
 				return err
 			}
 		}
-		if input.Rules != nil {
-			if err := replaceProjectRulesTx(ctx, tx, spaceID, projectID, *input.Rules); err != nil {
+		if input.Templates != nil {
+			if err := replaceTaskTemplatesTx(ctx, tx, spaceID, projectID, *input.Templates); err != nil {
 				return err
 			}
 		}

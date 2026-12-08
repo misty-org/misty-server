@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 )
 
 func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, event SpaceEvent, permissionCache map[string]bool) (bool, error) {
@@ -54,12 +53,14 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 				return false, nil
 			}
 		} else if payload.ConversationID != "" {
-			return conversationEventVisibleTx(ctx, tx, userID, event.SpaceID, payload.ConversationID, permissionCache)
+			visible, err := conversationEventVisibleTx(ctx, tx, userID, event.SpaceID, payload.ConversationID, permissionCache)
+			if err != nil || !visible || !strings.HasPrefix(event.EventType, "message.") {
+				return visible, err
+			}
+			return agentChannelEventReaderTx(ctx, tx, userID, event.SpaceID, payload.ConversationID, permissionCache)
 		}
 		permission = PermissionMessagesRead
-	case strings.HasPrefix(event.EventType, "node."), strings.HasPrefix(event.EventType, "channel_category."):
-		permission = PermissionMessagesRead
-	case strings.HasPrefix(event.EventType, "direct."):
+	case strings.HasPrefix(event.EventType, "channel_category."):
 		permission = PermissionMessagesRead
 	case strings.HasPrefix(event.EventType, "library."):
 		return event.ActorUserID != "" && event.ActorUserID == userID, nil
@@ -96,6 +97,8 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 		return taskEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case strings.HasPrefix(event.EventType, "task."), strings.HasPrefix(event.EventType, "task_comment."), strings.HasPrefix(event.EventType, "project."):
 		return taskEventVisibleTx(ctx, tx, userID, event, permissionCache)
+	case strings.HasPrefix(event.EventType, "agent_thread."):
+		return agentThreadEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case strings.HasPrefix(event.EventType, "artifact."):
 		return artifactEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case spaceWideEvent(event.EventType):
@@ -113,6 +116,19 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 	}
 	permissionCache[key] = allowed
 	return allowed, nil
+}
+
+func agentChannelEventReaderTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string, cache map[string]bool) (bool, error) {
+	key := spaceID + "\x00agent-channel\x00" + conversationID
+	if reader, ok := cache[key]; ok {
+		return reader, nil
+	}
+	reader, err := agentChannelReaderTx(ctx, tx, userID, conversationID)
+	if err != nil {
+		return false, err
+	}
+	cache[key] = reader
+	return reader, nil
 }
 
 func conversationEventVisibleTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string, cache map[string]bool) (bool, error) {
@@ -170,36 +186,6 @@ func resourceEntityAudienceVisibleTx(ctx context.Context, tx *sql.Tx, userID, sp
 		return true, nil
 	}
 	return conversationReadableTx(ctx, tx, userID, spaceID, conversationID)
-}
-
-func (db *Database) CreateResolveTicket(ctx context.Context, userID, spaceID, nodeID, disposition, tokenHash string, expires time.Time) error {
-	if disposition != "open" && disposition != "download" {
-		return ErrSpaceInvalid
-	}
-	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireSpacePermissionTx(ctx, tx, userID, spaceID, PermissionMessagesRead); err != nil {
-			return err
-		}
-		var ok bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_nodes WHERE id=$1 AND space_id=$2 AND kind='link')`, nodeID, spaceID).Scan(&ok); err != nil || !ok {
-			return ErrSpaceNotFound
-		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO space_resolve_tickets(token_hash,user_id,space_id,node_id,disposition,expires_at) VALUES($1,$2,$3,$4,$5,$6)`, tokenHash, userID, spaceID, nodeID, disposition, expires)
-		return err
-	})
-}
-
-func (db *Database) ConsumeResolveTicket(ctx context.Context, tokenHash string) (string, string, string, error) {
-	var userID, spaceID, nodeID string
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `UPDATE space_resolve_tickets SET consumed_at=NOW() WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>NOW()
-			AND EXISTS(SELECT 1 FROM space_members m WHERE m.space_id=space_resolve_tickets.space_id AND m.user_id=space_resolve_tickets.user_id)
-			RETURNING user_id,space_id,node_id`, tokenHash).Scan(&userID, &spaceID, &nodeID)
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", "", ErrSpaceForbidden
-	}
-	return userID, spaceID, nodeID, err
 }
 
 var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "project.", "task.", "task_comment.", "task_label."}

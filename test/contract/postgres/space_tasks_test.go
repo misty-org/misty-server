@@ -11,15 +11,15 @@ func words(value string) *string { return &value }
 
 func TestSpaceTasksAreNumberedPerProjectAndMovedInOrder(t *testing.T) {
 	f := newRolesFixture(t, "tasks")
-	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Website launch")})
+	project, err := f.makeProject(t, f.crew, projectNamed("Website launch"))
 	if err != nil || project.Key != "WEB" || project.Role != ProjectRoleAdmin || !project.CanManage {
 		t.Fatalf("CreateSpaceProject() = %#v, %v", project, err)
 	}
-	if _, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("  ")}); !errors.Is(err, ErrSpaceInvalid) {
+	if _, err := f.makeProject(t, f.crew, projectNamed("  ")); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("a project was made without a name: %v", err)
 	}
 	f.join(t, f.crew, project.ID, f.rest, f.owner)
-	second, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Website launch")})
+	second, err := f.makeProject(t, f.crew, projectNamed("Website launch"))
 	if err != nil || second.Key != "WEB2" {
 		t.Fatalf("a second project took the same key: %#v, %v", second, err)
 	}
@@ -61,7 +61,9 @@ func TestSpaceTasksAreNumberedPerProjectAndMovedInOrder(t *testing.T) {
 
 func TestSpaceTaskDetailCarriesSubtasksCommentsAndActivity(t *testing.T) {
 	f := newRolesFixture(t, "task-detail")
-	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, SpaceProjectInput{Name: words("Desktop beta"), Key: words("dsk")})
+	input := projectNamed("Desktop beta")
+	input.Key = words("dsk")
+	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, input)
 	if err != nil || project.Key != "DSK" {
 		t.Fatalf("CreateSpaceProject() = %#v, %v", project, err)
 	}
@@ -116,7 +118,7 @@ func (f rolesFixture) join(t *testing.T, admin *User, projectID string, members 
 
 func TestAProjectIsOpenOnlyToItsMembers(t *testing.T) {
 	f := newRolesFixture(t, "project-members")
-	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{Name: words("Payments")})
+	project, err := f.makeProject(t, f.crew, projectNamed("Payments"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,9 +166,6 @@ func TestAProjectIsOpenOnlyToItsMembers(t *testing.T) {
 	if _, err := f.database.UpdateSpaceProject(f.ctx, f.rest.ID, f.space.ID, project.ID, SpaceProjectInput{Name: words("Renamed")}); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a member who isn't an admin renamed the project: %v", err)
 	}
-	if _, err := f.database.SetProjectRules(f.ctx, f.rest.ID, f.space.ID, project.ID, ProjectRules{ApprovalsRequired: 0}); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a member who isn't an admin changed the rules: %v", err)
-	}
 	if err := f.database.RemoveProjectMember(f.ctx, f.crew.ID, f.space.ID, project.ID, f.crew.ID); !errors.Is(err, ErrLastProjectAdmin) {
 		t.Fatalf("the last admin left their project: %v", err)
 	}
@@ -182,40 +181,59 @@ func TestAProjectIsOpenOnlyToItsMembers(t *testing.T) {
 	}
 }
 
-func TestPersonalHasADefaultProjectThatCantBeRemoved(t *testing.T) {
-	f := newRolesFixture(t, "default-project")
-	spaces, err := f.database.ListSpaces(f.ctx, f.rest.ID)
-	if err != nil {
+func TestANewSpaceStartsWithNoProject(t *testing.T) {
+	f := newRolesFixture(t, "no-default-project")
+	own := createTestSpace(t, f.database, f.ctx, f.rest.ID, "Own")
+	projects, err := f.database.SpaceProjects(f.ctx, f.rest.ID, own.ID)
+	if err != nil || len(projects) != 0 {
+		t.Fatalf("a new Space came with Projects: %#v, %v", projects, err)
+	}
+	made, err := f.database.CreateSpaceProject(f.ctx, f.rest.ID, own.ID, projectNamed("Home"))
+	if err != nil || made.OwnerUserID != f.rest.ID || made.Role != ProjectRoleAdmin {
+		t.Fatalf("the Space's owner making a Project = %#v, %v", made, err)
+	}
+	if err := f.database.DeleteSpaceProject(f.ctx, f.rest.ID, own.ID, made.ID); err != nil {
+		t.Fatalf("a Project in the Space couldn't be removed: %v", err)
+	}
+}
+
+func TestOnlyThoseTheOwnerAllowsMakeProjects(t *testing.T) {
+	f := newRolesFixture(t, "projects-create")
+	if _, err := f.database.CreateSpaceProject(f.ctx, f.rest.ID, f.space.ID, projectNamed("Mine")); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("a member with no role made a Project: %v", err)
+	}
+	if _, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, projectNamed("Owner's")); err != nil {
+		t.Fatalf("the Space's owner couldn't make a Project: %v", err)
+	}
+	admin := f.role(t, "Admins", PermissionAdministrator)
+	if _, err := f.database.SetSpaceMemberRoles(f.ctx, f.owner.ID, f.space.ID, f.crew.ID, []string{admin.ID}); err != nil {
 		t.Fatal(err)
 	}
-	var personal *Space
-	for i := range spaces {
-		if spaces[i].IsDefault {
-			personal = &spaces[i]
-		}
+	if _, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, projectNamed("Admin's")); err != nil {
+		t.Fatalf("an administrator couldn't make a Project: %v", err)
 	}
-	if personal == nil {
-		t.Fatal("the account has no Personal Space")
-	}
-	projects, err := f.database.SpaceProjects(f.ctx, f.rest.ID, personal.ID)
-	if err != nil {
+	makers := f.role(t, "Makers", PermissionProjectsCreate)
+	if _, err := f.database.SetSpaceMemberRoles(f.ctx, f.owner.ID, f.space.ID, f.rest.ID, []string{makers.ID}); err != nil {
 		t.Fatal(err)
 	}
-	var found *SpaceProject
-	for i := range projects {
-		if projects[i].IsDefault {
-			found = &projects[i]
-		}
+	made, err := f.database.CreateSpaceProject(f.ctx, f.rest.ID, f.space.ID, projectNamed("Granted"))
+	if err != nil || made.OwnerUserID != f.rest.ID {
+		t.Fatalf("a member granted making Projects = %#v, %v", made, err)
 	}
-	if found == nil || found.Role != ProjectRoleAdmin {
-		t.Fatalf("Personal has no default project: %#v", projects)
+}
+
+func TestAProjectNeedsOnlyAName(t *testing.T) {
+	f := newRolesFixture(t, "project-name")
+	project, err := f.makeProject(t, f.crew, SpaceProjectInput{Name: words("App")})
+	if err != nil || project.Name != "App" || project.OwnerUserID != f.crew.ID {
+		t.Fatalf("CreateSpaceProject() = %#v, %v", project, err)
 	}
-	renamed, err := f.database.UpdateSpaceProject(f.ctx, f.rest.ID, personal.ID, found.ID, SpaceProjectInput{Name: words("Home")})
-	if err != nil || renamed.Name != "Home" {
-		t.Fatalf("the default project couldn't be renamed: %#v, %v", renamed, err)
+	if _, err := f.database.AddProjectMember(f.ctx, f.crew.ID, f.space.ID, project.ID, f.rest.ID, ProjectRoleMember); err != nil {
+		t.Fatal(err)
 	}
-	if err := f.database.DeleteSpaceProject(f.ctx, f.rest.ID, personal.ID, found.ID); !errors.Is(err, ErrDefaultProjectProtected) {
-		t.Fatalf("the default project was removed: %v", err)
+	listed, err := f.database.SpaceProjects(f.ctx, f.rest.ID, f.space.ID)
+	if err != nil || len(listed) != 1 || listed[0].ID != project.ID || listed[0].OwnerUserID != f.crew.ID {
+		t.Fatalf("a member's view of the Project = %#v, %v", listed, err)
 	}
 }
 

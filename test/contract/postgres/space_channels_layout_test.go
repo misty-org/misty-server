@@ -57,7 +57,7 @@ func channelOrder(t *testing.T, f channelsFixture, categoryID string) []string {
 	byPosition := map[int]string{}
 	for _, conversation := range conversations {
 		inCategory := conversation.CategoryID != nil && *conversation.CategoryID == categoryID
-		if conversation.Kind == "standard" && (inCategory || categoryID == "" && conversation.CategoryID == nil) {
+		if inCategory || categoryID == "" && conversation.CategoryID == nil {
 			byPosition[conversation.Position] = conversation.Title
 		}
 	}
@@ -174,11 +174,11 @@ func TestChannelsMoveBetweenCategoriesAndLandInChannelsWhenTheirCategoryGoes(t *
 		t.Fatal(err)
 	}
 	loose := f.channel(t, "loose")
-	inside, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.owner.ID, f.space.ID, "inside", nil, nil, false, builds.ID)
+	inside, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.owner.ID, f.space.ID, "inside", nil, nil, "text", "", builds.ID)
 	if err != nil || inside.CategoryID == nil || *inside.CategoryID != builds.ID || inside.Position != 0 {
 		t.Fatalf("CreateSpaceChannelInCategory = %#v, %v", inside, err)
 	}
-	if _, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.owner.ID, f.space.ID, "lost", nil, nil, false, "space_category_other"); !errors.Is(err, ErrSpaceInvalid) {
+	if _, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.owner.ID, f.space.ID, "lost", nil, nil, "text", "", "space_category_other"); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("a channel in a missing category: %v", err)
 	}
 	placed, err := f.database.PlaceSpaceChannel(f.ctx, f.owner.ID, f.space.ID, loose.ID, builds.ID, inside.ID)

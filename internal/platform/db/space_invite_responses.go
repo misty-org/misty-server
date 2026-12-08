@@ -46,9 +46,6 @@ func (db *Database) RespondToSpaceInvite(ctx context.Context, userID, inviteID s
 			_, err := tx.ExecContext(ctx, `UPDATE space_invitations SET revoked_at=NOW() WHERE id=$1`, inviteID)
 			return err
 		}
-		if err := requireShareableSpaceTx(ctx, tx, spaceID); err != nil {
-			return err
-		}
 		if err := lockAccountSpacesTx(ctx, tx, userID); err != nil {
 			return err
 		}
@@ -62,9 +59,6 @@ func (db *Database) RespondToSpaceInvite(ctx context.Context, userID, inviteID s
 		if approveJoins {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO space_join_requests(space_id,user_id,invited_by_user_id) VALUES($1,$2,$3)
 				ON CONFLICT(space_id,user_id) DO NOTHING`, spaceID, userID, invitedBy); err != nil {
-				return err
-			}
-			if err := recordAuditTx(ctx, tx, spaceID, userID, "join.requested", userID, inviteID); err != nil {
 				return err
 			}
 			joinPending = true
@@ -133,9 +127,6 @@ func (db *Database) RemoveSpaceMember(ctx context.Context, ownerID, spaceID, mem
 		if err := requireMemberRemovalTx(ctx, tx, ownerID, spaceID, memberID); err != nil {
 			return err
 		}
-		if err := requireShareableSpaceTx(ctx, tx, spaceID); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_conversation_members cm USING space_conversations c WHERE cm.conversation_id=c.id AND c.space_id=$1 AND cm.user_id=$2`, spaceID, memberID); err != nil {
 			return err
 		}
@@ -168,9 +159,6 @@ func (db *Database) LeaveSpace(ctx context.Context, userID, spaceID string) erro
 		}
 		if role == "owner" {
 			return ErrSpaceInvalid
-		}
-		if err := requireShareableSpaceTx(ctx, tx, spaceID); err != nil {
-			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_conversation_members cm USING space_conversations c WHERE cm.conversation_id=c.id AND c.space_id=$1 AND cm.user_id=$2`, spaceID, userID); err != nil {
 			return err

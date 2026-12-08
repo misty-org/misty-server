@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/misty-org/misty-server/internal/projectrepo"
+	"github.com/misty-org/misty-server/internal/seals"
 )
 
 const (
@@ -51,7 +51,7 @@ func projectAgentTx(ctx context.Context, tx *sql.Tx, projectID, agentID string) 
 
 func (db *Database) SendAgentMessage(ctx context.Context, actorID, projectID, fromAgent, toAgent string, sealed []byte, causedBy *int64) (AgentMessage, error) {
 	out := AgentMessage{FromAgentID: fromAgent, ToAgentID: toAgent, FromUserID: actorID}
-	epoch, ok := projectrepo.MailEpoch(sealed)
+	epoch, ok := seals.MailEpoch(sealed)
 	if !ok || len(sealed) > 8192 || fromAgent == toAgent {
 		return out, ErrSpaceInvalid
 	}

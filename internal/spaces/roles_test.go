@@ -35,7 +35,7 @@ func TestChannelPermissionsApplyEveryoneThenDenyThenAllow(t *testing.T) {
 		{RoleID: "muted", Deny: []string{PermissionMessagesWrite}},
 		{RoleID: "speaker", Allow: []string{PermissionMessagesWrite}},
 	}
-	outsider := ChannelPermissions(base, "everyone", nil, private)
+	outsider := ChannelPermissions(base, "everyone", nil, "", private)
 	for _, permission := range []string{PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload} {
 		if outsider.Has(permission) {
 			t.Errorf("outsider holds %s in a private channel", permission)
@@ -44,39 +44,108 @@ func TestChannelPermissionsApplyEveryoneThenDenyThenAllow(t *testing.T) {
 	if !outsider.Has(PermissionStudioView) {
 		t.Error("an overwrite changed a permission that isn't channel-scoped")
 	}
-	crew := ChannelPermissions(base, "everyone", []string{"crew"}, private)
+	crew := ChannelPermissions(base, "everyone", []string{"crew"}, "", private)
 	if !crew.Has(PermissionMessagesRead) || !crew.Has(PermissionMessagesWrite) {
 		t.Fatalf("crew = %v, want read and write", crew.List())
 	}
-	muted := ChannelPermissions(base, "everyone", []string{"crew", "muted"}, private)
+	muted := ChannelPermissions(base, "everyone", []string{"crew", "muted"}, "", private)
 	if !muted.Has(PermissionMessagesRead) || muted.Has(PermissionMessagesWrite) {
 		t.Fatalf("muted = %v, want read without write", muted.List())
 	}
-	both := ChannelPermissions(base, "everyone", []string{"crew", "muted", "speaker"}, private)
+	both := ChannelPermissions(base, "everyone", []string{"crew", "muted", "speaker"}, "", private)
 	if !both.Has(PermissionMessagesWrite) {
 		t.Fatalf("muted speaker = %v, want write", both.List())
 	}
 	admin := BasePermissions([]Role{{ID: "admin", Permissions: []string{PermissionAdministrator}}})
-	if !ChannelPermissions(admin, "everyone", nil, private).Has(PermissionMessagesRead) {
+	if !ChannelPermissions(admin, "everyone", nil, "", private).Has(PermissionMessagesRead) {
 		t.Fatal("an administrator was kept out by an overwrite")
 	}
 }
 
 func TestChannelPermissionsWithoutReadGrantNothingInTheChannel(t *testing.T) {
 	base := BasePermissions([]Role{{ID: "everyone", IsDefault: true, Permissions: DefaultEveryonePermissions()}})
-	hidden := ChannelPermissions(base, "everyone", nil, []Overwrite{
+	hidden := ChannelPermissions(base, "everyone", nil, "", []Overwrite{
 		{RoleID: "everyone", Allow: []string{PermissionMessagesManage}, Deny: []string{PermissionMessagesRead}},
 	})
-	for _, permission := range []string{PermissionMessagesWrite, PermissionMessagesManage, PermissionAttachmentUpload} {
+	for _, permission := range []string{PermissionMessagesWrite, PermissionMessagesManage, PermissionAttachmentUpload,
+		PermissionMessagesReact, PermissionThreadsCreate, PermissionVoiceConnect, PermissionVoiceSpeak} {
 		if hidden.Has(permission) {
 			t.Errorf("a channel without read still grants %s", permission)
 		}
 	}
 }
 
+func TestMemberOverwritesApplyLastAndOnlyToThatMember(t *testing.T) {
+	base := BasePermissions([]Role{{ID: "everyone", IsDefault: true, Permissions: DefaultEveryonePermissions()}})
+	overwrites := []Overwrite{
+		{RoleID: "everyone", Deny: []string{PermissionMessagesRead}},
+		{RoleID: "crew", Allow: []string{PermissionMessagesRead}},
+		{UserID: "ana", Allow: []string{PermissionMessagesRead}},
+		{UserID: "bo", Deny: []string{PermissionMessagesRead}},
+		{UserID: "cy", Deny: []string{PermissionVoiceSpeak}},
+		{UserID: "dee", Allow: []string{PermissionMessagesManage}},
+	}
+	if !ChannelPermissions(base, "everyone", nil, "ana", overwrites).Has(PermissionMessagesRead) {
+		t.Fatal("a member allowed in by name was kept out by everyone's deny")
+	}
+	if ChannelPermissions(base, "everyone", []string{"crew"}, "bo", overwrites).Has(PermissionMessagesRead) {
+		t.Fatal("a member denied by name was let in by a role's allow")
+	}
+	if ChannelPermissions(base, "everyone", nil, "zed", overwrites).Has(PermissionMessagesRead) {
+		t.Fatal("another member's overwrite reached someone else")
+	}
+	if ChannelPermissions(base, "everyone", nil, "", overwrites).Has(PermissionMessagesRead) {
+		t.Fatal("a member overwrite applied with no member named")
+	}
+	cy := ChannelPermissions(base, "everyone", []string{"crew"}, "cy", overwrites)
+	if !cy.Has(PermissionMessagesRead) || cy.Has(PermissionVoiceSpeak) || !cy.Has(PermissionVoiceConnect) {
+		t.Fatalf("cy = %v, want read and connect without speak", cy.List())
+	}
+	dee := ChannelPermissions(base, "everyone", []string{"crew"}, "dee", overwrites)
+	if !dee.Has(PermissionMessagesManage) {
+		t.Fatalf("dee = %v, want messages.manage from her own overwrite", dee.List())
+	}
+	if ChannelPermissions(base, "everyone", nil, "dee", overwrites).Has(PermissionMessagesManage) {
+		t.Fatal("a member's allow survived the channel being unreadable to them")
+	}
+	admin := BasePermissions([]Role{{ID: "admin", Permissions: []string{PermissionAdministrator}}})
+	if !ChannelPermissions(admin, "everyone", nil, "bo", overwrites).Has(PermissionMessagesRead) {
+		t.Fatal("an administrator was kept out by their own overwrite")
+	}
+}
+
+func TestNewChannelPermissionsAreOverridableAndDefaultForEveryone(t *testing.T) {
+	everyone := BasePermissions([]Role{{ID: "everyone", IsDefault: true, Permissions: DefaultEveryonePermissions()}})
+	for _, permission := range []string{PermissionMessagesReact, PermissionThreadsCreate, PermissionVoiceConnect,
+		PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen} {
+		if !everyone.Has(permission) {
+			t.Errorf("everyone lacks %s by default", permission)
+		}
+		if !IsChannelPermission(permission) {
+			t.Errorf("%s can't be set per channel", permission)
+		}
+	}
+	for _, permission := range []string{PermissionMessagesPin, PermissionVoiceMute} {
+		if everyone.Has(permission) {
+			t.Errorf("everyone holds %s by default", permission)
+		}
+		if !IsChannelPermission(permission) || !IsAssignablePermission(permission) || !OwnerPermissions().Has(permission) {
+			t.Errorf("%s isn't a channel permission the owner holds and can hand out", permission)
+		}
+	}
+	muted := ChannelPermissions(everyone, "everyone", nil, "", []Overwrite{
+		{RoleID: "everyone", Deny: []string{PermissionVoiceVideo, PermissionVoiceScreen, PermissionMessagesReact}},
+	})
+	if muted.Has(PermissionVoiceVideo) || muted.Has(PermissionVoiceScreen) || muted.Has(PermissionMessagesReact) || !muted.Has(PermissionVoiceSpeak) {
+		t.Fatalf("muted = %v, want speak without video, screen or reactions", muted.List())
+	}
+}
+
 func TestDirectPermissionsKeepOnlyChannelScopedOnes(t *testing.T) {
 	got := DirectPermissions(OwnerPermissions()).List()
-	want := []string{PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesManage}
+	want := []string{PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact,
+		PermissionThreadsCreate, PermissionMessagesPin, PermissionMessagesManage,
+		PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("DirectPermissions(owner) = %v, want %v", got, want)
 	}
@@ -126,6 +195,13 @@ func TestHoldsChangesChecksOnlyWhatChanged(t *testing.T) {
 	if OverwriteChangesHeld(actor, before, nil) {
 		t.Fatal("cleared an overwrite of a permission the actor lacks")
 	}
+	roleAndMember := []Overwrite{{RoleID: "ana", Deny: []string{PermissionMessagesManage}}}
+	if OverwriteChangesHeld(actor, roleAndMember, append(roleAndMember, Overwrite{UserID: "ana", Allow: []string{PermissionMessagesManage}})) {
+		t.Fatal("a member overwrite slipped past as the role overwrite with the same id")
+	}
+	if !OverwriteChangesHeld(actor, roleAndMember, append(roleAndMember, Overwrite{UserID: "ana", Deny: []string{PermissionMessagesRead}})) {
+		t.Fatal("denying read to one member, which the actor holds, was refused")
+	}
 }
 
 func TestNormalizeRolesAndOverwrites(t *testing.T) {
@@ -159,6 +235,9 @@ func TestNormalizeRolesAndOverwrites(t *testing.T) {
 		{{RoleID: "a", Allow: []string{PermissionMessagesRead}, Deny: []string{PermissionMessagesRead}}},
 		{{RoleID: "a", Allow: []string{PermissionMessagesRead}}, {RoleID: "a", Deny: []string{PermissionMessagesWrite}}},
 		{{RoleID: " ", Allow: []string{PermissionMessagesRead}}},
+		{{RoleID: "a", UserID: "u", Allow: []string{PermissionMessagesRead}}},
+		{{UserID: "u", Allow: []string{PermissionMessagesRead}}, {UserID: "u", Deny: []string{PermissionMessagesWrite}}},
+		{{UserID: "u", Allow: []string{PermissionSpaceRename}}},
 	} {
 		if _, ok := NormalizeOverwrites(bad); ok {
 			t.Errorf("NormalizeOverwrites accepted %#v", bad)
@@ -167,5 +246,29 @@ func TestNormalizeRolesAndOverwrites(t *testing.T) {
 	got, ok := NormalizeOverwrites([]Overwrite{{RoleID: "a"}, {RoleID: "b", Deny: []string{PermissionMessagesRead}}})
 	if !ok || len(got) != 1 || got[0].RoleID != "b" || len(got[0].Allow) != 0 {
 		t.Errorf("NormalizeOverwrites = %#v, %v, want only b's", got, ok)
+	}
+	got, ok = NormalizeOverwrites([]Overwrite{{RoleID: "u", Allow: []string{PermissionMessagesRead}},
+		{UserID: " u ", Deny: []string{PermissionVoiceSpeak}}})
+	if !ok || len(got) != 2 || got[1].UserID != "u" || got[1].RoleID != "" || !reflect.DeepEqual(got[1].Deny, []string{PermissionVoiceSpeak}) {
+		t.Errorf("NormalizeOverwrites with a member = %#v, %v, want a role's and a member's", got, ok)
+	}
+}
+
+func TestOnlyTheOwnerAndAdministratorsMakeProjectsUntilARoleIsGranted(t *testing.T) {
+	everyone := BasePermissions([]Role{{ID: "everyone", IsDefault: true, Permissions: DefaultEveryonePermissions()}})
+	if everyone.Has(PermissionProjectsCreate) {
+		t.Fatal("everyone may make Projects without the owner granting it")
+	}
+	if !OwnerPermissions().Has(PermissionProjectsCreate) {
+		t.Fatal("the owner may not make Projects")
+	}
+	if !BasePermissions([]Role{{ID: "admin", Permissions: []string{PermissionAdministrator}}}).Has(PermissionProjectsCreate) {
+		t.Fatal("an administrator may not make Projects")
+	}
+	if !IsAssignablePermission(PermissionProjectsCreate) {
+		t.Fatal("the owner can't grant making Projects to a role")
+	}
+	if !BasePermissions([]Role{{ID: "makers", Permissions: []string{PermissionProjectsCreate}}}).Has(PermissionProjectsCreate) {
+		t.Fatal("a role granted making Projects doesn't carry it")
 	}
 }

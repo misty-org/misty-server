@@ -168,7 +168,7 @@ func voiceChannel(t *testing.T, owner *apitest.Person, spaceID string) string {
 	var channel struct {
 		ID string `json:"id"`
 	}
-	owner.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/conversations", map[string]any{"title": "Lounge", "voice": true}).
+	owner.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/conversations", map[string]any{"title": "Lounge", "kind": "voice"}).
 		Want(http.StatusCreated).Decode(&channel)
 	if channel.ID == "" {
 		t.Fatal("the voice channel has no id")

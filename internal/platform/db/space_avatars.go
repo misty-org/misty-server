@@ -29,22 +29,14 @@ func (db *Database) SpaceAvatarVersion(ctx context.Context, userID, spaceID stri
 }
 
 func requireSpacePictureAuthorityTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
-	var kind, pairKey string
-	err := tx.QueryRowContext(ctx, `SELECT kind,COALESCE(direct_key,'') FROM spaces WHERE id=$1 AND lifecycle_state='active'`, spaceID).Scan(&kind, &pairKey)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrSpaceNotFound
-	}
-	if err != nil {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM spaces WHERE id=$1 AND lifecycle_state='active')`, spaceID).Scan(&exists); err != nil {
 		return err
 	}
-	if kind != "direct" {
-		return requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionSpaceRename)
+	if !exists {
+		return ErrSpaceNotFound
 	}
-	if pairKey != "" {
-		return ErrSpaceInvalid
-	}
-	_, err = requireSpaceMemberTx(ctx, tx, spaceID, userID)
-	return err
+	return requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionSpaceRename)
 }
 
 func (db *Database) RequireSpacePictureAuthority(ctx context.Context, userID, spaceID string) error {

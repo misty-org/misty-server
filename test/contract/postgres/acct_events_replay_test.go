@@ -1,38 +1,8 @@
 package db
 
 import (
-	"context"
 	"testing"
-
-	. "github.com/misty-org/misty-server/internal/platform/db"
 )
-
-func TestAcctDirectMessageEventsReachOnlyItsPeople(t *testing.T) {
-	database := openTestDatabase(t)
-	ctx := context.Background()
-	people := directPeople(t, database, "acct_direct", 3)
-	ana, ben, cal := people[0], people[1], people[2]
-	makeFriends(t, database, ctx, ana, ben)
-	makeFriends(t, database, ctx, ana, cal)
-	direct, err := database.OpenDirect(ctx, ana.ID, ben.ID)
-	if err != nil {
-		t.Fatalf("OpenDirect() error = %v", err)
-	}
-	for _, person := range []*User{ana, ben} {
-		found := false
-		for _, event := range eventsOfType(t, database, ctx, person.ID, "direct.created") {
-			found = found || event.EntityID == direct.ID
-		}
-		if !found {
-			t.Fatalf("%s did not get direct.created for the DM", person.Email)
-		}
-	}
-	for _, event := range eventsOfType(t, database, ctx, cal.ID, "direct.created") {
-		if event.EntityID == direct.ID {
-			t.Fatalf("a friend outside the DM got its direct.created")
-		}
-	}
-}
 
 func TestAcctReplayStopsAtItsLimitAndResumesFromItsCursor(t *testing.T) {
 	f := newRolesFixture(t, "acct-replay-limit")

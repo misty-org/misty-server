@@ -2,60 +2,15 @@ package db
 
 import (
 	"errors"
-	"strings"
 	"testing"
-	"unicode/utf8"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/spaces"
 )
 
-func (f channelsFixture) talkJoin(t *testing.T, username string) *User {
-	t.Helper()
-	user, err := f.database.CreateUserWithUsername(username, username+"@example.com", "password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	invite, err := f.database.TestingInviteToSpace(f.ctx, f.owner.ID, f.space.ID, user.Email)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.database.RespondToSpaceInvite(f.ctx, user.ID, invite.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	return user
-}
-
 func (f channelsFixture) talkConversationCount(t *testing.T, kind string) int64 {
 	t.Helper()
 	return count(t, f.database, `SELECT count(*) FROM space_conversations WHERE space_id=$1 AND kind=$2`, f.space.ID, kind)
-}
-
-func TestTalkMemberConversationsRefuseSelfOutsidersAndStrangers(t *testing.T) {
-	f := newChannelsFixture(t, "talk-member-dm")
-	if _, err := f.database.DirectMemberConversation(f.ctx, f.owner.ID, f.space.ID, " "+f.owner.ID+" "); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a conversation with oneself: %v", err)
-	}
-	if _, err := f.database.DirectMemberConversation(f.ctx, f.owner.ID, f.space.ID, f.stranger.ID); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a conversation with someone outside the Space: %v", err)
-	}
-	if _, err := f.database.DirectMemberConversation(f.ctx, f.stranger.ID, f.space.ID, f.owner.ID); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a stranger opening a conversation in the Space: %v", err)
-	}
-	if n := f.talkConversationCount(t, "dm"); n != 0 {
-		t.Fatalf("refused conversations left %d behind", n)
-	}
-	first, err := f.database.DirectMemberConversation(f.ctx, f.crew.ID, f.space.ID, f.owner.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again, err := f.database.DirectMemberConversation(f.ctx, f.owner.ID, f.space.ID, f.crew.ID)
-	if err != nil || again.ID != first.ID || again.VisibleToSpace || personParticipants(again) != 2 {
-		t.Fatalf("opening the pair again = %#v, %v; want the same private pair", again, err)
-	}
-	if listsConversation(t, f, f.rest, first.ID) {
-		t.Fatal("a third member sees the pair's conversation")
-	}
 }
 
 func TestTalkChannelsTakeOnlySpaceMembersAsParticipants(t *testing.T) {
@@ -64,13 +19,13 @@ func TestTalkChannelsTakeOnlySpaceMembersAsParticipants(t *testing.T) {
 	if _, err := f.database.CreateSpaceConversation(f.ctx, f.owner.ID, f.space.ID, "Planning", refs); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("a channel naming someone outside the Space: %v", err)
 	}
-	if n := f.talkConversationCount(t, "standard"); n != 0 {
+	if n := f.talkConversationCount(t, "text"); n != 0 {
 		t.Fatalf("the refused channel was kept (%d)", n)
 	}
 	channel, err := f.database.CreateSpaceConversation(f.ctx, f.owner.ID, f.space.ID, "Planning", []SpaceActorRef{
 		{Kind: "person", UserID: f.crew.ID}, {Kind: "person", UserID: " " + f.crew.ID}, {Kind: "agent", UserID: f.stranger.ID},
 	})
-	if err != nil || personParticipants(channel) != 3 {
+	if err != nil || len(channel.Participants) != 3 {
 		t.Fatalf("a channel with members = %#v, %v; want every member of the Space", channel, err)
 	}
 }
@@ -92,7 +47,7 @@ func TestTalkChannelManagersCannotCreateChannelsGrantingWhatTheyLack(t *testing.
 			t.Fatalf("creating with %s: %v", name, err)
 		}
 	}
-	if n := f.talkConversationCount(t, "standard"); n != 0 {
+	if n := f.talkConversationCount(t, "text"); n != 0 {
 		t.Fatalf("refused channels were kept (%d)", n)
 	}
 	quiet, err := f.database.CreateSpaceConversationWithOverwrites(f.ctx, f.crew.ID, f.space.ID, "Announcements", nil,
@@ -141,28 +96,5 @@ func TestTalkHiddenChannelCannotBeMovedByAManagerWhoCannotRead(t *testing.T) {
 	}
 	if got := channelOrder(t, f, category.ID); !sameStrings(got, []string{"general", "Board room"}) {
 		t.Fatalf("category order = %v", got)
-	}
-}
-
-func TestTalkGroupTitlesAreCutToEightyCharacters(t *testing.T) {
-	f := newChannelsFixture(t, "talk-long-title")
-	long := []*User{}
-	for _, letter := range []string{"a", "b", "c"} {
-		long = append(long, f.talkJoin(t, strings.Repeat(letter, 29)+"x"))
-	}
-	group, err := f.database.CreateGroupDirectConversation(f.ctx, long[0].ID, f.space.ID, []string{long[1].ID, long[2].ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if utf8.RuneCountInString(group.Title) != 80 || !strings.HasSuffix(group.Title, "…") || !strings.HasPrefix(group.Title, long[0].Username+", ") {
-		t.Fatalf("long group title = %q", group.Title)
-	}
-	first, second := long[0], long[1]
-	if second.ID < first.ID {
-		first, second = second, first
-	}
-	pair, err := f.database.DirectMemberConversation(f.ctx, long[0].ID, f.space.ID, long[1].ID)
-	if err != nil || pair.Title != first.Username+" & "+second.Username {
-		t.Fatalf("pair title = %q, %v", pair.Title, err)
 	}
 }

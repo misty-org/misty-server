@@ -65,8 +65,9 @@ func TestRefusals(t *testing.T) {
 		{"person-eve", "board", nil, wire.CloseForbidden},
 		{"person-ana", "", nil, wire.CloseBadOpen},
 		{"integration-one", "board", nil, wire.CloseForbidden},
-		{"integration-one", "bot:board", map[string]any{"file": "drv_a"}, wire.CloseForbidden},
-		{"person-ana", "missing-file", map[string]any{"file": "drv_missing"}, wire.CloseNotFound},
+		{"person-ana", "file", map[string]any{"file": "drv_a"}, wire.CloseBadOpen},
+		{"person-ana", "text", map[string]any{"file": "drv_a", "text": nil}, wire.CloseBadOpen},
+		{"integration-one", "bot:sealed", map[string]any{"file": "art_a", "project": "prj_a", "sealed": true}, wire.CloseForbidden},
 	}
 	for i, c := range cases {
 		conn, _ := w.join(t, fmt.Sprint("c", i), c.token, c.key, c.options)
@@ -147,8 +148,7 @@ func TestEarlyFramesApplyAfterAdmission(t *testing.T) {
 
 func TestViewersAreToldOnceAndClientZeroIsRefused(t *testing.T) {
 	w := newWorld(t)
-	w.files["drv_view"] = admit.FileAccess{Read: true}
-	viewer, session := w.join(t, "viewer", "person-ana", "drv_view", map[string]any{"file": "drv_view"})
+	viewer, session := w.join(t, "viewer", "integration-reader", "bot:view", nil)
 	if opened := viewer.text(t, "opened"); opened["role"] != admit.RoleView {
 		t.Fatalf("role %v", opened["role"])
 	}

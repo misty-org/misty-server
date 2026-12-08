@@ -10,9 +10,9 @@ import (
 func TestAMemberGetsACallTokenForTheirOwnRoomOnly(t *testing.T) {
 	s, fake := startWithLiveKit(t)
 	ana, ben, cai := s.Person("ana"), s.Person("ben"), s.Person("cai")
-	befriend(t, ana, ben)
-	dm := openDirect(t, ana, ben)
-	room := "dm:" + dm.ID
+	space := ana.Space("Harbor")
+	ana.Invite(space, ben)
+	room := voiceChannel(t, ana, space)
 	config := ana.Do(http.MethodGet, "/v1/calls/config", nil).Want(http.StatusOK).Map()
 	if config["enabled"] != true || config["url"] == nil {
 		t.Fatalf("call config with LiveKit %v", config)
@@ -44,21 +44,18 @@ func TestAMemberGetsACallTokenForTheirOwnRoomOnly(t *testing.T) {
 
 func TestACallTokenIsRefusedOnceTheRoomIsFull(t *testing.T) {
 	s, fake := startWithLiveKit(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
-	befriend(t, ana, ben)
-	dm := openDirect(t, ana, ben)
-	room := "dm:" + dm.ID
+	ana := s.Person("ana")
+	room := voiceChannel(t, ana, ana.Space("Harbor"))
 	fake.put(room, "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8")
 	ana.Do(http.MethodPost, "/v1/calls/"+room+"/token", nil).Want(http.StatusConflict)
 }
 
 func TestACallTokenStillComesWhenLiveKitCannotBeAsked(t *testing.T) {
 	s, fake := startWithLiveKit(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
-	befriend(t, ana, ben)
-	dm := openDirect(t, ana, ben)
+	ana := s.Person("ana")
+	room := voiceChannel(t, ana, ana.Space("Harbor"))
 	fake.server.Close()
-	answer := ana.Do(http.MethodPost, "/v1/calls/dm:"+dm.ID+"/token", nil).Want(http.StatusOK).Map()
+	answer := ana.Do(http.MethodPost, "/v1/calls/"+room+"/token", nil).Want(http.StatusOK).Map()
 	if answer["token"] == "" || answer["people"] != nil {
 		t.Fatalf("token without LiveKit's room list %v", answer)
 	}
@@ -93,5 +90,5 @@ func TestOnlySomeoneAllowedToRemoveMembersCanModerateAVoiceCall(t *testing.T) {
 	owner.Do(http.MethodPost, "/v1/calls/"+room+"/moderate", map[string]string{"action": "mute", "person": owner.ID}).Want(http.StatusBadRequest)
 	owner.Do(http.MethodPost, "/v1/calls/"+room+"/moderate", map[string]string{"action": "ban", "person": member.ID}).Want(http.StatusBadRequest)
 	owner.Do(http.MethodPost, "/v1/calls/"+room+"/moderate", map[string]string{"action": "mute"}).Want(http.StatusBadRequest)
-	owner.Do(http.MethodPost, "/v1/calls/dm:nothing/moderate", map[string]string{"action": "mute", "person": member.ID}).Want(http.StatusForbidden)
+	owner.Do(http.MethodPost, "/v1/calls/space:nothing:voice:none/moderate", map[string]string{"action": "mute", "person": member.ID}).Want(http.StatusForbidden)
 }

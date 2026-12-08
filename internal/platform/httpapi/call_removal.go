@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -103,10 +102,7 @@ func endAllCallsFor(ctx context.Context, userID string) {
 		return
 	}
 	tryCallWorkWithin(ctx, "end the calls of a closed account", callRemovalAccountTimeout, func(work context.Context) error {
-		return errors.Join(
-			rooms.removeFromRooms(work, "space:", []string{userID}),
-			rooms.removeFromRooms(work, "dm:", []string{userID}),
-		)
+		return rooms.removeFromRooms(work, "space:", []string{userID})
 	})
 }
 
@@ -205,25 +201,5 @@ func endVoiceChannelCall(ctx context.Context, spaceID, channelID string) {
 	}
 	tryCallWork(ctx, "end a deleted voice channel's call", func(work context.Context) error {
 		return rooms.deleteRoomIfOpen(work, voiceRoom(spaceID, channelID))
-	})
-}
-
-func endDirectCallsBetween(ctx context.Context, userID, otherID string) {
-	rooms := callAdmin()
-	if rooms == nil || userID == "" || otherID == "" || userID == otherID {
-		return
-	}
-	tryCallWork(ctx, "end a direct call after unfriending", func(work context.Context) error {
-		return rooms.endCallsBetween(work, "dm:", []string{userID, otherID})
-	})
-}
-
-func endDirectCallFor(ctx context.Context, dmID, userID string) {
-	rooms := callAdmin()
-	if rooms == nil || dmID == "" || userID == "" {
-		return
-	}
-	tryCallWork(ctx, "end the call of someone who left a direct message", func(work context.Context) error {
-		return rooms.removeFromRoom(work, "dm:"+dmID, []string{userID})
 	})
 }

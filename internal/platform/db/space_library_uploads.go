@@ -88,16 +88,7 @@ func (db *Database) createLibraryUpload(ctx context.Context, userID, spaceID, co
 	}
 	out := &LibraryUpload{ID: "upload_" + uuid.NewString(), SpaceID: spaceID, UserID: userID, ObjectKey: objectKey, OriginalFilename: filename, Purpose: purpose, ClientDeclaredMIMEType: declaredMIME, RequestedByteSize: byteSize, ClientSHA256: clientSHA, State: "initiated", UploadTokenHash: tokenHash, ExpiresAt: expiresAt, Version: 1}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		direct, err := isDirectSpaceTx(ctx, tx, spaceID)
-		if err != nil {
-			return err
-		}
-		if direct {
-			err = requireDirectUploadTx(ctx, tx, userID, spaceID, conversationID, purpose)
-		} else {
-			err = requireSpaceUploadAccessTx(ctx, tx, userID, spaceID, conversationID, purpose, permission)
-		}
-		if err != nil {
+		if err := requireSpaceUploadAccessTx(ctx, tx, userID, spaceID, conversationID, purpose, permission); err != nil {
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT security_domain_id FROM spaces WHERE id=$1 FOR SHARE`, spaceID).Scan(&out.SecurityDomainID); err != nil {
@@ -106,12 +97,10 @@ func (db *Database) createLibraryUpload(ctx context.Context, userID, spaceID, co
 		if err := prepareStorageReservationTx(ctx, tx, userID, spaceID); err != nil {
 			return err
 		}
-		if direct {
-			err = RequireAccountStorageRoomTx(ctx, tx, userID, byteSize)
-		} else if err = requireSpaceUploadSizeTx(ctx, tx, userID, spaceID, byteSize); err == nil {
-			err = RequireStorageRoomTx(ctx, tx, userID, spaceID, byteSize)
+		if err := requireSpaceUploadSizeTx(ctx, tx, userID, spaceID, byteSize); err != nil {
+			return err
 		}
-		if err != nil {
+		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, byteSize); err != nil {
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, `INSERT INTO space_library_uploads(id,space_id,security_domain_id,user_id,object_key,original_filename,purpose,client_declared_mime_type,requested_byte_size,client_sha256,state,upload_token_hash,expires_at,conversation_id)

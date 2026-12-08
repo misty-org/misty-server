@@ -6,6 +6,8 @@ import (
 	"errors"
 	"regexp"
 	"time"
+
+	"github.com/misty-org/misty-server/internal/seals"
 )
 
 const MaxMemorySealedBytes = 300000
@@ -123,5 +125,9 @@ func (db *Database) DeleteProjectMemory(ctx context.Context, actorID, projectID,
 }
 
 func sealedMemoryEpoch(sealed []byte) (uint64, error) {
-	return sealedEpoch(sealed)
+	epoch, ok := seals.BlobEpoch(sealed)
+	if !ok {
+		return 0, ErrSpaceInvalid
+	}
+	return epoch, nil
 }

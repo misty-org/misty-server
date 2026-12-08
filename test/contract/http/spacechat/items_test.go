@@ -1,111 +1,11 @@
 package spacechat
 
 import (
-	"context"
-	"database/sql"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
-
-func linkNode(t *testing.T, s *apitest.Server, space, uploader, id, target, visibility string) {
-	t.Helper()
-	cipher, nonce, err := s.Spaces.EncryptTarget(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = s.Database.SpaceTx(context.Background(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(context.Background(), `INSERT INTO space_nodes
-			(id,space_id,kind,display_name,uploader_user_id,target_ciphertext,target_nonce,target_key_version,visibility)
-			VALUES($1,$2,'link','Plans',$3,$4,$5,1,$6)`, id, space, uploader, cipher, nonce, visibility)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func nodeIDs(p *apitest.Person, space string) []string {
-	var out struct {
-		Nodes []struct {
-			ID string `json:"id"`
-		} `json:"nodes"`
-	}
-	p.Do(http.MethodGet, "/v1/spaces/"+space+"/nodes", nil).Want(http.StatusOK).Decode(&out)
-	ids := []string{}
-	for _, node := range out.Nodes {
-		ids = append(ids, node.ID)
-	}
-	return ids
-}
-
-func TestALinkNodeResolvesOnceThroughAShortLivedTicket(t *testing.T) {
-	s := apitest.Start(t)
-	ana, ben, eve := s.Person("ana"), s.Person("ben"), s.Person("eve")
-	space := ana.Space("Harbor")
-	ana.Invite(space, ben)
-	linkNode(t, s, space, ana.ID, "node_plans", "https://docs.google.com/document/d/plans#heading", "public")
-	if ids := nodeIDs(ben, space); len(ids) != 1 || ids[0] != "node_plans" {
-		t.Fatalf("nodes %v", ids)
-	}
-	refused(t, eve.Do(http.MethodGet, "/v1/spaces/"+space+"/nodes", nil))
-	refused(t, eve.Do(http.MethodPost, "/v1/spaces/"+space+"/nodes/node_plans/resolve", map[string]string{}))
-	ben.Do(http.MethodPost, "/v1/spaces/"+space+"/nodes/node_plans/resolve", map[string]string{"disposition": "print"}).Want(http.StatusBadRequest)
-	refused(t, ben.Do(http.MethodPost, "/v1/spaces/"+space+"/nodes/node_missing/resolve", map[string]string{}))
-	var ticket struct {
-		Ticket    string `json:"ticket"`
-		URL       string `json:"url"`
-		ExpiresIn int    `json:"expires_in"`
-	}
-	ben.Do(http.MethodPost, "/v1/spaces/"+space+"/nodes/node_plans/resolve", map[string]string{}).Want(http.StatusCreated).Decode(&ticket)
-	if ticket.Ticket == "" || ticket.ExpiresIn != 60 || !strings.HasSuffix(ticket.URL, ticket.Ticket) {
-		t.Fatalf("ticket %+v", ticket)
-	}
-	redirect := s.Anonymous().Do(http.MethodGet, "/v1/spaces/resolve/"+ticket.Ticket, nil).Want(http.StatusFound)
-	if location := redirect.Header().Get("Location"); location != "https://docs.google.com/document/d/plans" {
-		t.Fatalf("redirected to %q", location)
-	}
-	s.Anonymous().Do(http.MethodGet, "/v1/spaces/resolve/"+ticket.Ticket, nil).Want(http.StatusForbidden)
-	s.Anonymous().Do(http.MethodGet, "/v1/spaces/resolve/made-up", nil).Want(http.StatusForbidden)
-	ben.Do(http.MethodPost, "/v1/spaces/"+space+"/nodes/node_plans/resolve", map[string]string{}).Want(http.StatusCreated).Decode(&ticket)
-	ana.Do(http.MethodDelete, "/v1/spaces/"+space+"/nodes/node_plans", nil).Want(http.StatusNoContent)
-	refused(t, s.Anonymous().Do(http.MethodGet, "/v1/spaces/resolve/"+ticket.Ticket, nil))
-}
-
-func TestALinkOutsideGoogleDriveIsNeverFollowed(t *testing.T) {
-	s := apitest.Start(t)
-	ana := s.Person("ana")
-	space := ana.Space("Harbor")
-	linkNode(t, s, space, ana.ID, "node_evil", "https://evil.example/steal", "public")
-	var ticket struct {
-		Ticket string `json:"ticket"`
-	}
-	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/nodes/node_evil/resolve", map[string]string{"disposition": "download"}).
-		Want(http.StatusCreated).Decode(&ticket)
-	ana.Do(http.MethodGet, "/v1/spaces/resolve/"+ticket.Ticket, nil).Want(http.StatusBadRequest)
-}
-
-func TestAPrivateNodeIsHiddenAndDeletedOnlyByItsUploader(t *testing.T) {
-	s := apitest.Start(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
-	space := ana.Space("Harbor")
-	ana.Invite(space, ben)
-	linkNode(t, s, space, ben.ID, "node_mine", "https://drive.google.com/file/d/mine", "private")
-	if ids := nodeIDs(ana, space); len(ids) != 0 {
-		t.Fatalf("another member sees a private node: %v", ids)
-	}
-	refused(t, ana.Do(http.MethodDelete, "/v1/spaces/"+space+"/nodes/node_mine", nil))
-	ben.Do(http.MethodPut, "/v1/spaces/"+space+"/items/node/node_mine/visibility", map[string]string{"visibility": "public"}).Want(http.StatusOK)
-	if ids := nodeIDs(ana, space); len(ids) != 1 {
-		t.Fatalf("a public node is hidden: %v", ids)
-	}
-	ben.Do(http.MethodDelete, "/v1/spaces/"+space+"/nodes/node_mine", nil).Want(http.StatusNoContent)
-	if ids := nodeIDs(ben, space); len(ids) != 0 {
-		t.Fatalf("a deleted node is listed: %v", ids)
-	}
-}
 
 func TestItemVisibilityNeedsAKnownKindAndValue(t *testing.T) {
 	s := apitest.Start(t)
@@ -206,30 +106,4 @@ func TestSpacePeopleListsWhoSharesASpace(t *testing.T) {
 		t.Fatalf("a stranger's people %+v", people)
 	}
 	s.Anonymous().Do(http.MethodGet, "/v1/me/space-people", nil).Want(http.StatusUnauthorized)
-}
-
-func TestALinkThatIsNotHTTPSOrCannotBeDecryptedIsNeverFollowed(t *testing.T) {
-	s := apitest.Start(t)
-	ana := s.Person("ana")
-	space := ana.Space("Harbor")
-	linkNode(t, s, space, ana.ID, "node_plain", "http://drive.google.com/file/d/plain", "public")
-	err := s.Database.SpaceTx(context.Background(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(context.Background(), `INSERT INTO space_nodes
-			(id,space_id,kind,display_name,uploader_user_id,target_ciphertext,target_nonce,target_key_version,visibility)
-			VALUES('node_broken',$1,'link','Broken',$2,'\x00','\x000000000000000000000000','1','public')`, space, ana.ID)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, node := range []string{"node_plain", "node_broken"} {
-		var ticket struct {
-			Ticket string `json:"ticket"`
-		}
-		ana.Do(http.MethodPost, "/v1/spaces/"+space+"/nodes/"+node+"/resolve", map[string]string{}).Want(http.StatusCreated).Decode(&ticket)
-		response := ana.Do(http.MethodGet, "/v1/spaces/resolve/"+ticket.Ticket, nil)
-		if response.Code < 400 || response.Header().Get("Location") != "" {
-			t.Fatalf("%s was followed: %d %q", node, response.Code, response.Header().Get("Location"))
-		}
-	}
 }

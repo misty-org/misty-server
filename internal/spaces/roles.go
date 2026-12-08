@@ -21,6 +21,7 @@ type Role struct {
 
 type Overwrite struct {
 	RoleID string
+	UserID string
 	Allow  []string
 	Deny   []string
 }
@@ -59,22 +60,28 @@ func permissionSetOf(values []string) PermissionSet {
 
 var allPermissions = []string{
 	PermissionAdministrator,
-	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesManage,
+	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact,
+	PermissionThreadsCreate, PermissionMessagesPin, PermissionMessagesManage,
+	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute,
 	PermissionStorageViewOwn, PermissionStudioView,
 	PermissionArtifactsWrite, PermissionArtifactsManage, PermissionTasksManage, PermissionAgentsMake,
-	PermissionAskRun, PermissionIntegrationsManage, PermissionChannelsManage, PermissionRolesManage,
+	PermissionProjectsCreate, PermissionAskRun, PermissionIntegrationsManage, PermissionChannelsManage, PermissionRolesManage,
 	PermissionMembersRemove, PermissionSpaceInvite, PermissionSpaceRename, PermissionSpaceLeave,
 	PermissionSpaceTransfer, PermissionSpaceDelete,
 }
 
 var channelPermissions = []string{
-	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesManage,
+	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact,
+	PermissionThreadsCreate, PermissionMessagesPin, PermissionMessagesManage,
+	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute,
 }
 
 var defaultEveryonePermissions = []string{
 	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload,
 	PermissionStorageViewOwn, PermissionStudioView, PermissionAskRun,
 	PermissionArtifactsWrite, PermissionAgentsMake,
+	PermissionMessagesReact, PermissionThreadsCreate,
+	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen,
 }
 
 func AllPermissions() []string { return append([]string(nil), allPermissions...) }
@@ -134,13 +141,20 @@ func BasePermissions(roles []Role) PermissionSet {
 	return out
 }
 
-func ChannelPermissions(base PermissionSet, everyoneRoleID string, memberRoleIDs []string, overwrites []Overwrite) PermissionSet {
+func ChannelPermissions(base PermissionSet, everyoneRoleID string, memberRoleIDs []string, userID string, overwrites []Overwrite) PermissionSet {
 	out := base.clone()
 	if base[PermissionAdministrator] {
 		return out
 	}
 	byRole := make(map[string]Overwrite, len(overwrites))
-	for _, overwrite := range overwrites {
+	var own *Overwrite
+	for index, overwrite := range overwrites {
+		if overwrite.UserID != "" {
+			if userID != "" && overwrite.UserID == userID {
+				own = &overwrites[index]
+			}
+			continue
+		}
 		byRole[overwrite.RoleID] = overwrite
 	}
 	if overwrite, ok := byRole[everyoneRoleID]; ok && everyoneRoleID != "" {
@@ -154,6 +168,9 @@ func ChannelPermissions(base PermissionSet, everyoneRoleID string, memberRoleIDs
 		}
 	}
 	applyOverwrite(out, deny, allow)
+	if own != nil {
+		applyOverwrite(out, own.Deny, own.Allow)
+	}
 	if !out[PermissionMessagesRead] {
 		for _, permission := range channelPermissions {
 			delete(out, permission)
@@ -222,14 +239,14 @@ func HoldsChanges(actor PermissionSet, before, after []string) bool {
 }
 
 func OverwriteChangesHeld(actor PermissionSet, before, after []Overwrite) bool {
-	old, next := overwritesByRole(before), overwritesByRole(after)
-	for roleID := range next {
-		if _, ok := old[roleID]; !ok {
-			old[roleID] = Overwrite{RoleID: roleID}
+	old, next := overwritesByTarget(before), overwritesByTarget(after)
+	for key := range next {
+		if _, ok := old[key]; !ok {
+			old[key] = Overwrite{}
 		}
 	}
-	for roleID, previous := range old {
-		changed := next[roleID]
+	for key, previous := range old {
+		changed := next[key]
 		if !HoldsChanges(actor, previous.Allow, changed.Allow) || !HoldsChanges(actor, previous.Deny, changed.Deny) {
 			return false
 		}
@@ -237,10 +254,17 @@ func OverwriteChangesHeld(actor PermissionSet, before, after []Overwrite) bool {
 	return true
 }
 
-func overwritesByRole(overwrites []Overwrite) map[string]Overwrite {
+func overwriteKey(overwrite Overwrite) string {
+	if overwrite.UserID != "" {
+		return "user:" + overwrite.UserID
+	}
+	return "role:" + overwrite.RoleID
+}
+
+func overwritesByTarget(overwrites []Overwrite) map[string]Overwrite {
 	out := make(map[string]Overwrite, len(overwrites))
 	for _, overwrite := range overwrites {
-		out[overwrite.RoleID] = overwrite
+		out[overwriteKey(overwrite)] = overwrite
 	}
 	return out
 }
@@ -292,11 +316,15 @@ func NormalizeOverwrites(overwrites []Overwrite) ([]Overwrite, bool) {
 	out := make([]Overwrite, 0, len(overwrites))
 	seen := map[string]bool{}
 	for _, overwrite := range overwrites {
-		roleID := strings.TrimSpace(overwrite.RoleID)
-		if roleID == "" || seen[roleID] {
+		roleID, userID := strings.TrimSpace(overwrite.RoleID), strings.TrimSpace(overwrite.UserID)
+		if (roleID == "") == (userID == "") {
 			return nil, false
 		}
-		seen[roleID] = true
+		key := overwriteKey(Overwrite{RoleID: roleID, UserID: userID})
+		if seen[key] {
+			return nil, false
+		}
+		seen[key] = true
 		allow, deny := PermissionSet{}, PermissionSet{}
 		for _, permission := range overwrite.Allow {
 			if !IsChannelPermission(permission) {
@@ -313,7 +341,7 @@ func NormalizeOverwrites(overwrites []Overwrite) ([]Overwrite, bool) {
 		if len(allow) == 0 && len(deny) == 0 {
 			continue
 		}
-		out = append(out, Overwrite{RoleID: roleID, Allow: allow.List(), Deny: deny.List()})
+		out = append(out, Overwrite{RoleID: roleID, UserID: userID, Allow: allow.List(), Deny: deny.List()})
 	}
 	return out, true
 }

@@ -264,21 +264,21 @@ func (h *liveKitHarness) wantTimers(want ...time.Duration) {
 
 func TestLiveKitWebhookRunsTheAloneTimerFromJoinsAndLeaves(t *testing.T) {
 	h := newLiveKitHarness(t)
-	h.fake.setRoom("dm:1", "PA")
+	h.fake.setRoom("space:s1:voice:general", "PA")
 
-	h.send("room_started", "dm:1", "")
-	h.send("participant_joined", "dm:1", "PA")
+	h.send("room_started", "space:s1:voice:general", "")
+	h.send("participant_joined", "space:s1:voice:general", "PA")
 	h.wantTimers(5 * time.Minute)
 
-	h.send("participant_joined", "dm:1", "PB")
+	h.send("participant_joined", "space:s1:voice:general", "PB")
 	h.wantTimers()
 
-	h.send("participant_left", "dm:1", "PB")
+	h.send("participant_left", "space:s1:voice:general", "PB")
 	h.wantTimers(5 * time.Minute)
 
 	h.timers.fire()
-	if got := h.fake.takeDeleted(); len(got) != 1 || got[0] != "dm:1" {
-		t.Fatalf("deleted %v, want [dm:1]", got)
+	if got := h.fake.takeDeleted(); len(got) != 1 || got[0] != "space:s1:voice:general" {
+		t.Fatalf("deleted %v, want [space:s1:voice:general]", got)
 	}
 	h.wantTimers()
 	if len(h.watcher.rooms) != 0 {
@@ -288,7 +288,7 @@ func TestLiveKitWebhookRunsTheAloneTimerFromJoinsAndLeaves(t *testing.T) {
 
 func TestLiveKitWebhookRefusesUnsignedEvents(t *testing.T) {
 	h := newLiveKitHarness(t)
-	body := []byte(`{"event":"participant_joined","room":{"sid":"RM_dm:1","name":"dm:1"},"participant":{"sid":"PA"}}`)
+	body := []byte(`{"event":"participant_joined","room":{"sid":"RM_general","name":"space:s1:voice:general"},"participant":{"sid":"PA"}}`)
 
 	if code := h.sendRaw(body, ""); code != http.StatusUnauthorized {
 		t.Fatalf("no token: %d, want 401", code)
@@ -308,16 +308,16 @@ func TestLiveKitWebhookRefusesUnsignedEvents(t *testing.T) {
 
 func TestLiveKitWebhookIgnoresAJoinArrivingAfterItsLeave(t *testing.T) {
 	h := newLiveKitHarness(t)
-	h.send("participant_joined", "dm:1", "PA")
-	h.send("participant_left", "dm:1", "PB")
-	h.send("participant_joined", "dm:1", "PB")
+	h.send("participant_joined", "space:s1:voice:general", "PA")
+	h.send("participant_left", "space:s1:voice:general", "PB")
+	h.send("participant_joined", "space:s1:voice:general", "PB")
 	h.wantTimers(5 * time.Minute)
 }
 
 func TestLiveKitWebhookRoomFinishedStopsTheTimer(t *testing.T) {
 	h := newLiveKitHarness(t)
-	h.send("participant_joined", "dm:1", "PA")
-	h.send("room_finished", "dm:1", "")
+	h.send("participant_joined", "space:s1:voice:general", "PA")
+	h.send("room_finished", "space:s1:voice:general", "")
 	h.wantTimers()
 	h.timers.fire()
 	if got := h.fake.takeDeleted(); len(got) != 0 {
@@ -327,14 +327,14 @@ func TestLiveKitWebhookRoomFinishedStopsTheTimer(t *testing.T) {
 
 func TestLiveKitSweepPicksUpRoomsAfterARestart(t *testing.T) {
 	h := newLiveKitHarness(t)
-	h.fake.setRoom("dm:alone", "PA")
+	h.fake.setRoom("space:s1:voice:alone", "PA")
 	h.fake.setRoom("space:s1:voice:general", "PB", "PC")
 
 	h.sweep()
 	h.wantTimers(5 * time.Minute)
 	h.timers.fire()
-	if got := h.fake.takeDeleted(); len(got) != 1 || got[0] != "dm:alone" {
-		t.Fatalf("deleted %v, want [dm:alone]", got)
+	if got := h.fake.takeDeleted(); len(got) != 1 || got[0] != "space:s1:voice:alone" {
+		t.Fatalf("deleted %v, want [space:s1:voice:alone]", got)
 	}
 
 	h.send("participant_left", "space:s1:voice:general", "PC")
@@ -343,9 +343,9 @@ func TestLiveKitSweepPicksUpRoomsAfterARestart(t *testing.T) {
 
 func TestLiveKitSweepCorrectsAMissedLeave(t *testing.T) {
 	h := newLiveKitHarness(t)
-	h.fake.setRoom("dm:1", "PA")
-	h.send("participant_joined", "dm:1", "PA")
-	h.send("participant_joined", "dm:1", "PB")
+	h.fake.setRoom("space:s1:voice:general", "PA")
+	h.send("participant_joined", "space:s1:voice:general", "PA")
+	h.send("participant_joined", "space:s1:voice:general", "PB")
 	h.sweep()
 	h.wantTimers()
 	h.sweep()
@@ -354,7 +354,7 @@ func TestLiveKitSweepCorrectsAMissedLeave(t *testing.T) {
 
 func TestLiveKitSweepDropsRoomsLiveKitClosed(t *testing.T) {
 	h := newLiveKitHarness(t)
-	h.send("participant_joined", "dm:1", "PA")
+	h.send("participant_joined", "space:s1:voice:general", "PA")
 	h.wantTimers(5 * time.Minute)
 
 	h.sweep()
@@ -370,8 +370,8 @@ func TestLiveKitSweepDropsRoomsLiveKitClosed(t *testing.T) {
 
 func TestLiveKitDeleteFailureIsTriedAgain(t *testing.T) {
 	h := newLiveKitHarness(t)
-	h.fake.setRoom("dm:1", "PA")
-	h.send("participant_joined", "dm:1", "PA")
+	h.fake.setRoom("space:s1:voice:general", "PA")
+	h.send("participant_joined", "space:s1:voice:general", "PA")
 
 	h.fake.failDeletes = true
 	h.timers.fire()
@@ -379,8 +379,8 @@ func TestLiveKitDeleteFailureIsTriedAgain(t *testing.T) {
 
 	h.fake.failDeletes = false
 	h.timers.fire()
-	if got := h.fake.takeDeleted(); len(got) != 1 || got[0] != "dm:1" {
-		t.Fatalf("deleted %v, want [dm:1]", got)
+	if got := h.fake.takeDeleted(); len(got) != 1 || got[0] != "space:s1:voice:general" {
+		t.Fatalf("deleted %v, want [space:s1:voice:general]", got)
 	}
 }
 
@@ -389,7 +389,7 @@ func TestLiveKitRemovesMembersFromTheirSpacesVoiceRooms(t *testing.T) {
 	h.fake.setRoom("space:s1:voice:general", "PA", "PB")
 	h.fake.setRoom("space:s1:voice:quiet", "PB")
 	h.fake.setRoom("space:s2:voice:general", "PA")
-	h.fake.setRoom("dm:1", "PA", "PC")
+	h.fake.setRoom("space:s3:voice:general", "PA", "PC")
 
 	if err := h.watcher.removeFromRooms(context.Background(), "space:s1:voice:", []string{"user-PA"}); err != nil {
 		t.Fatal(err)
@@ -404,22 +404,9 @@ func TestLiveKitRemovesMembersFromTheirSpacesVoiceRooms(t *testing.T) {
 	}
 }
 
-func TestLiveKitEndsADirectCallBetweenTwoPeople(t *testing.T) {
-	h := newLiveKitHarness(t)
-	h.fake.setRoom("dm:1", "PA", "PB")
-	h.fake.setRoom("dm:2", "PA", "PC")
-
-	if err := h.watcher.endCallsBetween(context.Background(), "dm:", []string{"user-PA", "user-PB"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.fake.takeDeleted(); len(got) != 1 || got[0] != "dm:1" {
-		t.Fatalf("deleted %v, want [dm:1]", got)
-	}
-}
-
 func TestLiveKitCallRoomIsCappedAndCounted(t *testing.T) {
 	h := newLiveKitHarness(t)
-	people, full, err := h.watcher.prepareCallRoom(context.Background(), "dm:1", "user-PA", maxVoicePeople)
+	people, full, err := h.watcher.prepareCallRoom(context.Background(), "space:s1:voice:general", "user-PA", maxVoicePeople)
 	if err != nil || full || people == nil || len(people) != 0 {
 		t.Fatalf("new room people=%v full=%v err=%v", people, full, err)
 	}
@@ -466,19 +453,5 @@ func TestLiveKitRemovesWhoeverLostTheirWayIntoASpacesVoiceRooms(t *testing.T) {
 	defer h.fake.mu.Unlock()
 	if len(h.fake.removed) != 1 || h.fake.removed[0] != "space:s1:voice:general/user-PB" {
 		t.Fatalf("removed %v, want only user-PB from s1's general", h.fake.removed)
-	}
-}
-
-func TestLiveKitMarksSomeoneRemovedFromADirectCallAsSuch(t *testing.T) {
-	h := newLiveKitHarness(t)
-	h.fake.setRoom("dm:1", "PA", "PB")
-
-	if err := h.watcher.removeFromRooms(context.Background(), "dm:", []string{"user-PA"}); err != nil {
-		t.Fatal(err)
-	}
-	h.fake.mu.Lock()
-	defer h.fake.mu.Unlock()
-	if len(h.fake.marked) != 1 || h.fake.marked[0] != "dm:1/user-PA/direct" {
-		t.Fatalf("marked %v, want user-PA marked as out of the direct call", h.fake.marked)
 	}
 }

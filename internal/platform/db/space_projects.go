@@ -16,30 +16,34 @@ import (
 )
 
 type SpaceProject struct {
-	ID          string     `json:"id"`
-	SpaceID     string     `json:"space_id"`
-	Name        string     `json:"name"`
-	Key         string     `json:"key"`
-	Description string     `json:"description"`
-	Position    int        `json:"position"`
-	OwnerUserID string     `json:"owner_user_id"`
-	Role        string     `json:"role"`
-	TaskCount   int        `json:"task_count"`
-	DoneCount   int        `json:"done_count"`
-	CanManage   bool       `json:"can_manage"`
-	Revision    int64      `json:"revision"`
-	ArchivedAt  *time.Time `json:"archived_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	ID                      string     `json:"id"`
+	SpaceID                 string     `json:"space_id"`
+	Name                    string     `json:"name"`
+	Key                     string     `json:"key"`
+	Description             string     `json:"description"`
+	RepositoryURL           string     `json:"repository_url,omitempty"`
+	RepositoryDefaultBranch string     `json:"repository_default_branch,omitempty"`
+	Position                int        `json:"position"`
+	OwnerUserID             string     `json:"owner_user_id"`
+	Role                    string     `json:"role"`
+	TaskCount               int        `json:"task_count"`
+	DoneCount               int        `json:"done_count"`
+	CanManage               bool       `json:"can_manage"`
+	Revision                int64      `json:"revision"`
+	ArchivedAt              *time.Time `json:"archived_at,omitempty"`
+	CreatedAt               time.Time  `json:"created_at"`
+	UpdatedAt               time.Time  `json:"updated_at"`
 }
 
 type SpaceProjectInput struct {
-	Name        *string `json:"name"`
-	Key         *string `json:"key"`
-	Description *string `json:"description"`
-	Position    *int    `json:"position"`
-	Archived    *bool   `json:"archived"`
-	Revision    int64   `json:"revision"`
+	Name                    *string `json:"name"`
+	Key                     *string `json:"key"`
+	Description             *string `json:"description"`
+	RepositoryURL           *string `json:"repository_url"`
+	RepositoryDefaultBranch *string `json:"repository_default_branch"`
+	Position                *int    `json:"position"`
+	Archived                *bool   `json:"archived"`
+	Revision                int64   `json:"revision"`
 }
 
 const MaxSpaceTaskBodyBytes = 1 << 20
@@ -48,13 +52,13 @@ const maxSpaceProjects = 500
 
 var spaceProjectKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,4}$`)
 
-const spaceProjectColumns = `p.id,p.space_id,p.name,p.key,p.description,p.position,
+const spaceProjectColumns = `p.id,p.space_id,p.name,p.key,p.description,p.repository_url,p.repository_default_branch,p.position,
 	(SELECT count(*) FROM space_tasks t WHERE t.project_id=p.id AND t.archived_at IS NULL AND t.parent_task_id IS NULL AND t.status<>'canceled'),
 	(SELECT count(*) FROM space_tasks t WHERE t.project_id=p.id AND t.archived_at IS NULL AND t.parent_task_id IS NULL AND t.status='done'),
 	COALESCE(p.created_by_user_id,''),p.revision,p.archived_at,p.created_at,p.updated_at`
 
 func scanSpaceProject(row interface{ Scan(...any) error }, out *SpaceProject, creator *string) error {
-	if err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.Key, &out.Description, &out.Position,
+	if err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.Key, &out.Description, &out.RepositoryURL, &out.RepositoryDefaultBranch, &out.Position,
 		&out.TaskCount, &out.DoneCount, creator, &out.Revision, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt); err != nil {
 		return err
 	}
@@ -230,6 +234,23 @@ func (db *Database) CreateSpaceProject(ctx context.Context, userID, spaceID stri
 			return nil, ErrSpaceInvalid
 		}
 	}
+	repoURL := ""
+	if input.RepositoryURL != nil && strings.TrimSpace(*input.RepositoryURL) != "" {
+		repoURL, err = NormalizeRepositoryURL(*input.RepositoryURL)
+		if err != nil {
+			return nil, err
+		}
+	}
+	repoBranch := ""
+	if input.RepositoryDefaultBranch != nil && strings.TrimSpace(*input.RepositoryDefaultBranch) != "" {
+		if repoURL == "" {
+			return nil, ErrSpaceInvalid
+		}
+		repoBranch, err = NormalizeRepositoryBranch(*input.RepositoryDefaultBranch)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var out *SpaceProject
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
@@ -256,9 +277,9 @@ func (db *Database) CreateSpaceProject(ctx context.Context, userID, spaceID stri
 			}
 		}
 		id := "space_project_" + uuid.NewString()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_projects(id,space_id,name,key,description,position,created_by_user_id)
-			VALUES($1,$2,$3,$4,$5,(SELECT COALESCE(max(position)+1,0) FROM space_projects WHERE space_id=$2),$6)`,
-			id, spaceID, name, key, description, userID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_projects(id,space_id,name,key,description,repository_url,repository_default_branch,position,created_by_user_id)
+			VALUES($1,$2,$3,$4,$5,$6,$7,(SELECT COALESCE(max(position)+1,0) FROM space_projects WHERE space_id=$2),$8)`,
+			id, spaceID, name, key, description, repoURL, repoBranch, userID); err != nil {
 			if isUniqueViolation(err) {
 				return ErrSpaceConflict
 			}
@@ -323,6 +344,37 @@ func (db *Database) UpdateSpaceProject(ctx context.Context, userID, spaceID, pro
 				return ErrSpaceInvalid
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE space_projects SET description=$3 WHERE space_id=$1 AND id=$2`, spaceID, projectID, description); err != nil {
+				return err
+			}
+		}
+		if input.RepositoryURL != nil {
+			if !admin {
+				return ErrSpaceForbidden
+			}
+			raw := strings.TrimSpace(*input.RepositoryURL)
+			if raw == "" {
+				if _, err := tx.ExecContext(ctx, `UPDATE space_projects SET repository_url='',repository_default_branch='' WHERE space_id=$1 AND id=$2`, spaceID, projectID); err != nil {
+					return err
+				}
+			} else {
+				normalized, err := NormalizeRepositoryURL(raw)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE space_projects SET repository_url=$3 WHERE space_id=$1 AND id=$2`, spaceID, projectID, normalized); err != nil {
+					return err
+				}
+			}
+		}
+		if input.RepositoryDefaultBranch != nil {
+			if !admin {
+				return ErrSpaceForbidden
+			}
+			branch, err := NormalizeRepositoryBranch(*input.RepositoryDefaultBranch)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE space_projects SET repository_default_branch=$3 WHERE space_id=$1 AND id=$2`, spaceID, projectID, branch); err != nil {
 				return err
 			}
 		}

@@ -30,7 +30,12 @@ const (
 var (
 	hostIDPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 	hostErrorCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
-	hostPlatforms        = map[string]bool{"macos": true, "windows": true}
+	hostPlatforms        = map[string]bool{"macos": true, "windows": true, "linux": true}
+	hostTwoFactorOps     = map[string]bool{
+		"terminal.list": true, "terminal.open": true, "terminal.attach": true,
+		"terminal.input": true, "terminal.resize": true, "terminal.close": true,
+		"folder.list": true, "folder.read": true, "turn.steer": true,
+	}
 	hostOps              = map[string]bool{
 		"status.get": true, "host.subscribe": true, "runs.list": true,
 		"approval.answer": true, "turn.steer": true, "turn.stop": true,
@@ -190,6 +195,19 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if fromDevice != target && hostTwoFactorOps[frame.Op] && s.database != nil {
+		sf, found, sfErr := s.database.SecondFactor(ctx, client.UserID)
+		if sfErr != nil {
+			s.hosts.forgetAsked(client.ConnectionID, frame.RequestID)
+			s.refuseHostRequest(client, frame.RequestID, "internal_error")
+			return
+		}
+		if !found || !sf.Confirmed {
+			s.hosts.forgetAsked(client.ConnectionID, frame.RequestID)
+			s.refuseHostRequest(client, frame.RequestID, "two_factor_required")
+			return
+		}
+	}
 	found, err := s.hosts.target(ctx, client.UserID, target)
 	if err != nil {
 		log.Printf("finding the host of device %s for user %s: %v", target, client.UserID, err)
@@ -203,8 +221,6 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 		s.hosts.forgetAsked(client.ConnectionID, frame.RequestID)
 		s.refuseHostRequest(client, frame.RequestID, "unknown_device")
 		return
-	case !found.RemoteControl:
-		reason = "off"
 	}
 	hostConnection := ""
 	if reason == "" {

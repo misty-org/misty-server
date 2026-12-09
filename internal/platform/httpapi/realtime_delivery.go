@@ -135,7 +135,13 @@ func (s *RealtimeService) broadcastEventPerUser(ctx context.Context, eventID int
 }
 
 func wantsEvent(client *RealtimeClient, eventType string) bool {
-	return client.eventPrefix == "" || strings.HasPrefix(eventType, client.eventPrefix)
+	if client.eventPrefix == "" || strings.HasPrefix(eventType, client.eventPrefix) {
+		return true
+	}
+	if client.host {
+		return eventType == "agent_thread.queue_next" || eventType == "agent_answer" || eventType == "agent_stop"
+	}
+	return false
 }
 
 func (s *RealtimeService) ViewerSpaceCount() int {

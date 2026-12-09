@@ -139,13 +139,28 @@ func (s *RealtimeService) broadcastTyping(client *RealtimeClient, spaceID, conve
 	}
 }
 
-var presenceAppID = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
+var (
+	presenceAppID  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
+	presenceItemID = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,128}$`)
+	presencePlaces = map[string]bool{
+		"app": true, "channel": true, "thread": true, "hub": true, "project": true, "file": true,
+	}
+)
 
 func cleanPresencePlace(place, itemID string) (string, string) {
-	if place != "app" {
+	if !presencePlaces[place] {
 		return "", ""
 	}
-	if !presenceAppID.MatchString(itemID) {
+	if place == "hub" {
+		return place, ""
+	}
+	if place == "app" {
+		if !presenceAppID.MatchString(itemID) {
+			itemID = ""
+		}
+		return place, itemID
+	}
+	if !presenceItemID.MatchString(itemID) {
 		itemID = ""
 	}
 	return place, itemID
@@ -242,15 +257,69 @@ func (s *RealtimeService) broadcastPresence(spaceID string) {
 		})
 	}
 
-	payload, err := json.Marshal(map[string]any{
-		"type":     "presence",
-		"space_id": spaceID,
-		"viewers":  presenceViewers,
-	})
-	if err != nil {
-		return
+	threadReaders := map[string]map[string]bool{}
+	for _, viewer := range presenceViewers {
+		if viewer.Place == "thread" && viewer.ItemID != "" {
+			if _, seen := threadReaders[viewer.ItemID]; !seen {
+				allowed := map[string]bool{}
+				if readers, err := s.readersOf(viewer.ItemID); err == nil {
+					for _, uid := range readers {
+						allowed[uid] = true
+					}
+				}
+				threadReaders[viewer.ItemID] = allowed
+			}
+		}
 	}
+
+	channelReadersByRecipient := map[string]map[string]bool{}
+	hasChannelPlace := false
+	for _, viewer := range presenceViewers {
+		if viewer.Place == "channel" && viewer.ItemID != "" {
+			hasChannelPlace = true
+			break
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
 	for _, client := range targets {
+		if hasChannelPlace && s.database != nil {
+			if _, loaded := channelReadersByRecipient[client.UserID]; !loaded {
+				allowed := map[string]bool{}
+				if convs, err := s.database.SpaceConversations(ctx, client.UserID, spaceID); err == nil {
+					for _, conv := range convs {
+						allowed[conv.ID] = true
+					}
+				}
+				channelReadersByRecipient[client.UserID] = allowed
+			}
+		}
+		filtered := make([]PresenceViewer, 0, len(presenceViewers))
+		for _, viewer := range presenceViewers {
+			v := viewer
+			if v.UserID != client.UserID {
+				if v.Place == "thread" && v.ItemID != "" {
+					if !threadReaders[v.ItemID][client.UserID] {
+						v.Place, v.ItemID = "", ""
+					}
+				} else if v.Place == "channel" && v.ItemID != "" {
+					if !channelReadersByRecipient[client.UserID][v.ItemID] {
+						v.Place, v.ItemID = "", ""
+					}
+				}
+			}
+			filtered = append(filtered, v)
+		}
+		payload, err := json.Marshal(map[string]any{
+			"type":     "presence",
+			"space_id": spaceID,
+			"viewers":  filtered,
+		})
+		if err != nil {
+			continue
+		}
 		select {
 		case client.Send <- payload:
 		default:

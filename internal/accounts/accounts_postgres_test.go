@@ -96,10 +96,10 @@ func TestOnlyALiveSessionOfAnActiveAccountSignsSomeoneIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	live, expired, unknown := security.HashToken("live-token"), security.HashToken("expired-token"), security.HashToken("never-made")
-	if err := store.CreateSession(live, user.ID); err != nil {
+	if err := store.CreateSession(live, user.ID, testkit.TestThumbprint); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CreateSessionWithTTL(expired, user.ID, -time.Minute); err != nil {
+	if err := store.CreateSessionWithTTL(expired, user.ID, testkit.TestThumbprint, -time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	for hash, want := range map[string]string{live: user.ID, expired: "", unknown: ""} {

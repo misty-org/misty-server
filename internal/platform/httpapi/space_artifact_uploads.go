@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/misty-org/misty-server/internal/platform/db"
-	"github.com/misty-org/misty-server/internal/seals"
 )
 
 type artifactUploadTarget struct {
@@ -56,7 +54,7 @@ func (s *SpaceArtifactService) abortUploads(ctx context.Context, uploads []db.Ar
 func (s *SpaceArtifactService) StartArtifactUpload() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok || !requireDevice(w, r) {
+		if !ok || !requireDevice(w, r, s.database, userID) {
 			return
 		}
 		var body struct {
@@ -174,7 +172,7 @@ func (s *SpaceArtifactService) landArtifactUpload(r *http.Request, userID, space
 func (s *SpaceArtifactService) CompleteArtifactUpload() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok || !requireDevice(w, r) {
+		if !ok || !requireDevice(w, r, s.database, userID) {
 			return
 		}
 		var body struct {
@@ -229,27 +227,4 @@ func (s *SpaceArtifactService) CompleteArtifactUpload() http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"upload_id": upload.ID})
 	}
-}
-
-func (s *SpaceArtifactService) uploadHeader(ctx context.Context, userID, spaceID, uploadID string) ([]byte, error) {
-	if uploadID == "" {
-		return nil, db.ErrLibraryInvalid
-	}
-	key, err := s.database.ArtifactUploadObject(ctx, userID, spaceID, uploadID)
-	if err != nil {
-		return nil, err
-	}
-	body, _, err := s.Store.Open(ctx, key)
-	if errors.Is(err, ErrLibraryObjectNotFound) {
-		return nil, db.ErrArtifactUploadIncomplete
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer body.Close()
-	header := make([]byte, seals.ArtifactHeaderSize)
-	if _, err := io.ReadFull(body, header); err != nil {
-		return nil, db.ErrLibraryInvalid
-	}
-	return header, nil
 }

@@ -26,6 +26,15 @@ func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID
 		if err := requireSpaceChannelWriteTx(ctx, tx, userID, spaceID, conversationID); err != nil {
 			return err
 		}
+		if conversationID != "" {
+			if audience, err := conversationAudienceTx(ctx, tx, conversationID); err != nil {
+				return err
+			} else if audience == ChannelAudienceDirect {
+				if err := unhideDirectTx(ctx, tx, conversationID); err != nil {
+					return err
+				}
+			}
+		}
 		if err := validateRoleMentionsTx(ctx, tx, userID, spaceID, content, nil); err != nil {
 			return err
 		}

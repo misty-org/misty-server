@@ -38,8 +38,12 @@ func (t *CollabTransports) Stream() http.HandlerFunc {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "streaming_unsupported"})
 			return
 		}
-		token := bearerToken(r)
-		who, err := t.Rooms.Identify(token)
+		credential, err := collabCredential(r)
+		if err != nil {
+			refuseCollabCredential(w, err)
+			return
+		}
+		who, err := t.Rooms.Identify(credential)
 		if err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "unauthorized"})
 			return
@@ -61,7 +65,7 @@ func (t *CollabTransports) Stream() http.HandlerFunc {
 		opening, _ := json.Marshal(open)
 		stream := &collabStream{collabSocket: collabSocket{id: newCollabConnID(),
 			out: make(chan collabOutbound, collabSendBacklog), closed: make(chan struct{})}, who: who}
-		stream.session = t.Rooms.Open(stream, token)
+		stream.session = t.Rooms.Open(stream, credential)
 		t.streams.Store(stream.id, stream)
 		defer t.streams.Delete(stream.id)
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -165,7 +169,12 @@ func (t *CollabTransports) StreamFrame() http.HandlerFunc {
 			return
 		}
 		stream := value.(*collabStream)
-		who, err := t.Rooms.Identify(bearerToken(r))
+		credential, err := collabCredential(r)
+		if err != nil {
+			refuseCollabCredential(w, err)
+			return
+		}
+		who, err := t.Rooms.Identify(credential)
 		if err != nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "unauthorized"})
 			return
@@ -208,9 +217,9 @@ func (t *CollabTransports) StreamFrame() http.HandlerFunc {
 
 func collabCORS(w http.ResponseWriter) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, DPoP")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Expose-Headers", "Location")
+	w.Header().Set("Access-Control-Expose-Headers", "Location, DPoP-Nonce, WWW-Authenticate")
 }
 
 func (t *CollabTransports) Preflight() http.HandlerFunc {

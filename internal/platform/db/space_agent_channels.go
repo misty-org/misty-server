@@ -13,11 +13,17 @@ const (
 	ChannelKindText  = "text"
 	ChannelKindVoice = "voice"
 	ChannelKindAgent = "agent"
+
+	ChannelAudienceSpace  = spaces.AudienceSpace
+	ChannelAudienceSingle = spaces.AudienceSingle
+	ChannelAudienceDirect = spaces.AudienceDirect
 )
 
 func isChannelKind(kind string) bool {
 	return kind == ChannelKindText || kind == ChannelKindVoice || kind == ChannelKindAgent
 }
+
+func rolesApply(audience string) bool { return audience == ChannelAudienceSpace }
 
 func NormalizeChannelKind(kind string) (string, error) {
 	kind = strings.TrimSpace(kind)
@@ -30,13 +36,19 @@ func NormalizeChannelKind(kind string) (string, error) {
 	return kind, nil
 }
 
+func NormalizeChannelAudience(audience string) (string, error) {
+	switch audience = strings.TrimSpace(audience); audience {
+	case "":
+		return ChannelAudienceSpace, nil
+	case ChannelAudienceSpace, ChannelAudienceSingle, ChannelAudienceDirect:
+		return audience, nil
+	}
+	return "", ErrSpaceInvalid
+}
+
 func agentChannelReaderTx(ctx context.Context, tx *sql.Tx, userID, conversationID string) (bool, error) {
 	var reader bool
-	err := tx.QueryRowContext(ctx, `SELECT c.kind<>'agent' OR EXISTS(SELECT 1 FROM space_agents a
-		JOIN project_members pm ON pm.project_id=a.project_id AND pm.user_id=$2
-		JOIN space_projects p ON p.id=a.project_id AND p.archived_at IS NULL
-		WHERE a.space_id=c.space_id AND a.agent_id=c.agent_id)
-		FROM space_conversations c WHERE c.id=$1`, conversationID, userID).Scan(&reader)
+	err := tx.QueryRowContext(ctx, `SELECT misty_can_read_space_conversation($1,$2)`, conversationID, userID).Scan(&reader)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -71,113 +83,105 @@ func requireAgentChannelAgentTx(ctx context.Context, tx *sql.Tx, userID, spaceID
 	if !visible {
 		return ErrSpaceForbidden
 	}
-	var archived bool
-	if err := tx.QueryRowContext(ctx, `SELECT p.archived_at IS NOT NULL FROM space_agents a
-		JOIN space_projects p ON p.id=a.project_id WHERE a.space_id=$1 AND a.agent_id=$2`, spaceID, agentID).Scan(&archived); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrSpaceForbidden
-		}
-		return err
-	}
-	if archived {
-		return ErrSpaceForbidden
-	}
 	return nil
 }
+
+const (
+	AgentUnavailableRemoved = "removed"
+	AgentUnavailablePrivate = "private"
+)
 
 func fillAgentChannelTx(ctx context.Context, tx *sql.Tx, userID string, conversation *SpaceConversation) error {
-	conversation.Readable = conversation.Kind != ChannelKindAgent
-	if conversation.Kind != ChannelKindAgent || conversation.AgentID == nil {
+	conversation.Readable = true
+	if conversation.Kind != ChannelKindAgent {
 		return nil
 	}
-	var projectID, projectName string
-	var reader bool
-	err := tx.QueryRowContext(ctx, `SELECT p.id,p.name,
-		p.archived_at IS NULL AND EXISTS(SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=$3)
-		FROM space_agents a JOIN space_projects p ON p.id=a.project_id
+	if err := fillChannelRepositoryTx(ctx, tx, conversation); err != nil {
+		return err
+	}
+	if conversation.AgentID == nil {
+		conversation.AgentUnavailable = AgentUnavailableRemoved
+		return nil
+	}
+	var projectID, projectName sql.NullString
+	var hidden, inProject, outsider bool
+	err := tx.QueryRowContext(ctx, `SELECT p.id,p.name,a.visibility<>'public' AND a.owner_user_id<>$3,a.project_id IS NOT NULL,
+		`+agentProjectOutsiderSQL("a.project_id", "$3")+`
+		FROM space_agents a LEFT JOIN space_projects p ON p.id=a.project_id AND p.archived_at IS NULL
 		WHERE a.space_id=$1 AND a.agent_id=$2`, conversation.SpaceID, *conversation.AgentID, userID).
-		Scan(&projectID, &projectName, &reader)
+		Scan(&projectID, &projectName, &hidden, &inProject, &outsider)
 	if errors.Is(err, sql.ErrNoRows) {
+		conversation.AgentUnavailable = AgentUnavailableRemoved
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	conversation.ProjectID = &projectID
-	conversation.ProjectName = projectName
-	conversation.Readable = userID != "" && reader
+	if hidden {
+		conversation.AgentUnavailable = AgentUnavailablePrivate
+	}
+	if inProject {
+		member := !outsider
+		conversation.ProjectMember = &member
+	}
+	if projectID.Valid {
+		id := projectID.String
+		conversation.ProjectID = &id
+		conversation.ProjectName = projectName.String
+	}
 	return nil
 }
 
-func deleteAgentChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, agentID string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM space_conversations WHERE space_id=$1 AND agent_id=$2 ORDER BY id`, spaceID, agentID)
+func keepOthersSinglesTx(ctx context.Context, tx *sql.Tx, spaceID, exceptUserID, agentID string) ([]string, error) {
+	return idsTx(ctx, tx, `UPDATE space_conversations SET agent_id=NULL,agent_removed_at=now(),updated_at=now()
+		WHERE space_id=$1 AND agent_id=$2 AND audience='single' AND created_by_user_id IS NOT NULL AND created_by_user_id<>$3
+		RETURNING id`, spaceID, agentID, exceptUserID)
+}
+
+func announcePrivateChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID string, ids []string) error {
+	for _, id := range ids {
+		if err := recordPrivateConversationEventTx(ctx, tx, spaceID, actorID, "conversation.updated", id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deleteAgentChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, exceptUserID, agentID string) error {
+	kept, err := keepOthersSinglesTx(ctx, tx, spaceID, exceptUserID, agentID)
 	if err != nil {
 		return err
 	}
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	iterated := rows.Err()
-	if err := rows.Close(); err != nil {
+	if err := announcePrivateChannelsTx(ctx, tx, spaceID, actorID, kept); err != nil {
 		return err
 	}
-	if iterated != nil {
-		return iterated
+	return deleteChannelsTx(ctx, tx, spaceID, actorID, `SELECT id FROM space_conversations WHERE space_id=$1 AND agent_id=$2 ORDER BY id`, agentID)
+}
+
+func deleteChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, query string, args ...any) error {
+	ids, err := idsTx(ctx, tx, query, append([]any{spaceID}, args...)...)
+	if err != nil {
+		return err
 	}
 	for _, id := range ids {
 		participants, err := humanMemberIDsForConversationTx(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		messageIDs, err := messageIDsForConversationTx(ctx, tx, spaceID, id)
-		if err != nil {
-			return err
-		}
-		if err := cleanupSpaceMessagesTx(ctx, tx, spaceID, messageIDs); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM space_conversations WHERE id=$1 AND space_id=$2`, id, spaceID); err != nil {
-			return err
-		}
-		if _, err := recordSpaceEventTx(ctx, tx, spaceID, actorID, "conversation.deleted", id,
-			map[string]any{"conversation_id": id, "participant_user_ids": participants}); err != nil {
+		if err := deleteConversationTx(ctx, tx, spaceID, actorID, id, participants); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func deleteProjectAgentChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, projectID string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT agent_id FROM space_agents WHERE space_id=$1 AND project_id=$2 ORDER BY agent_id`, spaceID, projectID)
-	if err != nil {
-		return err
+func deleteProjectAgentChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, projectID string) ([]string, error) {
+	if err := deleteChannelsTx(ctx, tx, spaceID, actorID, `SELECT c.id FROM space_conversations c
+		JOIN space_agents a ON a.space_id=c.space_id AND a.agent_id=c.agent_id
+		WHERE c.space_id=$1 AND a.project_id=$2 AND c.audience<>'single' ORDER BY c.id`, projectID); err != nil {
+		return nil, err
 	}
-	agentIDs := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		agentIDs = append(agentIDs, id)
-	}
-	iterated := rows.Err()
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if iterated != nil {
-		return iterated
-	}
-	for _, agentID := range agentIDs {
-		if err := deleteAgentChannelsTx(ctx, tx, spaceID, actorID, agentID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return idsTx(ctx, tx, `SELECT c.id FROM space_conversations c
+		JOIN space_agents a ON a.space_id=c.space_id AND a.agent_id=c.agent_id
+		WHERE c.space_id=$1 AND a.project_id=$2 AND c.audience='single' ORDER BY c.id`, spaceID, projectID)
 }

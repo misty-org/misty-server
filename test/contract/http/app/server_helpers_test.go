@@ -52,6 +52,14 @@ func productionSettings() map[string]string {
 		"MISTY_AUTH_SIGNING_KEY":    "configured",
 		"MISTY_OPERATOR_TOKEN":      "configured",
 		"MISTY_METRICS_TOKEN":       "configured",
+		"MISTY_PUSH_APPLE":          "",
+		"MISTY_PUSH_VAPID_KEY":      "",
+		"MISTY_PUSH_SIGNING_KEY":    "",
+		"MISTY_PUSH_RELAY_URL":      "",
+		"APNS_TEAM_ID":              "",
+		"APNS_KEY_ID":               "",
+		"APNS_BUNDLE_ID":            "",
+		"APNS_PRIVATE_KEY":          "",
 	}
 }
 

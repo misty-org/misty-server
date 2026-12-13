@@ -122,3 +122,45 @@ func TestLeaveRemovesTheConnectionsStates(t *testing.T) {
 		t.Fatal("a removed state is still listed")
 	}
 }
+
+func TestPresenceStampsAgentForPersonOnly(t *testing.T) {
+	p := New()
+	defer p.Stop()
+
+	agentState := []byte(`{"agent":{"id":"ag_claude","name":"Claude"},"cursor":{"x":10}}`)
+	update := wire.EncodeAwareness([]wire.AwarenessEntry{{Client: 42, Clock: 1, State: agentState}})
+	relay, err := p.Apply(Owner{Conn: "c1", Person: "u1"}, wire.Identity{Kind: "person", ID: "u1", Name: "Ana"}, update)
+	if err != nil || relay == nil {
+		t.Fatalf("expected relay for person agent awareness, err=%v", err)
+	}
+	entries, err := wire.DecodeAwareness(relay)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("decode relay: %v", err)
+	}
+	var fields struct {
+		Misty wire.Identity `json:"misty"`
+	}
+	if err := json.Unmarshal(entries[0].State, &fields); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if fields.Misty.Agent == nil || fields.Misty.Agent.ID != "ag_claude" || fields.Misty.Agent.Name != "Claude" {
+		t.Fatalf("expected stamped agent identity, got %+v", fields.Misty)
+	}
+	if fields.Misty.ID != "u1" || fields.Misty.Name != "Ana" {
+		t.Fatalf("expected owner identity preserved, got %+v", fields.Misty)
+	}
+
+	intUpdate := wire.EncodeAwareness([]wire.AwarenessEntry{{Client: 99, Clock: 1, State: agentState}})
+	intRelay, err := p.Apply(Owner{Conn: "c2", Person: "int1"}, wire.Identity{Kind: "integration", ID: "int1", Name: "Bot"}, intUpdate)
+	if err != nil || intRelay == nil {
+		t.Fatalf("expected relay for integration, err=%v", err)
+	}
+	intEntries, _ := wire.DecodeAwareness(intRelay)
+	var intFields struct {
+		Misty wire.Identity `json:"misty"`
+	}
+	_ = json.Unmarshal(intEntries[0].State, &intFields)
+	if intFields.Misty.Agent != nil {
+		t.Fatalf("integration should not get agent stamp, got %+v", intFields.Misty)
+	}
+}

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -9,12 +8,6 @@ import (
 
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
-
-func channelSealedBytes(epoch uint64, body string) []byte {
-	out := append([]byte("MSC1"), make([]byte, 8)...)
-	binary.BigEndian.PutUint64(out[4:12], epoch)
-	return append(out, body...)
-}
 
 func TestEveryConnectionGetsAnIDNamingItsServer(t *testing.T) {
 	s := NewRealtimeService(nil, "")
@@ -79,24 +72,25 @@ func TestOnlyTheRunnersConnectionRelaysTurnEvents(t *testing.T) {
 	runner := testRealtimeClient(s, "ana", 4)
 	watcher := testRealtimeClient(s, "bo", 4)
 	frame, _ := json.Marshal(map[string]any{"type": "agent_turn_event", "thread_id": "thread-1", "turn_nonce": "turn-1",
-		"epoch": 0, "sealed": channelSealedBytes(0, "a step")})
+		"event": map[string]any{"step": "a step"}})
 	s.HandleClientMessage(runner, frame)
 	if events := realtimeEvents(watcher); len(events) != 0 {
 		t.Fatalf("a connection without the lease relayed %d events", len(events))
 	}
 }
 
-func TestTurnEventFramesMustBeSealedAndSmall(t *testing.T) {
-	good := agentThreadFrame{Type: "agent_turn_event", ThreadID: "thread-1", TurnNonce: "turn-1", Epoch: 2, Sealed: channelSealedBytes(2, "step")}
+func TestTurnEventFramesMustBeJSONAndSmall(t *testing.T) {
+	good := agentThreadFrame{Type: "agent_turn_event", ThreadID: "thread-1", TurnNonce: "turn-1", Event: json.RawMessage(`{"step":"Running npm test"}`)}
 	if !parseAgentTurnEvent(good) {
-		t.Fatal("a sealed frame was refused")
+		t.Fatal("an event was refused")
 	}
 	for name, change := range map[string]func(*agentThreadFrame){
-		"no thread":         func(f *agentThreadFrame) { f.ThreadID = "" },
-		"no turn nonce":     func(f *agentThreadFrame) { f.TurnNonce = "" },
-		"plain text":        func(f *agentThreadFrame) { f.Sealed = []byte("Running npm test in the clear") },
-		"a different epoch": func(f *agentThreadFrame) { f.Epoch = 3 },
-		"too big":           func(f *agentThreadFrame) { f.Sealed = channelSealedBytes(2, strings.Repeat("x", 17<<10)) },
+		"no thread":     func(f *agentThreadFrame) { f.ThreadID = "" },
+		"no turn nonce": func(f *agentThreadFrame) { f.TurnNonce = "" },
+		"no event":      func(f *agentThreadFrame) { f.Event = nil },
+		"a null event":  func(f *agentThreadFrame) { f.Event = json.RawMessage(`null`) },
+		"not JSON":      func(f *agentThreadFrame) { f.Event = json.RawMessage(`Running npm test`) },
+		"too big":       func(f *agentThreadFrame) { f.Event = json.RawMessage(`"` + strings.Repeat("x", 17<<10) + `"`) },
 	} {
 		frame := good
 		change(&frame)
@@ -116,14 +110,94 @@ func TestAgentThreadErrorsSayWhatHappened(t *testing.T) {
 		db.ErrAgentSenderOnline:               `"code":"sender_online"`,
 		db.ErrAgentMainThread:                 `"code":"main_thread"`,
 		db.AgentSessionStaleError{Version: 7}: `"version":7`,
-		db.ErrEpochRefused:                    `"code":"key_rotation_needed"`,
 		db.ErrSpaceInvalid:                    `"code":"invalid_request"`,
 		db.ErrSpaceNotFound:                   `"code":"not_found"`,
+		db.ErrAgentProjectMember:              `"code":"project_member_required"`,
 	} {
 		recorder := httptest.NewRecorder()
 		writeAgentThreadError(recorder, err)
 		if !strings.Contains(recorder.Body.String(), want) {
 			t.Errorf("%v wrote %d %s, want %s", err, recorder.Code, recorder.Body.String(), want)
 		}
+	}
+}
+
+func TestARunRefusedForProjectMembershipSaysSoWithForbidden(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	writeSpaceError(recorder, db.ErrAgentProjectMember)
+	if recorder.Code != 403 || !strings.Contains(recorder.Body.String(), `"code":"project_member_required"`) {
+		t.Fatalf("wrote %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestAnAnswerToAnAgentCardIsCheckedBeforeItIsRelayed(t *testing.T) {
+	frame := func(decision string) agentThreadFrame {
+		return agentThreadFrame{Type: "agent_answer", ThreadID: "thread", RequestID: "request", Decision: []byte(decision)}
+	}
+	if got, ok := parseAgentAnswer(frame(`{"decision":"allow_once","note":"dropped"}`)); !ok || got.Decision != "allow_once" || got.Note != "" {
+		t.Fatalf("allow once = %+v, %v", got, ok)
+	}
+	if got, ok := parseAgentAnswer(frame(`{"decision":"deny_with_note","note":"not that folder"}`)); !ok || got.Note != "not that folder" {
+		t.Fatalf("deny with note = %+v, %v", got, ok)
+	}
+	for _, bad := range []string{`{"decision":"deny_with_note"}`, `{"decision":"approve_everything"}`, `"allow_once"`, ``,
+		`{"decision":"deny_with_note","note":"` + strings.Repeat("x", agentAnswerNoteLimit+1) + `"}`} {
+		if _, ok := parseAgentAnswer(frame(bad)); ok {
+			t.Fatalf("%q was accepted", bad)
+		}
+	}
+	missing := frame(`{"decision":"deny"}`)
+	missing.RequestID = ""
+	if _, ok := parseAgentAnswer(missing); ok {
+		t.Fatal("an answer naming no request was accepted")
+	}
+}
+
+func TestAnAnswerThatCantBeRelayedIsRefusedToItsSender(t *testing.T) {
+	s := NewRealtimeService(nil, "")
+	answerer := testRealtimeClient(s, "bo", 4)
+	for decision, code := range map[string]string{
+		`{"decision":"allow_once"}`:         "not_running",
+		`{"decision":"approve_everything"}`: "invalid",
+	} {
+		frame, _ := json.Marshal(map[string]any{"type": "agent_answer", "thread_id": "thread-1",
+			"request_id": "request:1", "decision": json.RawMessage(decision)})
+		s.HandleClientMessage(answerer, frame)
+		events := realtimeEvents(answerer)
+		if len(events) != 1 {
+			t.Fatalf("%s: %d frames came back, want one refusal", decision, len(events))
+		}
+		var refused map[string]string
+		if err := json.Unmarshal(events[0], &refused); err != nil {
+			t.Fatal(err)
+		}
+		if refused["type"] != "agent_answer_refused" || refused["thread_id"] != "thread-1" ||
+			refused["request_id"] != "request:1" || refused["code"] != code {
+			t.Fatalf("%s: refusal = %v", decision, refused)
+		}
+	}
+	nameless, _ := json.Marshal(map[string]any{"type": "agent_answer", "thread_id": "thread-1",
+		"decision": json.RawMessage(`{"decision":"deny"}`)})
+	s.HandleClientMessage(answerer, nameless)
+	if events := realtimeEvents(answerer); len(events) != 0 {
+		t.Fatalf("an answer naming no request got %d frames back", len(events))
+	}
+}
+
+func TestAnAnswerForATurnTheHostHoldsGoesToTheRunnersMisty(t *testing.T) {
+	s := NewRealtimeService(nil, "")
+	host := &RealtimeClient{UserID: "ana", Send: make(chan []byte, 4), Done: make(chan struct{}), host: true, eventPrefix: "host."}
+	s.Register(host)
+	app := testRealtimeClient(s, "ana", 4)
+	testRealtimeClient(s, "bo", 4)
+	targets := s.answerTargets(host.ConnectionID)
+	if len(targets) != 1 || targets[0] != app {
+		t.Fatalf("answer for a host-held turn went to %d connections, want ana's Misty alone", len(targets))
+	}
+	if got := s.answerTargets(app.ConnectionID); len(got) != 1 || got[0] != app {
+		t.Fatal("an answer for a turn Misty holds didn't go to that connection")
+	}
+	if got := s.answerTargets("gone"); got != nil {
+		t.Fatal("an answer for a closed connection found somewhere to go")
 	}
 }

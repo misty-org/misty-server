@@ -2,6 +2,7 @@ package db
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
@@ -27,7 +28,7 @@ func TestOneTurnRunsAtATimeAndTheQueueWaitsForIt(t *testing.T) {
 		t.Fatalf("queueing the same nonce again = %+v", again)
 	}
 
-	turn := AgentTurn{Epoch: 0, Sealed: sealedForThread(0, "the reply and its steps"), TurnNonce: "turn-1", ConnectionID: "i.alice"}
+	turn := AgentTurn{Body: bodyFor("the reply and its steps"), TurnNonce: "turn-1", ConnectionID: "i.alice"}
 	if _, _, err := f.database.PostAgentTurn(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, thread, turn); !errors.Is(err, ErrAgentNotRunner) {
 		t.Fatalf("someone without the run stored a turn: %v", err)
 	}
@@ -40,18 +41,30 @@ func TestOneTurnRunsAtATimeAndTheQueueWaitsForIt(t *testing.T) {
 	if err != nil || released || stored.Kind != "agent" || stored.TurnNonce != "turn-1" || stored.ReplyTo == nil || *stored.ReplyTo != first.Message.ID {
 		t.Fatalf("the turn = %+v, released %v, %v", stored, released, err)
 	}
-	if _, _, err := f.database.PostAgentTurn(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, AgentTurn{Sealed: sealedForThread(0, "x"),
+	if _, _, err := f.database.PostAgentTurn(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, AgentTurn{Body: bodyFor("x"),
 		TurnNonce: "turn-2", ConnectionID: "i.bob"}); !errors.Is(err, ErrAgentTurnStored) {
 		t.Fatalf("a run stored a second turn: %v", err)
 	}
 
-	stopper, err := f.database.StopAgentTurn(f.ctx, f.alice.ID, thread)
+	if runner, err := f.database.AnswerAgentRequest(f.ctx, f.bob.ID, thread); err != nil || runner != "i.bob" {
+		t.Fatalf("the sender's answer reached %q, %v; want the runner's connection", runner, err)
+	}
+	if runner, err := f.database.AnswerAgentRequest(f.ctx, f.alice.ID, thread); err != nil || runner != "i.bob" {
+		t.Fatalf("a member who may approve agent actions answered to %q, %v", runner, err)
+	}
+	if _, err := f.database.AnswerAgentRequest(f.ctx, f.carol.ID, thread); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("a member without Approve agent actions answered a card: %v", err)
+	}
+	if _, err := f.database.StopAgentTurn(f.ctx, f.alice.ID, thread); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("someone other than the turn's sender stopped it: %v", err)
+	}
+	stopper, err := f.database.StopAgentTurn(f.ctx, f.bob.ID, thread)
 	if err != nil || stopper != "i.bob" {
 		t.Fatalf("Stop reached %q, %v; want the runner's connection", stopper, err)
 	}
-	turn.Sealed, turn.Done = sealedForThread(0, "the reply, stopped"), true
+	turn.Body, turn.Done = bodyFor("the reply, stopped"), true
 	grown, released, err := f.database.UpdateAgentTurn(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, stored.ID, turn)
-	if err != nil || !released || grown.StoppedBy == nil || *grown.StoppedBy != f.alice.ID || grown.EditedAt == nil {
+	if err != nil || !released || grown.StoppedBy == nil || *grown.StoppedBy != f.bob.ID || grown.EditedAt == nil {
 		t.Fatalf("the finished turn = %+v, released %v, %v", grown, released, err)
 	}
 	if held := count(t, f.database, `SELECT count(*) FROM space_agent_leases WHERE thread_id=$1`, thread); held != 0 {
@@ -65,17 +78,24 @@ func TestOneTurnRunsAtATimeAndTheQueueWaitsForIt(t *testing.T) {
 	delete(conns, "i.alice")
 	conns["i.alice-laptop"] = f.alice.ID
 	if _, err := f.database.ClaimAgentQueueEntry(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, waiting.Queued.ID,
-		AgentClaim{Sealed: sealedForThread(0, "alice-1"), ConnectionID: "i.bob"}, conns); !errors.Is(err, ErrAgentSenderOnline) {
+		AgentClaim{ConnectionID: "i.bob"}, conns); !errors.Is(err, ErrAgentSenderOnline) {
 		t.Fatalf("someone took over a message whose sender is online: %v", err)
 	}
 	delete(conns, "i.alice-laptop")
 	claimed, err := f.database.ClaimAgentQueueEntry(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, waiting.Queued.ID,
-		AgentClaim{Sealed: sealedForThread(0, "alice-1"), ConnectionID: "i.bob"}, conns)
-	if err != nil || !claimed.Lease || claimed.Message.SenderUserID != f.alice.ID || claimed.Message.ClientNonce != "alice-1" {
+		AgentClaim{ConnectionID: "i.bob"}, conns)
+	if err != nil || !claimed.Lease || claimed.Message.SenderUserID != f.alice.ID || claimed.Message.ClientNonce != "alice-1" ||
+		string(claimed.Message.Body) != string(bodyFor("alice-1")) {
 		t.Fatalf("Run it here = %+v, %v", claimed, err)
 	}
 	if queued := count(t, f.database, `SELECT count(*) FROM space_agent_queue WHERE thread_id=$1`, thread); queued != 0 {
 		t.Fatalf("%d messages still wait after the claim", queued)
+	}
+	if _, err := f.database.StopAgentTurn(f.ctx, f.carol.ID, thread); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("a member who neither sent nor runs the turn stopped it: %v", err)
+	}
+	if stopper, err := f.database.StopAgentTurn(f.ctx, f.alice.ID, thread); err != nil || stopper != "i.bob" {
+		t.Fatalf("the sender of a taken-over turn stopping it reached %q, %v", stopper, err)
 	}
 
 	conns["i.alice"] = f.alice.ID
@@ -87,11 +107,12 @@ func TestOneTurnRunsAtATimeAndTheQueueWaitsForIt(t *testing.T) {
 		t.Fatalf("closing the runner's connection released %v, %v", released, err)
 	}
 	if _, err := f.database.ClaimAgentQueueEntry(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, thread, behind.Queued.ID,
-		AgentClaim{Sealed: sealedForThread(0, "alice-2"), ConnectionID: "i.nowhere"}, conns); !errors.Is(err, ErrAgentNoConnection) {
+		AgentClaim{ConnectionID: "i.nowhere"}, conns); !errors.Is(err, ErrAgentNoConnection) {
 		t.Fatalf("a claim from a connection that isn't live: %v", err)
 	}
 	if mine, err := f.database.ClaimAgentQueueEntry(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, thread, behind.Queued.ID,
-		AgentClaim{Sealed: sealedForThread(0, "alice-2"), ConnectionID: "i.alice"}, conns); err != nil || !mine.Lease {
+		AgentClaim{Body: bodyFor("alice-2, edited"), ConnectionID: "i.alice"}, conns); err != nil || !mine.Lease ||
+		string(mine.Message.Body) != string(bodyFor("alice-2, edited")) {
 		t.Fatalf("the sender claiming her own message = %+v, %v", mine, err)
 	}
 
@@ -107,7 +128,7 @@ func TestTheSessionMovesOnOnlyFromTheVersionItWasRead(t *testing.T) {
 	thread := f.main.ID
 	f.send(t, f.bob, thread, "bob-1", "i.bob", conns)
 
-	write := AgentSessionWrite{Epoch: 0, Sealed: sealedForThread(0, "session one"), Version: 1, Expected: 0, ConnectionID: "i.alice"}
+	write := AgentSessionWrite{Body: bodyFor("session one"), Version: 1, Expected: 0, ConnectionID: "i.alice"}
 	if _, err := f.database.PutAgentThreadSession(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, thread, write); !errors.Is(err, ErrAgentNotRunner) {
 		t.Fatalf("someone without the run wrote the session: %v", err)
 	}
@@ -123,15 +144,21 @@ func TestTheSessionMovesOnOnlyFromTheVersionItWasRead(t *testing.T) {
 	if _, err := f.database.PutAgentThreadSession(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, write); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("a session that skips a version = %v", err)
 	}
-	write.Version, write.Sealed = 2, sealedForThread(0, "session two")
+	write.Version, write.Body = 2, bodyFor("session two")
 	if version, err := f.database.PutAgentThreadSession(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, write); err != nil || version != 2 {
 		t.Fatalf("the next session = %d, %v", version, err)
 	}
 	session, err := f.database.AgentThreadSession(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, thread)
-	if err != nil || session.Version != 2 || string(session.Sealed[12:]) != "session two" {
+	if err != nil || session.Version != 2 || string(session.Body) != string(bodyFor("session two")) {
 		t.Fatalf("the session read back = %+v, %v", session, err)
 	}
-	if _, err := f.database.AgentThreadSession(f.ctx, f.carol.ID, f.space.ID, f.channel.ID, thread); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("someone outside the Project read the session: %v", err)
+	if stored := text(t, f.database, `SELECT encode(session_state,'escape') FROM space_agent_threads WHERE id=$1`, thread); strings.Contains(stored, "session two") {
+		t.Fatalf("the session is kept as %q, want it encrypted at rest", stored)
+	}
+	if read, err := f.database.AgentThreadSession(f.ctx, f.carol.ID, f.space.ID, f.channel.ID, thread); err != nil || read.Version != 2 {
+		t.Fatalf("a member who reads the channel read the session = %+v, %v", read, err)
+	}
+	if _, err := f.database.AgentThreadSession(f.ctx, f.outsider(t).ID, f.space.ID, f.channel.ID, thread); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("someone outside the Space read the session: %v", err)
 	}
 }

@@ -17,15 +17,18 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	. "github.com/misty-org/misty-server/internal/platform/httpapi"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 type artifactTestArtifact struct {
 	ID             string `json:"id"`
 	SpaceID        string `json:"space_id"`
-	Meta           []byte `json:"meta"`
-	MetaEpoch      int64  `json:"meta_epoch"`
+	Name           string `json:"name"`
+	MIME           string `json:"mime"`
+	Path           string `json:"path"`
 	Size           int64  `json:"size"`
 	CurrentVersion int64  `json:"current_version"`
 	LastVersion    int64  `json:"last_version"`
@@ -39,22 +42,10 @@ type artifactTestArtifact struct {
 
 type artifactTestVersion struct {
 	Version        int64  `json:"version"`
-	Epoch          int64  `json:"epoch"`
 	Size           int64  `json:"size"`
 	SHA256         string `json:"sha256"`
 	SavedByUserID  string `json:"saved_by_user_id"`
 	SavedByAgentID string `json:"saved_by_agent_id"`
-}
-
-func artifactSealedPart(magic string, epoch byte, body string) []byte {
-	out := append([]byte(magic), 0, 0, 0, 0, 0, 0, 0, epoch)
-	return append(out, body...)
-}
-
-func artifactSealed(epoch byte, body string) []byte { return artifactSealedPart("MSA1", epoch, body) }
-
-func artifactSealedMeta(epoch byte, body string) []byte {
-	return artifactSealedPart("MSD1", epoch, body)
 }
 
 type artifactTestPerson struct {
@@ -102,7 +93,7 @@ func newArtifactTestRouter(artifacts *SpaceArtifactService, spaces *SpacesServic
 	router.MethodFunc(http.MethodPost, base+"/uploads", artifacts.StartArtifactUpload())
 	router.MethodFunc(http.MethodPost, base+"/uploads/{uploadID}/complete", artifacts.CompleteArtifactUpload())
 	router.MethodFunc(http.MethodGet, artifact, artifacts.GetArtifact())
-	router.MethodFunc(http.MethodPatch, artifact, artifacts.RenameArtifact())
+	router.MethodFunc(http.MethodPatch, artifact, artifacts.UpdateArtifact())
 	router.MethodFunc(http.MethodDelete, artifact, artifacts.DeleteArtifact())
 	router.MethodFunc(http.MethodGet, artifact+"/content", artifacts.ArtifactContent())
 	router.MethodFunc(http.MethodGet, artifact+"/versions", artifacts.ArtifactVersions())
@@ -113,6 +104,13 @@ func newArtifactTestRouter(artifacts *SpaceArtifactService, spaces *SpacesServic
 	router.MethodFunc(http.MethodGet, "/spaces/{spaceID}/messages", spaces.Messages())
 	router.MethodFunc(http.MethodPost, "/spaces/{spaceID}/messages", spaces.Messages())
 	return router
+}
+
+func newArtifactTestPerson(t *testing.T, database *db.Database, userID, deviceID string) artifactTestPerson {
+	t.Helper()
+	session := testkit.NewDeviceSession(t, database, userID, "Test computer", deviceID)
+	conversationTestKeys.Store(session.Access, session.Key)
+	return artifactTestPerson{id: userID, token: session.Access, device: deviceID}
 }
 
 func newArtifactFixture(t *testing.T, label string) *artifactFixture {
@@ -133,7 +131,7 @@ func newArtifactFixture(t *testing.T, label string) *artifactFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return artifactTestPerson{id: created.ID, token: newConversationTestBearerToken(t, f.database, created.ID), device: "dev_" + uuid.NewString()}
+		return newArtifactTestPerson(t, f.database, created.ID, "dev_"+uuid.NewString())
 	}
 	f.owner, f.member, f.outsider = person("own"), person("mem"), person("out")
 	space, err := f.database.TestingCreateSpace(f.ctx, f.owner.id, "Artifacts "+label)
@@ -199,8 +197,11 @@ func (f *artifactFixture) call(from artifactTestPerson, method, target string, b
 		req.Header.Set(DeviceHeader, from.device)
 	}
 	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: from.token})
+	if key, ok := conversationTestKeys.Load(from.token); ok {
+		req.Header.Set("DPoP", key.(*testkit.ProofKey).Proof(method, target, ""))
+	}
 	rec := httptest.NewRecorder()
-	f.router.ServeHTTP(rec, req)
+	accounts.SessionMiddleware(f.router).ServeHTTP(rec, req)
 	return rec
 }
 
@@ -259,7 +260,7 @@ func (f *artifactFixture) upload(from artifactTestPerson, base string, content [
 
 func (f *artifactFixture) create(from artifactTestPerson, base, name, content string, extra map[string]any) artifactTestArtifact {
 	f.t.Helper()
-	body := map[string]any{"id": "art_" + uuid.NewString(), "meta": artifactSealedMeta(0, name), "upload_id": f.upload(from, base, artifactSealed(0, content))}
+	body := map[string]any{"id": "art_" + uuid.NewString(), "name": name, "upload_id": f.upload(from, base, []byte(content))}
 	body["project_id"] = f.projectID
 	if base == f.otherBase {
 		body["project_id"] = f.otherProjectID
@@ -277,7 +278,7 @@ func (f *artifactFixture) read(from artifactTestPerson, artifactID string) artif
 
 func (f *artifactFixture) save(from artifactTestPerson, artifactID, content string, extra map[string]any) artifactTestArtifact {
 	f.t.Helper()
-	body := map[string]any{"upload_id": f.upload(from, f.base, artifactSealed(0, content)), "version": f.read(from, artifactID).LastVersion + 1}
+	body := map[string]any{"upload_id": f.upload(from, f.base, []byte(content)), "version": f.read(from, artifactID).LastVersion + 1}
 	for key, value := range extra {
 		body[key] = value
 	}
@@ -307,25 +308,22 @@ func (f *artifactFixture) content(from artifactTestPerson, artifactID string, ve
 	if kind := response.Header().Get("Content-Type"); kind != "application/octet-stream" {
 		f.t.Fatalf("content served as %q", kind)
 	}
-	if named := response.Header().Get("Content-Disposition"); !strings.Contains(named, artifactID) {
+	if named := response.Header().Get("Content-Disposition"); !strings.HasPrefix(named, "attachment;") {
 		f.t.Fatalf("content named %q", named)
 	}
 	return response.Body.String()
 }
 
-func sealedText(body string) string { return string(artifactSealed(0, body)) }
-
 func TestArtifactUploadCreateAndRepeat(t *testing.T) {
 	f := newArtifactFixture(t, "create")
 	id := "art_" + uuid.NewString()
-	sealed := artifactSealed(0, "# Findings\n")
-	meta := artifactSealedMeta(0, `{"name":"findings.md","mime":"text/markdown","path":"reports/findings.md"}`)
-	uploadID := f.upload(f.owner, f.base, sealed)
-	body := map[string]any{"id": id, "meta": meta, "upload_id": uploadID,
+	content := []byte("# Findings\n")
+	uploadID := f.upload(f.owner, f.base, content)
+	body := map[string]any{"id": id, "name": "findings.md", "mime": "text/markdown", "path": "reports", "upload_id": uploadID,
 		"agent_id": f.agentID, "thread_id": "thread-1", "project_id": f.projectID}
 	made := artifactJSON[artifactTestArtifact](t, f.call(f.owner, http.MethodPost, f.base, body), http.StatusCreated)
-	if made.ID != id || made.SpaceID != f.spaceID || !bytes.Equal(made.Meta, meta) || made.MetaEpoch != 0 ||
-		made.Size != int64(len(sealed)) || made.CurrentVersion != 1 || made.LastVersion != 1 || made.VersionCount != 1 ||
+	if made.ID != id || made.SpaceID != f.spaceID || made.Name != "findings.md" || made.MIME != "text/markdown" || made.Path != "reports" ||
+		made.Size != int64(len(content)) || made.CurrentVersion != 1 || made.LastVersion != 1 || made.VersionCount != 1 ||
 		made.AgentID != f.agentID || made.ThreadID != "thread-1" || made.ProjectID != f.projectID ||
 		made.CreatedBy != f.owner.id || made.UpdatedBy != f.owner.id {
 		t.Fatalf("made = %+v", made)
@@ -335,11 +333,11 @@ func TestArtifactUploadCreateAndRepeat(t *testing.T) {
 		t.Fatalf("a repeated create = %+v", again)
 	}
 	got := f.read(f.member, id)
-	if got.ID != id || !bytes.Equal(got.Meta, meta) {
+	if got.ID != id || got.Name != "findings.md" {
 		t.Fatalf("GET = %+v", got)
 	}
-	elsewhere := map[string]any{"id": id, "meta": meta, "project_id": f.otherProjectID,
-		"upload_id": f.upload(f.outsider, f.otherBase, sealed)}
+	elsewhere := map[string]any{"id": id, "name": "findings.md", "project_id": f.otherProjectID,
+		"upload_id": f.upload(f.outsider, f.otherBase, content)}
 	if code := artifactCode(t, f.call(f.outsider, http.MethodPost, f.otherBase, elsewhere), http.StatusConflict); code != "id_taken" {
 		t.Fatalf("the same id in another Space = %q", code)
 	}
@@ -355,28 +353,23 @@ func TestArtifactUploadCreateAndRepeat(t *testing.T) {
 	if len(none.Artifacts) != 0 {
 		t.Fatalf("listed by another thread = %+v", none.Artifacts)
 	}
-	plain := f.upload(f.owner, f.base, []byte("# Findings, never sealed\n"))
 	for _, bad := range []map[string]any{
-		{"id": "not-an-artifact-id", "meta": meta, "upload_id": uploadID, "project_id": f.projectID},
-		{"id": "art_" + uuid.NewString(), "meta": meta, "project_id": f.projectID},
-		{"id": "art_" + uuid.NewString(), "meta": meta, "upload_id": uploadID},
-		{"id": "art_" + uuid.NewString(), "meta": []byte("findings.md"), "upload_id": uploadID, "project_id": f.projectID},
+		{"id": "not-an-artifact-id", "name": "findings.md", "upload_id": uploadID, "project_id": f.projectID},
+		{"id": "art_" + uuid.NewString(), "name": "findings.md", "project_id": f.projectID},
+		{"id": "art_" + uuid.NewString(), "name": "findings.md", "upload_id": uploadID},
 		{"id": "art_" + uuid.NewString(), "upload_id": uploadID, "project_id": f.projectID},
-		{"id": "art_" + uuid.NewString(), "meta": meta, "upload_id": plain, "project_id": f.projectID},
-		{"id": "art_" + uuid.NewString(), "name": "a.md", "mime": "text/markdown", "upload_id": uploadID, "project_id": f.projectID},
+		{"id": "art_" + uuid.NewString(), "name": "reports/findings.md", "upload_id": uploadID, "project_id": f.projectID},
+		{"id": "art_" + uuid.NewString(), "name": "findings.md", "mime": "markdown", "upload_id": uploadID, "project_id": f.projectID},
+		{"id": "art_" + uuid.NewString(), "meta": []byte("MSD1 findings.md"), "upload_id": uploadID, "project_id": f.projectID},
 	} {
 		if response := f.call(f.owner, http.MethodPost, f.base, bad); response.Code != http.StatusBadRequest {
 			t.Fatalf("create %v = %d %s", bad, response.Code, response.Body.String())
 		}
 	}
-	future := map[string]any{"id": "art_" + uuid.NewString(), "meta": artifactSealedMeta(3, "later.md"), "upload_id": uploadID, "project_id": f.projectID}
-	if code := artifactCode(t, f.call(f.owner, http.MethodPost, f.base, future), http.StatusConflict); code != "key_rotation_needed" {
-		t.Fatalf("a descriptor under a future epoch = %q", code)
-	}
 	raw := artifactJSON[map[string]any](t, f.call(f.member, http.MethodGet, f.base+"/"+id, nil), http.StatusOK)
-	for _, gone := range []string{"name", "mime", "path"} {
+	for _, gone := range []string{"meta", "meta_epoch", "epoch"} {
 		if _, found := raw[gone]; found {
-			t.Fatalf("an artifact still says its %s: %v", gone, raw)
+			t.Fatalf("an artifact still carries %s: %v", gone, raw)
 		}
 	}
 }

@@ -11,8 +11,11 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/internal/collab"
+	"github.com/misty-org/misty-server/internal/collab/admit"
 	"github.com/misty-org/misty-server/internal/collab/wire"
+	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
 const (
@@ -86,6 +89,32 @@ func bearerToken(r *http.Request) string {
 	return ""
 }
 
+func collabCredential(r *http.Request) (admit.Credential, error) {
+	if _, scheme, ok := accounts.AuthorizationToken(r); ok && scheme == security.DPoPScheme {
+		claims, err := accounts.VerifiedSession(r)
+		if err != nil {
+			return admit.Credential{}, err
+		}
+		return admit.PersonCredential(admit.PersonToken{UserID: claims.Subject, SessionID: security.SessionPublicID(claims.SessionID)}), nil
+	}
+	if len(r.Header.Values(security.DPoPHeader)) == 0 {
+		return admit.TokenCredential(bearerToken(r)), nil
+	}
+	proof, err := accounts.RequestProof(r)
+	if err != nil {
+		return admit.Credential{}, err
+	}
+	return admit.ProvenTokenCredential(bearerToken(r), proof.JKT), nil
+}
+
+func refuseCollabCredential(w http.ResponseWriter, err error) {
+	if security.DPoPErrorCode(err) != "" {
+		writeProofRefused(w, err)
+		return
+	}
+	writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "unauthorized"})
+}
+
 func (t *CollabTransports) Socket() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !websocket.IsWebSocketUpgrade(r) {
@@ -93,12 +122,17 @@ func (t *CollabTransports) Socket() http.HandlerFunc {
 			writeJSON(w, http.StatusUpgradeRequired, map[string]string{"code": "websocket_upgrade_required"})
 			return
 		}
+		credential, err := collabCredential(r)
+		if err != nil {
+			refuseCollabCredential(w, err)
+			return
+		}
 		ws, err := collabUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
 		}
 		conn := &collabSocket{id: newCollabConnID(), out: make(chan collabOutbound, collabSendBacklog), closed: make(chan struct{})}
-		session := t.Rooms.Open(conn, bearerToken(r))
+		session := t.Rooms.Open(conn, credential)
 		done := make(chan struct{})
 		read := make(chan struct{})
 		go collabSocketWriter(ws, conn, done, read)

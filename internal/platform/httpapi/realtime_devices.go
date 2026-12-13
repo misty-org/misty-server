@@ -12,42 +12,51 @@ import (
 )
 
 type onlineDevice struct {
-	ID         string
-	Name       string
-	Platform   string
-	EndpointID string
+	ID       string
+	Name     string
+	Platform string
 }
 
 type DevicePeer struct {
 	db.AccountDevice
-	Online bool `json:"online"`
+	Online     bool `json:"online"`
+	HostOnline bool `json:"host_online"`
 }
 
 func (s *RealtimeService) helloDevice(client *RealtimeClient, payload []byte) {
 	var hello struct {
-		DeviceID   string `json:"device_id"`
-		Name       string `json:"name"`
-		Platform   string `json:"platform"`
-		EndpointID string `json:"endpoint_id"`
+		DeviceID string `json:"device_id"`
+		Name     string `json:"name"`
+		Platform string `json:"platform"`
 	}
-	if json.Unmarshal(payload, &hello) != nil || s.database == nil {
+	if json.Unmarshal(payload, &hello) != nil {
 		return
 	}
-	device := onlineDevice{
-		ID:         strings.ToLower(strings.TrimSpace(hello.DeviceID)),
-		Name:       strings.TrimSpace(hello.Name),
-		Platform:   strings.ToLower(strings.TrimSpace(hello.Platform)),
-		EndpointID: strings.ToLower(strings.TrimSpace(hello.EndpointID)),
-	}
 	s.Mu.RLock()
-	current := client.device
+	bound, current := client.DeviceID, client.device
 	s.Mu.RUnlock()
-	if current != nil && *current == device {
+	device := onlineDevice{
+		ID:       strings.ToLower(strings.TrimSpace(hello.DeviceID)),
+		Name:     strings.TrimSpace(hello.Name),
+		Platform: strings.ToLower(strings.TrimSpace(hello.Platform)),
+	}
+	if device.ID == "" {
+		device.ID = bound
+	}
+	if !db.ValidDeviceID(device.ID) {
+		s.refuseDevice(client, device.ID, db.ErrSpaceInvalid)
+		return
+	}
+	if bound != "" && device.ID != bound {
+		s.refuseDevice(client, device.ID, db.ErrDeviceMismatch)
+		return
+	}
+	if (current != nil && *current == device) || s.database == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	_, err := s.database.HelloAccountDevice(ctx, client.UserID, client.SessionID, db.AccountDevice{
-		ID: device.ID, Name: device.Name, Platform: device.Platform, EndpointID: device.EndpointID,
+		ID: device.ID, Name: device.Name, Platform: device.Platform,
 	})
 	cancel()
 	if err != nil {
@@ -62,7 +71,14 @@ func (s *RealtimeService) helloDevice(client *RealtimeClient, payload []byte) {
 	default:
 	}
 	client.device = &device
+	enter := client.DeviceID == ""
+	if enter {
+		client.DeviceID = device.ID
+	}
 	s.Mu.Unlock()
+	if enter {
+		s.enterPresence(client)
+	}
 }
 
 func (s *RealtimeService) refuseDevice(client *RealtimeClient, deviceID string, err error) {
@@ -72,6 +88,10 @@ func (s *RealtimeService) refuseDevice(client *RealtimeClient, deviceID string, 
 		code = "device_limit_reached"
 	case errors.Is(err, db.ErrSpaceInvalid):
 		code = "invalid_request"
+	case errors.Is(err, db.ErrDeviceMismatch):
+		code = "device_mismatch"
+	case errors.Is(err, db.ErrSessionNotFound):
+		code = "session_ended"
 	case errors.Is(err, db.ErrAccountNotFound):
 		code = "account_not_found"
 	default:
@@ -86,17 +106,14 @@ func (s *RealtimeService) DevicePeers(ctx context.Context, userID string) ([]Dev
 	if err != nil {
 		return nil, err
 	}
-	online := map[string]bool{}
-	s.Mu.RLock()
-	for client := range s.clientsByUser[userID] {
-		if device := client.device; device != nil {
-			online[device.ID+"\x00"+device.EndpointID] = true
-		}
+	online, err := s.database.DevicesOnline(ctx, userID)
+	if err != nil {
+		return nil, err
 	}
-	s.Mu.RUnlock()
 	peers := make([]DevicePeer, 0, len(devices))
 	for _, device := range devices {
-		peers = append(peers, DevicePeer{AccountDevice: device, Online: online[device.ID+"\x00"+device.EndpointID]})
+		state := online[device.ID]
+		peers = append(peers, DevicePeer{AccountDevice: device, Online: state.App || state.Host, HostOnline: state.Host})
 	}
 	return peers, nil
 }

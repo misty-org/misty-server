@@ -61,14 +61,67 @@ func (db *Database) Block(ctx context.Context, userID, otherID string) error {
 		} else if !ok {
 			return ErrSpaceNotFound
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, userID, otherID)
-		return err
+		if _, err := tx.ExecContext(ctx, `INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, userID, otherID); err != nil {
+			return err
+		}
+		return announceDirectsBetweenTx(ctx, tx, userID, otherID)
 	})
 }
 
 func (db *Database) Unblock(ctx context.Context, userID, otherID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM user_blocks WHERE blocker_id=$1 AND blocked_id=$2`, userID, otherID)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM user_blocks WHERE blocker_id=$1 AND blocked_id=$2`, userID, otherID); err != nil {
+			return err
+		}
+		return announceDirectsBetweenTx(ctx, tx, userID, otherID)
+	})
+}
+
+type DirectChat struct {
+	SpaceID        string
+	ConversationID string
+}
+
+func directsBetweenTx(ctx context.Context, tx *sql.Tx, a, b string) ([]DirectChat, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT c.space_id,c.id FROM space_conversations c
+		WHERE c.audience='direct' AND c.left_at IS NULL
+		  AND EXISTS(SELECT 1 FROM space_conversation_members m WHERE m.conversation_id=c.id AND m.user_id=$1)
+		  AND EXISTS(SELECT 1 FROM space_conversation_members m WHERE m.conversation_id=c.id AND m.user_id=$2)
+		ORDER BY c.space_id,c.id`, a, b)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []DirectChat{}
+	for rows.Next() {
+		var item DirectChat
+		if err := rows.Scan(&item.SpaceID, &item.ConversationID); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func announceDirectsBetweenTx(ctx context.Context, tx *sql.Tx, actorID, otherID string) error {
+	directs, err := directsBetweenTx(ctx, tx, actorID, otherID)
+	if err != nil {
+		return err
+	}
+	for _, direct := range directs {
+		if err := recordPrivateConversationEventTx(ctx, tx, direct.SpaceID, actorID, "conversation.updated", direct.ConversationID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (db *Database) DirectChatsBetween(ctx context.Context, a, b string) ([]DirectChat, error) {
+	var out []DirectChat
+	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, err = directsBetweenTx(ctx, tx, a, b)
 		return err
 	})
+	return out, err
 }

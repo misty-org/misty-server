@@ -99,7 +99,12 @@ func (t *CollabTransports) ReadRoom() http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "bad_request"})
 			return
 		}
-		content, err := t.Rooms.Read(r.Context(), bearerToken(r), chi.URLParam(r, "spaceID"), key, as == "json")
+		credential, err := collabCredential(r)
+		if err != nil {
+			refuseCollabCredential(w, err)
+			return
+		}
+		content, err := t.Rooms.Read(r.Context(), credential, chi.URLParam(r, "spaceID"), key, as == "json")
 		if err != nil {
 			writeCollabError(w, r, err)
 			return
@@ -142,7 +147,12 @@ func (t *CollabTransports) ChangeRoom() http.HandlerFunc {
 		if raw := r.URL.Query().Get("options"); raw != "" {
 			options = []byte(raw)
 		}
-		if err := t.Rooms.Change(r.Context(), bearerToken(r), chi.URLParam(r, "spaceID"), key, update, options); err != nil {
+		credential, err := collabCredential(r)
+		if err != nil {
+			refuseCollabCredential(w, err)
+			return
+		}
+		if err := t.Rooms.Change(r.Context(), credential, chi.URLParam(r, "spaceID"), key, update, options); err != nil {
 			writeCollabError(w, r, err)
 			return
 		}

@@ -28,8 +28,7 @@ func startProjectTx(ctx context.Context, tx *sql.Tx, spaceID, projectID, userID 
 		VALUES($1,$2,$3,'admin',$3)`, projectID, spaceID, userID); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO project_key_state(project_id) VALUES($1)`, projectID)
-	return err
+	return nil
 }
 
 func projectSpaceTx(ctx context.Context, tx *sql.Tx, userID, spaceID, projectID string) error {
@@ -178,9 +177,6 @@ func (db *Database) RemoveProjectMember(ctx context.Context, userID, spaceID, pr
 		if removed, _ := res.RowsAffected(); removed != 1 {
 			return ErrSpaceNotFound
 		}
-		if err := markProjectKeyChangeTx(ctx, tx, projectID); err != nil {
-			return err
-		}
 		if err := notifyCollabAccessTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
@@ -206,13 +202,6 @@ func keepAnAdminTx(ctx context.Context, tx *sql.Tx, projectID, leavingID string)
 		return ErrLastProjectAdmin
 	}
 	return nil
-}
-
-func markProjectKeyChangeTx(ctx context.Context, tx *sql.Tx, projectID string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO project_key_state(project_id,min_epoch,rotation_pending)
-		VALUES($1,1,true)
-		ON CONFLICT(project_id) DO UPDATE SET min_epoch=project_key_state.epoch+1,rotation_pending=true,updated_at=now()`, projectID)
-	return err
 }
 
 func recordProjectMembershipTx(ctx context.Context, tx *sql.Tx, spaceID, projectID, actorID, kind, memberID string) error {

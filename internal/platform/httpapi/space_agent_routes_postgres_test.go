@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/misty-org/misty-server/internal/accounts"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,7 @@ func newSpaceRouteFixture(t *testing.T) *spaceRouteFixture {
 	}
 	service := &SpacesService{database: database}
 	f.router = chi.NewRouter()
+	f.router.Use(accounts.SessionMiddleware)
 	f.router.Get("/search", service.Search())
 	f.router.Get("/spaces/{spaceID}/notes", service.SpaceNotes())
 	f.router.Post("/spaces/{spaceID}/notes", service.SpaceNotes())
@@ -87,11 +89,13 @@ func (f *spaceRouteFixture) do(userID, method, path string, body any, headers ..
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		token, err := signer.Mint(userID, "person@example.test", "access", time.Now().Add(time.Minute))
+		key := testkit.NewProofKey()
+		token, err := signer.Mint(userID, "person@example.test", "access", key.Thumbprint(), time.Now().Add(time.Minute))
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Authorization", "DPoP "+token)
+		request.Header.Set("DPoP", key.Proof(method, path, token))
 	}
 	for index := 0; index+1 < len(headers); index += 2 {
 		request.Header.Set(headers[index], headers[index+1])

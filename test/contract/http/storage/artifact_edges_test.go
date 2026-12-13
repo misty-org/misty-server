@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
@@ -13,8 +15,9 @@ import (
 func TestEveryArtifactRouteNeedsASignedInPersonAndChangesNeedADevice(t *testing.T) {
 	s := apitest.Start(t)
 	ana := s.Person("ana")
+	bare := ana.SignInAgain("")
 	space := ana.Space("Studio")
-	created := createArtifact(t, ana, space, "kept.txt", sealed(0, "kept"))
+	created := createArtifact(t, ana, space, "kept.txt", []byte("kept"))
 	base := "/v1/spaces/" + space + "/artifacts"
 	item := base + "/" + created.ID
 	writes := []struct{ method, path string }{
@@ -33,17 +36,19 @@ func TestEveryArtifactRouteNeedsASignedInPersonAndChangesNeedADevice(t *testing.
 		s.Anonymous().Do(http.MethodGet, path, nil).Want(http.StatusUnauthorized)
 	}
 	for _, request := range writes {
-		s.Anonymous().Do(request.method, request.path, map[string]string{}, device()).Want(http.StatusUnauthorized)
-		ana.Do(request.method, request.path, map[string]string{}).Want(http.StatusBadRequest)
+		s.Anonymous().Do(request.method, request.path, map[string]string{}).Want(http.StatusUnauthorized)
+		bare.Do(request.method, request.path, map[string]string{}).Want(http.StatusForbidden)
+		ana.Do(request.method, request.path, map[string]string{}, apitest.Header{"X-Misty-Device": "dev_" + uuid.NewString()}).
+			Want(http.StatusForbidden)
 	}
 	for _, request := range writes[:6] {
 		if request.method == http.MethodDelete || strings.HasSuffix(request.path, "/complete") {
 			continue
 		}
-		ana.Do(request.method, request.path, "{broken", device()).Want(http.StatusBadRequest)
+		ana.Do(request.method, request.path, "{broken").Want(http.StatusBadRequest)
 	}
-	ana.Do(http.MethodDelete, item+"/versions/0", nil, device()).Want(http.StatusBadRequest)
-	ana.Do(http.MethodPost, item+"/versions", map[string]string{"upload_id": "upload_x"}, device()).Want(http.StatusBadRequest)
+	ana.Do(http.MethodDelete, item+"/versions/0", nil).Want(http.StatusBadRequest)
+	ana.Do(http.MethodPost, item+"/versions", map[string]string{"upload_id": "upload_x"}).Want(http.StatusBadRequest)
 	ana.Do(http.MethodGet, item, nil).Want(http.StatusOK)
 }
 
@@ -55,11 +60,11 @@ func TestCompletingAnUploadReadsItsBodyStrictly(t *testing.T) {
 	started := startArtifactUpload(ana, space, content)
 	ana.Do(http.MethodPut, pathOf(t, started.Single.URL), content).Want(http.StatusOK)
 	complete := "/v1/spaces/" + space + "/artifacts/uploads/" + started.ID + "/complete"
-	ana.Do(http.MethodPost, complete, "{", device()).Want(http.StatusBadRequest)
-	ana.Do(http.MethodPost, complete, `{"surprise":true}`, device()).Want(http.StatusBadRequest)
-	ana.Do(http.MethodPost, complete, `{} {}`, device()).Want(http.StatusBadRequest)
-	ana.Do(http.MethodPost, complete, "   ", device()).Want(http.StatusOK)
-	ana.Do(http.MethodPost, complete, `{"parts":[]}`, device()).Want(http.StatusOK)
+	ana.Do(http.MethodPost, complete, "{").Want(http.StatusBadRequest)
+	ana.Do(http.MethodPost, complete, `{"surprise":true}`).Want(http.StatusBadRequest)
+	ana.Do(http.MethodPost, complete, `{} {}`).Want(http.StatusBadRequest)
+	ana.Do(http.MethodPost, complete, "   ").Want(http.StatusOK)
+	ana.Do(http.MethodPost, complete, `{"parts":[]}`).Want(http.StatusOK)
 }
 
 func TestAnUploadThatFailedVerificationCannotBeCompletedLater(t *testing.T) {
@@ -72,8 +77,8 @@ func TestAnUploadThatFailedVerificationCannotBeCompletedLater(t *testing.T) {
 	ana.Do(http.MethodPut, target, content).Want(http.StatusOK)
 	s.Blobs.Corrupt(s.Blobs.KeyOf(target), []byte("swapped"))
 	complete := "/v1/spaces/" + space + "/artifacts/uploads/" + started.ID + "/complete"
-	ana.Do(http.MethodPost, complete, nil, device()).Want(http.StatusUnprocessableEntity)
-	ana.Do(http.MethodPost, complete, nil, device()).Want(http.StatusConflict)
+	ana.Do(http.MethodPost, complete, nil).Want(http.StatusUnprocessableEntity)
+	ana.Do(http.MethodPost, complete, nil).Want(http.StatusConflict)
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/library/uploads/"+started.ID+"/finalize", nil).Want(http.StatusConflict)
 }
 
@@ -83,7 +88,7 @@ func TestContentSomeoneAlreadyKeptReleasesAPendingUpload(t *testing.T) {
 	space := ana.Space("Studio")
 	ana.Invite(space, ben)
 	shareProject(t, ana, space, ben)
-	content := sealed(0, "both of us made this")
+	content := []byte("both of us made this")
 	pending := startArtifactUpload(ana, space, content)
 	ana.Do(http.MethodPut, pathOf(t, pending.Single.URL), content).Want(http.StatusOK)
 	createArtifact(t, ben, space, "bens.txt", content)
@@ -91,7 +96,7 @@ func TestContentSomeoneAlreadyKeptReleasesAPendingUpload(t *testing.T) {
 	if !present.Present || present.ID == pending.ID {
 		t.Fatalf("starting again gave %+v", present)
 	}
-	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads/"+pending.ID+"/complete", nil, device()).Want(http.StatusConflict)
+	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads/"+pending.ID+"/complete", nil).Want(http.StatusConflict)
 	copied := createArtifactFrom(t, ana, space, present.ID)
 	if copied.Size != int64(len(content)) {
 		t.Fatalf("copy %+v", copied)
@@ -108,11 +113,11 @@ func TestAnAccountsStorageLimitStopsNewUploads(t *testing.T) {
 	}
 	content := []byte("more than twenty-four bytes of content")
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads",
-		map[string]any{"sha256": digest(content), "size": len(content)}, device()).Want(http.StatusRequestEntityTooLarge)
+		map[string]any{"sha256": digest(content), "size": len(content)}).Want(http.StatusRequestEntityTooLarge)
 	if code := ana.Do(http.MethodPost, "/v1/spaces/"+space+"/library/uploads", attachmentBody("big.txt", "text/plain", content)).Code; code < 400 || code >= 500 {
 		t.Fatalf("an attachment past the limit = %d", code)
 	}
-	small := sealed(0, "tiny")
+	small := []byte("tiny")
 	createArtifact(t, ana, space, "tiny.txt", small)
 }
 

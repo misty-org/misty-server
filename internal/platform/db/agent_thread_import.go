@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -20,8 +21,7 @@ var agentImportEarliest = time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 type AgentImportItem struct {
 	Kind      string
 	Nonce     string
-	Epoch     int64
-	Sealed    []byte
+	Body      json.RawMessage
 	CreatedAt time.Time
 }
 
@@ -41,14 +41,12 @@ type AgentImport struct {
 	Lease    bool            `json:"lease"`
 }
 
-func cleanAgentImportItems(items []AgentImportItem, now time.Time) ([]AgentImportItem, []uint64, error) {
+func cleanAgentImportItems(items []AgentImportItem, now time.Time) ([]AgentImportItem, error) {
 	if len(items) == 0 || len(items) > MaxAgentImportItems {
-		return nil, nil, ErrSpaceInvalid
+		return nil, ErrSpaceInvalid
 	}
 	clean := make([]AgentImportItem, 0, len(items))
 	seen := map[string]bool{}
-	epochSeen := map[uint64]bool{}
-	epochs := []uint64{}
 	total := 0
 	for _, item := range items {
 		limit := MaxAgentMessageBytes
@@ -57,38 +55,34 @@ func cleanAgentImportItems(items []AgentImportItem, now time.Time) ([]AgentImpor
 		case "agent":
 			limit = MaxAgentTurnBytes
 		default:
-			return nil, nil, ErrSpaceInvalid
+			return nil, ErrSpaceInvalid
 		}
-		epoch, err := ChannelSealedEpoch(item.Epoch, item.Sealed, limit)
+		body, err := cleanAgentBody(item.Body, limit)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		nonce, err := cleanAgentNonce(item.Nonce)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if seen[nonce] {
-			return nil, nil, ErrSpaceInvalid
+			return nil, ErrSpaceInvalid
 		}
 		seen[nonce] = true
-		total += len(item.Sealed)
+		total += len(body)
 		if total > MaxAgentImportBytes {
-			return nil, nil, ErrSpaceInvalid
+			return nil, ErrSpaceInvalid
 		}
 		created := item.CreatedAt.UTC()
 		if created.Before(agentImportEarliest) || created.After(now.Add(agentImportSkew)) {
-			return nil, nil, ErrSpaceInvalid
+			return nil, ErrSpaceInvalid
 		}
 		if created.After(now) {
 			created = now
 		}
-		if !epochSeen[epoch] {
-			epochSeen[epoch] = true
-			epochs = append(epochs, epoch)
-		}
-		clean = append(clean, AgentImportItem{Kind: item.Kind, Nonce: nonce, Epoch: item.Epoch, Sealed: item.Sealed, CreatedAt: created})
+		clean = append(clean, AgentImportItem{Kind: item.Kind, Nonce: nonce, Body: body, CreatedAt: created})
 	}
-	return clean, epochs, nil
+	return clean, nil
 }
 
 func agentImportAccessTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID, threadID string) (*agentChannel, *agentThreadRow, error) {
@@ -96,14 +90,17 @@ func agentImportAccessTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conve
 	if err != nil {
 		return nil, nil, err
 	}
-	if thread.makerID != userID || !channel.canSend {
+	if thread.makerID != userID {
 		return nil, nil, ErrSpaceForbidden
+	}
+	if !channel.canSend {
+		return nil, nil, channel.sendRefused()
 	}
 	return channel, thread, nil
 }
 
 func requireAgentImportingTx(thread *agentThreadRow) error {
-	if !thread.importing || thread.open {
+	if !thread.importing {
 		return ErrAgentNotImporting
 	}
 	return nil
@@ -140,7 +137,7 @@ func importedAgentMessage(message *AgentThreadMessage) AgentImported {
 
 func (db *Database) ImportAgentThreadMessages(ctx context.Context, userID, spaceID, conversationID, threadID string, items []AgentImportItem, connectionID string, conns AgentConnections) (AgentImport, error) {
 	out := AgentImport{Messages: []AgentImported{}}
-	items, epochs, err := cleanAgentImportItems(items, time.Now().UTC())
+	items, err := cleanAgentImportItems(items, time.Now().UTC())
 	if err != nil {
 		return out, err
 	}
@@ -151,11 +148,6 @@ func (db *Database) ImportAgentThreadMessages(ctx context.Context, userID, space
 		}
 		if err := requireAgentImportingTx(thread); err != nil {
 			return err
-		}
-		for _, epoch := range epochs {
-			if err := requireWritableEpochTx(ctx, tx, channel.projectID, epoch); err != nil {
-				return err
-			}
 		}
 		var lastPerson *string
 		var latest string
@@ -170,7 +162,7 @@ func (db *Database) ImportAgentThreadMessages(ctx context.Context, userID, space
 		stored := make([]*AgentThreadMessage, len(items))
 		var fresh int64
 		for i, item := range items {
-			message, err := agentMessageByNonceTx(ctx, tx, threadID, userID, item.Nonce)
+			message, err := db.agentMessageByNonceTx(ctx, tx, threadID, userID, item.Nonce)
 			if err != nil {
 				return err
 			}
@@ -179,7 +171,7 @@ func (db *Database) ImportAgentThreadMessages(ctx context.Context, userID, space
 			}
 			stored[i] = message
 			if message == nil {
-				fresh += int64(len(item.Sealed))
+				fresh += int64(len(item.Body) + atRestOverhead)
 			}
 		}
 		if fresh > 0 {
@@ -191,16 +183,20 @@ func (db *Database) ImportAgentThreadMessages(ctx context.Context, userID, space
 			message := stored[i]
 			if message == nil {
 				message = &AgentThreadMessage{ID: "agent_message_" + uuid.NewString(), ThreadID: threadID, SenderUserID: userID,
-					Kind: item.Kind, Epoch: &item.Epoch, Sealed: item.Sealed, CreatedAt: item.CreatedAt}
+					Kind: item.Kind, Body: item.Body, CreatedAt: item.CreatedAt}
 				if item.Kind == "agent" {
 					message.RunnerUserID, message.ReplyTo, message.TurnNonce = &userID, lastPerson, item.Nonce
 				} else {
 					message.ClientNonce = item.Nonce
 				}
-				if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_messages(id,thread_id,space_id,sender_user_id,runner_user_id,kind,reply_to,epoch,sealed,client_nonce,created_at)
-					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING seq,created_at`,
+				sealed, err := db.sealAtRest("space_agent_messages", "body", message.ID, item.Body)
+				if err != nil {
+					return err
+				}
+				if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_messages(id,thread_id,space_id,sender_user_id,runner_user_id,kind,reply_to,body,client_nonce,created_at)
+					VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING seq,created_at`,
 					message.ID, threadID, channel.spaceID, userID, message.RunnerUserID, message.Kind, message.ReplyTo,
-					message.Epoch, message.Sealed, item.Nonce, message.CreatedAt).Scan(&message.Seq, &message.CreatedAt); err != nil {
+					sealed, item.Nonce, message.CreatedAt).Scan(&message.Seq, &message.CreatedAt); err != nil {
 					return err
 				}
 			}

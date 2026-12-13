@@ -6,6 +6,7 @@ import (
 
 	"github.com/misty-org/misty-server/internal/platform/db"
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
+	"github.com/misty-org/misty-server/internal/platform/security"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/platform/metrics"
@@ -45,7 +46,11 @@ func CreateServerWithStore(store api.LibraryObjectStore) (*Server, error) {
 		LibraryStore: store,
 		LiveKitRooms: api.NewLiveKitRoomWatcher(),
 	}
-	var err error
+	dataAtRest, err := security.AtRestFromEnv()
+	if err != nil {
+		return nil, fmt.Errorf("configure data at rest: %w", err)
+	}
+	s.Database.UseAtRest(dataAtRest)
 	s.Artifacts, err = api.NewSpaceArtifactService(s.Database, s.LibraryStore)
 	if err != nil {
 		return nil, fmt.Errorf("configure Space artifacts: %w", err)
@@ -68,6 +73,7 @@ func CreateServerWithStore(store api.LibraryObjectStore) (*Server, error) {
 	s.Spaces.SetAvatarStore(s.LibraryStore)
 	s.Realtime = api.NewRealtimeService(s.Database, s.Database.GetDSN())
 	api.SetCallRemoval(s.LiveKitRooms, s.Realtime, s.Database)
+	api.SetCallUsage(s.Database)
 
 	s.HealthMonitor = NewHealthMonitor(s)
 

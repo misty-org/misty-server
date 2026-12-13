@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	. "github.com/misty-org/misty-server/internal/app"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 func attackServer(t *testing.T) *Server {
@@ -19,6 +20,7 @@ func attackServer(t *testing.T) *Server {
 	if os.Getenv("TEST_DB_HOST") == "" {
 		t.Skip("requires the disposable PostgreSQL from misty server test --isolated")
 	}
+	testkit.ApplyDatabaseEnvironment(t)
 	server := noteRouteTestServer(t)
 	if err := server.Database.Start(); err != nil {
 		t.Fatal(err)
@@ -32,6 +34,7 @@ type attackClient struct {
 	server  *Server
 	cookies []*http.Cookie
 	address string
+	key     *testkit.ProofKey
 }
 
 func (c *attackClient) do(method, path string, body any, headers map[string]string) *httptest.ResponseRecorder {
@@ -51,6 +54,10 @@ func (c *attackClient) do(method, path string, body any, headers map[string]stri
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Origin", "tauri://localhost")
 	request.Header.Set("X-Misty-CSRF", "1")
+	if c.key == nil {
+		c.key = testkit.NewProofKey()
+	}
+	request.Header.Set("DPoP", c.key.Proof(method, path, ""))
 	for name, value := range headers {
 		if value == "" {
 			request.Header.Del(name)

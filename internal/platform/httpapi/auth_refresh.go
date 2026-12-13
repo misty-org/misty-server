@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
@@ -30,7 +31,7 @@ func writeTokenHeaders(w http.ResponseWriter, access, refresh string) {
 	w.Header().Set("Cache-Control", "no-store")
 }
 
-func issueSession(w http.ResponseWriter, r *http.Request, database *db.Database, userID string, ttl time.Duration) error {
+func issueSession(w http.ResponseWriter, r *http.Request, database *db.Database, userID string, binding signInBinding) error {
 	signer, err := security.SessionSignerFromEnv()
 	if err != nil {
 		return err
@@ -39,12 +40,18 @@ func issueSession(w http.ResponseWriter, r *http.Request, database *db.Database,
 	if err != nil {
 		return err
 	}
-	expires := time.Now().Add(ttl)
-	access, refresh, err := mintSessionPair(signer, userID, sid, expires)
+	now := time.Now()
+	absolute := now.Add(accounts.SessionAbsoluteTTL)
+	expires := sessionRefreshExpiry(now, absolute)
+	access, refresh, err := mintSessionPair(signer, userID, sid, binding.jkt, expires)
 	if err != nil {
 		return err
 	}
-	if err := database.CreateNamedRefreshSession(r.Context(), security.HashToken(sid), security.HashToken(refresh), userID, sessionNameFor(r), expires); err != nil {
+	platform := sessionPlatformFor(r)
+	session := db.NewSession{SessionHash: security.HashToken(sid), RefreshHash: security.HashToken(refresh), UserID: userID,
+		JKT: binding.jkt, Name: sessionNameFor(r), Client: sessionClientFor(r, platform), Platform: platform,
+		AppVersion: sessionAppVersionFor(r), DeviceID: sessionDeviceFor(r), SecondFactor: binding.secondFactor, Expires: absolute}
+	if err := database.CreateBoundSession(r.Context(), session, signInAlerts()); err != nil {
 		return err
 	}
 	if usesTokenHeaders(r) {
@@ -55,16 +62,16 @@ func issueSession(w http.ResponseWriter, r *http.Request, database *db.Database,
 	return nil
 }
 
-func mintSessionPair(signer *security.SessionSigner, userID, sid string, expires time.Time) (string, string, error) {
+func mintSessionPair(signer *security.SessionSigner, userID, sid, jkt string, expires time.Time) (string, string, error) {
 	accessExpiry := time.Now().Add(security.AccessTokenTTL)
 	if expires.Before(accessExpiry) {
 		accessExpiry = expires
 	}
-	access, err := signer.Mint(userID, sid, "access", accessExpiry)
+	access, err := signer.Mint(userID, sid, "access", jkt, accessExpiry)
 	if err != nil {
 		return "", "", err
 	}
-	refresh, err := signer.Mint(userID, sid, "refresh", expires)
+	refresh, err := signer.Mint(userID, sid, "refresh", jkt, expires)
 	return access, refresh, err
 }
 
@@ -107,15 +114,20 @@ func hasAuthCookie(r *http.Request) bool {
 	return accessErr == nil || refreshErr == nil
 }
 
-func presentedRefreshToken(r *http.Request) (token string, bearer, ok bool) {
-	if token, ok := BearerTokenFromRequest(r); ok {
-		return token, true, true
+func presentedRefreshToken(r *http.Request) (token string, viaHeader, bound, ok bool) {
+	if token, scheme, ok := accounts.AuthorizationToken(r); ok {
+		return token, true, scheme == security.DPoPScheme, true
 	}
 	cookie, err := r.Cookie(RefreshCookieName)
 	if err != nil {
-		return "", false, false
+		return "", false, false, false
 	}
-	return cookie.Value, false, true
+	return cookie.Value, false, true, true
+}
+
+func refuseRefresh(w http.ResponseWriter, r *http.Request) {
+	clearAuthCookies(w, r)
+	http.Error(w, "not authenticated", http.StatusUnauthorized)
 }
 
 func RefreshSession(database *db.Database) http.HandlerFunc {
@@ -125,16 +137,27 @@ func RefreshSession(database *db.Database) http.HandlerFunc {
 			http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		presented, viaBearer, ok := presentedRefreshToken(r)
+		presented, viaHeader, bound, ok := presentedRefreshToken(r)
 		if !ok {
-			clearAuthCookies(w, r)
-			http.Error(w, "not authenticated", http.StatusUnauthorized)
+			refuseRefresh(w, r)
 			return
 		}
 		claims, err := signer.Verify(presented, "refresh")
 		if err != nil {
-			clearAuthCookies(w, r)
-			http.Error(w, "not authenticated", http.StatusUnauthorized)
+			refuseRefresh(w, r)
+			return
+		}
+		if !bound {
+			accounts.DPoPChallenge(w.Header(), &security.DPoPError{Code: security.DPoPInvalidProof})
+			refuseRefresh(w, r)
+			return
+		}
+		proof, ok := signInProof(w, r)
+		if !ok {
+			return
+		}
+		if proof.JKT != claims.JKT() {
+			writeProofRefused(w, &security.DPoPError{Code: security.DPoPInvalidProof, Reason: "the proof's key is not the session's"})
 			return
 		}
 		if suspended, err := database.AccountSuspended(r.Context(), claims.Subject); err != nil {
@@ -145,25 +168,33 @@ func RefreshSession(database *db.Database) http.HandlerFunc {
 			writeAccountSuspended(w)
 			return
 		}
-		access, refresh, err := mintSessionPair(signer, claims.Subject, claims.SessionID, claims.ExpiresAt.Time)
+		var access, refresh string
+		var expires time.Time
+		outcome, err := database.RotateRefreshSession(r.Context(), security.HashToken(claims.SessionID), security.HashToken(presented),
+			claims.Subject, proof.JKT, signInAlerts(), func(absolute time.Time) (string, error) {
+				expires = sessionRefreshExpiry(time.Now(), absolute)
+				var err error
+				access, refresh, err = mintSessionPair(signer, claims.Subject, claims.SessionID, proof.JKT, expires)
+				return security.HashToken(refresh), err
+			})
 		if err != nil {
 			http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		valid, err := database.RotateRefreshSession(r.Context(), security.HashToken(claims.SessionID), security.HashToken(presented), security.HashToken(refresh), claims.Subject)
-		if err != nil {
-			http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
+		switch outcome {
+		case db.RefreshRotated:
+		case db.RefreshReused, db.RefreshExpired:
+			accounts.RevokeSession(security.SessionPublicID(claims.SessionID))
+			refuseRefresh(w, r)
+			return
+		default:
+			refuseRefresh(w, r)
 			return
 		}
-		if !valid {
-			clearAuthCookies(w, r)
-			http.Error(w, "not authenticated", http.StatusUnauthorized)
-			return
-		}
-		if viaBearer && usesTokenHeaders(r) {
+		if viaHeader && usesTokenHeaders(r) {
 			writeTokenHeaders(w, access, refresh)
 		} else {
-			writeJWTCookies(w, r, access, refresh, claims.ExpiresAt.Time)
+			writeJWTCookies(w, r, access, refresh, expires)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}

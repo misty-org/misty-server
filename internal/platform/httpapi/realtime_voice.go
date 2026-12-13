@@ -108,9 +108,11 @@ func (s *RealtimeService) setVoice(client *RealtimeClient, msg voiceMessage) {
 	}
 	s.Mu.Unlock()
 	if previousSpace != "" && previousSpace != msg.SpaceID {
-		s.broadcastVoice(previousSpace, client.UserID)
+		go s.broadcastVoice(previousSpace, client.UserID)
 	}
-	s.broadcastVoice(msg.SpaceID, client.UserID)
+	// Run broadcastVoice asynchronously so the joiner's WebSocket readLoop is never
+	// blocked by O(members x channels) DB checks while voice.key_request frames arrive.
+	go s.broadcastVoice(msg.SpaceID, client.UserID)
 }
 
 func (s *RealtimeService) leaveVoice(client *RealtimeClient) {
@@ -119,7 +121,7 @@ func (s *RealtimeService) leaveVoice(client *RealtimeClient) {
 	client.voiceSpaceID, client.voiceChannelID, client.voiceKeyID = "", "", ""
 	s.Mu.Unlock()
 	if spaceID != "" {
-		s.broadcastVoice(spaceID, client.UserID)
+		go s.broadcastVoice(spaceID, client.UserID)
 	}
 }
 
@@ -198,7 +200,7 @@ func (s *RealtimeService) voiceStateFor(ctx context.Context, userID, spaceID str
 }
 
 func (s *RealtimeService) broadcastVoice(spaceID, actorUserID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	members, err := s.database.SpaceMembers(ctx, actorUserID, spaceID)
 	if err != nil {
@@ -206,13 +208,23 @@ func (s *RealtimeService) broadcastVoice(spaceID, actorUserID string) {
 	}
 	s.Mu.RLock()
 	channels := s.voiceChannelsLocked(spaceID)
-	connected := []string{}
+	connected := make([]string, 0, len(members))
+	actorConnected := false
 	for _, member := range members {
-		if len(s.clientsByUser[member.UserID]) > 0 {
-			connected = append(connected, member.UserID)
+		if s.appConnectedLocked(member.UserID) {
+			if member.UserID == actorUserID {
+				actorConnected = true
+			} else {
+				connected = append(connected, member.UserID)
+			}
 		}
 	}
 	s.Mu.RUnlock()
+	// Always deliver to the actor first so the joining client's joined() check resolves
+	// immediately before fanning out to the rest of the Space.
+	if actorConnected {
+		connected = append([]string{actorUserID}, connected...)
+	}
 	for _, userID := range connected {
 		payload, err := json.Marshal(map[string]any{
 			"type": "voice", "space_id": spaceID, "channels": s.voiceStateFor(ctx, userID, spaceID, channels),
@@ -314,6 +326,7 @@ func (s *RealtimeService) clearVoiceFor(spaceID string, userIDs []string) {
 	s.Mu.Lock()
 	changed := false
 	actor := ""
+	fallbackActor := ""
 	for client := range s.clients {
 		if gone[client.UserID] {
 			if client.voiceSpaceID == spaceID {
@@ -323,6 +336,57 @@ func (s *RealtimeService) clearVoiceFor(spaceID string, userIDs []string) {
 			continue
 		}
 		if actor == "" && (client.voiceSpaceID == spaceID || client.viewingSpaceID == spaceID) {
+			actor = client.UserID
+		} else if fallbackActor == "" {
+			fallbackActor = client.UserID
+		}
+	}
+	s.Mu.Unlock()
+	if actor == "" {
+		actor = fallbackActor
+	}
+	if changed && actor != "" {
+		go s.broadcastVoice(spaceID, actor)
+	}
+}
+
+func (s *RealtimeService) clearVoiceInChannel(spaceID, channelID, userID string) {
+	if s == nil || spaceID == "" || channelID == "" || userID == "" {
+		return
+	}
+	s.Mu.Lock()
+	changed := false
+	actor := ""
+	for client := range s.clients {
+		if client.UserID == userID && client.voiceSpaceID == spaceID && client.voiceChannelID == channelID {
+			client.voiceSpaceID, client.voiceChannelID, client.voiceKeyID = "", "", ""
+			changed = true
+		}
+		if actor == "" && (client.UserID == userID || client.voiceSpaceID == spaceID || client.viewingSpaceID == spaceID) {
+			actor = client.UserID
+		}
+	}
+	s.Mu.Unlock()
+	if changed && actor != "" {
+		go s.broadcastVoice(spaceID, actor)
+	}
+}
+
+func (s *RealtimeService) clearVoiceChannel(spaceID, channelID string) {
+	if s == nil || spaceID == "" || channelID == "" {
+		return
+	}
+	s.Mu.Lock()
+	changed := false
+	actor := ""
+	for client := range s.clients {
+		if client.voiceSpaceID == spaceID && client.voiceChannelID == channelID {
+			client.voiceSpaceID, client.voiceChannelID, client.voiceKeyID = "", "", ""
+			changed = true
+			if actor == "" {
+				actor = client.UserID
+			}
+		} else if actor == "" && (client.voiceSpaceID == spaceID || client.viewingSpaceID == spaceID) {
 			actor = client.UserID
 		}
 	}

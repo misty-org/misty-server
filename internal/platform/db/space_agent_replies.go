@@ -74,6 +74,11 @@ func agentAuthorTx(ctx context.Context, tx *sql.Tx, userID, spaceID, agentID str
 	if err := requireAgentMentionTx(ctx, tx, userID, spaceID, agentID); err != nil {
 		return nil, err
 	}
+	if outsider, err := agentProjectOutsiderTx(ctx, tx, userID, spaceID, agentID); err != nil {
+		return nil, err
+	} else if outsider {
+		return nil, ErrAgentProjectMember
+	}
 	author := &MessageAgentAuthor{AgentID: agentID, Steps: []string{}}
 	var avatar []byte
 	err := tx.QueryRowContext(ctx, `SELECT agent_name,icon,avatar FROM space_agents WHERE space_id=$1 AND agent_id=$2`,

@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sort"
 	"time"
 )
 
 func (s *RealtimeService) HandleClientMessage(client *RealtimeClient, payload []byte) {
-	if s.handleVoiceMessage(client, payload) || s.handleAgentThreadMessage(client, payload) {
+	if s.handleVoiceMessage(client, payload) || s.handleAgentThreadMessage(client, payload) || s.handleHostMessage(client, payload) {
 		return
 	}
 	var msg struct {
@@ -98,6 +99,9 @@ func (s *RealtimeService) broadcastTyping(client *RealtimeClient, spaceID, conve
 		for _, conversation := range conversations {
 			if conversation.ID != conversationID {
 				continue
+			}
+			if !slices.Contains(conversation.Permissions, "messages.write") {
+				break
 			}
 			for _, participant := range conversation.Participants {
 				if participant.Kind == "person" && participant.UserID != "" {

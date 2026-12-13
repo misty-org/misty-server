@@ -68,7 +68,8 @@ func (s *Server) mountPublicFeatureRoutes(prefix string, deps *mountDeps) {
 	if s.Artifacts != nil {
 		s.mountArtifactRoutes(prefix, s.Artifacts)
 	}
-	s.mountProjectKeyRoutes(prefix, api.NewProjectKeyService(s.Database))
+	s.mountAgentMailRoutes(prefix, api.NewAgentMailService(s.Database))
+	s.mountCoreRoutes(prefix)
 }
 
 func (s *Server) mountOperationalRoutes(deps *mountDeps) {
@@ -83,5 +84,6 @@ func (s *Server) mountOperatorRoutes() {
 		r.Use(api.RequireOperator(token))
 		operator.Mount(r)
 		r.Post("/accounts/{id}/export", s.Spaces.OperatorAccountExport())
+		r.Post("/push-relay/link", api.OperatorLinkPushRelay(s.Database))
 	})
 }

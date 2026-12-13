@@ -47,21 +47,6 @@ func artifactDigest(content string) string {
 
 func newArtifactID() string { return "art_" + uuid.NewString() }
 
-func sealedArtifactPart(magic string, epoch byte, body string) []byte {
-	out := append([]byte(magic), 0, 0, 0, 0, 0, 0, 0, epoch)
-	return append(out, body...)
-}
-
-func sealedArtifactMeta(epoch byte, body string) []byte {
-	return sealedArtifactPart("MSD1", epoch, body)
-}
-
-func sealedArtifactBytes(epoch byte, body string) []byte {
-	return sealedArtifactPart("MSA1", epoch, body)
-}
-
-func sealedArtifactHeader(epoch byte) []byte { return sealedArtifactBytes(epoch, "") }
-
 func (f artifactsFixture) landedUpload(t *testing.T, userID, content string) string {
 	t.Helper()
 	start, err := f.database.StartArtifactUpload(f.ctx, userID, f.space.ID, artifactDigest(content), int64(len(content)), time.Now().Add(time.Hour))
@@ -80,7 +65,7 @@ func (f artifactsFixture) input(t *testing.T, userID, name, content string) Arti
 	t.Helper()
 	return ArtifactCreateInput{
 		UserID: userID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
-		Meta: sealedArtifactMeta(0, name), Header: sealedArtifactHeader(0),
+		Name: name, MIME: "text/markdown",
 		UploadID: f.landedUpload(t, userID, content),
 	}
 }
@@ -119,7 +104,7 @@ func (f artifactsFixture) versionInput(t *testing.T, userID, artifactID, content
 	t.Helper()
 	return ArtifactVersionInput{
 		UserID: userID, SpaceID: f.space.ID, ArtifactID: artifactID, Version: version,
-		Header: sealedArtifactHeader(0), UploadID: f.landedUpload(t, userID, content),
+		UploadID: f.landedUpload(t, userID, content),
 	}
 }
 

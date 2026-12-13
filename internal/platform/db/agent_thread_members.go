@@ -95,58 +95,5 @@ func (db *Database) RemoveAgentThread(ctx context.Context, userID, spaceID, conv
 }
 
 func (db *Database) SetAgentThreadMember(ctx context.Context, userID, spaceID, conversationID, threadID, memberID string, member bool) (AgentThread, error) {
-	var out AgentThread
-	memberID = strings.TrimSpace(memberID)
-	if memberID == "" {
-		return out, ErrSpaceInvalid
-	}
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		channel, thread, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, true)
-		if err != nil {
-			return err
-		}
-		if thread.open || memberID == thread.makerID {
-			return ErrSpaceInvalid
-		}
-		if thread.makerID != userID && !(memberID == userID && !member) {
-			return ErrSpaceForbidden
-		}
-		before, err := agentThreadReadersTx(ctx, tx, threadID)
-		if err != nil {
-			return err
-		}
-		if member {
-			var count int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_agent_thread_members WHERE thread_id=$1`, threadID).Scan(&count); err != nil {
-				return err
-			}
-			if count >= MaxAgentThreadMembers {
-				return ErrSpaceLimit
-			}
-			if err := requireChannelReadersTx(ctx, tx, conversationID, []string{memberID}); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_thread_members(thread_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING`,
-				threadID, memberID); err != nil {
-				return err
-			}
-		} else if _, err := tx.ExecContext(ctx, `DELETE FROM space_agent_thread_members WHERE thread_id=$1 AND user_id=$2`, threadID, memberID); err != nil {
-			return err
-		}
-		after, err := agentThreadReadersTx(ctx, tx, threadID)
-		if err != nil {
-			return err
-		}
-		if err := recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.updated", threadID,
-			map[string]any{"removed_user_ids": removedReaders(before, after)}); err != nil {
-			return err
-		}
-		if !member && memberID == userID {
-			out = AgentThread{ID: threadID, SpaceID: spaceID, ConversationID: conversationID, Members: []string{}}
-			return nil
-		}
-		out, err = loadAgentThreadTx(ctx, tx, userID, threadID)
-		return err
-	})
-	return out, err
+	return AgentThread{}, ErrSpaceInvalid
 }

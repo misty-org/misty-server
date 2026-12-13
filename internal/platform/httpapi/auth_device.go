@@ -29,12 +29,16 @@ func StartDeviceSignIn(database *db.Database) http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
 			return
 		}
+		proof, ok := signInProof(w, r)
+		if !ok {
+			return
+		}
 		id, err := accounts.NewDeviceSignInID()
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "internal_error"})
 			return
 		}
-		code, _, err := database.CreateDeviceSignIn(r.Context(), accounts.HashDeviceSignInID(id), name)
+		code, _, err := database.CreateDeviceSignIn(r.Context(), accounts.HashDeviceSignInID(id), name, proof.JKT)
 		if err != nil {
 			log.Printf("device sign-in: %v", err)
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "unavailable"})
@@ -144,6 +148,14 @@ func WaitDeviceSignIn(database *db.Database) http.HandlerFunc {
 			writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
 			return
 		}
+		proof, ok := signInProof(w, r)
+		if !ok {
+			return
+		}
+		if request.JKT == "" || proof.JKT != request.JKT {
+			writeProofRefused(w, &security.DPoPError{Code: security.DPoPInvalidProof, Reason: "the proof's key did not start this sign-in"})
+			return
+		}
 		_ = http.NewResponseController(w).SetWriteDeadline(request.ExpiresAt.Add(time.Minute))
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-store, no-transform")
@@ -201,12 +213,12 @@ func settleDeviceSignIn(r *http.Request, database *db.Database, idHash string, r
 		}
 		return "", nil, false, nil
 	case db.DeviceSignInApproved:
-		return deliverDeviceSession(r, database, idHash, request.ApprovedUserID)
+		return deliverDeviceSession(r, database, idHash, request)
 	}
 	return db.DeviceSignInExpired, struct{}{}, true, nil
 }
 
-func deliverDeviceSession(r *http.Request, database *db.Database, idHash, userID string) (string, any, bool, error) {
+func deliverDeviceSession(r *http.Request, database *db.Database, idHash string, request db.DeviceSignIn) (string, any, bool, error) {
 	signer, err := security.SessionSignerFromEnv()
 	if err != nil {
 		return "", nil, false, err
@@ -215,12 +227,21 @@ func deliverDeviceSession(r *http.Request, database *db.Database, idHash, userID
 	if err != nil {
 		return "", nil, false, err
 	}
-	expires := time.Now().Add(db.SessionTTL)
-	access, refresh, err := mintSessionPair(signer, userID, sid, expires)
+	now := time.Now()
+	absolute := now.Add(accounts.SessionAbsoluteTTL)
+	expires := sessionRefreshExpiry(now, absolute)
+	access, refresh, err := mintSessionPair(signer, request.ApprovedUserID, sid, request.JKT, expires)
 	if err != nil {
 		return "", nil, false, err
 	}
-	outcome, err := database.CompleteDeviceSignIn(r.Context(), idHash, userID, security.HashToken(sid), security.HashToken(refresh), expires)
+	platform := sessionPlatformFor(r)
+	if platform == "web" {
+		platform = ""
+	}
+	session := db.NewSession{SessionHash: security.HashToken(sid), RefreshHash: security.HashToken(refresh),
+		UserID: request.ApprovedUserID, JKT: request.JKT, Client: db.SessionClientCLI, Platform: platform,
+		AppVersion: sessionAppVersionFor(r), Expires: absolute}
+	outcome, err := database.CompleteDeviceSignIn(r.Context(), idHash, session, signInAlerts())
 	if err != nil {
 		return "", nil, false, err
 	}

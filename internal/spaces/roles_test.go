@@ -141,16 +141,6 @@ func TestNewChannelPermissionsAreOverridableAndDefaultForEveryone(t *testing.T) 
 	}
 }
 
-func TestDirectPermissionsKeepOnlyChannelScopedOnes(t *testing.T) {
-	got := DirectPermissions(OwnerPermissions()).List()
-	want := []string{PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact,
-		PermissionThreadsCreate, PermissionMessagesPin, PermissionMessagesManage,
-		PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("DirectPermissions(owner) = %v, want %v", got, want)
-	}
-}
-
 func TestRoleHierarchy(t *testing.T) {
 	if !CanManageRole(false, 3, 2) || CanManageRole(false, 3, 3) || CanManageRole(false, 3, 4) {
 		t.Fatal("a member manages exactly the roles below their highest")

@@ -17,7 +17,7 @@ func TestClosingAccountIsReadOnlyUntilResumed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.CreateSession("closing-session-hash", user.ID); err != nil {
+	if err := database.CreateSession("closing-session-hash", user.ID, testkit.TestThumbprint); err != nil {
 		t.Fatal(err)
 	}
 	want := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Second)

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -24,7 +23,7 @@ func TestArtifactStorageLimit(t *testing.T) {
 	if over["error"] != "storage_limit" {
 		t.Fatalf("an upload over the limit = %v", over)
 	}
-	again := f.upload(f.owner, f.base, artifactSealed(0, "first draft"))
+	again := f.upload(f.owner, f.base, []byte("first draft"))
 	kept := artifactJSON[map[string]any](t, f.call(f.owner, http.MethodPost, f.base+"/"+made.ID+"/versions",
 		map[string]any{"upload_id": again, "version": 3}), http.StatusRequestEntityTooLarge)
 	if kept["error"] != "storage_limit" {
@@ -45,28 +44,32 @@ func TestArtifactRoutesNeedADeviceAndMembership(t *testing.T) {
 	f := newArtifactFixture(t, "access")
 	made := f.create(f.owner, f.base, "notes.md", "notes", nil)
 	item := f.base + "/" + made.ID
-	noDevice := f.owner
-	noDevice.device = ""
+	noDevice := newArtifactTestPerson(t, f.database, f.owner.id, "")
 	for _, write := range []struct {
 		method, target string
 		body           any
 	}{
 		{http.MethodPost, f.base + "/uploads", map[string]any{"sha256": artifactSHA([]byte("x")), "size": 1}},
-		{http.MethodPost, f.base, map[string]any{"id": "art_" + uuid.NewString(), "meta": artifactSealedMeta(0, "x.md"), "upload_id": "upload_x", "project_id": f.projectID}},
-		{http.MethodPatch, item, map[string]any{"meta": artifactSealedMeta(0, "renamed.md")}},
+		{http.MethodPost, f.base, map[string]any{"id": "art_" + uuid.NewString(), "name": "x.md", "upload_id": "upload_x", "project_id": f.projectID}},
+		{http.MethodPatch, item, map[string]any{"name": "renamed.md"}},
 		{http.MethodPost, item + "/versions", map[string]any{"upload_id": "upload_x", "version": 2}},
 		{http.MethodPost, item + "/versions/1/restore", nil},
 		{http.MethodDelete, item + "/versions/1", nil},
 		{http.MethodPost, item + "/versions/clear", nil},
 		{http.MethodDelete, item, nil},
 	} {
-		if code := artifactCode(t, f.call(noDevice, write.method, write.target, write.body), http.StatusBadRequest); code != "device_required" {
+		if code := artifactCode(t, f.call(noDevice, write.method, write.target, write.body), http.StatusForbidden); code != "device_required" {
 			t.Fatalf("%s %s without a device = %q", write.method, write.target, code)
+		}
+		claimed := noDevice
+		claimed.device = f.owner.device
+		if code := artifactCode(t, f.call(claimed, write.method, write.target, write.body), http.StatusForbidden); code != "device_required" {
+			t.Fatalf("%s %s naming a device its session lacks = %q", write.method, write.target, code)
 		}
 	}
 	badDevice := f.owner
 	badDevice.device = "laptop"
-	if code := artifactCode(t, f.call(badDevice, http.MethodPatch, item, map[string]any{"meta": artifactSealedMeta(0, "renamed.md")}), http.StatusBadRequest); code != "device_required" {
+	if code := artifactCode(t, f.call(badDevice, http.MethodPatch, item, map[string]any{"name": "renamed.md"}), http.StatusForbidden); code != "device_mismatch" {
 		t.Fatalf("a malformed device = %q", code)
 	}
 	for _, read := range []string{f.base, item, item + "/versions", item + "/content"} {
@@ -115,16 +118,16 @@ func TestMessagesCarryArtifacts(t *testing.T) {
 	var carried []struct {
 		ID             string `json:"id"`
 		ProjectID      string `json:"project_id"`
-		Meta           []byte `json:"meta"`
+		Name           string `json:"name"`
 		Size           int64  `json:"size"`
 		CurrentVersion int64  `json:"current_version"`
 	}
 	if err := json.Unmarshal(sent["artifacts"], &carried); err != nil {
 		t.Fatalf("artifacts = %s: %v", sent["artifacts"], err)
 	}
-	if len(carried) != 2 || carried[0].ID != second.ID || !bytes.Equal(carried[0].Meta, artifactSealedMeta(0, "notes.md")) || carried[0].ProjectID != f.projectID ||
-		carried[0].Size != int64(len(sealedText("notes"))) || carried[0].CurrentVersion != 1 ||
-		carried[1].ID != first.ID || carried[1].Size != int64(len(sealedText("chart, revised"))) || carried[1].CurrentVersion != 2 {
+	if len(carried) != 2 || carried[0].ID != second.ID || carried[0].Name != "notes.md" || carried[0].ProjectID != f.projectID ||
+		carried[0].Size != int64(len("notes")) || carried[0].CurrentVersion != 1 ||
+		carried[1].ID != first.ID || carried[1].Size != int64(len("chart, revised")) || carried[1].CurrentVersion != 2 {
 		t.Fatalf("carried = %+v", carried)
 	}
 	for _, gone := range []string{"file_node_ids", "artifact_ids"} {

@@ -33,6 +33,7 @@ var allowedCORSRequestHeaders = []string{
 	"If-Match",
 	"X-Misty-Device",
 	"X-Misty-Device-Name",
+	"DPoP",
 }
 
 func IsAllowedCORSOrigin(origin string) bool {

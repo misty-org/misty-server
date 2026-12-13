@@ -32,6 +32,11 @@ func messageFor(row db.OutgoingEmail) (Message, bool) {
 			return m, false
 		}
 		m.Subject, m.Text, m.HTML = confirmEmail(row.Link)
+	case db.EmailNewSignIn, db.EmailSessionRevoked:
+		if row.Link == "" {
+			return m, false
+		}
+		m.Subject, m.Text, m.HTML = securityEmail(row.Kind == db.EmailSessionRevoked, row.Detail, row.Link)
 	default:
 		return m, false
 	}
@@ -125,6 +130,34 @@ func confirmEmail(link string) (subject, text, htmlBody string) {
 		`<p style="margin:0 0 16px"><a href="` + html.EscapeString(link) + `" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;text-decoration:none;border-radius:6px">Confirm email</a></p>` +
 		`<p style="margin:0 0 16px;word-break:break-all;color:#555">` + html.EscapeString(link) + `</p>` +
 		paragraph(closing) + htmlEnd
+	return subject, text, htmlBody
+}
+
+var platformNames = map[string]string{"macos": "Mac", "windows": "Windows", "linux": "Linux", "ios": "iPhone or iPad",
+	"android": "Android", "web": "web browser"}
+
+func securityEmail(revoked bool, detail db.EmailDetail, link string) (subject, text, htmlBody string) {
+	device := strings.TrimSpace(detail.Name)
+	if device == "" {
+		device = "a device"
+	}
+	if platform := platformNames[detail.Platform]; platform != "" {
+		device += " (" + platform + ")"
+	}
+	when := ""
+	if at, err := time.Parse(time.RFC3339, detail.At); err == nil {
+		when = " on " + at.UTC().Format("January 2, 2006 at 15:04 UTC")
+	}
+	subject = "New sign-in to your Misty account"
+	opening := "Your Misty account was signed in on " + device + when + "."
+	advice := "If this was you, there is nothing to do. If it wasn't, change your password and sign that device out in Misty's Settings, under Sessions:"
+	if revoked {
+		subject = "A Misty session was signed out"
+		opening = "Misty signed out your session on " + device + when + " because its sign-in was used twice, which can mean it was copied."
+		advice = "Sign in again on that device. If you didn't expect this, change your password and check your sessions in Misty's Settings:"
+	}
+	text = strings.Join([]string{opening, advice, link}, "\n\n") + "\n"
+	htmlBody = htmlStart + paragraph(opening) + paragraph(advice) + monospace(link) + htmlEnd
 	return subject, text, htmlBody
 }
 

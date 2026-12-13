@@ -6,6 +6,7 @@ import (
 	"encoding/base32"
 	"encoding/hex"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -150,8 +151,17 @@ func ConfirmSecondFactor(database *db.Database) http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "wrong_code"})
 			return
 		}
+		ended, err := database.MarkSessionSecondFactor(r.Context(), userID, currentSessionHash(r))
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		revokeEnded(ended)
+		if err := database.NotifySecondFactorChanged(r.Context(), userID); err != nil {
+			log.Printf("second factor notice for %s: %v", userID, err)
+		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, map[string]any{"backup_codes": codes})
+		writeJSON(w, http.StatusOK, map[string]any{"backup_codes": codes, "signed_out": len(ended)})
 	}
 }
 
@@ -183,11 +193,60 @@ func RemoveSecondFactor(database *db.Database) http.HandlerFunc {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
+		if err := database.NotifySecondFactorChanged(r.Context(), userID); err != nil {
+			log.Printf("second factor notice for %s: %v", userID, err)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
 
-func requireSecondFactorChallenge(w http.ResponseWriter, r *http.Request, database *db.Database, userID string) (bool, error) {
+func RegenerateBackupCodes(database *db.Database) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := authenticatedUser(w, r, database)
+		if !ok {
+			return
+		}
+		var body struct {
+			Code string `json:"code"`
+		}
+		if err := decodeOptionalJSON(w, r, &body, 1024); err != nil {
+			return
+		}
+		state, found, err := database.SecondFactor(r.Context(), userID)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !found || !state.Confirmed {
+			writeJSON(w, http.StatusConflict, map[string]string{"code": "second_factor_off"})
+			return
+		}
+		codes, hashes, err := newBackupCodes()
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		good, err := checkTOTP(database, r, userID, body.Code, false, hashes)
+		if err == nil && !good {
+			good, err = database.UseBackupCode(r.Context(), userID, hashBackupCode(body.Code))
+			if err == nil && good {
+				err = database.ReplaceBackupCodes(r.Context(), userID, hashes)
+			}
+		}
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !good {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "wrong_code"})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{"backup_codes": codes})
+	}
+}
+
+func requireSecondFactorChallenge(w http.ResponseWriter, r *http.Request, database *db.Database, userID, jkt string) (bool, error) {
 	state, found, err := database.SecondFactor(r.Context(), userID)
 	if err != nil || !found || !state.Confirmed {
 		return false, err
@@ -196,7 +255,7 @@ func requireSecondFactorChallenge(w http.ResponseWriter, r *http.Request, databa
 	if err != nil {
 		return false, err
 	}
-	if err := database.CreateSecondFactorChallenge(r.Context(), security.HashToken(token), userID); err != nil {
+	if err := database.CreateSecondFactorChallenge(r.Context(), security.HashToken(token), userID, jkt); err != nil {
 		return false, err
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -213,9 +272,13 @@ func AnswerSecondFactor(database *db.Database) http.HandlerFunc {
 		if err := decodeOptionalJSON(w, r, &body, 2048); err != nil {
 			return
 		}
+		proof, ok := signInProof(w, r)
+		if !ok {
+			return
+		}
 		idHash := security.HashToken(strings.TrimSpace(body.Challenge))
-		userID, err := database.TakeSecondFactorChallenge(r.Context(), idHash)
-		if err != nil {
+		userID, jkt, err := database.TakeSecondFactorChallenge(r.Context(), idHash)
+		if err != nil || jkt != proof.JKT {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "second_factor_expired"})
 			return
 		}
@@ -240,6 +303,6 @@ func AnswerSecondFactor(database *db.Database) http.HandlerFunc {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		writeVerifiedSession(w, r, database, user, http.StatusOK, nil)
+		writeVerifiedSession(w, r, database, user, http.StatusOK, nil, signInBinding{jkt: jkt, secondFactor: true})
 	}
 }

@@ -20,9 +20,9 @@ const (
 )
 
 type Session struct {
-	rooms  *Rooms
-	conn   Conn
-	bearer string
+	rooms      *Rooms
+	conn       Conn
+	credential admit.Credential
 
 	mu     sync.Mutex
 	state  int
@@ -127,11 +127,11 @@ func (s *Session) refuse(code int, reason string) {
 func (s *Session) admit(open wire.Open) {
 	ctx, cancel := context.WithTimeout(context.Background(), admissionBound)
 	defer cancel()
-	token := open.Token
-	if token == "" {
-		token = s.bearer
+	credential := s.credential
+	if open.Token != "" {
+		credential = s.credential.WithToken(open.Token)
 	}
-	room, grant, acl, err := s.rooms.enter(ctx, token, open.Space, open.Key, open.Options)
+	room, grant, acl, err := s.rooms.enter(ctx, credential, open.Space, open.Key, open.Options)
 	if err != nil {
 		var moved *Moved
 		if errors.As(err, &moved) {

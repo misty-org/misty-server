@@ -104,7 +104,7 @@ func (s *AgentThreadService) writeChunk(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	connectionID := r.URL.Query().Get("connection_id")
-	sealed, err := io.ReadAll(http.MaxBytesReader(w, r.Body, db.MaxAgentChunkBytes))
+	chunk, err := io.ReadAll(http.MaxBytesReader(w, r.Body, db.MaxAgentChunkBytes))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
@@ -114,18 +114,13 @@ func (s *AgentThreadService) writeChunk(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
 		return
 	}
-	sum := blake3.Sum256(sealed)
+	sum := blake3.Sum256(chunk)
 	if hex.EncodeToString(sum[:]) != hash {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "hash_mismatch"})
 		return
 	}
-	epoch, err := db.AgentChunkEpoch(sealed)
-	if err != nil {
-		writeAgentThreadError(w, err)
-		return
-	}
-	size := int64(len(sealed))
-	held, err := s.database.PrepareAgentChunk(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, hash, connectionID, size, epoch)
+	size := int64(len(chunk))
+	held, err := s.database.PrepareAgentChunk(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, hash, connectionID, size)
 	if err != nil {
 		writeAgentThreadError(w, err)
 		return
@@ -135,8 +130,8 @@ func (s *AgentThreadService) writeChunk(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	key := db.NewAgentChunkObjectKey()
-	checksum := sha256.Sum256(sealed)
-	if err := s.store.Put(r.Context(), key, bytes.NewReader(sealed), LibraryObjectMetadata{
+	checksum := sha256.Sum256(chunk)
+	if err := s.store.Put(r.Context(), key, bytes.NewReader(chunk), LibraryObjectMetadata{
 		ByteSize: size, SHA256: hex.EncodeToString(checksum[:]), MIMEType: db.ArtifactBlobMIME,
 	}); err != nil {
 		log.Printf("agent thread chunk write: %v", err)
@@ -144,7 +139,7 @@ func (s *AgentThreadService) writeChunk(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, http.StatusBadGateway, map[string]string{"code": "storage_unavailable"})
 		return
 	}
-	stored, err := s.database.RecordAgentChunk(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, hash, connectionID, key, size, epoch)
+	stored, err := s.database.RecordAgentChunk(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, hash, connectionID, key, size)
 	if !stored {
 		s.deleteChunkObjects(r.Context(), []string{key})
 	}
@@ -171,7 +166,7 @@ func (s *AgentThreadService) Folder() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			agentSealedBody
+			agentBody
 			Version      *int64   `json:"version"`
 			Expected     *int64   `json:"expected"`
 			Chunks       []string `json:"chunks"`
@@ -186,7 +181,7 @@ func (s *AgentThreadService) Folder() http.HandlerFunc {
 			return
 		}
 		version, err := s.database.PutAgentFolder(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, db.AgentFolderWrite{
-			Version: *body.Version, Expected: *body.Expected, Epoch: *body.Epoch, Sealed: body.Sealed,
+			Version: *body.Version, Expected: *body.Expected, Body: body.Body,
 			Chunks: body.Chunks, TurnNonce: body.TurnNonce, ConnectionID: body.ConnectionID,
 		})
 		if err != nil {

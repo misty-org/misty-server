@@ -117,7 +117,7 @@ func TestRolesMigrationSeedsTheDefaultEveryoneGrant(t *testing.T) {
 		seeded = append(seeded, strings.Trim(strings.TrimSpace(item), "'"))
 	}
 	for _, later := range []string{"20271225000000_space_drive.sql", "20280701000000_space_artifacts.sql", "20280726000000_agents_in_spaces.sql",
-		"20280818000100_member_channel_overwrites.sql"} {
+		"20280818000100_member_channel_overwrites.sql", "20280830000000_channel_audiences.sql"} {
 		raw, err := os.ReadFile("../../../internal/platform/db/migrations/" + later)
 		if err != nil {
 			t.Fatal(err)

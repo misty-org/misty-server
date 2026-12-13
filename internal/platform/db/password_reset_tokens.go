@@ -60,7 +60,7 @@ func (db *Database) ResetPassword(ctx context.Context, userID, hashedToken, newP
 		} else if rows != 1 {
 			return ErrNoPasswordAccount
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2`, userID, keepSessionHash)
+		_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2 AND parent_hash IS DISTINCT FROM $2`, userID, keepSessionHash)
 		return err
 	})
 }

@@ -43,8 +43,9 @@ func signupLimits() (db.AccountLimits, error) {
 	if raw == "unlimited" {
 		return db.AccountLimits{}, nil
 	}
-	var storage, devices int64
-	base := db.AccountLimits{StorageBytes: &storage, Devices: &devices}
+	var storage, devices, coreAllowance int64
+	coreModels := db.CoreModelsFree
+	base := db.AccountLimits{StorageBytes: &storage, Devices: &devices, CoreAllowanceCents: &coreAllowance, CoreModels: &coreModels}
 	var parsed operatorLimits
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || parsed.fields == nil {
 		return base, fmt.Errorf("MISTY_SIGNUP_LIMITS must be a limits object or unlimited: set it in misty.conf [server]")

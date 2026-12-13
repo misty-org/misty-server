@@ -54,6 +54,18 @@ func clearVoice(spaceID string, userIDs []string) {
 	}
 }
 
+func clearVoiceMember(spaceID, channelID, userID string) {
+	if enders := registeredCallEnders.Load(); enders != nil && enders.realtime != nil {
+		enders.realtime.clearVoiceInChannel(spaceID, channelID, userID)
+	}
+}
+
+func clearVoiceRoom(spaceID, channelID string) {
+	if enders := registeredCallEnders.Load(); enders != nil && enders.realtime != nil {
+		enders.realtime.clearVoiceChannel(spaceID, channelID)
+	}
+}
+
 func tryCallWork(ctx context.Context, what string, work func(context.Context) error) {
 	tryCallWorkWithin(ctx, what, callRemovalTimeout, work)
 }
@@ -172,7 +184,13 @@ func (w *LiveKitRoomWatcher) checkJoined(event liveKitEvent) {
 		return
 	}
 	go func() {
-		work, cancel := context.WithTimeout(context.Background(), callRemovalTimeout)
+		w.mu.Lock()
+		base := w.ctx
+		w.mu.Unlock()
+		if base == nil {
+			base = context.Background()
+		}
+		work, cancel := context.WithTimeout(base, callRemovalTimeout)
 		defer cancel()
 		allowed, err := access.CanJoinCall(work, identity, room)
 		if err != nil {
@@ -199,6 +217,7 @@ func endVoiceChannelCall(ctx context.Context, spaceID, channelID string) {
 	if rooms == nil || spaceID == "" || channelID == "" {
 		return
 	}
+	clearVoiceRoom(spaceID, channelID)
 	tryCallWork(ctx, "end a deleted voice channel's call", func(work context.Context) error {
 		return rooms.deleteRoomIfOpen(work, voiceRoom(spaceID, channelID))
 	})

@@ -102,27 +102,32 @@ func TestBearerSignInAndRefreshAnswerInHeaders(t *testing.T) {
 	s := apitest.Start(t)
 	ana := s.Person("ana")
 	desktop := apitest.Header{"Origin": "", "X-Misty-Token-Transport": "bearer"}
-	signedIn := s.Anonymous().Do(http.MethodPost, "/v1/login", map[string]string{"email": ana.Email, "password": apitest.Password}, desktop).Want(http.StatusOK)
+	client := s.Anonymous()
+	signedIn := client.Do(http.MethodPost, "/v1/login", map[string]string{"email": ana.Email, "password": apitest.Password}, desktop).Want(http.StatusOK)
 	access, refresh := signedIn.Header().Get("X-Misty-Access-Token"), signedIn.Header().Get("X-Misty-Refresh-Token")
 	if access == "" || refresh == "" || len(signedIn.Result().Cookies()) != 0 {
 		t.Fatalf("bearer sign-in answered in cookies: %v", signedIn.Header())
 	}
-	client := s.Anonymous()
-	client.Bearer = access
+	client.Token = access
 	if client.Do(http.MethodGet, "/v1/me", nil).Want(http.StatusOK).Map()["id"] != ana.ID {
 		t.Fatal("the access token is someone else's")
 	}
-	client.Bearer = refresh
+	thief := s.Anonymous()
+	thief.Token = access
+	thief.Do(http.MethodGet, "/v1/me", nil).Want(http.StatusUnauthorized)
+	thief.Token = refresh
+	thief.Do(http.MethodPost, "/v1/auth/refresh", nil, desktop).Want(http.StatusUnauthorized)
+	client.Token = refresh
 	rotated := client.Do(http.MethodPost, "/v1/auth/refresh", nil, desktop).Want(http.StatusNoContent)
 	if rotated.Header().Get("X-Misty-Refresh-Token") == "" || rotated.Header().Get("X-Misty-Refresh-Token") == refresh {
 		t.Fatal("bearer refresh did not rotate in headers")
 	}
-	client.Bearer = rotated.Header().Get("X-Misty-Access-Token")
+	client.Token = rotated.Header().Get("X-Misty-Access-Token")
 	ended := client.Do(http.MethodPost, "/v1/logout", nil, desktop).Want(http.StatusOK)
 	if ended.Header().Get("X-Misty-Session-Ended") != "1" {
 		t.Fatal("bearer logout did not say the session ended")
 	}
-	client.Bearer = rotated.Header().Get("X-Misty-Refresh-Token")
+	client.Token = rotated.Header().Get("X-Misty-Refresh-Token")
 	client.Do(http.MethodPost, "/v1/auth/refresh", nil, desktop).Want(http.StatusUnauthorized)
 }
 

@@ -12,14 +12,17 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	. "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/internal/platform/security"
 	"github.com/misty-org/misty-server/internal/spaces"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 func deviceSignInServer(database *db.Database) *httptest.Server {
 	router := chi.NewRouter()
+	router.Use(accounts.SessionMiddleware)
 	router.Post("/v1/auth/device", StartDeviceSignIn(database))
 	router.Get("/v1/auth/device/lookup", LookupDeviceSignIn(database))
 	router.Post("/v1/auth/device/approve", ApproveDeviceSignIn(database))
@@ -31,7 +34,7 @@ func deviceSignInServer(database *db.Database) *httptest.Server {
 	return httptest.NewServer(router)
 }
 
-func postJSON(t *testing.T, url, token, body string) *http.Response {
+func postJSON(t *testing.T, url, token, body string, key *testkit.ProofKey) *http.Response {
 	t.Helper()
 	request, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
 	if err != nil {
@@ -39,7 +42,10 @@ func postJSON(t *testing.T, url, token, body string) *http.Response {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	if token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Authorization", "DPoP "+token)
+	}
+	if key != nil {
+		request.Header.Set("DPoP", key.ProofFor(http.MethodPost, url, token))
 	}
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
@@ -76,9 +82,9 @@ func readDeviceEvent(body io.Reader) (deviceEvent, error) {
 	return event, io.ErrUnexpectedEOF
 }
 
-func startDevice(t *testing.T, server *httptest.Server) (string, string) {
+func startDevice(t *testing.T, server *httptest.Server, key *testkit.ProofKey) (string, string) {
 	t.Helper()
-	response := postJSON(t, server.URL+"/v1/auth/device", "", `{"name":"misty-cli on studio-mac"}`)
+	response := postJSON(t, server.URL+"/v1/auth/device", "", `{"name":"misty-cli on studio-mac"}`, key)
 	defer response.Body.Close()
 	var started struct {
 		ID              string `json:"id"`
@@ -95,7 +101,7 @@ func startDevice(t *testing.T, server *httptest.Server) (string, string) {
 	return started.ID, started.UserCode
 }
 
-func waitForDevice(t *testing.T, server *httptest.Server, id string) <-chan deviceEvent {
+func waitForDevice(t *testing.T, server *httptest.Server, id string, key *testkit.ProofKey) <-chan deviceEvent {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
@@ -103,6 +109,7 @@ func waitForDevice(t *testing.T, server *httptest.Server, id string) <-chan devi
 	if err != nil {
 		t.Fatal(err)
 	}
+	request.Header.Set("DPoP", key.ProofFor(http.MethodGet, request.URL.String(), ""))
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -123,22 +130,24 @@ func waitForDevice(t *testing.T, server *httptest.Server, id string) <-chan devi
 }
 
 func TestDeviceSignInDeliversASessionTheRefreshEndpointTakes(t *testing.T) {
-	fixture := newBearerFixture(t)
+	fixture := newBoundFixture(t)
 	server := deviceSignInServer(fixture.database)
 	defer server.Close()
-	id, code := startDevice(t, server)
-	events := waitForDevice(t, server, id)
+	device := testkit.NewProofKey()
+	id, code := startDevice(t, server, device)
+	events := waitForDevice(t, server, id, device)
 	lookup, err := http.NewRequest(http.MethodGet, server.URL+"/v1/auth/device/lookup?code="+code, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lookup.Header.Set("Authorization", "Bearer "+fixture.access)
+	lookup.Header.Set("Authorization", "DPoP "+fixture.access)
+	lookup.Header.Set("DPoP", fixture.key.ProofFor(http.MethodGet, lookup.URL.String(), fixture.access))
 	looked, err := http.DefaultClient.Do(lookup)
 	if err != nil || looked.StatusCode != http.StatusOK {
 		t.Fatalf("lookup = %v, %v", looked, err)
 	}
 	looked.Body.Close()
-	approved := postJSON(t, server.URL+"/v1/auth/device/approve", fixture.access, `{"user_code":"`+code+`"}`)
+	approved := postJSON(t, server.URL+"/v1/auth/device/approve", fixture.access, `{"user_code":"`+code+`"}`, fixture.key)
 	approved.Body.Close()
 	if approved.StatusCode != http.StatusNoContent {
 		t.Fatalf("approve = %d", approved.StatusCode)
@@ -162,7 +171,8 @@ func TestDeviceSignInDeliversASessionTheRefreshEndpointTakes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Header.Set("Authorization", "Bearer "+refresh)
+	request.Header.Set("Authorization", "DPoP "+refresh)
+	request.Header.Set("DPoP", device.ProofFor(http.MethodPost, request.URL.String(), ""))
 	request.Header.Set(TokenTransportHeader, "bearer")
 	refreshed, err := http.DefaultClient.Do(request)
 	if err != nil {
@@ -178,7 +188,7 @@ func TestDeviceSignInDeliversASessionTheRefreshEndpointTakes(t *testing.T) {
 	}
 	named := false
 	for _, session := range sessions {
-		named = named || (session.ID == sessionID && session.Name == "misty-cli on studio-mac")
+		named = named || (session.ID == sessionID && session.Name == "misty-cli on studio-mac" && session.Client == "cli")
 	}
 	if !named {
 		t.Fatalf("sessions = %#v, want one named after the device", sessions)
@@ -186,12 +196,23 @@ func TestDeviceSignInDeliversASessionTheRefreshEndpointTakes(t *testing.T) {
 }
 
 func TestDeviceSignInRefusedEndsTheWait(t *testing.T) {
-	fixture := newBearerFixture(t)
+	fixture := newBoundFixture(t)
 	server := deviceSignInServer(fixture.database)
 	defer server.Close()
-	id, code := startDevice(t, server)
-	events := waitForDevice(t, server, id)
-	refused := postJSON(t, server.URL+"/v1/auth/device/refuse", fixture.access, `{"user_code":"`+code+`"}`)
+	device := testkit.NewProofKey()
+	id, code := startDevice(t, server, device)
+	stranger, err := http.NewRequest(http.MethodGet, server.URL+"/v1/auth/device/"+id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger.Header.Set("DPoP", testkit.NewProofKey().ProofFor(http.MethodGet, stranger.URL.String(), ""))
+	if response, err := http.DefaultClient.Do(stranger); err != nil || response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("another key waited on the sign-in: %v %v", response, err)
+	} else {
+		response.Body.Close()
+	}
+	events := waitForDevice(t, server, id, device)
+	refused := postJSON(t, server.URL+"/v1/auth/device/refuse", fixture.access, `{"user_code":"`+code+`"}`, fixture.key)
 	refused.Body.Close()
 	if refused.StatusCode != http.StatusNoContent {
 		t.Fatalf("refuse = %d", refused.StatusCode)
@@ -215,7 +236,7 @@ func TestDeviceSignInRefusedEndsTheWait(t *testing.T) {
 }
 
 func TestIntegrationTokenExchangesForAnIntegrationAccessToken(t *testing.T) {
-	fixture := newBearerFixture(t)
+	fixture := newBoundFixture(t)
 	server := deviceSignInServer(fixture.database)
 	defer server.Close()
 	ctx := context.Background()
@@ -232,7 +253,7 @@ func TestIntegrationTokenExchangesForAnIntegrationAccessToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := postJSON(t, server.URL+"/v1/auth/integration", "", `{"token":"`+token+`"}`)
+	response := postJSON(t, server.URL+"/v1/auth/integration", "", `{"token":"`+token+`"}`, nil)
 	var exchanged struct {
 		AccessToken string            `json:"access_token"`
 		ExpiresIn   int               `json:"expires_in"`
@@ -267,7 +288,7 @@ func TestIntegrationTokenExchangesForAnIntegrationAccessToken(t *testing.T) {
 	if asPerson.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("an integration reached a person's endpoint: %d", asPerson.StatusCode)
 	}
-	bad := postJSON(t, server.URL+"/v1/auth/integration", "", `{"token":"misty_int_`+strings.Repeat("0", 43)+`"}`)
+	bad := postJSON(t, server.URL+"/v1/auth/integration", "", `{"token":"misty_int_`+strings.Repeat("0", 43)+`"}`, nil)
 	bad.Body.Close()
 	if bad.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("an unknown token exchanged: %d", bad.StatusCode)

@@ -9,6 +9,7 @@ import (
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 func acctLeaving(t *testing.T, database *Database, ctx context.Context, email string) *User {
@@ -28,7 +29,7 @@ func TestAcctAnAccountBeingDeletedGetsNoNewSessionOrComputer(t *testing.T) {
 	ctx := context.Background()
 	leaving := acctLeaving(t, database, ctx, "acct-leaving@example.com")
 	sessionHash := security.HashToken("acct-leaving-session")
-	err := database.CreateRefreshSession(ctx, sessionHash, security.HashToken("acct-leaving-refresh"), leaving.ID, time.Now().Add(time.Hour))
+	err := database.CreateRefreshSession(ctx, sessionHash, security.HashToken("acct-leaving-refresh"), leaving.ID, testkit.TestThumbprint, time.Now().Add(time.Hour))
 	if !errors.Is(err, ErrAccountNotActive) {
 		t.Fatalf("CreateRefreshSession(leaving) error = %v, want ErrAccountNotActive", err)
 	}
@@ -52,14 +53,14 @@ func TestAcctRemovingAComputerWithoutASessionSignsNothingOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := security.HashToken("acct-device-bare-session")
-	if err := database.CreateSession(hash, user.ID); err != nil {
+	if err := database.CreateSession(hash, user.ID, testkit.TestThumbprint); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.HelloAccountDevice(ctx, user.ID, "", testDevice(3)); err != nil {
 		t.Fatal(err)
 	}
 	removed, err := database.RemoveAccountDevice(ctx, user.ID, testDevice(3).ID)
-	if err != nil || removed.SignedOut || removed.SessionID != "" || removed.EndpointID != testDevice(3).EndpointID {
+	if err != nil || removed.SignedOut || removed.SessionID != "" {
 		t.Fatalf("RemoveAccountDevice() = %#v, %v; want the computer gone and nothing signed out", removed, err)
 	}
 	TestingClearSessionCache()

@@ -43,6 +43,8 @@ type RealtimeClient struct {
 	typingScopes   map[string]bool
 	lastAgentsAt   time.Time
 	agentStates    map[string]string
+	turnStateAt    time.Time
+	turnStateCount int
 	idle           bool
 	voiceSpaceID   string
 	voiceChannelID string
@@ -51,6 +53,11 @@ type RealtimeClient struct {
 	voiceFrames    int
 	eventPrefix    string
 	device         *onlineDevice
+	host           bool
+	DeviceID       string
+	jkt            string
+	presenceRole   string
+	presence       bool
 }
 
 type RealtimeService struct {
@@ -69,6 +76,7 @@ type RealtimeService struct {
 	connections   map[string]*RealtimeClient
 	threadReaders map[string]threadReaders
 	readersMu     sync.Mutex
+	hosts         *hostControl
 }
 
 func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
@@ -83,6 +91,7 @@ func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
 		instanceID:    newRealtimeInstanceID(),
 		connections:   map[string]*RealtimeClient{},
 		threadReaders: map[string]threadReaders{},
+		hosts:         newHostControl(database),
 	}
 }
 
@@ -95,6 +104,9 @@ func (s *RealtimeService) Start() error {
 		return err
 	}
 	if err := s.listener.Listen("misty_space_control"); err != nil {
+		return err
+	}
+	if err := s.listener.Listen(db.HostControlChannel); err != nil {
 		return err
 	}
 	if err := s.listener.Ping(); err != nil {
@@ -152,6 +164,8 @@ func (s *RealtimeService) listen() {
 			}
 			if notification.Channel == "misty_space_control" {
 				s.broadcastControl([]byte(notification.Extra))
+			} else if notification.Channel == db.HostControlChannel {
+				s.receiveHostNotification([]byte(notification.Extra))
 			} else {
 				eventID, err := strconv.ParseInt(notification.Extra, 10, 64)
 				if err == nil {
@@ -222,6 +236,7 @@ func (s *RealtimeService) closeSession(sessionID string) {
 	if sessionID == "" {
 		return
 	}
+	accounts.RevokeSession(sessionID)
 	s.Mu.RLock()
 	clients := make([]*RealtimeClient, 0)
 	for client := range s.clients {
@@ -254,11 +269,13 @@ func (s *RealtimeService) Ticket() http.HandlerFunc {
 			writeSpaceError(w, err)
 			return
 		}
-		sessionID := ""
-		if sid := accounts.SessionID(r); sid != "" {
-			sessionID = security.SessionPublicID(sid)
+		claims, err := accounts.VerifiedSession(r)
+		if err != nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "not_authenticated"})
+			return
 		}
-		if err := s.database.CreateRealtimeTicket(r.Context(), userID, sessionID, hash, body.After, time.Now().UTC().Add(60*time.Second)); err != nil {
+		ticket := db.RealtimeTicket{UserID: userID, SessionID: security.SessionPublicID(claims.SessionID), JKT: claims.JKT(), After: body.After}
+		if err := s.database.CreateRealtimeTicket(r.Context(), ticket, hash, time.Now().UTC().Add(60*time.Second)); err != nil {
 			writeSpaceError(w, err)
 			return
 		}

@@ -54,11 +54,15 @@ func NewLiveKitRoomWatcher() *LiveKitRoomWatcher {
 }
 
 func newLiveKitRoomWatcher(baseURL, key, secret string) *LiveKitRoomWatcher {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = 64
+	transport.MaxIdleConnsPerHost = 16
+	transport.ResponseHeaderTimeout = 5 * time.Second
 	return &LiveKitRoomWatcher{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		key:     key,
 		secret:  secret,
-		client:  &http.Client{Timeout: 10 * time.Second},
+		client:  &http.Client{Timeout: 10 * time.Second, Transport: transport},
 		now:     time.Now,
 		after: func(d time.Duration, f func()) func() {
 			timer := time.AfterFunc(d, f)
@@ -113,14 +117,16 @@ func (r liveKitRoom) people() int {
 }
 
 type liveKitParticipant struct {
-	SID      string `json:"sid"`
-	Identity string `json:"identity"`
+	SID      string         `json:"sid"`
+	Identity string         `json:"identity"`
+	JoinedAt liveKitSeconds `json:"joinedAt"`
 }
 
 type liveKitEvent struct {
 	Event       string              `json:"event"`
 	Room        *liveKitRoom        `json:"room"`
 	Participant *liveKitParticipant `json:"participant"`
+	CreatedAt   liveKitSeconds      `json:"createdAt"`
 }
 
 func (w *LiveKitRoomWatcher) Webhook() http.HandlerFunc {
@@ -144,8 +150,22 @@ func (w *LiveKitRoomWatcher) Webhook() http.HandlerFunc {
 			return
 		}
 		w.handle(event)
-		if event.Event == "participant_joined" {
+		w.recordCallUsage(event)
+		switch event.Event {
+		case "participant_joined":
 			w.checkJoined(event)
+		case "participant_left", "participant_connection_aborted":
+			if event.Room != nil && event.Participant != nil && event.Participant.Identity != "" {
+				if spaceID, channelID, ok := splitVoiceRoom(event.Room.Name); ok {
+					clearVoiceMember(spaceID, channelID, event.Participant.Identity)
+				}
+			}
+		case "room_finished":
+			if event.Room != nil {
+				if spaceID, channelID, ok := splitVoiceRoom(event.Room.Name); ok {
+					clearVoiceRoom(spaceID, channelID)
+				}
+			}
 		}
 		rw.WriteHeader(http.StatusOK)
 	}
@@ -274,7 +294,7 @@ func (w *LiveKitRoomWatcher) expire(name string, gen int) {
 	if w.rooms[name] != st || st.gen != gen {
 		return
 	}
-	if err != nil {
+	if err != nil && !liveKitRoomMissing(err) {
 		if ctx.Err() == nil {
 			log.Printf("livekit lone rooms: delete room %q: %v", name, err)
 			w.arm(name, st, liveKitDeleteRetry)
@@ -282,15 +302,20 @@ func (w *LiveKitRoomWatcher) expire(name string, gen int) {
 		return
 	}
 	w.forget(name)
+	if spaceID, channelID, ok := splitVoiceRoom(name); ok {
+		clearVoiceRoom(spaceID, channelID)
+	}
 }
 
 func (w *LiveKitRoomWatcher) Sweep(ctx context.Context) error {
 	var listed struct {
 		Rooms []liveKitRoom `json:"rooms"`
 	}
+	listedAt := w.now()
 	if err := w.call(ctx, "ListRooms", "", map[string]any{}, &listed); err != nil {
 		return fmt.Errorf("list rooms: %w", err)
 	}
+	settleCallRooms(ctx, listed.Rooms, listedAt)
 	now := w.now()
 	reread := []liveKitRoom{}
 	w.mu.Lock()
@@ -318,6 +343,7 @@ func (w *LiveKitRoomWatcher) Sweep(ctx context.Context) error {
 	w.mu.Unlock()
 	var failed error
 	for _, room := range reread {
+		fetchStarted := w.now()
 		var participants struct {
 			Participants []liveKitParticipant `json:"participants"`
 		}
@@ -325,15 +351,20 @@ func (w *LiveKitRoomWatcher) Sweep(ctx context.Context) error {
 			failed = fmt.Errorf("list participants of %q: %w", room.Name, err)
 			continue
 		}
+		settleCallParticipants(ctx, room.Name, participants.Participants, fetchStarted)
 		w.mu.Lock()
 		st := w.room(room.Name, room.SID)
-		st.people = map[string]bool{}
+		if !st.heard.After(fetchStarted) {
+			st.people = map[string]bool{}
+		}
 		for _, person := range participants.Participants {
 			if person.SID != "" && !st.gone[person.SID] {
 				st.people[person.SID] = true
 			}
 		}
-		st.heard = now
+		if !st.heard.After(now) {
+			st.heard = now
+		}
 		st.mismatches = 0
 		w.settle(room.Name, st)
 		w.mu.Unlock()

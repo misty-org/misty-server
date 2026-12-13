@@ -16,10 +16,33 @@ const AccessTokenTTL = 5 * time.Minute
 const sessionIssuer = "misty-login"
 const sessionAudience = "misty-api"
 
+const RoomTicketTTL = time.Minute
+
+type Confirmation struct {
+	JKT string `json:"jkt"`
+}
+
 type SessionClaims struct {
 	jwt.RegisteredClaims
-	SessionID string `json:"sid"`
-	Kind      string `json:"token_use"`
+	SessionID    string        `json:"sid"`
+	Kind         string        `json:"token_use"`
+	Confirmation *Confirmation `json:"cnf,omitempty"`
+}
+
+func (c *SessionClaims) JKT() string {
+	if c == nil || c.Confirmation == nil {
+		return ""
+	}
+	return c.Confirmation.JKT
+}
+
+func boundKind(kind string) bool { return kind == "access" || kind == "refresh" }
+
+func confirmationFits(kind, jkt string) bool {
+	if boundKind(kind) {
+		return ValidThumbprint(jkt)
+	}
+	return kind == "room" && (jkt == "" || ValidThumbprint(jkt))
 }
 
 type SessionSigner struct {
@@ -58,9 +81,13 @@ func decodeSessionKey(raw string) ([]byte, error) {
 
 func sessionKeyID(key []byte) string { sum := sha256.Sum256(key); return hex.EncodeToString(sum[:8]) }
 
-func (s *SessionSigner) Mint(userID, sessionID, kind string, expires time.Time) (string, error) {
-	if userID == "" || sessionID == "" || (kind != "access" && kind != "refresh") || !expires.After(time.Now()) {
+func (s *SessionSigner) Mint(userID, sessionID, kind, jkt string, expires time.Time) (string, error) {
+	if userID == "" || sessionID == "" || !confirmationFits(kind, jkt) || !expires.After(time.Now()) {
 		return "", errors.New("invalid session claims")
+	}
+	var confirmation *Confirmation
+	if jkt != "" {
+		confirmation = &Confirmation{JKT: jkt}
 	}
 	id, err := GenerateSecureToken()
 	if err != nil {
@@ -69,7 +96,7 @@ func (s *SessionSigner) Mint(userID, sessionID, kind string, expires time.Time) 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, SessionClaims{
 		RegisteredClaims: jwt.RegisteredClaims{Issuer: sessionIssuer, Subject: userID, Audience: jwt.ClaimStrings{sessionAudience},
 			ExpiresAt: jwt.NewNumericDate(expires), IssuedAt: jwt.NewNumericDate(time.Now()), ID: id},
-		SessionID: sessionID, Kind: kind,
+		SessionID: sessionID, Kind: kind, Confirmation: confirmation,
 	})
 	token.Header["kid"] = s.keyID
 	return token.SignedString(s.key)
@@ -92,7 +119,8 @@ func (s *SessionSigner) Verify(raw, kind string) (*SessionClaims, error) {
 	if err != nil || !token.Valid {
 		return nil, errors.New("invalid session token")
 	}
-	if claims.Kind != kind || claims.Subject == "" || claims.SessionID == "" || claims.ID == "" || claims.IssuedAt == nil {
+	if claims.Kind != kind || claims.Subject == "" || claims.SessionID == "" || claims.ID == "" || claims.IssuedAt == nil ||
+		!confirmationFits(kind, claims.JKT()) || (claims.Confirmation != nil && claims.JKT() == "") {
 		return nil, errors.New("invalid session claims")
 	}
 	return claims, nil

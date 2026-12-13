@@ -1,11 +1,15 @@
 package storage
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 
+	"github.com/misty-org/misty-server/internal/platform/db"
+	"github.com/misty-org/misty-server/test/testkit"
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
@@ -65,7 +69,7 @@ func TestARoomRefusesWhoeverMayNotReachIt(t *testing.T) {
 		{"an unreadable update", http.MethodPost, path, token, "application/octet-stream", []byte{0xff, 0xff, 0xff}, http.StatusBadRequest},
 		{"unreadable options", http.MethodPost, path + "?options=" + url.QueryEscape("{"), token, "application/octet-stream", update, http.StatusBadRequest},
 		{"other options", http.MethodPost, path + "?options=" + url.QueryEscape(`{"history":true}`), token, "application/octet-stream", update, http.StatusConflict},
-		{"a file room", http.MethodPost, roomPath(space, "file:none") + "?options=" + url.QueryEscape(`{"file":"`+newArtifactID()+`"}`), token, "application/octet-stream", update, http.StatusBadRequest},
+		{"a file room over no artifact", http.MethodPost, roomPath(space, "file:none") + "?options=" + url.QueryEscape(`{"file":"`+newArtifactID()+`"}`), token, "application/octet-stream", update, http.StatusNotFound},
 	} {
 		if got := collabCall(service, check.method, check.path, check.token, check.kind, check.body); got.Code != check.want {
 			t.Errorf("%s = %d %s, want %d", check.name, got.Code, got.Body.String(), check.want)
@@ -99,5 +103,47 @@ func TestCollabAnswersPreflightAndAsksForAnUpgrade(t *testing.T) {
 	health := collabCall(service, http.MethodGet, "/health", "", "", nil)
 	if health.Code != http.StatusOK {
 		t.Fatalf("health = %d", health.Code)
+	}
+}
+
+func TestARoomTicketHoldsOnlyWithItsKeyAndALiveSession(t *testing.T) {
+	s := apitest.Start(t)
+	service := startCollab(t, s)
+	ana := s.Person("ana")
+	space := ana.Space("Studio")
+	token := accessToken(t, ana)
+	path := roomPath(space, "board:plan")
+	if code := collabCall(service, http.MethodPost, path, token, "application/octet-stream", textUpdate(t, "content", "bound")).Code; code != http.StatusNoContent {
+		t.Fatalf("change = %d", code)
+	}
+	proven := func(key *testkit.ProofKey) int {
+		request := httptest.NewRequest(http.MethodGet, path, http.NoBody)
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("DPoP", key.Proof(http.MethodGet, path, token))
+		recorder := httptest.NewRecorder()
+		service.Router.ServeHTTP(recorder, request)
+		return recorder.Code
+	}
+	if code := proven(ana.Key); code != http.StatusOK {
+		t.Fatalf("the ticket with its own key's proof = %d", code)
+	}
+	if code := proven(testkit.NewProofKey()); code != http.StatusUnauthorized {
+		t.Fatalf("the ticket with another key's proof = %d", code)
+	}
+	var listed struct {
+		Sessions []db.AccountSession `json:"sessions"`
+	}
+	ana.Do(http.MethodGet, "/v1/me/sessions", nil).Want(http.StatusOK).Decode(&listed)
+	current := ""
+	for _, session := range listed.Sessions {
+		if session.Current {
+			current = session.ID
+		}
+	}
+	if _, err := s.Database.SignOutAccountSession(context.Background(), ana.ID, current); err != nil || current == "" {
+		t.Fatalf("sign out %q: %v", current, err)
+	}
+	if code := collabCall(service, http.MethodGet, path, token, "", nil).Code; code != http.StatusUnauthorized {
+		t.Fatalf("a ticket from a session that ended = %d", code)
 	}
 }

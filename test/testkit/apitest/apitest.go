@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/misty-org/misty-server/internal/app"
 	envconfig "github.com/misty-org/misty-server/internal/platform/config"
 	"github.com/misty-org/misty-server/test/testkit"
@@ -33,7 +34,7 @@ func Start(t *testing.T) *Server {
 	if envconfig.Getenv("TEST_DB_HOST") == "" {
 		t.Skip("requires the disposable PostgreSQL from misty server test --isolated")
 	}
-	testkit.ApplySettings(t)
+	testkit.ApplyDatabaseEnvironment(t)
 	blobs := NewBlobStore(envconfig.Getenv("MISTY_PUBLIC_API_URL"))
 	server, err := app.CreateServerWithStore(blobs)
 	if err != nil {
@@ -64,27 +65,45 @@ type Person struct {
 	Address  string
 	Cookies  []*http.Cookie
 	Bearer   string
+	Token    string
+	Device   string
+	Key      *testkit.ProofKey
 	s        *Server
 }
 
 func (s *Server) Anonymous() *Person {
-	return &Person{s: s, Address: nextAddress()}
+	return &Person{s: s, Address: nextAddress(), Key: testkit.NewProofKey()}
 }
 
 func (s *Server) Person(name string) *Person {
 	s.T.Helper()
-	p := &Person{s: s, Address: nextAddress(), Username: name + "_" + s.run, Email: name + "_" + s.run + "@journey.test"}
+	p := &Person{s: s, Address: nextAddress(), Username: name + "_" + s.run, Email: name + "_" + s.run + "@journey.test",
+		Device: "dev_" + uuid.NewString(), Key: testkit.NewProofKey()}
 	user, err := s.Database.CreateUserWithUsername(p.Username, p.Email, Password)
 	if err != nil {
 		s.T.Fatalf("create %s: %v", name, err)
 	}
 	p.ID = user.ID
-	response := p.Do(http.MethodPost, "/v1/login", map[string]string{"email": p.Email, "password": Password})
+	response := p.Do(http.MethodPost, "/v1/login", map[string]string{"email": p.Email, "password": Password},
+		Header{"X-Misty-Device": p.Device})
 	if response.Code != http.StatusOK {
 		s.T.Fatalf("sign in %s = %d %s", name, response.Code, response.Body.String())
 	}
 	p.Cookies = response.Result().Cookies()
 	return p
+}
+
+func (p *Person) SignInAgain(device string) *Person {
+	p.s.T.Helper()
+	again := *p
+	again.Cookies, again.Device = nil, device
+	response := again.Do(http.MethodPost, "/v1/login", map[string]string{"email": p.Email, "password": Password},
+		Header{"X-Misty-Device": device})
+	if response.Code != http.StatusOK {
+		p.s.T.Fatalf("sign %s in again = %d %s", p.Username, response.Code, response.Body.String())
+	}
+	again.Cookies = response.Result().Cookies()
+	return &again
 }
 
 type Response struct {
@@ -139,6 +158,12 @@ func (p *Person) Do(method, path string, body any, headers ...Header) Response {
 	request.Header.Set("X-Misty-CSRF", "1")
 	if p.Bearer != "" {
 		request.Header.Set("Authorization", "Bearer "+p.Bearer)
+	}
+	if p.Token != "" {
+		request.Header.Set("Authorization", "DPoP "+p.Token)
+	}
+	if p.Key != nil {
+		request.Header.Set("DPoP", p.Key.Proof(method, path, p.Token))
 	}
 	for _, set := range headers {
 		for name, value := range set {

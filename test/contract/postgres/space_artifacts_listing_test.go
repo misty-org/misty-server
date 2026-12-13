@@ -1,7 +1,6 @@
 package db
 
 import (
-	"bytes"
 	"errors"
 	"slices"
 	"strings"
@@ -39,13 +38,13 @@ func TestArtifactsPageNewestFirstWithoutRepeats(t *testing.T) {
 		t.Fatalf("pages = %v, want newest first %v", seen, made)
 	}
 
-	renamed := sealedArtifactMeta(0, "a renamed.md")
-	if _, err := f.database.SetArtifactMeta(f.ctx, f.rest.ID, f.space.ID, made[4], renamed); err != nil {
+	renamed := "a renamed.md"
+	if _, err := f.database.UpdateArtifact(f.ctx, f.rest.ID, f.space.ID, made[4], ArtifactPatch{Name: &renamed}); err != nil {
 		t.Fatal(err)
 	}
 	top, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, ArtifactFilter{Limit: 1})
-	if err != nil || len(top.Artifacts) != 1 || top.Artifacts[0].ID != made[4] || !bytes.Equal(top.Artifacts[0].Meta, renamed) {
-		t.Fatalf("an artifact with a new descriptor should lead: %+v, %v", top, err)
+	if err != nil || len(top.Artifacts) != 1 || top.Artifacts[0].ID != made[4] || top.Artifacts[0].Name != renamed {
+		t.Fatalf("a renamed artifact should lead: %+v, %v", top, err)
 	}
 	all, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, ArtifactFilter{})
 	if err != nil || len(all.Artifacts) != 5 || all.NextCursor != "" {
@@ -70,7 +69,7 @@ func TestArtifactsFilterByTheThreadThatMadeThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(first.Artifact.Meta, one.Meta) || first.Artifact.MetaEpoch != 0 || first.Artifact.ThreadID != "thread-1" ||
+	if first.Artifact.Name != "one.md" || first.Artifact.MIME != "text/markdown" || first.Artifact.ThreadID != "thread-1" ||
 		first.Artifact.ProjectID != f.project || first.Artifact.LastVersion != 1 {
 		t.Fatalf("created = %+v", first.Artifact)
 	}
@@ -78,7 +77,7 @@ func TestArtifactsFilterByTheThreadThatMadeThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, ArtifactFilter{ThreadID: "thread-1"})
-	if err != nil || len(page.Artifacts) != 1 || page.Artifacts[0].ID != first.Artifact.ID || !bytes.Equal(page.Artifacts[0].Meta, one.Meta) {
+	if err != nil || len(page.Artifacts) != 1 || page.Artifacts[0].ID != first.Artifact.ID || page.Artifacts[0].Name != one.Name {
 		t.Fatalf("thread-1's artifacts = %+v, %v", page, err)
 	}
 	if none, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, ArtifactFilter{AgentID: "nobody"}); err != nil || len(none.Artifacts) != 0 {
@@ -88,14 +87,15 @@ func TestArtifactsFilterByTheThreadThatMadeThem(t *testing.T) {
 
 func TestArtifactCreateIsIdempotentAndValidated(t *testing.T) {
 	f := newArtifactsFixture(t, "create")
-	in := f.input(t, f.crew.ID, "café.md", "body")
+	in := f.input(t, f.crew.ID, "cafe\u0301.md", "body")
+	in.MIME, in.Path = "Text/Markdown; charset=utf-8", "notes/drafts"
 	id := in.ID
 	made, err := f.database.CreateArtifact(f.ctx, in)
-	if err != nil || !bytes.Equal(made.Artifact.Meta, sealedArtifactMeta(0, "café.md")) {
+	if err != nil || made.Artifact.Name != "café.md" || made.Artifact.MIME != "text/markdown" || made.Artifact.Path != "notes/drafts" {
 		t.Fatalf("CreateArtifact() = %+v, %v", made, err)
 	}
 	versions := f.versions(t, id)
-	if len(versions) != 1 || versions[0].Epoch != 0 || versions[0].Version != 1 {
+	if len(versions) != 1 || versions[0].Version != 1 {
 		t.Fatalf("versions = %+v", versions)
 	}
 	retry, err := f.database.CreateArtifact(f.ctx, in)
@@ -103,30 +103,31 @@ func TestArtifactCreateIsIdempotentAndValidated(t *testing.T) {
 		t.Fatalf("a retried create = %+v, %v", retry, err)
 	}
 	other := createTestSpace(t, f.database, f.ctx, f.stranger.ID, "Elsewhere")
-	taken := ArtifactCreateInput{UserID: f.stranger.ID, SpaceID: other.ID, ID: id, Meta: in.Meta, Header: in.Header, UploadID: "upload_unknown"}
+	taken := ArtifactCreateInput{UserID: f.stranger.ID, SpaceID: other.ID, ID: id, Name: in.Name, UploadID: "upload_unknown"}
 	if _, err := f.database.CreateArtifact(f.ctx, taken); !errors.Is(err, ErrArtifactIDTaken) {
 		t.Fatalf("an id taken in another Space = %v", err)
 	}
 	for name, bad := range map[string]ArtifactCreateInput{
-		"a malformed id":      {ID: "art_x"},
-		"a plain descriptor":  {ID: newArtifactID(), Meta: []byte("plain name.md")},
-		"a short descriptor":  {ID: newArtifactID(), Meta: []byte("MSD1")},
-		"a content header":    {ID: newArtifactID(), Meta: sealedArtifactHeader(0)},
-		"a huge descriptor":   {ID: newArtifactID(), Meta: sealedArtifactMeta(0, strings.Repeat("n", MaxArtifactMetaBytes))},
-		"no header":           {ID: newArtifactID(), Header: []byte{}},
-		"a plain header":      {ID: newArtifactID(), Header: []byte("plain text, no seal")},
-		"a descriptor header": {ID: newArtifactID(), Header: sealedArtifactMeta(0, "")},
-		"an unknown agent":    {ID: newArtifactID(), AgentID: "no-such-agent"},
-		"an unknown project":  {ID: newArtifactID(), ProjectID: "no-such-project"},
-		"a long thread":       {ID: newArtifactID(), ThreadID: strings.Repeat("t", 200)},
-		"no project at all":   {ID: newArtifactID(), ProjectID: "-"},
+		"a malformed id":     {ID: "art_x"},
+		"no name":            {ID: newArtifactID(), Name: "-"},
+		"a folder in a name": {ID: newArtifactID(), Name: "bad/name.md"},
+		"a dot name":         {ID: newArtifactID(), Name: ".."},
+		"a hidden character": {ID: newArtifactID(), Name: "plan\u202e.md"},
+		"a control":          {ID: newArtifactID(), Name: "plan\x07.md"},
+		"a long name":        {ID: newArtifactID(), Name: strings.Repeat("n", 256)},
+		"a bad type":         {ID: newArtifactID(), MIME: "not a type"},
+		"a long path":        {ID: newArtifactID(), Path: strings.Repeat("p", 4097)},
+		"an unknown agent":   {ID: newArtifactID(), AgentID: "no-such-agent"},
+		"an unknown project": {ID: newArtifactID(), ProjectID: "no-such-project"},
+		"a long thread":      {ID: newArtifactID(), ThreadID: strings.Repeat("t", 200)},
+		"no project at all":  {ID: newArtifactID(), ProjectID: "-"},
 	} {
 		bad.UserID, bad.SpaceID, bad.UploadID = f.crew.ID, f.space.ID, in.UploadID
-		if bad.Meta == nil {
-			bad.Meta = in.Meta
-		}
-		if bad.Header == nil {
-			bad.Header = in.Header
+		switch bad.Name {
+		case "":
+			bad.Name = "fine.md"
+		case "-":
+			bad.Name = ""
 		}
 		switch bad.ProjectID {
 		case "":
@@ -143,25 +144,27 @@ func TestArtifactCreateIsIdempotentAndValidated(t *testing.T) {
 	if _, err := f.database.CreateArtifact(f.ctx, noUpload); !errors.Is(err, ErrLibraryInvalid) {
 		t.Fatalf("a create without an upload = %v", err)
 	}
-	for _, bad := range [][]byte{nil, []byte("bad/name"), sealedArtifactHeader(0)} {
-		if _, err := f.database.SetArtifactMeta(f.ctx, f.crew.ID, f.space.ID, id, bad); !errors.Is(err, ErrLibraryInvalid) {
-			t.Fatalf("SetArtifactMeta(%q) = %v", bad, err)
+	blank, slashed, long := "", "bad/name", strings.Repeat("p", 4097)
+	for _, bad := range []ArtifactPatch{{}, {Name: &blank}, {Name: &slashed}, {Path: &long}} {
+		if _, err := f.database.UpdateArtifact(f.ctx, f.crew.ID, f.space.ID, id, bad); !errors.Is(err, ErrLibraryInvalid) {
+			t.Fatalf("UpdateArtifact(%+v) = %v", bad, err)
 		}
 	}
 	cursor := f.lastEventID(t, f.crew.ID)
-	if same, err := f.database.SetArtifactMeta(f.ctx, f.crew.ID, f.space.ID, id, sealedArtifactMeta(0, "café.md")); err != nil || same.Revision != made.Artifact.Revision || !same.UpdatedAt.Equal(made.Artifact.UpdatedAt) {
-		t.Fatalf("setting the same descriptor = %+v, %v", same, err)
+	same := "café.md"
+	if kept, err := f.database.UpdateArtifact(f.ctx, f.crew.ID, f.space.ID, id, ArtifactPatch{Name: &same}); err != nil || kept.Revision != made.Artifact.Revision || !kept.UpdatedAt.Equal(made.Artifact.UpdatedAt) {
+		t.Fatalf("setting the same name = %+v, %v", kept, err)
 	}
 	if events := f.artifactEvents(t, f.crew.ID, cursor); len(events) != 0 {
-		t.Fatalf("an unchanged descriptor announced itself: %+v", events)
+		t.Fatalf("an unchanged name announced itself: %+v", events)
 	}
-	renamed := sealedArtifactMeta(0, "renamed.md")
-	changed, err := f.database.SetArtifactMeta(f.ctx, f.rest.ID, f.space.ID, id, renamed)
-	if err != nil || !bytes.Equal(changed.Meta, renamed) || changed.UpdatedBy != f.rest.ID || changed.CurrentVersion != 1 {
-		t.Fatalf("SetArtifactMeta() = %+v, %v", changed, err)
+	renamed, moved := "renamed.md", "notes/final"
+	changed, err := f.database.UpdateArtifact(f.ctx, f.rest.ID, f.space.ID, id, ArtifactPatch{Name: &renamed, Path: &moved})
+	if err != nil || changed.Name != renamed || changed.Path != moved || changed.MIME != "text/markdown" || changed.UpdatedBy != f.rest.ID || changed.CurrentVersion != 1 {
+		t.Fatalf("UpdateArtifact() = %+v, %v", changed, err)
 	}
 	if events := f.artifactEvents(t, f.crew.ID, cursor); len(events) != 1 || events[0].EntityID != id {
-		t.Fatalf("a new descriptor's events = %+v", events)
+		t.Fatalf("a rename's events = %+v", events)
 	}
 }
 
@@ -184,16 +187,11 @@ func TestArtifactVersionsFollowTheLastOneAndRetriesChangeNothing(t *testing.T) {
 		}
 	}
 	for name, bad := range map[string]ArtifactVersionInput{
-		"version one":    {Version: 1},
-		"no version":     {Version: 0},
-		"a plain header": {Version: 3, Header: []byte("not sealed at all")},
-		"a meta header":  {Version: 3, Header: sealedArtifactMeta(0, "")},
-		"no upload":      {Version: 3, UploadID: "-"},
+		"version one": {Version: 1},
+		"no version":  {Version: 0},
+		"no upload":   {Version: 3, UploadID: "-"},
 	} {
 		in := f.versionInput(t, f.crew.ID, made.ID, "a bad draft", bad.Version)
-		if bad.Header != nil {
-			in.Header = bad.Header
-		}
 		if bad.UploadID == "-" {
 			in.UploadID = ""
 		}

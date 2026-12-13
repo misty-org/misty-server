@@ -36,6 +36,17 @@ func (db *Database) SetSpaceItemVisibility(ctx context.Context, userID, spaceID,
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
+		if kind == "agent" && visibility == VisibilityPrivate {
+			var shared bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_conversations WHERE space_id=$1 AND agent_id=$2
+				AND (audience='space' OR (audience='single' AND created_by_user_id IS DISTINCT FROM $3)))`,
+				spaceID, itemID, userID).Scan(&shared); err != nil {
+				return err
+			}
+			if shared {
+				return ErrSpaceInvalid
+			}
+		}
 		result, err := tx.ExecContext(ctx, `UPDATE `+table[0]+` SET visibility=$1 WHERE space_id=$2 AND `+table[2]+`=$3 AND `+table[1]+`=$4`,
 			visibility, spaceID, itemID, userID)
 		if err != nil {

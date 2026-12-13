@@ -10,6 +10,29 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
+type AgentMailService struct {
+	database *db.Database
+}
+
+func NewAgentMailService(database *db.Database) *AgentMailService {
+	return &AgentMailService{database: database}
+}
+
+func defaultZero(value string) string {
+	if value == "" {
+		return "0"
+	}
+	return value
+}
+
+func writeProjectError(w http.ResponseWriter, err error) {
+	if errors.Is(err, db.ErrProjectNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
+		return
+	}
+	writeSpaceError(w, err)
+}
+
 func writeMailError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, db.ErrMailRateLimited):
@@ -17,11 +40,11 @@ func writeMailError(w http.ResponseWriter, err error) {
 	case errors.Is(err, db.ErrMailHops):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "mail_hops"})
 	default:
-		writeKeyError(w, err)
+		writeProjectError(w, err)
 	}
 }
 
-func (s *ProjectKeyService) Mailbox() http.HandlerFunc {
+func (s *AgentMailService) Mailbox() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
 		if !ok {
@@ -46,13 +69,13 @@ func (s *ProjectKeyService) Mailbox() http.HandlerFunc {
 		var body struct {
 			FromAgentID string `json:"from_agent_id"`
 			ToAgentID   string `json:"to_agent_id"`
-			Sealed      []byte `json:"sealed"`
+			Body        string `json:"body"`
 			CausedBy    *int64 `json:"caused_by"`
 		}
 		if err := decodeOptionalJSON(w, r, &body, 32<<10); err != nil {
 			return
 		}
-		message, err := s.database.SendAgentMessage(r.Context(), userID, projectID, body.FromAgentID, body.ToAgentID, body.Sealed, body.CausedBy)
+		message, err := s.database.SendAgentMessage(r.Context(), userID, projectID, body.FromAgentID, body.ToAgentID, body.Body, body.CausedBy)
 		if err != nil {
 			writeMailError(w, err)
 			return
@@ -61,7 +84,7 @@ func (s *ProjectKeyService) Mailbox() http.HandlerFunc {
 	}
 }
 
-func (s *ProjectKeyService) MailRead() http.HandlerFunc {
+func (s *AgentMailService) MailRead() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
 		if !ok {
@@ -80,7 +103,7 @@ func (s *ProjectKeyService) MailRead() http.HandlerFunc {
 	}
 }
 
-func (s *ProjectKeyService) AgentWake() http.HandlerFunc {
+func (s *AgentMailService) AgentWake() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
 		if !ok {

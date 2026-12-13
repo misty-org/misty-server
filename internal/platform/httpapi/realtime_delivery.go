@@ -12,7 +12,20 @@ import (
 
 var realtimeReset = []byte(`{"type":"replay","events":[],"resync_required":true}`)
 
+func forHost(payload []byte) bool {
+	var frame struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(payload, &frame) != nil {
+		return false
+	}
+	return frame.Type == "agent_stop" || frame.Type == "event" || frame.Type == "device.refused" || strings.HasPrefix(frame.Type, "host.")
+}
+
 func (s *RealtimeService) deliver(client *RealtimeClient, payload []byte) {
+	if client.host && !forHost(payload) {
+		return
+	}
 	select {
 	case <-client.Done:
 		return

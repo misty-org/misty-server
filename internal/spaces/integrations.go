@@ -37,8 +37,6 @@ var integrationTokenPattern = regexp.MustCompile(`^misty_int_[0-9A-Za-z]{43}$`)
 
 var integrationIDEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
-func IntegrationAccessChoices() []string { return append([]string(nil), integrationAccessOrder...) }
-
 func NormalizeIntegrationName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if !utf8.ValidString(name) {

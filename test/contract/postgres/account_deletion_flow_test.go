@@ -8,6 +8,7 @@ import (
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 func processingRequest(t *testing.T, database *Database, ctx context.Context, requestID string) *AccountDeletionRequest {
@@ -47,7 +48,7 @@ func TestAccountDeletionWaitsForSharedSpacesToChangeHands(t *testing.T) {
 	if blockers, err := database.AccountDeletionBlockers(ctx, leaver.ID); err != nil || len(blockers) != 0 {
 		t.Fatalf("blockers after the Space emptied = %#v, %v; want none", blockers, err)
 	}
-	if err := database.CreateSession(security.HashToken("leaver-session"), leaver.ID); err != nil {
+	if err := database.CreateSession(security.HashToken("leaver-session"), leaver.ID, testkit.TestThumbprint); err != nil {
 		t.Fatal(err)
 	}
 	request, err := database.BeginAccountDeletion(ctx, leaver.ID, "deletion_ok", security.HashToken("ok"), time.Hour)

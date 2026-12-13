@@ -62,11 +62,12 @@ func TestOpenSignupCreatesAnAccountWithTheSignupLimits(t *testing.T) {
 	u := newSignup(t)
 	t.Setenv("MISTY_OPEN_SIGNUP", "on")
 	t.Setenv("MISTY_SIGNUP_LIMITS", `{"spaces": 2, "devices": 0}`)
-	response := u.register("open").Want(http.StatusCreated)
+	person := u.s.Anonymous()
+	response := person.Do(http.MethodPost, "/v1/register",
+		map[string]string{"username": u.username("open"), "email": u.email("open"), "password": apitest.Password}).Want(http.StatusCreated)
 	if cookie(response, "misty_session") == nil {
 		t.Fatal("sign-up opened no session")
 	}
-	person := u.s.Anonymous()
 	person.Cookies = response.Result().Cookies()
 	if me := person.Do(http.MethodGet, "/v1/me", nil).Want(http.StatusOK).Map(); me["devices_allowed"] != false {
 		t.Fatalf("signup limits not applied: %v", me)

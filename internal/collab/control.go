@@ -63,9 +63,6 @@ func (rs *Rooms) Control(payload []byte) {
 				room.acl++
 				sessions = room.Sessions()
 			})
-			if room.rec.Options.Sealed {
-				go room.refreshEpochs()
-			}
 			for _, s := range sessions {
 				go rs.recheck(room, s)
 			}

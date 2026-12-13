@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	. "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 type deviceMessage struct {
@@ -24,18 +26,15 @@ type deviceMessage struct {
 
 func deviceHello(n int) []byte {
 	payload, _ := json.Marshal(map[string]any{
-		"type":        "device.hello",
-		"device_id":   deviceTestID(n),
-		"name":        fmt.Sprintf("Computer %d", n),
-		"platform":    "macos",
-		"endpoint_id": deviceTestEndpoint(n),
+		"type":      "device.hello",
+		"device_id": deviceTestID(n),
+		"name":      fmt.Sprintf("Computer %d", n),
+		"platform":  "macos",
 	})
 	return payload
 }
 
 func deviceTestID(n int) string { return fmt.Sprintf("dev_%08x-0000-4000-8000-000000000000", n) }
-
-func deviceTestEndpoint(n int) string { return strings.Repeat(fmt.Sprintf("%02x", n), 32) }
 
 func registeredClient(service *RealtimeService, userID, sessionID string) *RealtimeClient {
 	client := &RealtimeClient{UserID: userID, SessionID: sessionID, Send: make(chan []byte, 64), Done: make(chan struct{})}
@@ -106,7 +105,7 @@ func TestDeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 	service.HandleClientMessage(laptop, deviceHello(1))
 	peers, err := service.DevicePeers(ctx, owner.ID)
 	peer, found := peerByID(peers, deviceTestID(1))
-	if err != nil || len(peers) != 1 || !found || !peer.Online || peer.EndpointID != deviceTestEndpoint(1) || peer.Platform != "macos" {
+	if err != nil || len(peers) != 1 || !found || !peer.Online || peer.HostOnline || peer.Platform != "macos" {
 		t.Fatalf("peers after the first hello = %#v, %v", peers, err)
 	}
 	assertNoDeviceMessage(t, desktop, 200*time.Millisecond)
@@ -121,12 +120,23 @@ func TestDeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 	}
 
 	service.Unregister(laptop)
-	peers, err = service.DevicePeers(ctx, owner.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if gone, found := peerByID(peers, deviceTestID(1)); !found || gone.Online {
-		t.Fatalf("a dropped computer must stay listed, offline: %#v", peers)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		peers, err = service.DevicePeers(ctx, owner.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gone, found := peerByID(peers, deviceTestID(1))
+		if !found {
+			t.Fatalf("a dropped computer must stay listed: %#v", peers)
+		}
+		if !gone.Online {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a dropped computer must read offline: %#v", peers)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if here, _ := peerByID(peers, deviceTestID(2)); !here.Online {
 		t.Fatalf("the connected computer = %#v", here)
@@ -158,7 +168,7 @@ func TestDeviceHelloPastTheLimitIsRefused(t *testing.T) {
 	}
 	assertNoDeviceMessage(t, client, 200*time.Millisecond)
 
-	bad, _ := json.Marshal(map[string]any{"type": "device.hello", "device_id": "laptop", "name": "Laptop", "platform": "macos", "endpoint_id": deviceTestEndpoint(1)})
+	bad, _ := json.Marshal(map[string]any{"type": "device.hello", "device_id": "laptop", "name": "Laptop", "platform": "macos"})
 	service.HandleClientMessage(client, bad)
 	if msg := waitForDeviceMessage(t, client, "device.refused"); msg.Code != "invalid_request" {
 		t.Fatalf("invalid hello refusal = %#v", msg)
@@ -175,25 +185,11 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer, err := security.SessionSignerFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx := context.Background()
-	session := func(userID, label string) (string, string) {
-		sid := "sid-" + uniqueTestEmail(label)
-		if err := database.CreateRefreshSession(ctx, security.HashToken(sid), security.HashToken("refresh-"+sid), userID, time.Now().Add(time.Hour)); err != nil {
-			t.Fatal(err)
-		}
-		access, err := signer.Mint(userID, sid, "access", time.Now().Add(time.Minute))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sid, access
-	}
-	laptopSID, _ := session(user.ID, "laptop")
-	_, desktopAccess := session(user.ID, "desktop")
-	_, strangerAccess := session(stranger.ID, "stranger")
+	laptopSession := testkit.NewBoundSession(t, database, user.ID, "laptop")
+	laptopSID := laptopSession.SID
+	desktopAccess := testkit.NewBoundSession(t, database, user.ID, "desktop")
+	strangerAccess := testkit.NewBoundSession(t, database, stranger.ID, "stranger")
 
 	service := NewRealtimeService(database, "")
 	laptop := registeredClient(service, user.ID, security.SessionPublicID(laptopSID))
@@ -201,22 +197,24 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	service.HandleClientMessage(laptop, deviceHello(1))
 
 	router := chi.NewRouter()
+	router.Use(accounts.SessionMiddleware)
 	router.Get("/v1/me/devices", ListDevices(database, service))
 	router.Delete("/v1/me/devices/{deviceID}", RemoveDevice(database, service))
-	call := func(method, path, access string) *httptest.ResponseRecorder {
+	call := func(method, path string, session *testkit.BoundSession) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(method, path, nil)
-		if access != "" {
-			request.AddCookie(&http.Cookie{Name: SessionCookieName, Value: access})
+		if session != nil {
+			request.AddCookie(&http.Cookie{Name: SessionCookieName, Value: session.Access})
+			request.Header.Set("DPoP", session.Key.Proof(method, path, ""))
 		}
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, request)
 		return recorder
 	}
 
-	if recorder := call(http.MethodGet, "/v1/me/devices", ""); recorder.Code != http.StatusUnauthorized {
+	if recorder := call(http.MethodGet, "/v1/me/devices", nil); recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("signed out list: %d", recorder.Code)
 	}
-	listed := call(http.MethodGet, "/v1/me/devices", desktopAccess)
+	listed := call(http.MethodGet, "/v1/me/devices", &desktopAccess)
 	var body struct {
 		Devices []DevicePeer `json:"devices"`
 	}
@@ -226,14 +224,14 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	if len(body.Devices) != 1 || !body.Devices[0].Online {
 		t.Fatalf("listed = %#v", body)
 	}
-	if strangerList := call(http.MethodGet, "/v1/me/devices", strangerAccess); strings.Contains(strangerList.Body.String(), deviceTestID(1)) {
+	if strangerList := call(http.MethodGet, "/v1/me/devices", &strangerAccess); strings.Contains(strangerList.Body.String(), deviceTestID(1)) {
 		t.Fatalf("another account sees this account's computers: %s", strangerList.Body.String())
 	}
 
-	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), strangerAccess); recorder.Code != http.StatusNotFound {
+	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), &strangerAccess); recorder.Code != http.StatusNotFound {
 		t.Fatalf("another account removing this account's computer: %d", recorder.Code)
 	}
-	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), desktopAccess); recorder.Code != http.StatusNoContent {
+	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), &desktopAccess); recorder.Code != http.StatusNoContent {
 		t.Fatalf("remove: %d %s", recorder.Code, recorder.Body.String())
 	}
 	if removed := waitForDeviceMessage(t, laptop, "device.removed"); removed.DeviceID != deviceTestID(1) {
@@ -255,7 +253,7 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	if len(sessions) != 1 {
 		t.Fatalf("removing one computer signed out others: %#v", sessions)
 	}
-	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), desktopAccess); recorder.Code != http.StatusNotFound {
+	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), &desktopAccess); recorder.Code != http.StatusNotFound {
 		t.Fatalf("removing twice: %d", recorder.Code)
 	}
 }

@@ -43,7 +43,7 @@ export interface World {
   name: string;
   people: Record<"ada" | "ben" | "cyd" | "dee" | "eve", Person>;
   token(person: Person, options?: { session?: string; ttl?: number }): Promise<Token>;
-  sealedFile(by?: Person): Promise<string>;
+  file(by?: Person): Promise<string>;
   leaveProject(person: Person): Promise<void>;
 }
 
@@ -66,8 +66,8 @@ export async function world(label = "Runtime"): Promise<World> {
         ...(options.session ? { session: options.session } : {}),
         ...(options.ttl ? { ttl_seconds: options.ttl } : {}),
       }),
-    async sealedFile(by = people.ada) {
-      return (await call<{ id: string }>("/files/sealed", { user: by.id, space: space.id, project: space.project })).id;
+    async file(by = people.ada) {
+      return (await call<{ id: string }>("/files", { user: by.id, space: space.id, project: space.project })).id;
     },
     async leaveProject(person) {
       await call("/projects/remove", { owner: people.ada.id, space: space.id, project: space.project, member: person.id });

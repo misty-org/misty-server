@@ -19,7 +19,7 @@ func settingsHome(t *testing.T, files map[string]string) string {
 			t.Fatal(err)
 		}
 	}
-	write("misty.conf", "[metadata]\nMISTY_ROOT = ~/.misty/rel/1.0.0\n\n[server]\nMISTY_URL=api.example.com\nMISTY_OWNER_EMAIL=owner@example.com\nMISTY_EMAIL=off\nMISTY_MIN_APP_VERSION=0.0.0\n")
+	write("misty.conf", "[metadata]\nMISTY_ROOT = ~/.misty/rel/1.0.0\n\n[server]\nMISTY_URL=api.example.com\nMISTY_OWNER_EMAIL=owner@example.com\nMISTY_EMAIL=off\nMISTY_MIN_APP_VERSION=0.0.0\nMISTY_PUSH_APPLE=relay\nMISTY_PUSH_RELAY_URL=https://push.mistysys.com\n")
 	for name, text := range files {
 		write("rel/1.0.0/.env/server/"+name, text)
 	}
@@ -106,5 +106,33 @@ func TestHostRootMustBeUnderTheMistyFolder(t *testing.T) {
 	}
 	if root, err := hostRoot("~/.misty/rel/1.0.0"); err != nil || root != mistyHome+"/rel/1.0.0" {
 		t.Fatalf("root = %q, %v", root, err)
+	}
+}
+
+func TestCoreKeysAreOptionalAndReachOnlyTheAPI(t *testing.T) {
+	all, err := gather(settingsHome(t, serverFiles))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := serviceSettings(all)["api"]["OPENROUTER_API_KEY"]; has {
+		t.Fatal("the API got an OpenRouter key no file set")
+	}
+	files := map[string]string{"core.env": "OPENROUTER_API_KEY=or-key\nELEVENLABS_API_KEY=el-key\n"}
+	for name, text := range serverFiles {
+		files[name] = text
+	}
+	if all, err = gather(settingsHome(t, files)); err != nil {
+		t.Fatal(err)
+	}
+	services := serviceSettings(all)
+	if services["api"]["OPENROUTER_API_KEY"] != "or-key" || services["api"]["ELEVENLABS_API_KEY"] != "el-key" {
+		t.Fatalf("api = %v", services["api"])
+	}
+	for _, name := range []string{"setup", "migrate", "backups", "alerts", "postgres"} {
+		for _, key := range coreSettings {
+			if _, has := services[name][key]; has {
+				t.Fatalf("%s holds %s", name, key)
+			}
+		}
 	}
 }

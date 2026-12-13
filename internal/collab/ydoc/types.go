@@ -10,11 +10,7 @@ type Delta = crdt.Delta
 
 type Attributes = crdt.Attributes
 
-const (
-	DeltaInsert = crdt.DeltaOpInsert
-	DeltaDelete = crdt.DeltaOpDelete
-	DeltaRetain = crdt.DeltaOpRetain
-)
+const DeltaInsert = crdt.DeltaOpInsert
 
 type Text struct{ t *crdt.YText }
 

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -14,6 +15,8 @@ const (
 	EmailDeletionWarning = "deletion_warning"
 	EmailInvitation      = "invitation"
 	EmailConfirm         = "confirm_email"
+	EmailNewSignIn       = "new_sign_in"
+	EmailSessionRevoked  = "session_revoked"
 
 	emailWarnBefore = 3 * 24 * time.Hour
 	emailLease      = 5 * time.Minute
@@ -26,6 +29,13 @@ type KeyEmail struct {
 type OutgoingEmail struct {
 	ID, Kind, Recipient, SetupKey, Link, SpaceName, InviterName string
 	DeleteAt                                                    *time.Time
+	Detail                                                      EmailDetail
+}
+
+type EmailDetail struct {
+	Name     string `json:"name"`
+	Platform string `json:"platform"`
+	At       string `json:"at"`
 }
 
 func queueKeyEmailTx(ctx context.Context, tx *sql.Tx, userID string, email KeyEmail) error {
@@ -90,7 +100,7 @@ func (db *Database) ClaimDueEmails(ctx context.Context, limit int) ([]OutgoingEm
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE email_outbox SET state='cancelled',cancel_reason='expired',setup_key=NULL,link=NULL,updated_at=now()
 			WHERE state='pending' AND ((kind IN ('setup','sign_in','invitation') AND created_at<now()-interval '7 days')
-				OR (kind='confirm_email' AND created_at<now()-interval '1 day') OR delete_at<=now())`); err != nil {
+				OR (kind IN ('confirm_email','new_sign_in','session_revoked') AND created_at<now()-interval '1 day') OR delete_at<=now())`); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE email_outbox w SET state='cancelled',cancel_reason='notice_late',updated_at=now()
@@ -104,7 +114,7 @@ func (db *Database) ClaimDueEmails(ctx context.Context, limit int) ([]OutgoingEm
 				AND (e.kind<>'deletion_warning' OR EXISTS (SELECT 1 FROM email_outbox n WHERE n.kind='closed' AND n.state='sent'
 					AND n.user_id=e.user_id AND n.delete_at=e.delete_at))
 				ORDER BY e.send_after LIMIT $2 FOR UPDATE SKIP LOCKED)
-			RETURNING id::text,kind,recipient,COALESCE(setup_key,''),COALESCE(link,''),COALESCE(space_name,''),COALESCE(inviter_name,''),delete_at`,
+			RETURNING id::text,kind,recipient,COALESCE(setup_key,''),COALESCE(link,''),COALESCE(space_name,''),COALESCE(inviter_name,''),delete_at,detail`,
 			emailLease.Seconds(), limit)
 		if err != nil {
 			return err
@@ -113,9 +123,11 @@ func (db *Database) ClaimDueEmails(ctx context.Context, limit int) ([]OutgoingEm
 		for rows.Next() {
 			var email OutgoingEmail
 			var deleteAt sql.NullTime
-			if err := rows.Scan(&email.ID, &email.Kind, &email.Recipient, &email.SetupKey, &email.Link, &email.SpaceName, &email.InviterName, &deleteAt); err != nil {
+			var detail []byte
+			if err := rows.Scan(&email.ID, &email.Kind, &email.Recipient, &email.SetupKey, &email.Link, &email.SpaceName, &email.InviterName, &deleteAt, &detail); err != nil {
 				return err
 			}
+			_ = json.Unmarshal(detail, &email.Detail)
 			if deleteAt.Valid {
 				at := deleteAt.Time
 				email.DeleteAt = &at

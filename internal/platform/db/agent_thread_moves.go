@@ -27,7 +27,7 @@ func (db *Database) TakeAgentMoveLease(ctx context.Context, userID, spaceID, con
 			return err
 		}
 		if !channel.canSend {
-			return ErrSpaceForbidden
+			return channel.sendRefused()
 		}
 		if thread.importing {
 			return ErrAgentImporting
@@ -75,9 +75,9 @@ func (db *Database) RecordAgentMove(ctx context.Context, userID, spaceID, conver
 			return err
 		}
 		if !channel.canSend {
-			return ErrSpaceForbidden
+			return channel.sendRefused()
 		}
-		if out, err = agentMessageByNonceTx(ctx, tx, threadID, userID, nonce); err != nil || out != nil {
+		if out, err = db.agentMessageByNonceTx(ctx, tx, threadID, userID, nonce); err != nil || out != nil {
 			if out != nil && (out.Kind != "move" || out.ToTurnNonce != to) {
 				return ErrSpaceInvalid
 			}
@@ -102,7 +102,7 @@ func (db *Database) RecordAgentMove(ctx context.Context, userID, spaceID, conver
 		}
 		folderVersion := in.FolderVersion
 		out = &AgentThreadMessage{SenderUserID: userID, Kind: "move", ClientNonce: nonce, ToTurnNonce: to, FolderVersion: &folderVersion}
-		return insertAgentMessageTx(ctx, tx, channel, threadID, out)
+		return db.insertAgentMessageTx(ctx, tx, channel, threadID, out)
 	})
 	return out, err
 }

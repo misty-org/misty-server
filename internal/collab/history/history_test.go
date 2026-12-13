@@ -142,15 +142,15 @@ func TestHistoryKeepsListsReadsAndRestoresVersions(t *testing.T) {
 	rooms := collab.New(collab.Config{Store: memory, Gate: gate, PublicURL: "https://p", Logf: func(string, ...any) {},
 		Bindings: []collab.BindingFactory{history.Factory(memory, nil)}})
 	client := &conn{frames: make(chan wire.Frame, 1024)}
-	session := rooms.Open(client, "token")
+	session := rooms.Open(client, admit.TokenCredential("token"))
 	session.Receive(wire.TextFrame(map[string]any{"type": "open", "v": 1, "space": "sp", "key": "notes", "options": map[string]any{"history": true}}))
 	<-session.Opened()
 	local := ydoc.New(true)
 	ctx := context.Background()
-	if err := rooms.Change(ctx, "token", "sp", "notes", update(t, local, "First"), nil); err != nil {
+	if err := rooms.Change(ctx, admit.TokenCredential("token"), "sp", "notes", update(t, local, "First"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := rooms.Change(ctx, "token", "sp", "notes", update(t, local, "Second"), nil); err != nil {
+	if err := rooms.Change(ctx, admit.TokenCredential("token"), "sp", "notes", update(t, local, "Second"), nil); err != nil {
 		t.Fatal(err)
 	}
 	session.Receive(wire.TextFrame(map[string]any{"option": "history", "type": "list", "request": 1}))
@@ -172,7 +172,7 @@ func TestHistoryKeepsListsReadsAndRestoresVersions(t *testing.T) {
 	if restored := client.option(t, "restored"); restored["version"] != id {
 		t.Fatalf("restored %v", restored)
 	}
-	content, err := rooms.Read(ctx, "token", "sp", "notes", true)
+	content, err := rooms.Read(ctx, admit.TokenCredential("token"), "sp", "notes", true)
 	if err != nil || content.JSON["title"] != "First" {
 		t.Fatalf("after restore %v %v", content.JSON, err)
 	}

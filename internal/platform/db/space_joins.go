@@ -9,7 +9,10 @@ import (
 
 type SpaceJoinRequest struct {
 	UserID          string    `json:"user_id"`
+	Name            string    `json:"name"`
+	AvatarVersion   int64     `json:"avatar_version"`
 	InvitedByUserID string    `json:"invited_by_user_id"`
+	InvitedByName   string    `json:"invited_by_name"`
 	CreatedAt       time.Time `json:"created_at"`
 }
 
@@ -24,21 +27,46 @@ func requireSpaceModeratorTx(ctx context.Context, tx *sql.Tx, spaceID, userID st
 	return nil
 }
 
+func spaceModeratorTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (bool, error) {
+	err := requireSpaceModeratorTx(ctx, tx, spaceID, userID)
+	if errors.Is(err, ErrSpaceForbidden) || errors.Is(err, ErrSpaceNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func recordJoinRequestTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
+	var request SpaceJoinRequest
+	err := tx.QueryRowContext(ctx, `SELECT r.user_id,u.username,u.avatar_version,COALESCE(r.invited_by_user_id,''),
+		COALESCE(b.username,''),r.created_at
+		FROM space_join_requests r JOIN users u ON u.id=r.user_id LEFT JOIN users b ON b.id=r.invited_by_user_id
+		WHERE r.space_id=$1 AND r.user_id=$2`, spaceID, userID).Scan(&request.UserID, &request.Name, &request.AvatarVersion,
+		&request.InvitedByUserID, &request.InvitedByName, &request.CreatedAt)
+	if err != nil {
+		return err
+	}
+	_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "member.requested", userID, request)
+	return err
+}
+
 func (db *Database) SpaceJoinRequests(ctx context.Context, userID, spaceID string) ([]SpaceJoinRequest, error) {
 	requests := []SpaceJoinRequest{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if err := requireSpaceModeratorTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT user_id,COALESCE(invited_by_user_id,''),created_at FROM space_join_requests
-			WHERE space_id=$1 ORDER BY created_at LIMIT 500`, spaceID)
+		rows, err := tx.QueryContext(ctx, `SELECT r.user_id,u.username,u.avatar_version,COALESCE(r.invited_by_user_id,''),
+			COALESCE(b.username,''),r.created_at
+			FROM space_join_requests r JOIN users u ON u.id=r.user_id LEFT JOIN users b ON b.id=r.invited_by_user_id
+			WHERE r.space_id=$1 ORDER BY r.created_at LIMIT 500`, spaceID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var request SpaceJoinRequest
-			if err := rows.Scan(&request.UserID, &request.InvitedByUserID, &request.CreatedAt); err != nil {
+			if err := rows.Scan(&request.UserID, &request.Name, &request.AvatarVersion, &request.InvitedByUserID,
+				&request.InvitedByName, &request.CreatedAt); err != nil {
 				return err
 			}
 			requests = append(requests, request)
@@ -59,6 +87,10 @@ func (db *Database) DecideSpaceJoin(ctx context.Context, userID, spaceID, joiner
 		}
 		if removed, _ := res.RowsAffected(); removed != 1 {
 			return ErrSpaceNotFound
+		}
+		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "member.request_decided", joinerID,
+			map[string]any{"user_id": joinerID, "approved": approve}); err != nil {
+			return err
 		}
 		if !approve {
 			return nil

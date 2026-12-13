@@ -93,7 +93,7 @@ func TestSuspensionEndsSessionsKeepsDataAndRefusesKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.CreateRefreshSession(ctx, security.HashToken("sid"), security.HashToken("refresh"), user.ID, time.Now().Add(time.Hour)); err != nil {
+	if err := database.CreateRefreshSession(ctx, security.HashToken("sid"), security.HashToken("refresh"), user.ID, testkit.TestThumbprint, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	key := security.HashToken("suspended-key")

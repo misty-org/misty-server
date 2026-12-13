@@ -25,6 +25,10 @@ const (
 	PermissionVoiceVideo     = spaces.PermissionVoiceVideo
 	PermissionVoiceScreen    = spaces.PermissionVoiceScreen
 	PermissionVoiceMute      = spaces.PermissionVoiceMute
+
+	PermissionChannelsCreateSingle = spaces.PermissionChannelsCreateSingle
+	PermissionDirectStart          = spaces.PermissionDirectStart
+	PermissionAgentsApprove        = spaces.PermissionAgentsApprove
 )
 
 type memberAccess struct {
@@ -105,28 +109,46 @@ func spacePermissionListTx(ctx context.Context, tx *sql.Tx, spaceID, userID stri
 }
 
 func channelPermissionsForTx(ctx context.Context, tx *sql.Tx, access *memberAccess, userID, spaceID, conversationID string) (spaces.PermissionSet, string, error) {
-	var kind string
-	var open bool
-	err := tx.QueryRowContext(ctx, `SELECT c.kind,c.visible_to_space OR EXISTS(
+	var kind, audience, creator string
+	var member, left bool
+	err := tx.QueryRowContext(ctx, `SELECT c.kind,c.audience,COALESCE(c.created_by_user_id,''),c.left_at IS NOT NULL,EXISTS(
 		SELECT 1 FROM space_conversation_members cm WHERE cm.conversation_id=c.id AND cm.user_id=$3)
-		FROM space_conversations c WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID, userID).Scan(&kind, &open)
+		FROM space_conversations c WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID, userID).
+		Scan(&kind, &audience, &creator, &left, &member)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", ErrSpaceForbidden
 	}
 	if err != nil {
 		return nil, "", err
 	}
-	if !open {
-		return nil, "", ErrSpaceForbidden
-	}
-	if !isChannelKind(kind) {
-		return spaces.DirectPermissions(access.base), kind, nil
+	if !rolesApply(audience) {
+		if !member {
+			return nil, "", ErrSpaceNotFound
+		}
+		permissions, err := privatePermissionsTx(ctx, tx, access, conversationID, audience, creator, left)
+		return permissions, kind, err
 	}
 	overwrites, err := conversationOverwritesTx(ctx, tx, conversationID)
 	if err != nil {
 		return nil, "", err
 	}
 	return spaces.ChannelPermissions(access.base, access.everyoneRoleID, access.roleIDs, access.userID, domainOverwrites(overwrites)), kind, nil
+}
+
+func privatePermissionsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, conversationID, audience, creator string, left bool) (spaces.PermissionSet, error) {
+	readOnly := left
+	if audience == ChannelAudienceDirect && !left {
+		peerID, err := directPeerTx(ctx, tx, conversationID, access.userID)
+		if err != nil {
+			return nil, err
+		}
+		if peerID != "" {
+			if readOnly, err = blockedEitherWayTx(ctx, tx, access.userID, peerID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return spaces.PrivatePermissions(access.base, audience, creator == access.userID, readOnly), nil
 }
 
 func channelPermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (spaces.PermissionSet, string, error) {

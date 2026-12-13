@@ -37,11 +37,11 @@ func TestLibSpaceUploadLimitHoldsForEveryArtifactPath(t *testing.T) {
 	if err := f.database.SetAccountLimits(f.ctx, f.crew.ID, AccountLimits{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.database.CreateArtifact(f.ctx, f.sealedInput(f.crew.ID, "other.md", upload)); !errors.Is(err, ErrSpaceUploadLimit) {
+	if _, err := f.database.CreateArtifact(f.ctx, f.inputFor(f.crew.ID, "other.md", upload)); !errors.Is(err, ErrSpaceUploadLimit) {
 		t.Fatalf("finishing an upload after the allowance went = %v", err)
 	}
 	if _, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.crew.ID, SpaceID: f.space.ID, ArtifactID: small.ID,
-		Version: 2, Header: sealedArtifactHeader(0), UploadID: stored}); !errors.Is(err, ErrSpaceUploadLimit) {
+		Version: 2, UploadID: stored}); !errors.Is(err, ErrSpaceUploadLimit) {
 		t.Fatalf("saving stored content after the allowance went = %v", err)
 	}
 	if got := f.versions(t, small.ID); len(got) != 1 {
@@ -78,7 +78,7 @@ func TestLibABoostedSpaceCountsEveryCopyAgainstItsStorage(t *testing.T) {
 	if !start.Present {
 		t.Fatalf("stored content = %+v", start)
 	}
-	_, err := f.database.CreateArtifact(f.ctx, f.sealedInput(f.rest.ID, "third.md", start.Upload.ID))
+	_, err := f.database.CreateArtifact(f.ctx, f.inputFor(f.rest.ID, "third.md", start.Upload.ID))
 	if !errors.Is(err, ErrSpaceStorageLimit) {
 		t.Fatalf("a third copy past the Space's 40 bytes = %v", err)
 	}
@@ -88,7 +88,7 @@ func TestLibABoostedSpaceCountsEveryCopyAgainstItsStorage(t *testing.T) {
 	if _, err := f.database.DeleteArtifact(f.ctx, f.rest.ID, f.space.ID, second.ID); err != nil {
 		t.Fatal(err)
 	}
-	third, err := f.database.CreateArtifact(f.ctx, f.sealedInput(f.rest.ID, "third.md", start.Upload.ID))
+	third, err := f.database.CreateArtifact(f.ctx, f.inputFor(f.rest.ID, "third.md", start.Upload.ID))
 	if err != nil || third.Artifact.BlobKey != made.BlobKey {
 		t.Fatalf("a copy once room was freed = %+v, %v", third, err)
 	}

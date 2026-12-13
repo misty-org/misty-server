@@ -216,7 +216,11 @@ func newWorld(t *testing.T) *testWorld {
 			if id == "reader" {
 				access = admit.AccessRoomsRead
 			}
-			return admit.IntegrationToken{ID: id, SpaceID: "sp_one", Access: []string{access}, KeyPrefix: "bot:"}, nil
+			prefix := "bot:"
+			if id == "anykey" {
+				prefix = ""
+			}
+			return admit.IntegrationToken{ID: id, SpaceID: "sp_one", Access: []string{access}, KeyPrefix: prefix}, nil
 		},
 		Member: func(ctx context.Context, spaceID, userID string) (admit.Member, error) {
 			if w.hold != nil {
@@ -231,6 +235,12 @@ func newWorld(t *testing.T) *testWorld {
 			return admit.Member{Name: userID}, nil
 		},
 		SpaceExists: func(ctx context.Context, spaceID string) (bool, error) { return spaceID == "sp_one", nil },
+		File: func(ctx context.Context, spaceID, fileID, userID string) (admit.FileAccess, error) {
+			if !w.members[userID] {
+				return admit.FileAccess{}, admit.ErrNotMember
+			}
+			return admit.FileAccess{Read: true, Write: true}, nil
+		},
 	}
 	w.rooms = New(Config{Store: w.store, Gate: gate, SelfURL: "https://self.example", PublicURL: "https://public.example",
 		Logf: func(string, ...any) {}})
@@ -249,7 +259,7 @@ func openFrame(t *testing.T, token, key string, options any) wire.Frame {
 func (w *testWorld) join(t *testing.T, id, token, key string, options any) (*fakeConn, *Session) {
 	t.Helper()
 	conn := newFakeConn(id)
-	session := w.rooms.Open(conn, "")
+	session := w.rooms.Open(conn, admit.TokenCredential(""))
 	session.Receive(openFrame(t, token, key, options))
 	return conn, session
 }

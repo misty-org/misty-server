@@ -234,6 +234,16 @@ func (db *Database) DeleteSpaceChannelCategory(ctx context.Context, userID, spac
 			WHERE c.id=moved.id`, spaceID, categoryID, home); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE space_conversation_members cm SET category_id=$3,position=moved.n
+			FROM (SELECT m.conversation_id,m.user_id,(SELECT COALESCE(max(x.position)+1,0) FROM space_conversation_members x
+			        JOIN space_conversations xc ON xc.id=x.conversation_id
+			        WHERE xc.space_id=$1 AND x.user_id=m.user_id AND x.category_id=$3)
+			        + (row_number() OVER (PARTITION BY m.user_id ORDER BY m.position,m.conversation_id))::integer - 1 AS n
+			      FROM space_conversation_members m JOIN space_conversations c ON c.id=m.conversation_id
+			      WHERE c.space_id=$1 AND m.category_id=$2) moved
+			WHERE cm.conversation_id=moved.conversation_id AND cm.user_id=moved.user_id`, spaceID, categoryID, home); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_channel_categories WHERE id=$1 AND space_id=$2`, categoryID, spaceID); err != nil {
 			return err
 		}
@@ -251,9 +261,9 @@ func (db *Database) PlaceSpaceChannel(ctx context.Context, userID, spaceID, conv
 		if err := lockChannelLayoutTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
-		var kind string
-		if err := tx.QueryRowContext(ctx, `SELECT kind FROM space_conversations WHERE id=$1 AND space_id=$2 FOR UPDATE`,
-			conversationID, spaceID).Scan(&kind); err != nil {
+		var audience string
+		if err := tx.QueryRowContext(ctx, `SELECT audience FROM space_conversations WHERE id=$1 AND space_id=$2 FOR UPDATE`,
+			conversationID, spaceID).Scan(&audience); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrSpaceNotFound
 			}
@@ -266,33 +276,20 @@ func (db *Database) PlaceSpaceChannel(ctx context.Context, userID, spaceID, conv
 		if !permissions.Has(PermissionMessagesRead) {
 			return ErrSpaceNotFound
 		}
-		if !isChannelKind(kind) || !permissions.Has(PermissionChannelsManage) {
+		if !rolesApply(audience) {
+			out, err = placePrivateChannelTx(ctx, tx, access, spaceID, conversationID, categoryID, afterID)
+			return err
+		}
+		if !permissions.Has(PermissionChannelsManage) {
 			return ErrSpaceForbidden
 		}
-		if categoryID == "" {
-			if categoryID, err = defaultChannelCategoryTx(ctx, tx, spaceID); err != nil {
-				return err
-			}
-		}
-		if err := requireSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID); err != nil {
+		if categoryID, err = channelCategoryOrDefaultTx(ctx, tx, spaceID, categoryID); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM space_conversations
-			WHERE space_id=$1 AND category_id IS NOT DISTINCT FROM NULLIF($2,'') AND id<>$3
+		ids, err := idsTx(ctx, tx, `SELECT id FROM space_conversations
+			WHERE space_id=$1 AND audience='space' AND category_id IS NOT DISTINCT FROM NULLIF($2,'') AND id<>$3
 			ORDER BY position,created_at,id`, spaceID, categoryID, conversationID)
 		if err != nil {
-			return err
-		}
-		ids := []string{}
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, id)
-		}
-		if err := rows.Close(); err != nil {
 			return err
 		}
 		ordered, ok := placeAfter(append(ids, conversationID), conversationID, afterID)
@@ -322,6 +319,39 @@ func (db *Database) PlaceSpaceChannel(ctx context.Context, userID, spaceID, conv
 		return fillAgentChannelTx(ctx, tx, userID, out)
 	})
 	return out, err
+}
+
+func placePrivateChannelTx(ctx context.Context, tx *sql.Tx, access *memberAccess, spaceID, conversationID, categoryID, afterID string) (*SpaceConversation, error) {
+	categoryID, err := channelCategoryOrDefaultTx(ctx, tx, spaceID, categoryID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := idsTx(ctx, tx, `SELECT cm.conversation_id FROM space_conversation_members cm
+		JOIN space_conversations c ON c.id=cm.conversation_id
+		WHERE c.space_id=$1 AND cm.user_id=$2 AND c.audience<>'space' AND cm.category_id IS NOT DISTINCT FROM NULLIF($3,'')
+		  AND cm.conversation_id<>$4
+		ORDER BY cm.position,c.created_at,c.id`, spaceID, access.userID, categoryID, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	ordered, ok := placeAfter(append(ids, conversationID), conversationID, afterID)
+	if !ok {
+		return nil, ErrSpaceInvalid
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE space_conversation_members SET category_id=NULLIF($1,'') WHERE conversation_id=$2 AND user_id=$3`,
+		categoryID, conversationID, access.userID); err != nil {
+		return nil, err
+	}
+	for position, id := range ordered {
+		if _, err := tx.ExecContext(ctx, `UPDATE space_conversation_members SET position=$1
+			WHERE conversation_id=$2 AND user_id=$3 AND position<>$1`, position, id, access.userID); err != nil {
+			return nil, err
+		}
+	}
+	if err := recordViewerConversationEventTx(ctx, tx, spaceID, access.userID, "conversation.updated", conversationID, access.userID); err != nil {
+		return nil, err
+	}
+	return viewedConversationTx(ctx, tx, access, spaceID, conversationID)
 }
 
 func placeAfter(ids []string, moving, afterID string) ([]string, bool) {

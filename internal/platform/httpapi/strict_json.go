@@ -8,12 +8,6 @@ import (
 	"strings"
 )
 
-const maxStrictJSONBodyBytes = 2 << 20
-
-func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	return decodeStrictJSONWithLimit(w, r, dst, maxStrictJSONBodyBytes)
-}
-
 func decodeStrictJSONWithLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)

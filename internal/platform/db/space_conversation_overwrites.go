@@ -19,7 +19,8 @@ type SpaceConversationOverwrite struct {
 type spaceConversationEvent struct {
 	ConversationID string `json:"conversation_id"`
 	SpaceConversation
-	Permissions []string `json:"permissions,omitempty"`
+	Permissions  []string `json:"permissions,omitempty"`
+	ViewerUserID string   `json:"viewer_user_id,omitempty"`
 }
 
 func domainOverwrites(values []SpaceConversationOverwrite) []spaces.Overwrite {
@@ -79,8 +80,12 @@ func requireSpaceRoleIDsTx(ctx context.Context, tx *sql.Tx, spaceID string, over
 
 func fillConversationAccessTx(ctx context.Context, tx *sql.Tx, access *memberAccess, conversation *SpaceConversation) error {
 	conversation.Overwrites = []SpaceConversationOverwrite{}
-	if !isChannelKind(conversation.Kind) {
-		conversation.Permissions = spaces.DirectPermissions(access.base).List()
+	if !rolesApply(conversation.Audience) {
+		permissions, err := privatePermissionsTx(ctx, tx, access, conversation.ID, conversation.Audience, conversation.CreatedByUserID, conversation.LeftAt != nil)
+		if err != nil {
+			return err
+		}
+		conversation.Permissions = permissions.List()
 		return nil
 	}
 	overwrites, err := conversationOverwritesTx(ctx, tx, conversation.ID)
@@ -93,10 +98,15 @@ func fillConversationAccessTx(ctx context.Context, tx *sql.Tx, access *memberAcc
 }
 
 func loadSpaceConversationTx(ctx context.Context, tx *sql.Tx, spaceID, conversationID string) (*SpaceConversation, error) {
+	return loadSpaceConversationForTx(ctx, tx, spaceID, conversationID, "")
+}
+
+func loadSpaceConversationForTx(ctx context.Context, tx *sql.Tx, spaceID, conversationID, viewerID string) (*SpaceConversation, error) {
 	out := &SpaceConversation{}
-	err := tx.QueryRowContext(ctx, `SELECT id,space_id,title,kind,agent_id,created_by_user_id,visible_to_space,category_id,position,created_at,updated_at
-		FROM space_conversations WHERE id=$1 AND space_id=$2`, conversationID, spaceID).
-		Scan(&out.ID, &out.SpaceID, &out.Title, &out.Kind, &out.AgentID, &out.CreatedByUserID, &out.VisibleToSpace, &out.CategoryID, &out.Position, &out.CreatedAt, &out.UpdatedAt)
+	err := tx.QueryRowContext(ctx, `SELECT `+conversationColumns+` FROM space_conversations c
+		LEFT JOIN space_conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$3
+		LEFT JOIN users lu ON lu.id=c.left_user_id
+		WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID, viewerID).Scan(conversationFields(out)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSpaceNotFound
 	}
@@ -107,7 +117,7 @@ func loadSpaceConversationTx(ctx context.Context, tx *sql.Tx, spaceID, conversat
 		return nil, err
 	}
 	out.Overwrites = []SpaceConversationOverwrite{}
-	if isChannelKind(out.Kind) {
+	if rolesApply(out.Audience) {
 		if out.Overwrites, err = conversationOverwritesTx(ctx, tx, conversationID); err != nil {
 			return nil, err
 		}
@@ -122,6 +132,9 @@ func recordConversationUpdatedTx(ctx context.Context, tx *sql.Tx, spaceID, actor
 	conversation, err := loadSpaceConversationTx(ctx, tx, spaceID, conversationID)
 	if err != nil {
 		return err
+	}
+	if !rolesApply(conversation.Audience) {
+		return recordPrivateConversationEventTx(ctx, tx, spaceID, actorID, "conversation.updated", conversationID)
 	}
 	_, err = recordSpaceEventTx(ctx, tx, spaceID, actorID, "conversation.updated", conversationID,
 		spaceConversationEvent{ConversationID: conversationID, SpaceConversation: *conversation})
@@ -142,15 +155,21 @@ func (db *Database) SetSpaceConversationOverwrites(ctx context.Context, userID, 
 		if err != nil {
 			return err
 		}
-		permissions, kind, err := channelPermissionsForTx(ctx, tx, access, userID, spaceID, conversationID)
+		permissions, _, err := channelPermissionsForTx(ctx, tx, access, userID, spaceID, conversationID)
 		if err != nil {
 			return err
 		}
 		if !permissions.Has(PermissionMessagesRead) {
 			return ErrSpaceNotFound
 		}
-		if !isChannelKind(kind) || !permissions.Has(PermissionChannelsManage) {
+		if !permissions.Has(PermissionChannelsManage) {
 			return ErrSpaceForbidden
+		}
+		if audience, err := conversationAudienceTx(ctx, tx, conversationID); err != nil || !rolesApply(audience) {
+			if err == nil {
+				err = ErrSpaceInvalid
+			}
+			return err
 		}
 		if err := requireSpaceRoleIDsTx(ctx, tx, spaceID, normalized); err != nil {
 			return err
@@ -193,4 +212,13 @@ func (db *Database) SetSpaceConversationOverwrites(ctx context.Context, userID, 
 		return nil, err
 	}
 	return out, nil
+}
+
+func conversationAudienceTx(ctx context.Context, tx *sql.Tx, conversationID string) (string, error) {
+	var audience string
+	err := tx.QueryRowContext(ctx, `SELECT audience FROM space_conversations WHERE id=$1`, conversationID).Scan(&audience)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrSpaceNotFound
+	}
+	return audience, err
 }

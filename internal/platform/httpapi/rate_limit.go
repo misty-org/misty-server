@@ -106,6 +106,7 @@ func NewAPIRateLimiter() *APIRateLimiter {
 	}
 	addSignInRoutePolicies(limiter.RoutePolicies)
 	addAgentThreadRoutePolicies(limiter.RoutePolicies)
+	addCoreRoutePolicies(limiter.RoutePolicies)
 	return limiter
 }
 

@@ -342,7 +342,7 @@ func (db Store) ChangePassword(id, current, next, keepSessionHash string) error 
 		if _, err = tx.ExecContext(context.Background(), `UPDATE users SET password_hash=$1 WHERE id=$2`, string(updated), id); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(context.Background(), `DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2`, id, keepSessionHash)
+		_, err = tx.ExecContext(context.Background(), `DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2 AND parent_hash IS DISTINCT FROM $2`, id, keepSessionHash)
 		return err
 	})
 	if err != nil && !errors.Is(err, ErrWrongCurrentPassword) && !errors.Is(err, ErrNoPasswordAccount) {

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"bytes"
 	"encoding/base64"
 	"errors"
 	"slices"
@@ -47,12 +46,12 @@ func TestLibArtifactWritesNeedTheWritePermission(t *testing.T) {
 
 	calls := map[string]func() error{
 		"create": func() error {
-			_, err := f.database.CreateArtifact(f.ctx, f.sealedInput(f.rest.ID, "x.md", upload))
+			_, err := f.database.CreateArtifact(f.ctx, f.inputFor(f.rest.ID, "x.md", upload))
 			return err
 		},
 		"add version": func() error {
 			_, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.rest.ID, SpaceID: f.space.ID, ArtifactID: made.ID,
-				Version: 3, Header: sealedArtifactHeader(0), UploadID: upload})
+				Version: 3, UploadID: upload})
 			return err
 		},
 		"upload object": func() error {
@@ -67,8 +66,9 @@ func TestLibArtifactWritesNeedTheWritePermission(t *testing.T) {
 			_, err := f.database.ArtifactUploadByID(f.ctx, f.rest.ID, f.space.ID, upload)
 			return err
 		},
-		"set meta": func() error {
-			_, err := f.database.SetArtifactMeta(f.ctx, f.rest.ID, f.space.ID, made.ID, sealedArtifactMeta(0, "taken.md"))
+		"rename": func() error {
+			name := "taken.md"
+			_, err := f.database.UpdateArtifact(f.ctx, f.rest.ID, f.space.ID, made.ID, ArtifactPatch{Name: &name})
 			return err
 		},
 		"restore": func() error {
@@ -85,7 +85,7 @@ func TestLibArtifactWritesNeedTheWritePermission(t *testing.T) {
 	if len(after) != len(before) || after[0].Version != before[0].Version {
 		t.Fatalf("versions changed: %+v -> %+v", before, after)
 	}
-	if got, err := f.database.Artifact(f.ctx, f.rest.ID, f.space.ID, made.ID); err != nil || !bytes.Equal(got.Meta, sealedArtifactMeta(0, "kept.md")) || got.CurrentVersion != 2 {
+	if got, err := f.database.Artifact(f.ctx, f.rest.ID, f.space.ID, made.ID); err != nil || got.Name != "kept.md" || got.CurrentVersion != 2 {
 		t.Fatalf("a member without write rights still reads = %+v, %v", got, err)
 	}
 	if page, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, ArtifactFilter{}); err != nil || len(page.Artifacts) != 1 {
@@ -128,11 +128,12 @@ func TestLibArtifactCallsOnMissingArtifactsSayNotFound(t *testing.T) {
 	calls := map[string]func() error{
 		"add version": func() error {
 			_, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.crew.ID, SpaceID: f.space.ID, ArtifactID: missing,
-				Version: 2, Header: sealedArtifactHeader(0), UploadID: upload})
+				Version: 2, UploadID: upload})
 			return err
 		},
-		"set meta": func() error {
-			_, err := f.database.SetArtifactMeta(f.ctx, f.crew.ID, f.space.ID, missing, sealedArtifactMeta(0, "x.md"))
+		"rename": func() error {
+			name := "x.md"
+			_, err := f.database.UpdateArtifact(f.ctx, f.crew.ID, f.space.ID, missing, ArtifactPatch{Name: &name})
 			return err
 		},
 		"restore": func() error {
@@ -179,7 +180,7 @@ func TestLibArtifactInputsAreValidatedBeforeWriting(t *testing.T) {
 		{ArtifactID: made.ID, UploadID: upload, AgentID: "nobody-here"},
 		{ArtifactID: made.ID, UploadID: upload, AgentID: strings.Repeat("a", 200)},
 	} {
-		bad.UserID, bad.SpaceID, bad.Version, bad.Header = f.crew.ID, f.space.ID, 2, sealedArtifactHeader(0)
+		bad.UserID, bad.SpaceID, bad.Version = f.crew.ID, f.space.ID, 2
 		if _, err := f.database.AddArtifactVersion(f.ctx, bad); !errors.Is(err, ErrLibraryInvalid) {
 			t.Fatalf("AddArtifactVersion(%+v) = %v", bad, err)
 		}
@@ -188,9 +189,11 @@ func TestLibArtifactInputsAreValidatedBeforeWriting(t *testing.T) {
 		{AgentID: "agent\x01"},
 		{ProjectID: strings.Repeat("p", 129)},
 		{ThreadID: "a\x00b"},
+		{MIME: "not a type"},
+		{Path: strings.Repeat("p", 4097)},
 	} {
 		bad.UserID, bad.SpaceID, bad.ID, bad.UploadID = f.crew.ID, f.space.ID, newArtifactID(), upload
-		bad.Meta, bad.Header = sealedArtifactMeta(0, "x.md"), sealedArtifactHeader(0)
+		bad.Name = "x.md"
 		if bad.ProjectID == "" {
 			bad.ProjectID = f.project
 		}
@@ -224,13 +227,13 @@ func TestLibArtifactsKeepTheAgentAndProjectThatMadeThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	made, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ID: newArtifactID(),
-		Meta: sealedArtifactMeta(0, "brief.md"), Header: sealedArtifactHeader(0), AgentID: agent.AgentID, ProjectID: project.ID, ThreadID: "thread-a", UploadID: f.landedUpload(t, f.crew.ID, "brief")})
+		Name: "brief.md", AgentID: agent.AgentID, ProjectID: project.ID, ThreadID: "thread-a", UploadID: f.landedUpload(t, f.crew.ID, "brief")})
 	if err != nil || made.Artifact.AgentID != agent.AgentID || made.Artifact.ProjectID != project.ID {
 		t.Fatalf("CreateArtifact() = %+v, %v", made, err)
 	}
 	f.create(t, f.crew.ID, "loose.md", "loose")
 	next, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.rest.ID, SpaceID: f.space.ID, ArtifactID: made.Artifact.ID,
-		Version: 2, Header: sealedArtifactHeader(0), AgentID: agent.AgentID, ThreadID: "thread-b", UploadID: f.landedUpload(t, f.rest.ID, "brief two")})
+		Version: 2, AgentID: agent.AgentID, ThreadID: "thread-b", UploadID: f.landedUpload(t, f.rest.ID, "brief two")})
 	if err != nil || next.Artifact.CurrentVersion != 2 {
 		t.Fatalf("AddArtifactVersion() = %+v, %v", next, err)
 	}
@@ -245,7 +248,7 @@ func TestLibArtifactsKeepTheAgentAndProjectThatMadeThem(t *testing.T) {
 	}
 	other := createTestSpace(t, f.database, f.ctx, f.stranger.ID, "Elsewhere")
 	if _, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.stranger.ID, SpaceID: other.ID, ID: newArtifactID(),
-		Meta: sealedArtifactMeta(0, "x.md"), Header: sealedArtifactHeader(0), AgentID: agent.AgentID, UploadID: "upload_none"}); !errors.Is(err, ErrLibraryInvalid) {
+		Name: "x.md", AgentID: agent.AgentID, UploadID: "upload_none"}); !errors.Is(err, ErrLibraryInvalid) {
 		t.Fatalf("tagging another Space's agent = %v", err)
 	}
 	ids := []string{}

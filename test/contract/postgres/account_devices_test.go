@@ -9,14 +9,14 @@ import (
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 func testDevice(n int) AccountDevice {
 	return AccountDevice{
-		ID:         fmt.Sprintf("dev_%08x-0000-4000-8000-000000000000", n),
-		Name:       fmt.Sprintf("Computer %d", n),
-		Platform:   "macos",
-		EndpointID: strings.Repeat(fmt.Sprintf("%02x", n), 32),
+		ID:       fmt.Sprintf("dev_%08x-0000-4000-8000-000000000000", n),
+		Name:     fmt.Sprintf("Computer %d", n),
+		Platform: "macos",
 	}
 }
 
@@ -32,7 +32,7 @@ func TestAccountDevicesRegisterOnHelloAndKeepOneRowPerComputer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HelloAccountDevice() error = %v", err)
 	}
-	if first.ID != testDevice(1).ID || first.EndpointID != testDevice(1).EndpointID || first.Platform != "macos" {
+	if first.ID != testDevice(1).ID || first.Platform != "macos" || first.RemoteControl || first.Main {
 		t.Fatalf("stored device = %#v", first)
 	}
 
@@ -47,16 +47,15 @@ func TestAccountDevicesRegisterOnHelloAndKeepOneRowPerComputer(t *testing.T) {
 	}
 
 	moved := testDevice(2)
-	moved.EndpointID = testDevice(1).EndpointID
 	if _, err := database.HelloAccountDevice(ctx, user.ID, "", moved); err != nil {
-		t.Fatalf("hello with the same endpoint under a new id: %v", err)
+		t.Fatalf("hello from a second computer: %v", err)
 	}
 	devices, err := database.AccountDevices(ctx, user.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(devices) != 1 || devices[0].ID != moved.ID {
-		t.Fatalf("one endpoint must stay one computer, got %#v", devices)
+	if len(devices) != 2 || devices[1].ID != moved.ID {
+		t.Fatalf("each device id is one computer, got %#v", devices)
 	}
 
 	other, err := database.CreateUser("devices-other@example.com", "password123")
@@ -66,7 +65,7 @@ func TestAccountDevicesRegisterOnHelloAndKeepOneRowPerComputer(t *testing.T) {
 	if _, err := database.HelloAccountDevice(ctx, other.ID, "", moved); err != nil {
 		t.Fatalf("another account may say hello from the same computer: %v", err)
 	}
-	if devices, _ := database.AccountDevices(ctx, user.ID); len(devices) != 1 {
+	if devices, _ := database.AccountDevices(ctx, user.ID); len(devices) != 2 {
 		t.Fatalf("another account's hello changed this account's devices: %#v", devices)
 	}
 	if devices, _ := database.AccountDevices(ctx, other.ID); len(devices) != 1 {
@@ -74,7 +73,7 @@ func TestAccountDevicesRegisterOnHelloAndKeepOneRowPerComputer(t *testing.T) {
 	}
 }
 
-func TestAccountDevicesRefuseWhatIsNotAComputer(t *testing.T) {
+func TestAccountDevicesRefuseWhatIsNotADevice(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
 	user, err := database.CreateUser("devices-invalid@example.com", "password123")
@@ -82,12 +81,10 @@ func TestAccountDevicesRefuseWhatIsNotAComputer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*AccountDevice){
-		"id":          func(d *AccountDevice) { d.ID = "laptop" },
-		"empty name":  func(d *AccountDevice) { d.Name = " " },
-		"long name":   func(d *AccountDevice) { d.Name = strings.Repeat("a", 65) },
-		"platform":    func(d *AccountDevice) { d.Platform = "ios" },
-		"short key":   func(d *AccountDevice) { d.EndpointID = strings.Repeat("ab", 16) },
-		"not hex key": func(d *AccountDevice) { d.EndpointID = strings.Repeat("zz", 32) },
+		"id":         func(d *AccountDevice) { d.ID = "laptop" },
+		"empty name": func(d *AccountDevice) { d.Name = " " },
+		"long name":  func(d *AccountDevice) { d.Name = strings.Repeat("a", 65) },
+		"platform":   func(d *AccountDevice) { d.Platform = "freebsd" },
 	} {
 		device := testDevice(1)
 		change(&device)
@@ -97,6 +94,25 @@ func TestAccountDevicesRefuseWhatIsNotAComputer(t *testing.T) {
 	}
 	if devices, _ := database.AccountDevices(ctx, user.ID); len(devices) != 0 {
 		t.Fatalf("invalid hellos stored devices: %#v", devices)
+	}
+}
+
+func TestPhonesAreDevicesToo(t *testing.T) {
+	database := openTestDatabase(t)
+	ctx := context.Background()
+	user, err := database.CreateUser("devices-phones@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, platform := range []string{"ios", "android"} {
+		device := testDevice(index + 1)
+		device.Platform = platform
+		if stored, err := database.HelloAccountDevice(ctx, user.ID, "", device); err != nil || stored.Platform != platform {
+			t.Fatalf("a hello from %s = %+v, %v", platform, stored, err)
+		}
+	}
+	if devices, _ := database.AccountDevices(ctx, user.ID); len(devices) != 2 {
+		t.Fatalf("phones stored %#v", devices)
 	}
 }
 
@@ -129,12 +145,6 @@ func TestAccountDevicesFollowTheAccountsDeviceLimit(t *testing.T) {
 	if _, err := database.HelloAccountDevice(ctx, user.ID, "", testDevice(2)); err != nil {
 		t.Fatalf("a known computer at the limit must still say hello: %v", err)
 	}
-	replaced := testDevice(3)
-	replaced.EndpointID = testDevice(2).EndpointID
-	if _, err := database.HelloAccountDevice(ctx, user.ID, "", replaced); err != nil {
-		t.Fatalf("a computer that keeps its key under a new id takes its old place: %v", err)
-	}
-
 	if err := database.SetAccountLimits(ctx, user.ID, AccountLimits{}); err != nil {
 		t.Fatal(err)
 	}
@@ -154,11 +164,11 @@ func TestRemovingAnAccountDeviceSignsItOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	hash := security.HashToken("devices-remove-session")
-	if err := database.CreateSession(hash, user.ID); err != nil {
+	if err := database.CreateSession(hash, user.ID, testkit.TestThumbprint); err != nil {
 		t.Fatal(err)
 	}
 	keep := security.HashToken("devices-keep-session")
-	if err := database.CreateSession(keep, user.ID); err != nil {
+	if err := database.CreateSession(keep, user.ID, testkit.TestThumbprint); err != nil {
 		t.Fatal(err)
 	}
 	sessionID := security.SessionPublicIDFromHash(hash)
@@ -181,7 +191,7 @@ func TestRemovingAnAccountDeviceSignsItOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RemoveAccountDevice() error = %v", err)
 	}
-	if !removed.SignedOut || removed.SessionID != sessionID || removed.EndpointID != testDevice(1).EndpointID {
+	if !removed.SignedOut || removed.SessionID != sessionID {
 		t.Fatalf("removed = %#v", removed)
 	}
 	TestingClearSessionCache()

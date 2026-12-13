@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -10,29 +11,29 @@ import (
 )
 
 type AgentThreadMessage struct {
-	ID            string     `json:"id"`
-	Seq           int64      `json:"seq"`
-	ThreadID      string     `json:"thread_id"`
-	SenderUserID  string     `json:"sender_user_id"`
-	RunnerUserID  *string    `json:"runner_user_id"`
-	Kind          string     `json:"kind"`
-	ReplyTo       *string    `json:"reply_to"`
-	Epoch         *int64     `json:"epoch"`
-	Sealed        []byte     `json:"sealed"`
-	ClientNonce   string     `json:"client_nonce,omitempty"`
-	TurnNonce     string     `json:"turn_nonce,omitempty"`
-	ToTurnNonce   string     `json:"to_turn_nonce,omitempty"`
-	FolderVersion *int64     `json:"folder_version,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	EditedAt      *time.Time `json:"edited_at"`
-	StoppedBy     *string    `json:"stopped_by"`
+	ID            string          `json:"id"`
+	Seq           int64           `json:"seq"`
+	ThreadID      string          `json:"thread_id"`
+	SenderUserID  string          `json:"sender_user_id"`
+	RunnerUserID  *string         `json:"runner_user_id"`
+	Kind          string          `json:"kind"`
+	ReplyTo       *string         `json:"reply_to"`
+	Body          json.RawMessage `json:"body"`
+	ClientNonce   string          `json:"client_nonce,omitempty"`
+	TurnNonce     string          `json:"turn_nonce,omitempty"`
+	ToTurnNonce   string          `json:"to_turn_nonce,omitempty"`
+	FolderVersion *int64          `json:"folder_version,omitempty"`
+	CreatedAt     time.Time       `json:"created_at"`
+	EditedAt      *time.Time      `json:"edited_at"`
+	StoppedBy     *string         `json:"stopped_by"`
 }
 
 type AgentSend struct {
-	Epoch        int64
-	Sealed       []byte
+	Body         json.RawMessage
 	ClientNonce  string
 	ConnectionID string
+	Target       string
+	SenderDevice string
 }
 
 type AgentSent struct {
@@ -42,43 +43,47 @@ type AgentSent struct {
 }
 
 type AgentTurn struct {
-	Epoch        int64
-	Sealed       []byte
+	Body         json.RawMessage
 	TurnNonce    string
 	ConnectionID string
 	ReplyTo      string
 	Done         bool
+	Outcome      string
+	LimitedUntil *time.Time
 }
 
 type AgentSession struct {
-	Epoch   *int64 `json:"epoch"`
-	Sealed  []byte `json:"sealed"`
-	Version int64  `json:"version"`
+	Body    json.RawMessage `json:"body"`
+	Version int64           `json:"version"`
 }
 
 type AgentSessionWrite struct {
-	Epoch        int64
-	Sealed       []byte
+	Body         json.RawMessage
 	Version      int64
 	Expected     int64
 	ConnectionID string
 }
 
-const agentMessageColumns = `id,seq,thread_id,sender_user_id,runner_user_id,kind,reply_to,epoch,sealed,client_nonce,created_at,edited_at,stopped_by,COALESCE(move_to,''),move_version`
+const agentMessageColumns = `id,seq,thread_id,sender_user_id,runner_user_id,kind,reply_to,body,client_nonce,created_at,edited_at,stopped_by,COALESCE(move_to,''),move_version`
 
-func scanAgentMessage(row interface{ Scan(...any) error }) (*AgentThreadMessage, error) {
+func (db *Database) scanAgentMessage(row interface{ Scan(...any) error }) (*AgentThreadMessage, error) {
 	message := &AgentThreadMessage{}
+	var stored []byte
 	err := row.Scan(&message.ID, &message.Seq, &message.ThreadID, &message.SenderUserID, &message.RunnerUserID, &message.Kind,
-		&message.ReplyTo, &message.Epoch, &message.Sealed, &message.ClientNonce, &message.CreatedAt, &message.EditedAt, &message.StoppedBy,
+		&message.ReplyTo, &stored, &message.ClientNonce, &message.CreatedAt, &message.EditedAt, &message.StoppedBy,
 		&message.ToTurnNonce, &message.FolderVersion)
+	if err != nil {
+		return message, err
+	}
 	if message.Kind == "agent" {
 		message.TurnNonce, message.ClientNonce = message.ClientNonce, ""
 	}
+	message.Body, err = db.openAtRest("space_agent_messages", "body", message.ID, stored)
 	return message, err
 }
 
-func agentMessageByNonceTx(ctx context.Context, tx *sql.Tx, threadID, userID, nonce string) (*AgentThreadMessage, error) {
-	message, err := scanAgentMessage(tx.QueryRowContext(ctx, `SELECT `+agentMessageColumns+` FROM space_agent_messages
+func (db *Database) agentMessageByNonceTx(ctx context.Context, tx *sql.Tx, threadID, userID, nonce string) (*AgentThreadMessage, error) {
+	message, err := db.scanAgentMessage(tx.QueryRowContext(ctx, `SELECT `+agentMessageColumns+` FROM space_agent_messages
 		WHERE thread_id=$1 AND sender_user_id=$2 AND client_nonce=$3`, threadID, userID, nonce))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -86,7 +91,7 @@ func agentMessageByNonceTx(ctx context.Context, tx *sql.Tx, threadID, userID, no
 	return message, err
 }
 
-func insertAgentMessageTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, threadID string, message *AgentThreadMessage) error {
+func (db *Database) insertAgentMessageTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, threadID string, message *AgentThreadMessage) error {
 	message.ID = "agent_message_" + uuid.NewString()
 	message.ThreadID = threadID
 	nonce := message.ClientNonce
@@ -94,13 +99,19 @@ func insertAgentMessageTx(ctx context.Context, tx *sql.Tx, channel *agentChannel
 		nonce = message.TurnNonce
 	}
 	var moveTo *string
+	var stored []byte
 	if message.Kind == "move" {
 		moveTo = &message.ToTurnNonce
+	} else {
+		var err error
+		if stored, err = db.sealAtRest("space_agent_messages", "body", message.ID, message.Body); err != nil {
+			return err
+		}
 	}
-	if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_messages(id,thread_id,space_id,sender_user_id,runner_user_id,kind,reply_to,epoch,sealed,client_nonce,stopped_by,move_to,move_version)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING seq,created_at`,
+	if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_messages(id,thread_id,space_id,sender_user_id,runner_user_id,kind,reply_to,body,client_nonce,stopped_by,move_to,move_version)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING seq,created_at`,
 		message.ID, threadID, channel.spaceID, message.SenderUserID, message.RunnerUserID, message.Kind, message.ReplyTo,
-		message.Epoch, message.Sealed, nonce, message.StoppedBy, moveTo, message.FolderVersion).Scan(&message.Seq, &message.CreatedAt); err != nil {
+		stored, nonce, message.StoppedBy, moveTo, message.FolderVersion).Scan(&message.Seq, &message.CreatedAt); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE space_agent_threads SET last_seq=GREATEST(last_seq,$2),updated_at=now() WHERE id=$1`, threadID, message.Seq); err != nil {
@@ -135,7 +146,7 @@ func (db *Database) AgentThreadMessages(ctx context.Context, userID, spaceID, co
 		}
 		defer rows.Close()
 		for rows.Next() {
-			message, err := scanAgentMessage(rows)
+			message, err := db.scanAgentMessage(rows)
 			if err != nil {
 				return err
 			}
@@ -148,7 +159,7 @@ func (db *Database) AgentThreadMessages(ctx context.Context, userID, spaceID, co
 
 func (db *Database) SendAgentThreadMessage(ctx context.Context, userID, spaceID, conversationID, threadID string, in AgentSend, conns AgentConnections) (AgentSent, error) {
 	var out AgentSent
-	epoch, err := ChannelSealedEpoch(in.Epoch, in.Sealed, MaxAgentMessageBytes)
+	body, err := cleanAgentBody(in.Body, MaxAgentMessageBytes)
 	if err != nil {
 		return out, err
 	}
@@ -162,15 +173,16 @@ func (db *Database) SendAgentThreadMessage(ctx context.Context, userID, spaceID,
 			return err
 		}
 		if !channel.canSend {
-			return ErrSpaceForbidden
+			return channel.sendRefused()
 		}
 		if thread.importing {
 			return ErrAgentImporting
 		}
-		if err := requireWritableEpochTx(ctx, tx, channel.projectID, epoch); err != nil {
+		target, err := agentQueueTargetTx(ctx, tx, userID, in.SenderDevice, in.Target, false)
+		if err != nil {
 			return err
 		}
-		if out.Message, err = agentMessageByNonceTx(ctx, tx, threadID, userID, nonce); err != nil || out.Message != nil {
+		if out.Message, err = db.agentMessageByNonceTx(ctx, tx, threadID, userID, nonce); err != nil || out.Message != nil {
 			if out.Message != nil {
 				lease, err := agentLeaseTx(ctx, tx, threadID)
 				out.Lease = lease != nil && lease.messageID == out.Message.ID && lease.connectionID == in.ConnectionID
@@ -178,7 +190,7 @@ func (db *Database) SendAgentThreadMessage(ctx context.Context, userID, spaceID,
 			}
 			return err
 		}
-		if out.Queued, err = agentQueueEntryByNonceTx(ctx, tx, threadID, userID, nonce); err != nil || out.Queued != nil {
+		if out.Queued, err = db.agentQueueEntryByNonceTx(ctx, tx, threadID, userID, nonce); err != nil || out.Queued != nil {
 			return err
 		}
 		lease, err := liveAgentLeaseTx(ctx, tx, channel, threadID, conns)
@@ -189,19 +201,19 @@ func (db *Database) SendAgentThreadMessage(ctx context.Context, userID, spaceID,
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_agent_queue WHERE thread_id=$1`, threadID).Scan(&waiting); err != nil {
 			return err
 		}
-		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(in.Sealed))); err != nil {
+		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(body)+atRestOverhead)); err != nil {
 			return err
 		}
-		if lease == nil && waiting == 0 && in.ConnectionID != "" && conns != nil && conns.Live(userID, in.ConnectionID) {
-			message := &AgentThreadMessage{SenderUserID: userID, Kind: "person", Epoch: &in.Epoch, Sealed: in.Sealed, ClientNonce: nonce}
-			if err := insertAgentMessageTx(ctx, tx, channel, threadID, message); err != nil {
+		if target == nil && lease == nil && waiting == 0 && in.ConnectionID != "" && conns != nil && conns.Live(userID, in.ConnectionID) {
+			message := &AgentThreadMessage{SenderUserID: userID, Kind: "person", Body: body, ClientNonce: nonce}
+			if err := db.insertAgentMessageTx(ctx, tx, channel, threadID, message); err != nil {
 				return err
 			}
 			out.Message, out.Lease = message, true
 			return grantAgentLeaseTx(ctx, tx, channel, threadID, userID, in.ConnectionID, message.ID)
 		}
-		entry := &AgentQueueEntry{SenderUserID: userID, Epoch: in.Epoch, Sealed: in.Sealed, ClientNonce: nonce}
-		if err := insertAgentQueueEntryTx(ctx, tx, channel, threadID, entry); err != nil {
+		entry := &AgentQueueEntry{SenderUserID: userID, Body: body, ClientNonce: nonce, Target: target}
+		if err := db.insertAgentQueueEntryTx(ctx, tx, channel, threadID, entry); err != nil {
 			return err
 		}
 		out.Queued = entry
@@ -227,12 +239,15 @@ func heldAgentLeaseTx(ctx context.Context, tx *sql.Tx, threadID, userID, connect
 func (db *Database) PostAgentTurn(ctx context.Context, userID, spaceID, conversationID, threadID string, in AgentTurn) (*AgentThreadMessage, bool, error) {
 	var out *AgentThreadMessage
 	released := false
-	epoch, err := ChannelSealedEpoch(in.Epoch, in.Sealed, MaxAgentTurnBytes)
+	body, err := cleanAgentBody(in.Body, MaxAgentTurnBytes)
 	if err != nil {
 		return nil, false, err
 	}
 	nonce, err := cleanAgentNonce(in.TurnNonce)
 	if err != nil {
+		return nil, false, err
+	}
+	if err := cleanAgentTurnOutcome(in); err != nil {
 		return nil, false, err
 	}
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
@@ -241,12 +256,9 @@ func (db *Database) PostAgentTurn(ctx context.Context, userID, spaceID, conversa
 			return err
 		}
 		if !channel.canSend {
-			return ErrSpaceForbidden
+			return channel.sendRefused()
 		}
-		if err := requireWritableEpochTx(ctx, tx, channel.projectID, epoch); err != nil {
-			return err
-		}
-		if out, err = agentMessageByNonceTx(ctx, tx, threadID, userID, nonce); err != nil || out != nil {
+		if out, err = db.agentMessageByNonceTx(ctx, tx, threadID, userID, nonce); err != nil || out != nil {
 			return err
 		}
 		lease, err := heldAgentLeaseTx(ctx, tx, threadID, userID, in.ConnectionID)
@@ -262,18 +274,21 @@ func (db *Database) PostAgentTurn(ctx context.Context, userID, spaceID, conversa
 		if lease.turnID.Valid {
 			return ErrAgentTurnStored
 		}
-		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(in.Sealed))); err != nil {
+		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(body)+atRestOverhead)); err != nil {
 			return err
 		}
 		out = &AgentThreadMessage{SenderUserID: userID, RunnerUserID: &userID, Kind: "agent", ReplyTo: &lease.messageID,
-			Epoch: &in.Epoch, Sealed: in.Sealed, TurnNonce: nonce}
+			Body: body, TurnNonce: nonce}
 		if in.Done && lease.stoppedBy.Valid {
 			out.StoppedBy = &lease.stoppedBy.String
 		}
-		if err := insertAgentMessageTx(ctx, tx, channel, threadID, out); err != nil {
+		if err := db.insertAgentMessageTx(ctx, tx, channel, threadID, out); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_agent_leases SET turn_id=$2 WHERE thread_id=$1`, threadID, out.ID); err != nil {
+			return err
+		}
+		if err := storeAgentTurnOutcomeTx(ctx, tx, channel, userID, threadID, lease, in); err != nil {
 			return err
 		}
 		if in.Done {
@@ -287,8 +302,15 @@ func (db *Database) PostAgentTurn(ctx context.Context, userID, spaceID, conversa
 func (db *Database) UpdateAgentTurn(ctx context.Context, userID, spaceID, conversationID, threadID, turnID string, in AgentTurn) (*AgentThreadMessage, bool, error) {
 	var out *AgentThreadMessage
 	released := false
-	epoch, err := ChannelSealedEpoch(in.Epoch, in.Sealed, MaxAgentTurnBytes)
+	body, err := cleanAgentBody(in.Body, MaxAgentTurnBytes)
 	if err != nil {
+		return nil, false, err
+	}
+	stored, err := db.sealAtRest("space_agent_messages", "body", turnID, body)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := cleanAgentTurnOutcome(in); err != nil {
 		return nil, false, err
 	}
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
@@ -297,10 +319,7 @@ func (db *Database) UpdateAgentTurn(ctx context.Context, userID, spaceID, conver
 			return err
 		}
 		if !channel.canSend {
-			return ErrSpaceForbidden
-		}
-		if err := requireWritableEpochTx(ctx, tx, channel.projectID, epoch); err != nil {
-			return err
+			return channel.sendRefused()
 		}
 		lease, err := heldAgentLeaseTx(ctx, tx, threadID, userID, in.ConnectionID)
 		if err != nil {
@@ -310,18 +329,18 @@ func (db *Database) UpdateAgentTurn(ctx context.Context, userID, spaceID, conver
 			return ErrAgentNotRunner
 		}
 		var previous int64
-		if err := tx.QueryRowContext(ctx, `SELECT octet_length(sealed) FROM space_agent_messages WHERE id=$1`, turnID).Scan(&previous); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT octet_length(body) FROM space_agent_messages WHERE id=$1`, turnID).Scan(&previous); err != nil {
 			return err
 		}
-		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(in.Sealed))-previous); err != nil {
+		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(stored))-previous); err != nil {
 			return err
 		}
 		var stoppedBy *string
 		if in.Done && lease.stoppedBy.Valid {
 			stoppedBy = &lease.stoppedBy.String
 		}
-		if out, err = scanAgentMessage(tx.QueryRowContext(ctx, `UPDATE space_agent_messages SET epoch=$2,sealed=$3,edited_at=now(),
-			stopped_by=COALESCE($4,stopped_by) WHERE id=$1 RETURNING `+agentMessageColumns, turnID, in.Epoch, in.Sealed, stoppedBy)); err != nil {
+		if out, err = db.scanAgentMessage(tx.QueryRowContext(ctx, `UPDATE space_agent_messages SET body=$2,edited_at=now(),
+			stopped_by=COALESCE($3,stopped_by) WHERE id=$1 RETURNING `+agentMessageColumns, turnID, stored, stoppedBy)); err != nil {
 			return err
 		}
 		if err := syncAgentThreadStorageTx(ctx, tx, spaceID, threadID, userID); err != nil {
@@ -329,6 +348,9 @@ func (db *Database) UpdateAgentTurn(ctx context.Context, userID, spaceID, conver
 		}
 		if err := recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.message_updated", threadID,
 			map[string]any{"id": out.ID, "seq": out.Seq}); err != nil {
+			return err
+		}
+		if err := storeAgentTurnOutcomeTx(ctx, tx, channel, userID, threadID, lease, in); err != nil {
 			return err
 		}
 		if in.Done {
@@ -345,15 +367,25 @@ func (db *Database) AgentThreadSession(ctx context.Context, userID, spaceID, con
 		if _, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, `SELECT session_epoch,session_sealed,session_version FROM space_agent_threads WHERE id=$1`, threadID).
-			Scan(&out.Epoch, &out.Sealed, &out.Version)
+		var stored []byte
+		if err := tx.QueryRowContext(ctx, `SELECT session_state,session_version FROM space_agent_threads WHERE id=$1`, threadID).
+			Scan(&stored, &out.Version); err != nil {
+			return err
+		}
+		var err error
+		out.Body, err = db.openAtRest("space_agent_threads", "session_state", threadID, stored)
+		return err
 	})
 	return out, err
 }
 
 func (db *Database) PutAgentThreadSession(ctx context.Context, userID, spaceID, conversationID, threadID string, in AgentSessionWrite) (int64, error) {
 	next := int64(0)
-	sealedEpoch, err := ChannelSealedEpoch(in.Epoch, in.Sealed, MaxAgentSessionBytes)
+	body, err := cleanAgentBody(in.Body, MaxAgentSessionBytes)
+	if err != nil {
+		return 0, err
+	}
+	stored, err := db.sealAtRest("space_agent_threads", "session_state", threadID, body)
 	if err != nil {
 		return 0, err
 	}
@@ -365,26 +397,26 @@ func (db *Database) PutAgentThreadSession(ctx context.Context, userID, spaceID, 
 		if err != nil {
 			return err
 		}
-		if err := requireWritableEpochTx(ctx, tx, channel.projectID, sealedEpoch); err != nil {
-			return err
+		if channel.outsider {
+			return ErrAgentProjectMember
 		}
 		if _, err := heldAgentLeaseTx(ctx, tx, threadID, userID, in.ConnectionID); err != nil {
 			return err
 		}
 		var current, previous int64
 		var previousBy sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT session_version,COALESCE(octet_length(session_sealed),0),session_by FROM space_agent_threads WHERE id=$1`,
+		if err := tx.QueryRowContext(ctx, `SELECT session_version,COALESCE(octet_length(session_state),0),session_by FROM space_agent_threads WHERE id=$1`,
 			threadID).Scan(&current, &previous, &previousBy); err != nil {
 			return err
 		}
 		if in.Expected != current {
 			return AgentSessionStaleError{Version: current}
 		}
-		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(in.Sealed))-previous); err != nil {
+		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(stored))-previous); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `UPDATE space_agent_threads SET session_epoch=$2,session_sealed=$3,session_by=$4,
-			session_version=$5,updated_at=now() WHERE id=$1 RETURNING session_version`, threadID, in.Epoch, in.Sealed, userID, in.Version).Scan(&next); err != nil {
+		if err := tx.QueryRowContext(ctx, `UPDATE space_agent_threads SET session_state=$2,session_by=$3,
+			session_version=$4,updated_at=now() WHERE id=$1 RETURNING session_version`, threadID, stored, userID, in.Version).Scan(&next); err != nil {
 			return err
 		}
 		if err := syncAgentThreadStorageTx(ctx, tx, spaceID, threadID, userID); err != nil {

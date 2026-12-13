@@ -17,11 +17,11 @@ func (db *Database) UpdateSpaceConversation(ctx context.Context, userID, spaceID
 		if err != nil {
 			return err
 		}
-		var createdByUserID, conversationKind string
+		var createdByUserID, conversationKind, audience string
 		if err := tx.QueryRowContext(ctx,
-			`SELECT created_by_user_id,kind FROM space_conversations WHERE id=$1 AND space_id=$2 FOR UPDATE`,
+			`SELECT COALESCE(created_by_user_id,''),kind,audience FROM space_conversations WHERE id=$1 AND space_id=$2 FOR UPDATE`,
 			conversationID, spaceID,
-		).Scan(&createdByUserID, &conversationKind); err != nil {
+		).Scan(&createdByUserID, &conversationKind, &audience); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrSpaceNotFound
 			}
@@ -34,15 +34,26 @@ func (db *Database) UpdateSpaceConversation(ctx context.Context, userID, spaceID
 		if !permissions.Has(PermissionMessagesRead) {
 			return ErrSpaceNotFound
 		}
-		if !isChannelKind(conversationKind) || !permissions.Has(PermissionChannelsManage) {
+		if !permissions.Has(PermissionChannelsManage) {
 			return ErrSpaceForbidden
 		}
 		out.CreatedByUserID = createdByUserID
 		out.Kind = conversationKind
+		out.Audience = audience
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE space_conversations SET title=$1, updated_at=NOW() WHERE id=$2 AND space_id=$3`,
 			title, conversationID, spaceID,
 		); err != nil {
+			return err
+		}
+		if !rolesApply(audience) {
+			if err := recordPrivateConversationEventTx(ctx, tx, spaceID, userID, "conversation.updated", conversationID); err != nil {
+				return err
+			}
+			loaded, err := viewedConversationTx(ctx, tx, access, spaceID, conversationID)
+			if err == nil {
+				out = loaded
+			}
 			return err
 		}
 		if err := tx.QueryRowContext(ctx,

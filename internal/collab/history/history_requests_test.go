@@ -79,7 +79,7 @@ func newHistoryWorld(t *testing.T, days int) *historyWorld {
 func (w *historyWorld) open(t *testing.T, token string) (*conn, *collab.Session) {
 	t.Helper()
 	client := &conn{frames: make(chan wire.Frame, 1024)}
-	session := w.rooms.Open(client, token)
+	session := w.rooms.Open(client, admit.TokenCredential(token))
 	session.Receive(wire.TextFrame(map[string]any{"type": "open", "v": 1, "space": "sp", "key": "notes", "options": map[string]any{"history": true}}))
 	select {
 	case <-session.Opened():
@@ -169,7 +169,7 @@ func TestRestoringKeepsTheCurrentDocumentAsAVersionFirst(t *testing.T) {
 	w.seed(time.Now().Add(-time.Hour), "v_first", "First")
 	client, session := w.open(t, "person")
 	ctx := context.Background()
-	if err := w.rooms.Change(ctx, "person", "sp", "notes", update(t, ydoc.New(true), "Now"), nil); err != nil {
+	if err := w.rooms.Change(ctx, admit.TokenCredential("person"), "sp", "notes", update(t, ydoc.New(true), "Now"), nil); err != nil {
 		t.Fatal(err)
 	}
 	ask(session, "restore", 1, "v_first")
@@ -186,7 +186,7 @@ func TestRestoringKeepsTheCurrentDocumentAsAVersionFirst(t *testing.T) {
 	if title, _ := doc.Text("title"); title.String() != "Now" {
 		t.Fatalf("the kept version holds %q", title.String())
 	}
-	content, err := w.rooms.Read(ctx, "person", "sp", "notes", true)
+	content, err := w.rooms.Read(ctx, admit.TokenCredential("person"), "sp", "notes", true)
 	if err != nil || content.JSON["title"] != "First" {
 		t.Fatalf("after restore %v %v", content.JSON, err)
 	}

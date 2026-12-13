@@ -9,7 +9,6 @@ import (
 
 const badSetupKey = "misty_setup_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-
 func redeemFrom(s *apitest.Server, address string, headers apitest.Header) apitest.Response {
 	client := s.Anonymous()
 	client.Address = address
@@ -72,7 +71,7 @@ func TestServerAlertsAreForTheServerOwnerOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	signedIn := s.Anonymous()
-	signedIn.Bearer = bearerFor(t, s, owner.ID)
+	signInDirectly(t, s, signedIn, owner.ID)
 
 	s.Anonymous().Do(http.MethodGet, "/v1/server/alerts", nil).Want(http.StatusUnauthorized)
 	ana.Do(http.MethodGet, "/v1/server/alerts", nil).Want(http.StatusForbidden)

@@ -68,12 +68,14 @@ services:
     logging: {driver: local, options: {max-size: "10m", max-file: "3"}}
     restart: unless-stopped
     # Secrets only: the R2 keys, the metrics token, the Google client, Mailjet's keys while
-    # MISTY_EMAIL is on, and the keys you make once.
+    # MISTY_EMAIL is on, the APNs settings in apns.env, and the keys you make once.
     env_file:
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/storage.env
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/observability.env
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/oauth.env
       - path: ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/mailjet.env
+        required: false
+      - path: ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/apns.env
         required: false
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/spaces.env
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/misty.env

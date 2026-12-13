@@ -105,9 +105,10 @@ func (w *LiveKitRoomWatcher) removeFromRooms(ctx context.Context, prefix string,
 }
 
 func (w *LiveKitRoomWatcher) dropFromRoom(ctx context.Context, room, identity string) error {
+	reason := "space"
 	if err := w.call(ctx, "UpdateParticipant", room, map[string]any{
 		"room": room, "identity": identity,
-		"attributes": map[string]string{callRemovedAttribute: "space"},
+		"attributes": map[string]string{callRemovedAttribute: reason},
 	}, nil); err != nil {
 		log.Printf("calls: mark %q as removed from %q: %v", identity, room, err)
 	}
@@ -116,6 +117,31 @@ func (w *LiveKitRoomWatcher) dropFromRoom(ctx context.Context, room, identity st
 		return fmt.Errorf("remove %q from %q: %w", identity, room, err)
 	}
 	return nil
+}
+
+func (w *LiveKitRoomWatcher) endCallsBetween(ctx context.Context, prefix string, people []string) error {
+	if w == nil || len(people) < 2 {
+		return nil
+	}
+	rooms, err := w.roomsWithPrefix(ctx, prefix)
+	if err != nil {
+		return err
+	}
+	return eachCallRoom(ctx, rooms, func(ctx context.Context, room string) error {
+		present, err := w.identitiesIn(ctx, room)
+		if err != nil {
+			return fmt.Errorf("list participants of %q: %w", room, err)
+		}
+		for _, person := range people {
+			if !present[person] {
+				return nil
+			}
+		}
+		if err := w.call(ctx, "DeleteRoom", room, map[string]any{"room": room}, nil); err != nil {
+			return fmt.Errorf("delete room %q: %w", room, err)
+		}
+		return nil
+	})
 }
 
 func (w *LiveKitRoomWatcher) deleteRoomIfOpen(ctx context.Context, room string) error {
@@ -146,14 +172,32 @@ func (w *LiveKitRoomWatcher) prepareCallRoom(ctx context.Context, room, userID s
 	if w == nil {
 		return nil, false, nil
 	}
-	if err := w.call(ctx, "CreateRoom", room, map[string]any{
-		"name": room, "max_participants": most, "empty_timeout": 30, "departure_timeout": 20,
-	}, nil); err != nil {
-		return nil, false, fmt.Errorf("create room %q: %w", room, err)
+	var (
+		createErr error
+		present   map[string]bool
+		listErr   error
+		wg        sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		createErr = w.call(ctx, "CreateRoom", room, map[string]any{
+			"name": room, "max_participants": most, "empty_timeout": 30, "departure_timeout": 20,
+		}, nil)
+	}()
+	go func() {
+		defer wg.Done()
+		present, listErr = w.identitiesIn(ctx, room)
+	}()
+	wg.Wait()
+	if createErr != nil {
+		return nil, false, fmt.Errorf("create room %q: %w", room, createErr)
 	}
-	present, err := w.identitiesIn(ctx, room)
-	if err != nil {
-		return nil, false, fmt.Errorf("list participants of %q: %w", room, err)
+	if listErr != nil {
+		if liveKitRoomMissing(listErr) {
+			return []string{}, false, nil
+		}
+		return nil, false, fmt.Errorf("list participants of %q: %w", room, listErr)
 	}
 	others := []string{}
 	for identity := range present {
@@ -163,4 +207,27 @@ func (w *LiveKitRoomWatcher) prepareCallRoom(ctx context.Context, room, userID s
 	}
 	sort.Strings(others)
 	return others, len(others) >= most, nil
+}
+
+func (w *LiveKitRoomWatcher) removeFromRoom(ctx context.Context, room string, identities []string) error {
+	if w == nil || room == "" || len(identities) == 0 {
+		return nil
+	}
+	present, err := w.identitiesIn(ctx, room)
+	if liveKitRoomMissing(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("list participants of %q: %w", room, err)
+	}
+	var failed error
+	for _, identity := range identities {
+		if !present[identity] {
+			continue
+		}
+		if err := w.dropFromRoom(ctx, room, identity); err != nil && !liveKitRoomMissing(err) {
+			failed = err
+		}
+	}
+	return failed
 }

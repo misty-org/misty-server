@@ -4,17 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/lib/pq"
-
-	"github.com/misty-org/misty-server/internal/seals"
 )
 
 const (
-	MaxAgentThreadMetaBytes     = 8 << 10
+	MaxAgentTitleRunes          = 200
 	MaxAgentMessageBytes        = 64 << 10
 	MaxAgentTurnBytes           = 4 << 20
 	MaxAgentSessionBytes        = 256 << 10
@@ -27,16 +27,17 @@ const (
 )
 
 var (
-	ErrAgentNotRunner    = errors.New("this connection doesn't hold the thread's run")
-	ErrAgentTurnStored   = errors.New("this run already stored its turn")
-	ErrAgentThreadBusy   = errors.New("a turn is running in this thread")
-	ErrAgentNotNext      = errors.New("another message waits ahead of this one")
-	ErrAgentNoConnection = errors.New("the run needs one of your live connections")
-	ErrAgentSenderOnline = errors.New("the message's sender is online to run it")
-	ErrAgentMainThread   = errors.New("a channel's main thread stays open")
-	ErrAgentImporting    = errors.New("this thread is still being moved from a computer")
-	ErrAgentNotImporting = errors.New("this thread takes no import")
-	ErrAgentFolderExists = errors.New("this thread already has a folder")
+	ErrAgentNotRunner     = errors.New("this connection doesn't hold the thread's run")
+	ErrAgentTurnStored    = errors.New("this run already stored its turn")
+	ErrAgentThreadBusy    = errors.New("a turn is running in this thread")
+	ErrAgentNotNext       = errors.New("another message waits ahead of this one")
+	ErrAgentNoConnection  = errors.New("the run needs one of your live connections")
+	ErrAgentSenderOnline  = errors.New("the message's sender is online to run it")
+	ErrAgentMainThread    = errors.New("a channel's main thread stays open")
+	ErrAgentImporting     = errors.New("this thread is still being moved from a computer")
+	ErrAgentNotImporting  = errors.New("this thread takes no import")
+	ErrAgentFolderExists  = errors.New("this thread already has a folder")
+	ErrAgentProjectMember = errors.New("the agent lives in a Project you aren't a member of")
 )
 
 type AgentSessionStaleError struct{ Version int64 }
@@ -58,8 +59,8 @@ type AgentThread struct {
 	Open           bool      `json:"open"`
 	Imported       bool      `json:"imported"`
 	Importing      bool      `json:"importing"`
-	Epoch          *int64    `json:"epoch"`
-	Sealed         []byte    `json:"sealed"`
+	Title          *string   `json:"title"`
+	TitleBy        *string   `json:"title_by"`
 	SessionVersion int64     `json:"session_version"`
 	LastSeq        int64     `json:"last_seq"`
 	ReadSeq        int64     `json:"read_seq"`
@@ -74,19 +75,46 @@ type AgentThreadInput struct {
 	Open     bool
 	Imported bool
 	Members  []string
-	Epoch    int64
-	Sealed   []byte
+	Title    *string
 }
 
 type AgentThreadPatch struct {
-	Open   *bool
-	Epoch  *int64
-	Sealed []byte
+	Open  *bool
+	Title *string
 }
 
 type agentChannel struct {
 	spaceID, conversationID, projectID string
-	canSend, manage, pins              bool
+	canSend, manage, pins, outsider    bool
+}
+
+func (c *agentChannel) sendRefused() error {
+	if c.outsider {
+		return ErrAgentProjectMember
+	}
+	return ErrSpaceForbidden
+}
+
+func agentProjectOutsiderSQL(projectColumn, userParam string) string {
+	return projectColumn + ` IS NOT NULL AND NOT ` + fmt.Sprintf(projectMemberSQL, projectColumn, userParam)
+}
+
+func agentProjectMemberTx(ctx context.Context, tx *sql.Tx, userID, projectID string) (bool, error) {
+	if projectID == "" {
+		return true, nil
+	}
+	hidden, err := projectHiddenTx(ctx, tx, nil, userID, projectID)
+	return !hidden, err
+}
+
+func agentProjectOutsiderTx(ctx context.Context, tx *sql.Tx, userID, spaceID, agentID string) (bool, error) {
+	var outsider bool
+	err := tx.QueryRowContext(ctx, `SELECT `+agentProjectOutsiderSQL("a.project_id", "$3")+`
+		FROM space_agents a WHERE a.space_id=$1 AND a.agent_id=$2`, spaceID, agentID, userID).Scan(&outsider)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return outsider, err
 }
 
 type agentThreadRow struct {
@@ -94,12 +122,23 @@ type agentThreadRow struct {
 	main, open, imported, importing bool
 }
 
-func ChannelSealedEpoch(epoch int64, sealed []byte, limit int) (uint64, error) {
-	got, ok := seals.ChannelEpoch(sealed)
-	if !ok || epoch < 0 || got != uint64(epoch) || len(sealed) > limit {
-		return 0, ErrSpaceInvalid
+func cleanAgentTitle(raw *string) (*string, error) {
+	if raw == nil {
+		return nil, nil
 	}
-	return got, nil
+	title := strings.TrimSpace(*raw)
+	if !utf8.ValidString(title) || utf8.RuneCountInString(title) > MaxAgentTitleRunes {
+		return nil, ErrSpaceInvalid
+	}
+	for _, r := range title {
+		if unicode.IsControl(r) {
+			return nil, ErrSpaceInvalid
+		}
+	}
+	if title == "" {
+		return nil, nil
+	}
+	return &title, nil
 }
 
 func cleanAgentNonce(nonce string) (string, error) {
@@ -125,19 +164,18 @@ func agentChannelTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversati
 		return nil, ErrSpaceNotFound
 	}
 	channel := &agentChannel{spaceID: spaceID, conversationID: conversationID}
-	err = tx.QueryRowContext(ctx, `SELECT a.project_id FROM space_conversations c
-		JOIN space_agents a ON a.space_id=c.space_id AND a.agent_id=c.agent_id
-		WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID).Scan(&channel.projectID)
+	var runnable bool
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(a.project_id,''),a.agent_id IS NOT NULL AND (a.visibility='public' OR a.owner_user_id=$3),
+		COALESCE(`+agentProjectOutsiderSQL("a.project_id", "$3")+`,FALSE)
+		FROM space_conversations c LEFT JOIN space_agents a ON a.space_id=c.space_id AND a.agent_id=c.agent_id
+		WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID, userID).Scan(&channel.projectID, &runnable, &channel.outsider)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSpaceNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	if _, err := projectMemberTx(ctx, tx, channel.projectID, userID); err != nil {
-		return nil, hiddenAsNotFound(err)
-	}
-	channel.canSend = permissions.Has(PermissionMessagesWrite)
+	channel.canSend = runnable && !channel.outsider && permissions.Has(PermissionMessagesWrite)
 	channel.manage = permissions.Has(PermissionChannelsManage)
 	channel.pins = permissions.Has(PermissionMessagesManage)
 	return channel, nil
@@ -148,7 +186,7 @@ func agentThreadAccessTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conve
 	if err != nil {
 		return nil, nil, err
 	}
-	query := `SELECT id,maker_user_id,main,open,imported,imported AND import_done_at IS NULL FROM space_agent_threads WHERE id=$1 AND channel_id=$2`
+	query := `SELECT id,maker_user_id,main,true,imported,imported AND import_done_at IS NULL FROM space_agent_threads WHERE id=$1 AND channel_id=$2`
 	if lock {
 		query += ` FOR UPDATE`
 	}
@@ -160,16 +198,6 @@ func agentThreadAccessTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conve
 	}
 	if err != nil {
 		return nil, nil, err
-	}
-	if !thread.open && thread.makerID != userID {
-		var member bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_agent_thread_members WHERE thread_id=$1 AND user_id=$2)`,
-			threadID, userID).Scan(&member); err != nil {
-			return nil, nil, err
-		}
-		if !member {
-			return nil, nil, ErrSpaceNotFound
-		}
 	}
 	return channel, thread, nil
 }
@@ -187,8 +215,6 @@ func agentThreadReadersTx(ctx context.Context, tx *sql.Tx, threadID string) ([]s
 	rows, err := tx.QueryContext(ctx, `SELECT sm.user_id FROM space_agent_threads t
 		JOIN space_members sm ON sm.space_id=t.space_id
 		WHERE t.id=$1 AND misty_can_read_space_conversation(t.channel_id, sm.user_id)
-		  AND (t.open OR sm.user_id=t.maker_user_id OR EXISTS(SELECT 1 FROM space_agent_thread_members m
-		       WHERE m.thread_id=t.id AND m.user_id=sm.user_id))
 		ORDER BY sm.user_id`, threadID)
 	if err != nil {
 		return nil, err
@@ -232,12 +258,12 @@ func recordAgentThreadEventTx(ctx context.Context, tx *sql.Tx, channel *agentCha
 
 func agentThreadColumns(alias string) string {
 	return alias + `.id,` + alias + `.space_id,` + alias + `.channel_id,` + alias + `.maker_user_id,` + alias + `.main,` + alias + `.open,` +
-		alias + `.epoch,` + alias + `.sealed,` + alias + `.session_version,` + alias + `.last_seq,` + alias + `.created_at,` + alias + `.updated_at`
+		alias + `.title,` + alias + `.title_by,` + alias + `.session_version,` + alias + `.last_seq,` + alias + `.created_at,` + alias + `.updated_at`
 }
 
 func scanAgentThread(row interface{ Scan(...any) error }, thread *AgentThread, extra ...any) error {
 	return row.Scan(append([]any{&thread.ID, &thread.SpaceID, &thread.ConversationID, &thread.MakerUserID, &thread.Main, &thread.Open,
-		&thread.Epoch, &thread.Sealed, &thread.SessionVersion, &thread.LastSeq, &thread.CreatedAt, &thread.UpdatedAt}, extra...)...)
+		&thread.Title, &thread.TitleBy, &thread.SessionVersion, &thread.LastSeq, &thread.CreatedAt, &thread.UpdatedAt}, extra...)...)
 }
 
 func loadAgentThreadTx(ctx context.Context, tx *sql.Tx, userID, threadID string) (AgentThread, error) {
@@ -246,10 +272,10 @@ func loadAgentThreadTx(ctx context.Context, tx *sql.Tx, userID, threadID string)
 		COALESCE((SELECT read_seq FROM space_agent_thread_reads r WHERE r.thread_id=t.id AND r.user_id=$2),0),
 		(SELECT user_id FROM space_agent_leases l WHERE l.thread_id=t.id),
 		(SELECT count(*) FROM space_agent_queue q WHERE q.thread_id=t.id),
-		COALESCE((SELECT array_agg(m.user_id ORDER BY m.user_id) FROM space_agent_thread_members m WHERE m.thread_id=t.id AND NOT t.open),'{}'),
 		t.imported, t.imported AND t.import_done_at IS NULL
 		FROM space_agent_threads t WHERE t.id=$1`, threadID, userID), &thread,
-		&thread.ReadSeq, &thread.LeaseUserID, &thread.Queued, pq.Array(&thread.Members), &thread.Imported, &thread.Importing)
+		&thread.ReadSeq, &thread.LeaseUserID, &thread.Queued, &thread.Imported, &thread.Importing)
+	thread.Open = true
 	return thread, err
 }
 
@@ -260,8 +286,7 @@ func (db *Database) AgentThreads(ctx context.Context, userID, spaceID, conversat
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT t.id FROM space_agent_threads t WHERE t.channel_id=$1
-			AND (t.open OR t.maker_user_id=$2 OR EXISTS(SELECT 1 FROM space_agent_thread_members m WHERE m.thread_id=t.id AND m.user_id=$2))
-			ORDER BY t.main DESC, t.created_at, t.id`, conversationID, userID)
+			ORDER BY t.main DESC, t.created_at, t.id`, conversationID)
 		if err != nil {
 			return err
 		}
@@ -291,17 +316,7 @@ func (db *Database) AgentThreads(ctx context.Context, userID, spaceID, conversat
 
 func (db *Database) CreateAgentThread(ctx context.Context, userID, spaceID, conversationID string, in AgentThreadInput) (AgentThread, error) {
 	var out AgentThread
-	var epoch *int64
-	if in.Sealed != nil {
-		if _, err := ChannelSealedEpoch(in.Epoch, in.Sealed, MaxAgentThreadMetaBytes); err != nil {
-			return out, err
-		}
-		epoch = &in.Epoch
-	}
-	if in.Open && (len(in.Members) > 0 || in.Imported) {
-		return out, ErrSpaceInvalid
-	}
-	members, err := cleanThreadMembers(userID, in.Members)
+	title, err := cleanAgentTitle(in.Title)
 	if err != nil {
 		return out, err
 	}
@@ -311,35 +326,19 @@ func (db *Database) CreateAgentThread(ctx context.Context, userID, spaceID, conv
 			return err
 		}
 		if !channel.canSend {
-			return ErrSpaceForbidden
+			return channel.sendRefused()
 		}
-		if epoch != nil {
-			if err := requireWritableEpochTx(ctx, tx, channel.projectID, uint64(*epoch)); err != nil {
+		var titleBy *string
+		if title != nil {
+			if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(*title))); err != nil {
 				return err
 			}
-			if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(in.Sealed))); err != nil {
-				return err
-			}
-		}
-		if !in.Open {
-			if err := requireChannelReadersTx(ctx, tx, conversationID, members); err != nil {
-				return err
-			}
+			titleBy = &userID
 		}
 		id := "agent_thread_" + uuid.NewString()
-		var sealedBy *string
-		if in.Sealed != nil {
-			sealedBy = &userID
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_threads(id,space_id,channel_id,maker_user_id,open,epoch,sealed,sealed_by,imported)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, spaceID, conversationID, userID, in.Open, epoch, in.Sealed, sealedBy, in.Imported); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_threads(id,space_id,channel_id,maker_user_id,open,title,title_by,imported)
+			VALUES($1,$2,$3,$4,TRUE,$5,$6,$7)`, id, spaceID, conversationID, userID, title, titleBy, in.Imported); err != nil {
 			return err
-		}
-		if !in.Open {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_thread_members(thread_id,user_id) SELECT $1,unnest($2::text[])`,
-				id, pq.Array(members)); err != nil {
-				return err
-			}
 		}
 		if err := syncAgentThreadStorageTx(ctx, tx, spaceID, id, userID); err != nil {
 			return err
@@ -355,15 +354,11 @@ func (db *Database) CreateAgentThread(ctx context.Context, userID, spaceID, conv
 
 func (db *Database) UpdateAgentThread(ctx context.Context, userID, spaceID, conversationID, threadID string, patch AgentThreadPatch) (AgentThread, error) {
 	var out AgentThread
-	if (patch.Sealed == nil) != (patch.Epoch == nil) {
-		return out, ErrSpaceInvalid
+	title, err := cleanAgentTitle(patch.Title)
+	if err != nil {
+		return out, err
 	}
-	if patch.Sealed != nil {
-		if _, err := ChannelSealedEpoch(*patch.Epoch, patch.Sealed, MaxAgentThreadMetaBytes); err != nil {
-			return out, err
-		}
-	}
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
 		channel, thread, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, true)
 		if err != nil {
 			return err
@@ -375,38 +370,23 @@ func (db *Database) UpdateAgentThread(ctx context.Context, userID, spaceID, conv
 		if err != nil {
 			return err
 		}
-		if patch.Open != nil && *patch.Open != thread.open {
-			if thread.main {
-				return ErrAgentMainThread
-			}
-			if thread.importing {
-				return ErrAgentImporting
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE space_agent_threads SET open=$2,updated_at=now() WHERE id=$1`, threadID, *patch.Open); err != nil {
-				return err
-			}
-			if !*patch.Open {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_thread_members(thread_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING`,
-					threadID, thread.makerID); err != nil {
-					return err
-				}
-			}
-		}
-		if patch.Sealed != nil {
-			if err := requireWritableEpochTx(ctx, tx, channel.projectID, uint64(*patch.Epoch)); err != nil {
-				return err
-			}
+		if patch.Title != nil {
 			var previous int64
 			var previousBy sql.NullString
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(octet_length(sealed),0),sealed_by FROM space_agent_threads WHERE id=$1`, threadID).
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(octet_length(title),0),title_by FROM space_agent_threads WHERE id=$1`, threadID).
 				Scan(&previous, &previousBy); err != nil {
 				return err
 			}
-			if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(patch.Sealed))-previous); err != nil {
+			var titleBy *string
+			size := int64(0)
+			if title != nil {
+				titleBy, size = &userID, int64(len(*title))
+			}
+			if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, size-previous); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE space_agent_threads SET epoch=$2,sealed=$3,sealed_by=$4,updated_at=now() WHERE id=$1`,
-				threadID, *patch.Epoch, patch.Sealed, userID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE space_agent_threads SET title=$2,title_by=$3,updated_at=now() WHERE id=$1`,
+				threadID, title, titleBy); err != nil {
 				return err
 			}
 			if err := syncAgentThreadStorageTx(ctx, tx, spaceID, threadID, userID); err != nil {

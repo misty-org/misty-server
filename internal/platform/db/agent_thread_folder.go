@@ -4,15 +4,15 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
-
-	"github.com/misty-org/misty-server/internal/seals"
 )
 
 const (
@@ -34,12 +34,13 @@ func (e AgentFolderStaleError) Error() string { return "the thread's folder move
 
 type AgentChunksMissingError struct{ Missing []string }
 
-func (e AgentChunksMissingError) Error() string { return "the manifest names chunks the server doesn't hold" }
+func (e AgentChunksMissingError) Error() string {
+	return "the manifest names chunks the server doesn't hold"
+}
 
 type AgentFolderManifest struct {
-	Version int64  `json:"version"`
-	Epoch   int64  `json:"epoch"`
-	Sealed  []byte `json:"sealed"`
+	Version int64           `json:"version"`
+	Body    json.RawMessage `json:"body"`
 }
 
 type AgentFolderVersion struct {
@@ -51,8 +52,7 @@ type AgentFolderVersion struct {
 type AgentFolderWrite struct {
 	Version      int64
 	Expected     int64
-	Epoch        int64
-	Sealed       []byte
+	Body         json.RawMessage
 	Chunks       []string
 	TurnNonce    string
 	ConnectionID string
@@ -69,12 +69,8 @@ func NewAgentChunkObjectKey() string {
 	return "library/" + strings.ReplaceAll(uuid.NewString(), "-", "")
 }
 
-func AgentChunkEpoch(sealed []byte) (uint64, error) {
-	epoch, ok := seals.FolderChunkEpoch(sealed)
-	if !ok || len(sealed) > MaxAgentChunkBytes || epoch > 1<<62 {
-		return 0, ErrSpaceInvalid
-	}
-	return epoch, nil
+func agentManifestRow(threadID string, version int64) string {
+	return threadID + "#" + strconv.FormatInt(version, 10)
 }
 
 func cleanAgentChunkHashes(hashes []string) ([]string, error) {
@@ -147,15 +143,15 @@ func (db *Database) MissingAgentChunks(ctx context.Context, userID, spaceID, con
 	return missing, err
 }
 
-func agentChunkWriteTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID, threadID, connectionID string, epoch uint64, lock bool) (*agentChannel, error) {
+func agentChunkWriteTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID, threadID, connectionID string, lock bool) (*agentChannel, error) {
 	channel, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, lock)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := heldAgentLeaseTx(ctx, tx, threadID, userID, connectionID); err != nil {
-		return nil, err
+	if channel.outsider {
+		return nil, ErrAgentProjectMember
 	}
-	if err := requireWritableEpochTx(ctx, tx, channel.projectID, epoch); err != nil {
+	if _, err := heldAgentLeaseTx(ctx, tx, threadID, userID, connectionID); err != nil {
 		return nil, err
 	}
 	return channel, nil
@@ -167,13 +163,13 @@ func agentChunkHeldTx(ctx context.Context, tx *sql.Tx, threadID, hash string) (b
 	return held, err
 }
 
-func (db *Database) PrepareAgentChunk(ctx context.Context, userID, spaceID, conversationID, threadID, hash, connectionID string, size int64, epoch uint64) (bool, error) {
-	if !AgentChunkHash(hash) || size < 12 || size > MaxAgentChunkBytes {
+func (db *Database) PrepareAgentChunk(ctx context.Context, userID, spaceID, conversationID, threadID, hash, connectionID string, size int64) (bool, error) {
+	if !AgentChunkHash(hash) || size < 1 || size > MaxAgentChunkBytes {
 		return false, ErrSpaceInvalid
 	}
 	held := false
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := agentChunkWriteTx(ctx, tx, userID, spaceID, conversationID, threadID, connectionID, epoch, false); err != nil {
+		if _, err := agentChunkWriteTx(ctx, tx, userID, spaceID, conversationID, threadID, connectionID, false); err != nil {
 			return err
 		}
 		var err error
@@ -185,13 +181,13 @@ func (db *Database) PrepareAgentChunk(ctx context.Context, userID, spaceID, conv
 	return held, err
 }
 
-func (db *Database) RecordAgentChunk(ctx context.Context, userID, spaceID, conversationID, threadID, hash, connectionID, objectKey string, size int64, epoch uint64) (bool, error) {
-	if !AgentChunkHash(hash) || size < 12 || size > MaxAgentChunkBytes {
+func (db *Database) RecordAgentChunk(ctx context.Context, userID, spaceID, conversationID, threadID, hash, connectionID, objectKey string, size int64) (bool, error) {
+	if !AgentChunkHash(hash) || size < 1 || size > MaxAgentChunkBytes {
 		return false, ErrSpaceInvalid
 	}
 	stored := false
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		channel, err := agentChunkWriteTx(ctx, tx, userID, spaceID, conversationID, threadID, connectionID, epoch, true)
+		channel, err := agentChunkWriteTx(ctx, tx, userID, spaceID, conversationID, threadID, connectionID, true)
 		if err != nil {
 			return err
 		}
@@ -202,8 +198,8 @@ func (db *Database) RecordAgentChunk(ctx context.Context, userID, spaceID, conve
 		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, size); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_thread_chunks(thread_id,hash,space_id,object_key,byte_size,epoch,uploaded_by)
-			VALUES($1,$2,$3,$4,$5,$6,$7)`, threadID, hash, channel.spaceID, objectKey, size, int64(epoch), userID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_thread_chunks(thread_id,hash,space_id,object_key,byte_size,uploaded_by)
+			VALUES($1,$2,$3,$4,$5,$6)`, threadID, hash, channel.spaceID, objectKey, size, userID); err != nil {
 			return err
 		}
 		stored = true
@@ -243,19 +239,24 @@ func (db *Database) AgentFolder(ctx context.Context, userID, spaceID, conversati
 		if _, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false); err != nil {
 			return err
 		}
-		query := `SELECT version,epoch,sealed FROM space_agent_thread_manifests WHERE thread_id=$1 AND version=$2`
+		query := `SELECT version,body FROM space_agent_thread_manifests WHERE thread_id=$1 AND version=$2`
 		args := []any{threadID, version}
 		if version == 0 {
-			query = `SELECT version,epoch,sealed FROM space_agent_thread_manifests WHERE thread_id=$1 ORDER BY version DESC LIMIT 1`
+			query = `SELECT version,body FROM space_agent_thread_manifests WHERE thread_id=$1 ORDER BY version DESC LIMIT 1`
 			args = args[:1]
 		}
-		err := tx.QueryRowContext(ctx, query, args...).Scan(&out.Version, &out.Epoch, &out.Sealed)
+		var stored []byte
+		err := tx.QueryRowContext(ctx, query, args...).Scan(&out.Version, &stored)
 		if errors.Is(err, sql.ErrNoRows) {
 			if version == 0 {
 				return ErrAgentNoFolder
 			}
 			return ErrSpaceNotFound
 		}
+		if err != nil {
+			return err
+		}
+		out.Body, err = db.openAtRest("space_agent_thread_manifests", "body", agentManifestRow(threadID, out.Version), stored)
 		return err
 	})
 	return out, err
@@ -295,9 +296,9 @@ func (db *Database) AgentFolderVersions(ctx context.Context, userID, spaceID, co
 }
 
 func (db *Database) PutAgentFolder(ctx context.Context, userID, spaceID, conversationID, threadID string, in AgentFolderWrite) (int64, error) {
-	sealedEpoch, ok := seals.FolderManifestEpoch(in.Sealed)
-	if !ok || in.Epoch < 0 || sealedEpoch != uint64(in.Epoch) || len(in.Sealed) > MaxAgentManifestBytes {
-		return 0, ErrSpaceInvalid
+	body, err := cleanAgentBody(in.Body, MaxAgentManifestBytes)
+	if err != nil {
+		return 0, err
 	}
 	if in.Expected < 0 || in.Version != in.Expected+1 {
 		return 0, ErrSpaceInvalid
@@ -311,8 +312,11 @@ func (db *Database) PutAgentFolder(ctx context.Context, userID, spaceID, convers
 		return 0, err
 	}
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
-		channel, err := agentChunkWriteTx(ctx, tx, userID, spaceID, conversationID, threadID, in.ConnectionID, sealedEpoch, true)
+		channel, err := agentChunkWriteTx(ctx, tx, userID, spaceID, conversationID, threadID, in.ConnectionID, true)
 		if err != nil {
+			return err
+		}
+		if err := agentThreadManifestBaseTx(ctx, tx, channel.conversationID, body); err != nil {
 			return err
 		}
 		var current int64
@@ -323,12 +327,16 @@ func (db *Database) PutAgentFolder(ctx context.Context, userID, spaceID, convers
 		if current != in.Expected {
 			if current == in.Version {
 				var sameNonce, sameBy string
-				var sameSealed []byte
-				if err := tx.QueryRowContext(ctx, `SELECT turn_nonce,created_by,sealed FROM space_agent_thread_manifests WHERE thread_id=$1 AND version=$2`,
-					threadID, current).Scan(&sameNonce, &sameBy, &sameSealed); err != nil {
+				var sameStored []byte
+				if err := tx.QueryRowContext(ctx, `SELECT turn_nonce,created_by,body FROM space_agent_thread_manifests WHERE thread_id=$1 AND version=$2`,
+					threadID, current).Scan(&sameNonce, &sameBy, &sameStored); err != nil {
 					return err
 				}
-				if sameNonce == nonce && sameBy == userID && bytes.Equal(sameSealed, in.Sealed) {
+				same, err := db.openAtRest("space_agent_thread_manifests", "body", agentManifestRow(threadID, current), sameStored)
+				if err != nil {
+					return err
+				}
+				if sameNonce == nonce && sameBy == userID && bytes.Equal(same, body) {
 					return nil
 				}
 			}
@@ -341,11 +349,15 @@ func (db *Database) PutAgentFolder(ctx context.Context, userID, spaceID, convers
 		if len(missing) > 0 {
 			return AgentChunksMissingError{Missing: missing}
 		}
-		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(in.Sealed))); err != nil {
+		stored, err := db.sealAtRest("space_agent_thread_manifests", "body", agentManifestRow(threadID, in.Version), body)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_thread_manifests(thread_id,version,space_id,epoch,sealed,turn_nonce,created_by)
-			VALUES($1,$2,$3,$4,$5,$6,$7)`, threadID, in.Version, channel.spaceID, in.Epoch, in.Sealed, nonce, userID); err != nil {
+		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(stored))); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_thread_manifests(thread_id,version,space_id,body,turn_nonce,created_by)
+			VALUES($1,$2,$3,$4,$5,$6)`, threadID, in.Version, channel.spaceID, stored, nonce, userID); err != nil {
 			return err
 		}
 		return syncAgentThreadStorageTx(ctx, tx, channel.spaceID, threadID, userID)

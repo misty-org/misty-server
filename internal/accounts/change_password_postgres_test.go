@@ -43,7 +43,7 @@ func TestChangePasswordAgainstPostgres(t *testing.T) {
 	password, google := passwordUser.ID, googleUser.ID
 	thisSession, stolenSession, otherSession := security.HashToken("this"), security.HashToken("stolen"), security.HashToken("other")
 	for _, row := range [][2]string{{thisSession, password}, {stolenSession, password}, {otherSession, google}} {
-		if err = database.CreateSession(row[0], row[1]); err != nil {
+		if err = database.CreateSession(row[0], row[1], testkit.TestThumbprint); err != nil {
 			t.Fatal(err)
 		}
 	}

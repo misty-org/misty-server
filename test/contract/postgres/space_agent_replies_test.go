@@ -10,19 +10,9 @@ import (
 func TestAnAgentRepliesForTheMemberWhoseMentionAskedIt(t *testing.T) {
 	f := newAgentFixture(t, "agent-replies")
 	mention := []MessageSpan{{Type: "text", Text: "look into this "}, {Type: "mention", AgentID: threadAgentID, Label: "Scout"}}
-	if _, _, err := f.database.CreateSpaceMessageWithReferencesAndClientNonce(f.ctx, f.rest.ID, f.space.ID, mention, nil, nil, "", ""); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("mentioning an agent of a Project one isn't in = %v", err)
-	}
-	project, err := projectForAgents(f.ctx, f.database, f.crew.ID, f.space.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.database.AddProjectMember(f.ctx, f.crew.ID, f.space.ID, project, f.rest.ID, ""); err != nil {
-		t.Fatal(err)
-	}
 	asked, _, err := f.database.CreateSpaceMessageWithReferencesAndClientNonce(f.ctx, f.rest.ID, f.space.ID, mention, nil, nil, "", "")
 	if err != nil {
-		t.Fatalf("mentioning a teammate's agent: %v", err)
+		t.Fatalf("mentioning a teammate's agent, outside its Project: %v", err)
 	}
 	reply := func(userID, replyTo string) (*SpaceMessage, error) {
 		return f.database.CreateAgentReply(f.ctx, userID, f.space.ID, "", AgentReplyInput{
@@ -39,6 +29,16 @@ func TestAnAgentRepliesForTheMemberWhoseMentionAskedIt(t *testing.T) {
 	}
 	if _, err := reply(f.rest.ID, plain.ID); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("an agent answering a message that never named it = %v", err)
+	}
+	if _, err := reply(f.rest.ID, asked.ID); !errors.Is(err, ErrAgentProjectMember) {
+		t.Fatalf("a reply run by a member outside the agent's Project = %v", err)
+	}
+	agents, err := f.database.SpaceAgents(f.ctx, f.crew.ID, f.space.ID)
+	if err != nil || len(agents) != 1 || agents[0].ProjectID == "" {
+		t.Fatalf("the crew's agent = %+v, %v", agents, err)
+	}
+	if _, err := f.database.AddProjectMember(f.ctx, f.crew.ID, f.space.ID, agents[0].ProjectID, f.rest.ID, ""); err != nil {
+		t.Fatal(err)
 	}
 	answered, err := reply(f.rest.ID, asked.ID)
 	if err != nil {

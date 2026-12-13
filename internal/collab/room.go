@@ -35,7 +35,7 @@ type Room struct {
 	released   bool
 	stopUpdate func()
 	lastEditor string
-	sealed     *sealedRoom
+	oplog      *opLogRoom
 
 	save saver
 }
@@ -45,9 +45,10 @@ func newRoom(rooms *Rooms, rec Record) *Room {
 }
 
 func (r *Room) load(ctx context.Context) error {
-	if r.isSealed() {
+	if r.isOpLog() {
 		r.presence = presence.New()
-		return r.loadSealed(ctx)
+		r.loadOpLog()
+		return nil
 	}
 	gc := r.rec.Options.GC
 	doc := ydoc.New(gc)
@@ -187,17 +188,12 @@ func (r *Room) join(s *Session, grant admit.Grant, acl int64) {
 	r.sessions = append(r.sessions, s)
 	opened := wire.Opened{Type: "opened", Room: r.rec.ID, Role: grant.Role, Options: r.rec.Options.JSON(),
 		Seats: Seats, MaxBytes: MaxDocumentBytes, Identity: grant.Who.Identity}
-	if r.isSealed() {
+	if r.isOpLog() {
 		opened.Conn = s.ID()
 	}
 	r.Send(s, wire.TextFrame(opened))
-	if r.isSealed() {
-		if !r.joinSealed(s) {
-			r.sessions = r.sessions[:len(r.sessions)-1]
-			s.refuse(wire.CloseInternal, "the room's sealed state couldn't be read")
-			r.idleIfEmpty()
-			return
-		}
+	if r.isOpLog() {
+		r.joinOpLog(s)
 	} else {
 		if vector, err := r.doc.StateVector(); err == nil {
 			r.Send(s, wire.SyncStep1Frame(vector))
@@ -261,8 +257,8 @@ func (r *Room) leaveLocked(s *Session) {
 		return
 	}
 	r.sessions = append(r.sessions[:index], r.sessions[index+1:]...)
-	if r.isSealed() {
-		r.leaveSealed(s)
+	if r.isOpLog() {
+		r.leaveOpLog(s)
 	} else if removal := r.presence.Leave(s.ID()); removal != nil {
 		r.Broadcast(wire.AwarenessFrame(removal), nil)
 	}

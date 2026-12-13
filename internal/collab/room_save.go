@@ -99,7 +99,7 @@ func (r *Room) Save(ctx context.Context) error {
 			r.save.debounce.Stop()
 			r.save.debounce = nil
 		}
-		if r.purged || r.save.stopped || r.restarting || r.forgotten || r.isSealed() {
+		if r.purged || r.save.stopped || r.restarting || r.forgotten {
 			skip = true
 			return
 		}

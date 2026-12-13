@@ -34,9 +34,13 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 		var payload struct {
 			ConversationID     string   `json:"conversation_id"`
 			ParticipantUserIDs []string `json:"participant_user_ids"`
+			ViewerUserID       string   `json:"viewer_user_id"`
 		}
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return false, err
+		}
+		if payload.ViewerUserID != "" && payload.ViewerUserID != userID {
+			return false, nil
 		}
 		if payload.ConversationID == "" && strings.HasPrefix(event.EventType, "conversation.") {
 			payload.ConversationID = event.EntityID
@@ -60,6 +64,8 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 			return agentChannelEventReaderTx(ctx, tx, userID, event.SpaceID, payload.ConversationID, permissionCache)
 		}
 		permission = PermissionMessagesRead
+	case event.EventType == "member.requested", event.EventType == "member.request_decided":
+		return spaceModeratorTx(ctx, tx, event.SpaceID, userID)
 	case strings.HasPrefix(event.EventType, "channel_category."):
 		permission = PermissionMessagesRead
 	case strings.HasPrefix(event.EventType, "library."):

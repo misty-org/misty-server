@@ -111,11 +111,13 @@ func (db *Database) SetChosenStatusFields(ctx context.Context, userID string, st
 func (db *Database) StatusAudience(ctx context.Context, userID string) ([]string, error) {
 	out := []string{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT b.user_id FROM space_members a
-			JOIN space_members b ON b.space_id=a.space_id AND b.user_id<>a.user_id
-			JOIN spaces s ON s.id=a.space_id AND s.lifecycle_state='active'
-			WHERE a.user_id=$1
-			  AND NOT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=b.user_id) OR (blocker_id=b.user_id AND blocked_id=$1))`, userID)
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT other FROM (
+				SELECT b.user_id AS other FROM space_members a
+				JOIN space_members b ON b.space_id=a.space_id AND b.user_id<>a.user_id
+				JOIN spaces s ON s.id=a.space_id AND s.lifecycle_state='active'
+				WHERE a.user_id=$1
+			) people
+			WHERE NOT EXISTS(SELECT 1 FROM user_blocks WHERE (blocker_id=$1 AND blocked_id=other) OR (blocker_id=other AND blocked_id=$1))`, userID)
 		if err != nil {
 			return err
 		}

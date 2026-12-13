@@ -51,7 +51,7 @@ func (db *Database) ChangePassword(id, current, next, keepSessionHash string) er
 	}
 	return db.WithRLSContext(context.Background(), ServiceRLSSettings(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(context.Background(),
-			`DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2`, id, keepSessionHash)
+			`DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2 AND parent_hash IS DISTINCT FROM $2`, id, keepSessionHash)
 		return err
 	})
 }

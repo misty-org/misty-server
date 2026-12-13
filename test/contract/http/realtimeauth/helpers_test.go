@@ -14,7 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/misty-org/misty-server/internal/platform/db"
-	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
@@ -154,29 +154,10 @@ func none(t *testing.T, seen []message, bad func(message) bool, what string) {
 	}
 }
 
-func bearerFor(t *testing.T, s *apitest.Server, userID string) string {
+func signInDirectly(t *testing.T, s *apitest.Server, p *apitest.Person, userID string) {
 	t.Helper()
-	signer, err := security.SessionSignerFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sid, err := security.GenerateSecureToken()
-	if err != nil {
-		t.Fatal(err)
-	}
-	expires := time.Now().Add(time.Hour)
-	access, err := signer.Mint(userID, sid, "access", expires)
-	if err != nil {
-		t.Fatal(err)
-	}
-	refresh, err := signer.Mint(userID, sid, "refresh", expires)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Database.CreateNamedRefreshSession(context.Background(), security.HashToken(sid), security.HashToken(refresh), userID, "test", expires); err != nil {
-		t.Fatal(err)
-	}
-	return access
+	session := testkit.NewBoundSession(t, s.Database, userID, "test")
+	p.Token, p.Key = session.Access, session.Key
 }
 
 func service(t *testing.T, s *apitest.Server, query string, args ...any) {

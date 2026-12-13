@@ -94,6 +94,20 @@ func (db *Database) UseBackupCode(ctx context.Context, userID, hash string) (boo
 	return used, err
 }
 
+func (db *Database) ReplaceBackupCodes(ctx context.Context, userID string, hashes []string) error {
+	return db.serviceTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM account_backup_codes WHERE user_id=$1`, userID); err != nil {
+			return err
+		}
+		for _, hash := range hashes {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO account_backup_codes(user_id,code_hash) VALUES($1,$2)`, userID, hash); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (db *Database) RemoveSecondFactor(ctx context.Context, userID string) error {
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM account_backup_codes WHERE user_id=$1`, userID); err != nil {
@@ -104,28 +118,29 @@ func (db *Database) RemoveSecondFactor(ctx context.Context, userID string) error
 	})
 }
 
-func (db *Database) CreateSecondFactorChallenge(ctx context.Context, idHash, userID string) error {
+func (db *Database) CreateSecondFactorChallenge(ctx context.Context, idHash, userID, jkt string) error {
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM second_factor_challenges WHERE user_id=$1 OR expires_at<now()`, userID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO second_factor_challenges(id_hash,user_id,expires_at) VALUES($1,$2,$3)`,
-			idHash, userID, time.Now().Add(SecondFactorChallengeTTL))
+		_, err := tx.ExecContext(ctx, `INSERT INTO second_factor_challenges(id_hash,user_id,expires_at,dpop_jkt) VALUES($1,$2,$3,$4)`,
+			idHash, userID, time.Now().Add(SecondFactorChallengeTTL), jkt)
 		return err
 	})
 }
 
-func (db *Database) TakeSecondFactorChallenge(ctx context.Context, idHash string) (string, error) {
-	var userID string
+func (db *Database) TakeSecondFactorChallenge(ctx context.Context, idHash string) (string, string, error) {
+	var userID, jkt string
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `UPDATE second_factor_challenges SET attempts=attempts+1
-			WHERE id_hash=$1 AND expires_at>now() AND attempts<$2 RETURNING user_id`, idHash, SecondFactorChallengeAttempts).Scan(&userID)
+			WHERE id_hash=$1 AND expires_at>now() AND attempts<$2 RETURNING user_id,dpop_jkt`, idHash, SecondFactorChallengeAttempts).
+			Scan(&userID, &jkt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSecondFactorChallenge
 		}
 		return err
 	})
-	return userID, err
+	return userID, jkt, err
 }
 
 func (db *Database) FinishSecondFactorChallenge(ctx context.Context, idHash string) error {

@@ -20,19 +20,25 @@ func newRefreshSession(t *testing.T, username string) (*Database, string, string
 		t.Fatal(err)
 	}
 	sid := security.HashToken("sid-" + username)
-	if err := database.CreateRefreshSession(context.Background(), sid, security.HashToken("old"), user.ID, time.Now().Add(time.Hour)); err != nil {
+	if err := database.CreateRefreshSession(context.Background(), sid, security.HashToken("old"), user.ID, testkit.TestThumbprint, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	return database, sid, user.ID
 }
 
-func rotate(t *testing.T, database *Database, sid, from, to, userID string) bool {
+func rotateWith(t *testing.T, database *Database, sid, from, to, userID, jkt string) RefreshOutcome {
 	t.Helper()
-	ok, err := database.RotateRefreshSession(context.Background(), sid, security.HashToken(from), security.HashToken(to), userID)
+	outcome, err := database.RotateRefreshSession(context.Background(), sid, security.HashToken(from), userID, jkt, SignInAlerts{},
+		func(time.Time) (string, error) { return security.HashToken(to), nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ok
+	return outcome
+}
+
+func rotate(t *testing.T, database *Database, sid, from, to, userID string) bool {
+	t.Helper()
+	return rotateWith(t, database, sid, from, to, userID, testkit.TestThumbprint) == RefreshRotated
 }
 
 func TestRefreshRotationRevokesFamilyOnReplay(t *testing.T) {
@@ -43,11 +49,52 @@ func TestRefreshRotationRevokesFamilyOnReplay(t *testing.T) {
 	if !rotate(t, database, sid, "new", "next", userID) {
 		t.Fatal("second rotation rejected")
 	}
-	if rotate(t, database, sid, "old", "replay", userID) {
-		t.Fatal("replay accepted")
+	if outcome := rotateWith(t, database, sid, "old", "replay", userID, testkit.TestThumbprint); outcome != RefreshReused {
+		t.Fatalf("replay = %v, want reused", outcome)
 	}
-	if rotate(t, database, sid, "next", "after", userID) {
-		t.Fatal("revoked family accepted")
+	if outcome := rotateWith(t, database, sid, "next", "after", userID, testkit.TestThumbprint); outcome != RefreshUnknown {
+		t.Fatalf("revoked family = %v, want unknown", outcome)
+	}
+}
+
+func TestRefreshNeedsTheSessionsKey(t *testing.T) {
+	database, sid, userID := newRefreshSession(t, "refresh_key")
+	if outcome := rotateWith(t, database, sid, "old", "stolen", userID, testkit.NewProofKey().Thumbprint()); outcome != RefreshUnknown {
+		t.Fatalf("another key = %v, want unknown", outcome)
+	}
+	if !rotate(t, database, sid, "old", "new", userID) {
+		t.Fatal("a refused key ended the session")
+	}
+}
+
+func TestRefreshEndsAnIdleOrOldSession(t *testing.T) {
+	database := testkit.OpenDatabase(t)
+	for _, column := range []string{"last_used_at", "expires_at"} {
+		user, err := database.CreateUserWithUsername("refresh_"+column, "refresh_"+column+"@example.com", "password-long-enough")
+		if err != nil {
+			t.Fatal(err)
+		}
+		userID, sid := user.ID, security.HashToken("sid-"+column)
+		if err := database.CreateRefreshSession(context.Background(), sid, security.HashToken("old"), userID, testkit.TestThumbprint, time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		age := time.Now().Add(-31 * 24 * time.Hour)
+		if column == "expires_at" {
+			age = time.Now().Add(-time.Minute)
+		}
+		err = database.WithRLSContext(context.Background(), ServiceRLSSettings(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE sessions SET `+column+`=$2 WHERE token_hash=$1`, sid, age)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome := rotateWith(t, database, sid, "old", "new", userID, testkit.TestThumbprint); outcome != RefreshExpired {
+			t.Fatalf("%s: outcome = %v, want expired", column, outcome)
+		}
+		if outcome := rotateWith(t, database, sid, "old", "new", userID, testkit.TestThumbprint); outcome != RefreshUnknown {
+			t.Fatalf("%s: the session was not removed: %v", column, outcome)
+		}
 	}
 }
 
@@ -93,11 +140,12 @@ func TestConcurrentRefreshWithOneTokenDoesNotRevokeSession(t *testing.T) {
 		wg.Add(1)
 		go func(next string) {
 			defer wg.Done()
-			ok, err := database.RotateRefreshSession(context.Background(), sid, security.HashToken("old"), security.HashToken(next), userID)
+			outcome, err := database.RotateRefreshSession(context.Background(), sid, security.HashToken("old"), userID,
+				testkit.TestThumbprint, SignInAlerts{}, func(time.Time) (string, error) { return security.HashToken(next), nil })
 			if err != nil {
 				t.Error(err)
 			}
-			results <- ok
+			results <- outcome == RefreshRotated
 		}(next)
 	}
 	wg.Wait()

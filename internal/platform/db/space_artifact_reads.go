@@ -142,7 +142,8 @@ func (db *Database) ArtifactContent(ctx context.Context, userID, spaceID, artifa
 type MessageArtifact struct {
 	ID             string `json:"id"`
 	ProjectID      string `json:"project_id"`
-	Meta           []byte `json:"meta"`
+	Name           string `json:"name"`
+	MIME           string `json:"mime"`
 	Size           int64  `json:"size"`
 	CurrentVersion int64  `json:"current_version"`
 }
@@ -152,7 +153,7 @@ func messageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []s
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.project_id,a.meta,v.byte_size,a.current_version
+	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.project_id,a.name,a.mime,v.byte_size,a.current_version
 		FROM unnest($2::text[]) WITH ORDINALITY AS n(id,ord)
 		JOIN space_artifacts a ON a.id=n.id AND a.space_id=$1
 		JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version
@@ -163,7 +164,7 @@ func messageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []s
 	defer rows.Close()
 	for rows.Next() {
 		var item MessageArtifact
-		if err := rows.Scan(&item.ID, &item.ProjectID, &item.Meta, &item.Size, &item.CurrentVersion); err != nil {
+		if err := rows.Scan(&item.ID, &item.ProjectID, &item.Name, &item.MIME, &item.Size, &item.CurrentVersion); err != nil {
 			return nil, err
 		}
 		out = append(out, item)

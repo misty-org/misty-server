@@ -71,7 +71,7 @@ func TestIntegrationTokenIsNeverAPersonsToken(t *testing.T) {
 func TestPersonsTokenIsNeverAnIntegration(t *testing.T) {
 	signer := integrationSigner(t)
 	for _, kind := range []string{"access", "refresh"} {
-		token, err := signer.Mint("user", "session", kind, time.Now().Add(time.Minute))
+		token, err := signer.Mint("user", "session", kind, strings.Repeat("A", 43), time.Now().Add(time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}

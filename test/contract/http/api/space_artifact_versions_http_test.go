@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"database/sql"
 	"net/http"
 	"strings"
@@ -12,7 +11,7 @@ func TestArtifactVersionsRestoreAndContent(t *testing.T) {
 	f := newArtifactFixture(t, "versions")
 	made := f.create(f.owner, f.base, "plan.md", "one", nil)
 	second := f.save(f.member, made.ID, "two", map[string]any{"agent_id": f.agentID, "thread_id": "thread-2"})
-	if second.CurrentVersion != 2 || second.LastVersion != 2 || second.VersionCount != 2 || second.Size != int64(len(sealedText("two"))) || second.UpdatedBy != f.member.id {
+	if second.CurrentVersion != 2 || second.LastVersion != 2 || second.VersionCount != 2 || second.Size != int64(len("two")) || second.UpdatedBy != f.member.id {
 		t.Fatalf("second version = %+v", second)
 	}
 	same := f.save(f.member, made.ID, "two", map[string]any{"version": 2})
@@ -20,14 +19,14 @@ func TestArtifactVersionsRestoreAndContent(t *testing.T) {
 		t.Fatalf("retrying the current version's save = %+v", same)
 	}
 	stale := artifactJSON[map[string]any](t, f.call(f.member, http.MethodPost, f.base+"/"+made.ID+"/versions",
-		map[string]any{"upload_id": f.upload(f.member, f.base, artifactSealed(0, "two, raced")), "version": 2}), http.StatusConflict)
+		map[string]any{"upload_id": f.upload(f.member, f.base, []byte("two, raced")), "version": 2}), http.StatusConflict)
 	if stale["code"] != "version_conflict" || stale["last_version"] != float64(2) {
 		t.Fatalf("a save racing another = %v", stale)
 	}
 	versions := f.versions(f.owner, made.ID)
-	if len(versions) != 2 || versions[0].Version != 2 || versions[1].Version != 1 || versions[0].Epoch != 0 ||
-		versions[0].SHA256 != artifactSHA(artifactSealed(0, "two")) || versions[0].SavedByUserID != f.member.id || versions[0].SavedByAgentID != f.agentID ||
-		versions[1].SHA256 != artifactSHA(artifactSealed(0, "one")) || versions[1].SavedByUserID != f.owner.id || versions[1].SavedByAgentID != "" {
+	if len(versions) != 2 || versions[0].Version != 2 || versions[1].Version != 1 ||
+		versions[0].SHA256 != artifactSHA([]byte("two")) || versions[0].SavedByUserID != f.member.id || versions[0].SavedByAgentID != f.agentID ||
+		versions[1].SHA256 != artifactSHA([]byte("one")) || versions[1].SavedByUserID != f.owner.id || versions[1].SavedByAgentID != "" {
 		t.Fatalf("versions = %+v", versions)
 	}
 
@@ -35,10 +34,10 @@ func TestArtifactVersionsRestoreAndContent(t *testing.T) {
 	if redirect.Code != http.StatusFound || !strings.Contains(redirect.Header().Get("Location"), "X-Amz-Signature") {
 		t.Fatalf("content = %d %q", redirect.Code, redirect.Header().Get("Location"))
 	}
-	if got := f.content(f.member, made.ID, 0); got != sealedText("two") {
+	if got := f.content(f.member, made.ID, 0); got != "two" {
 		t.Fatalf("current content = %q", got)
 	}
-	if got := f.content(f.member, made.ID, 1); got != sealedText("one") {
+	if got := f.content(f.member, made.ID, 1); got != "one" {
 		t.Fatalf("version 1 = %q", got)
 	}
 	if code := artifactCode(t, f.call(f.member, http.MethodGet, f.base+"/"+made.ID+"/content?version=9", nil), http.StatusNotFound); code != "not_found" {
@@ -49,10 +48,10 @@ func TestArtifactVersionsRestoreAndContent(t *testing.T) {
 	}
 
 	restored := artifactJSON[artifactTestArtifact](t, f.call(f.member, http.MethodPost, f.base+"/"+made.ID+"/versions/1/restore", nil), http.StatusOK)
-	if restored.CurrentVersion != 1 || restored.LastVersion != 2 || restored.VersionCount != 2 || restored.Size != int64(len(sealedText("one"))) {
+	if restored.CurrentVersion != 1 || restored.LastVersion != 2 || restored.VersionCount != 2 || restored.Size != int64(len("one")) {
 		t.Fatalf("restored = %+v", restored)
 	}
-	if got := f.content(f.owner, made.ID, 0); got != sealedText("one") {
+	if got := f.content(f.owner, made.ID, 0); got != "one" {
 		t.Fatalf("content after the restore = %q", got)
 	}
 	forward := artifactJSON[artifactTestArtifact](t, f.call(f.member, http.MethodPost, f.base+"/"+made.ID+"/versions/2/restore", nil), http.StatusOK)
@@ -89,31 +88,28 @@ func TestArtifactVersionsRestoreAndContent(t *testing.T) {
 	}
 
 	cleared := artifactJSON[artifactTestArtifact](t, f.call(f.owner, http.MethodPost, f.base+"/"+made.ID+"/versions/clear", nil), http.StatusOK)
-	if cleared.CurrentVersion != 4 || cleared.VersionCount != 1 || cleared.Size != int64(len(sealedText("four"))) {
+	if cleared.CurrentVersion != 4 || cleared.VersionCount != 1 || cleared.Size != int64(len("four")) {
 		t.Fatalf("cleared = %+v", cleared)
 	}
 	if versions := f.versions(f.member, made.ID); len(versions) != 1 || versions[0].Version != 4 {
 		t.Fatalf("versions after clearing = %+v", versions)
 	}
-	if got := f.content(f.member, made.ID, 0); got != sealedText("four") {
+	if got := f.content(f.member, made.ID, 0); got != "four" {
 		t.Fatalf("content after clearing = %q", got)
 	}
 
-	described := artifactSealedMeta(0, "final plan.md")
-	renamed := artifactJSON[artifactTestArtifact](t, f.call(f.member, http.MethodPatch, f.base+"/"+made.ID, map[string]any{"meta": described}), http.StatusOK)
-	if !bytes.Equal(renamed.Meta, described) || renamed.CurrentVersion != 4 || renamed.VersionCount != 1 || renamed.UpdatedBy != f.member.id {
+	renamed := artifactJSON[artifactTestArtifact](t, f.call(f.member, http.MethodPatch, f.base+"/"+made.ID,
+		map[string]any{"name": "final plan.md", "path": "plans"}), http.StatusOK)
+	if renamed.Name != "final plan.md" || renamed.Path != "plans" || renamed.CurrentVersion != 4 || renamed.VersionCount != 1 || renamed.UpdatedBy != f.member.id {
 		t.Fatalf("renamed = %+v", renamed)
 	}
-	for _, bad := range []map[string]any{{"meta": []byte("final plan.md")}, {"name": "final plan.md"}, {}} {
+	for _, bad := range []map[string]any{{"meta": []byte("final plan.md")}, {"name": "plans/final.md"}, {"name": ""}, {}} {
 		if response := f.call(f.member, http.MethodPatch, f.base+"/"+made.ID, bad); response.Code != http.StatusBadRequest {
 			t.Fatalf("PATCH %v = %d", bad, response.Code)
 		}
 	}
-	if code := artifactCode(t, f.call(f.member, http.MethodPatch, f.base+"/"+made.ID, map[string]any{"meta": artifactSealedMeta(2, "later.md")}), http.StatusConflict); code != "key_rotation_needed" {
-		t.Fatalf("a descriptor under a future epoch = %q", code)
-	}
-	if got := f.read(f.owner, made.ID); !bytes.Equal(got.Meta, described) {
-		t.Fatalf("a refused descriptor changed the artifact: %+v", got)
+	if got := f.read(f.owner, made.ID); got.Name != "final plan.md" || got.Path != "plans" {
+		t.Fatalf("a refused rename changed the artifact: %+v", got)
 	}
 }
 

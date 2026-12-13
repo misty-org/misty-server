@@ -20,7 +20,7 @@ func (s *SocialService) CallConfig() http.HandlerFunc {
 		if _, ok := authenticatedUser(w, r, s.database); !ok {
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "max_people": 8, "url": s.liveKitURL})
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "max_people": maxVoicePeople, "url": s.liveKitURL})
 	}
 }
 
@@ -42,6 +42,15 @@ func (s *SocialService) CallToken() http.HandlerFunc {
 		}
 		if !grant.Join {
 			writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
+			return
+		}
+		allowance, err := s.database.CallAllowanceFor(r.Context(), userID)
+		if err != nil {
+			writeSpaceError(w, err)
+			return
+		}
+		if !allowance.Allowed {
+			writeJSON(w, http.StatusForbidden, map[string]string{"code": "call_limit_reached"})
 			return
 		}
 		if s.realtime != nil && s.realtime.VoiceRoomFull(room, userID) {
@@ -83,6 +92,9 @@ func (s *SocialService) CallToken() http.HandlerFunc {
 		out := map[string]any{"token": token, "url": s.liveKitURL, "room": room}
 		if knowsPeople {
 			out["people"] = people
+		}
+		if allowance.MaxVideoHeight != nil {
+			out["max_video_height"] = *allowance.MaxVideoHeight
 		}
 		writeJSON(w, http.StatusOK, out)
 	}

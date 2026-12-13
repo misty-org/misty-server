@@ -8,9 +8,8 @@ import (
 )
 
 const (
-	maxOptionBytes  = 4096
-	maxFileIDBytes  = 128
-	maxProjectBytes = 128
+	maxOptionBytes = 4096
+	maxFileIDBytes = 128
 )
 
 var ErrBadOptions = errors.New("collab: the options could not be read")
@@ -19,24 +18,23 @@ type Options struct {
 	File    string
 	History bool
 	GC      bool
-	Project string
-	Sealed  bool
+	Mode    string
 }
 
 type optionsJSON struct {
 	File    *string `json:"file,omitempty"`
 	History bool    `json:"history"`
 	GC      bool    `json:"gc"`
-	Project string  `json:"project,omitempty"`
-	Sealed  bool    `json:"sealed,omitempty"`
+	Mode    string  `json:"mode,omitempty"`
 }
 
 func (o Options) JSON() json.RawMessage {
 	out := map[string]any{"history": o.History, "gc": o.GC}
-	if o.Sealed {
+	if o.File != "" {
 		out["file"] = o.File
-		out["project"] = o.Project
-		out["sealed"] = true
+	}
+	if o.Mode != "" {
+		out["mode"] = o.Mode
 	}
 	raw, _ := json.Marshal(out)
 	return raw
@@ -47,18 +45,18 @@ func ParseStoredOptions(raw []byte) Options {
 	if json.Unmarshal(raw, &stored) != nil {
 		return Options{GC: true}
 	}
-	if stored.Sealed && stored.File != nil && stored.Project != "" {
-		return Options{File: *stored.File, Project: stored.Project, Sealed: true, GC: true}
+	out := Options{History: stored.History, GC: stored.GC, Mode: stored.Mode}
+	if stored.File != nil {
+		out.File = *stored.File
 	}
-	return Options{History: stored.History, GC: stored.GC}
+	return out
 }
 
 type Requested struct {
 	File    *string
 	History *bool
 	GC      *bool
-	Project *string
-	Sealed  bool
+	Mode    *string
 }
 
 func ParseRequested(raw json.RawMessage) (Requested, error) {
@@ -98,36 +96,34 @@ func ParseRequested(raw json.RawMessage) (Requested, error) {
 				return Requested{}, ErrBadOptions
 			}
 			requested.GC = &gc
-		case "project":
-			var project string
-			if json.Unmarshal(value, &project) != nil {
+		case "project", "sealed":
+			return Requested{}, ErrBadOptions
+		case "mode":
+			var mode string
+			if json.Unmarshal(value, &mode) != nil {
 				return Requested{}, ErrBadOptions
 			}
-			project = strings.TrimSpace(project)
-			if project == "" || len(project) > maxProjectBytes {
+			mode = strings.TrimSpace(mode)
+			if mode != "" && mode != "yjs" && mode != "oplog" {
 				return Requested{}, ErrBadOptions
 			}
-			requested.Project = &project
-		case "sealed":
-			if json.Unmarshal(value, &requested.Sealed) != nil {
-				return Requested{}, ErrBadOptions
+			if mode == "yjs" {
+				mode = ""
 			}
+			requested.Mode = &mode
 		}
-	}
-	if requested.Sealed != (requested.Project != nil) || requested.Sealed != (requested.File != nil) {
-		return Requested{}, ErrBadOptions
-	}
-	if requested.Sealed && requested.History != nil && *requested.History {
-		return Requested{}, ErrBadOptions
 	}
 	return requested, nil
 }
 
 func (r Requested) New() Options {
-	if r.Sealed {
-		return Options{File: *r.File, Project: *r.Project, Sealed: true, GC: true}
-	}
 	options := Options{GC: true}
+	if r.File != nil {
+		options.File = *r.File
+	}
+	if r.Mode != nil {
+		options.Mode = *r.Mode
+	}
 	if r.History != nil {
 		options.History = *r.History
 	}
@@ -138,13 +134,10 @@ func (r Requested) New() Options {
 }
 
 func (r Requested) Fits(o Options) bool {
-	if r.Sealed && !o.Sealed {
-		return false
-	}
-	if r.Project != nil && *r.Project != o.Project {
-		return false
-	}
 	if r.File != nil && *r.File != o.File {
+		return false
+	}
+	if r.Mode != nil && *r.Mode != o.Mode {
 		return false
 	}
 	if r.History != nil && *r.History != o.History {

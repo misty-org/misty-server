@@ -14,6 +14,8 @@ func (db *Database) NextWorkerDelay(ctx context.Context, queue string) (time.Dur
 		deadline = `SELECT min(blocked_until)+interval '1 day' FROM abuse_blocks`
 	case "account-deletion":
 		deadline = accountDeletionWorkerDeadline
+	case "push":
+		deadline = pushWorkerDeadline
 	default:
 		return 0, false, errors.New("unknown worker queue")
 	}

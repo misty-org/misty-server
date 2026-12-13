@@ -7,6 +7,9 @@ import (
 
 import (
 	"testing"
+	"time"
+
+	"github.com/misty-org/misty-server/internal/platform/security"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/test/testkit"
@@ -94,4 +97,9 @@ func (f rolesFixture) makeProject(t *testing.T, by *User, input SpaceProjectInpu
 		t.Fatalf("letting %s make Projects: %v", by.Email, err)
 	}
 	return f.database.CreateSpaceProject(f.ctx, by.ID, f.space.ID, input)
+}
+
+func boundSession(userID, sid, refresh string) NewSession {
+	return NewSession{SessionHash: security.HashToken(sid), RefreshHash: security.HashToken(refresh), UserID: userID,
+		JKT: testkit.TestThumbprint, Client: SessionClientCLI, Expires: time.Now().Add(time.Hour)}
 }

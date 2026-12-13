@@ -97,7 +97,12 @@ func TestADeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 	first, second := l.connect(t, ana), l.connect(t, ana)
 	boS := l.connect(t, bo)
 
-	first.send(map[string]any{"type": "device.hello", "device_id": deviceID(1), "name": "Laptop", "platform": "macOS",
+	first.send(map[string]any{"type": "device.hello", "device_id": deviceID(9), "name": "Laptop", "platform": "macos",
+		"endpoint_id": endpoint(9)})
+	if refused := first.waitType("device.refused"); refused.text("code") != "device_mismatch" {
+		t.Fatalf("a session claimed another computer: %v", refused)
+	}
+	first.send(map[string]any{"type": "device.hello", "device_id": ana.Device, "name": "Laptop", "platform": "macOS",
 		"endpoint_id": endpoint(1)})
 	isDevice := func(m message) bool { return strings.HasPrefix(m.kind(), "device.") }
 	none(t, first.flush(), isDevice, "the computer's own hello was answered")
@@ -115,7 +120,7 @@ func TestADeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 	if len(listed.Devices) != 0 {
 		t.Fatalf("bo lists ana's devices: %v", listed)
 	}
-	bo.Do(http.MethodDelete, "/v1/me/devices/"+deviceID(1), nil).Want(http.StatusNotFound)
+	bo.Do(http.MethodDelete, "/v1/me/devices/"+ana.Device, nil).Want(http.StatusNotFound)
 	l.Anonymous().Do(http.MethodGet, "/v1/me/devices", nil).Want(http.StatusUnauthorized)
 
 	first.send(map[string]any{"type": "device.hello", "device_id": "not a device", "endpoint_id": "zz"})
@@ -124,7 +129,7 @@ func TestADeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 		t.Fatalf("refused %v", refused)
 	}
 
-	ana.Do(http.MethodDelete, "/v1/me/devices/"+deviceID(1), nil).Want(http.StatusNoContent)
+	ana.Do(http.MethodDelete, "/v1/me/devices/"+ana.Device, nil).Want(http.StatusNoContent)
 	if !first.closed() {
 		t.Fatal("the removed computer's connection stayed signed in")
 	}
@@ -137,8 +142,8 @@ func TestADeviceHelloPastTheAccountsLimitIsRefused(t *testing.T) {
 	operator := l.Anonymous()
 	operator.Bearer = "operator-secret-for-tests"
 	operator.Do(http.MethodPatch, "/operator/v1/accounts/"+ana.ID, map[string]any{"limits": map[string]any{"devices": 1}}).Want(http.StatusOK)
-	first, second := l.connect(t, ana), l.connect(t, ana)
-	first.send(map[string]any{"type": "device.hello", "device_id": deviceID(1), "name": "One", "platform": "macos", "endpoint_id": endpoint(1)})
+	first, second := l.connect(t, ana), l.connect(t, ana.SignInAgain(deviceID(2)))
+	first.send(map[string]any{"type": "device.hello", "device_id": ana.Device, "name": "One", "platform": "macos", "endpoint_id": endpoint(1)})
 	first.flush()
 	second.send(map[string]any{"type": "device.hello", "device_id": deviceID(2), "name": "Two", "platform": "macos", "endpoint_id": endpoint(2)})
 	refused := second.waitType("device.refused")

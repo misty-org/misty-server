@@ -8,7 +8,6 @@ import (
 	"time"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
-	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
 func TestInviteCodesAreOnePerAccountAndEndWithIt(t *testing.T) {
@@ -57,24 +56,23 @@ func TestDeviceSignInIsDeliveredOnlyToTheApproverWhileTheyMayStillSignIn(t *test
 	ctx := context.Background()
 	people := newPeople(t, database, "devicedeliver", 2)
 	approver, other := people[0], people[1]
-	expires := time.Now().Add(time.Hour)
-	if outcome, err := database.CompleteDeviceSignIn(ctx, "no-such-request", approver.ID, security.HashToken("s0"), security.HashToken("r0"), expires); err != nil || outcome != DeviceSignInGone {
+	if outcome, err := database.CompleteDeviceSignIn(ctx, "no-such-request", boundSession(approver.ID, "s0", "r0"), SignInAlerts{}); err != nil || outcome != DeviceSignInGone {
 		t.Fatalf("an unknown request = %v, %v", outcome, err)
 	}
 	idHash, code := startDeviceSignIn(t, database, "a laptop")
-	if outcome, err := database.CompleteDeviceSignIn(ctx, idHash, approver.ID, security.HashToken("s1"), security.HashToken("r1"), expires); err != nil || outcome != DeviceSignInGone {
+	if outcome, err := database.CompleteDeviceSignIn(ctx, idHash, boundSession(approver.ID, "s1", "r1"), SignInAlerts{}); err != nil || outcome != DeviceSignInGone {
 		t.Fatalf("delivery before approval = %v, %v", outcome, err)
 	}
 	if err := database.DecideDeviceSignIn(ctx, code, approver.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if outcome, err := database.CompleteDeviceSignIn(ctx, idHash, other.ID, security.HashToken("s2"), security.HashToken("r2"), expires); err != nil || outcome != DeviceSignInGone {
+	if outcome, err := database.CompleteDeviceSignIn(ctx, idHash, boundSession(other.ID, "s2", "r2"), SignInAlerts{}); err != nil || outcome != DeviceSignInGone {
 		t.Fatalf("delivery to someone else = %v, %v", outcome, err)
 	}
 	if err := database.SuspendAccount(ctx, approver.ID); err != nil {
 		t.Fatal(err)
 	}
-	if outcome, err := database.CompleteDeviceSignIn(ctx, idHash, approver.ID, security.HashToken("s3"), security.HashToken("r3"), expires); err != nil || outcome != DeviceSignInRefusedAtDelivery {
+	if outcome, err := database.CompleteDeviceSignIn(ctx, idHash, boundSession(approver.ID, "s3", "r3"), SignInAlerts{}); err != nil || outcome != DeviceSignInRefusedAtDelivery {
 		t.Fatalf("delivery to a suspended approver = %v, %v", outcome, err)
 	}
 	request, found, err := database.DeviceSignInByID(ctx, idHash)
@@ -91,7 +89,7 @@ func TestDeviceSignInIsDeliveredOnlyToTheApproverWhileTheyMayStillSignIn(t *test
 	if err := database.DecideDeviceSignIn(ctx, secondCode, approver.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if outcome, err := database.CompleteDeviceSignIn(ctx, second, approver.ID, security.HashToken("s4"), security.HashToken("r4"), expires); err != nil || outcome != DeviceSignInDelivered {
+	if outcome, err := database.CompleteDeviceSignIn(ctx, second, boundSession(approver.ID, "s4", "r4"), SignInAlerts{}); err != nil || outcome != DeviceSignInDelivered {
 		t.Fatalf("delivery to the approver = %v, %v", outcome, err)
 	}
 	if active, err := database.ActiveUserCount(ctx); err != nil || active != 1 {

@@ -135,12 +135,6 @@ func xmlFragmentString(f *crdt.YXmlFragment) string {
 	return b.String()
 }
 
-func xmlElementString(e *crdt.YXmlElement) string {
-	var b strings.Builder
-	writeXMLElement(&b, e, 0)
-	return b.String()
-}
-
 func xmlTextString(t *crdt.YXmlText) string {
 	var b strings.Builder
 	writeXMLText(&b, t)

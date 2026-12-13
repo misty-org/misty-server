@@ -9,13 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
-
-func device() apitest.Header {
-	return apitest.Header{"X-Misty-Device": "dev_" + uuid.NewString()}
-}
 
 func digest(content []byte) string {
 	sum := sha256.Sum256(content)
@@ -23,15 +18,6 @@ func digest(content []byte) string {
 }
 
 func newArtifactID() string { return "art_" + uuid.NewString() }
-
-func sealedPart(magic string, epoch byte, body string) []byte {
-	out := append([]byte(magic), 0, 0, 0, 0, 0, 0, 0, epoch)
-	return append(out, body...)
-}
-
-func sealed(epoch byte, body string) []byte { return sealedPart("MSA1", epoch, body) }
-
-func sealedMeta(epoch byte, body string) []byte { return sealedPart("MSD1", epoch, body) }
 
 func pathOf(t *testing.T, address string) string {
 	t.Helper()
@@ -44,13 +30,15 @@ func pathOf(t *testing.T, address string) string {
 
 func accessToken(t *testing.T, p *apitest.Person) string {
 	t.Helper()
-	for _, cookie := range p.Cookies {
-		if cookie.Name == api.SessionCookieName {
-			return cookie.Value
-		}
+	var out struct {
+		Ticket    string `json:"ticket"`
+		ExpiresIn int    `json:"expires_in"`
 	}
-	t.Fatal("the person has no session cookie")
-	return ""
+	p.Do(http.MethodPost, "/v1/rooms/tickets", nil).Want(http.StatusCreated).Decode(&out)
+	if out.Ticket == "" || out.ExpiresIn != 60 {
+		t.Fatalf("room ticket = %#v", out)
+	}
+	return out.Ticket
 }
 
 type artifactUpload struct {
@@ -65,7 +53,7 @@ type artifactUpload struct {
 func startArtifactUpload(p *apitest.Person, spaceID string, content []byte) artifactUpload {
 	var started artifactUpload
 	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/artifacts/uploads",
-		map[string]any{"sha256": digest(content), "size": len(content)}, device()).
+		map[string]any{"sha256": digest(content), "size": len(content)}).
 		Want(http.StatusOK).Decode(&started)
 	return started
 }
@@ -80,15 +68,16 @@ func uploadArtifactContent(t *testing.T, p *apitest.Person, spaceID string, cont
 		t.Fatalf("the upload has no single PUT target: %+v", started)
 	}
 	p.Do(http.MethodPut, pathOf(t, started.Single.URL), content).Want(http.StatusOK)
-	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/artifacts/uploads/"+started.ID+"/complete", nil, device()).
+	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/artifacts/uploads/"+started.ID+"/complete", nil).
 		Want(http.StatusOK)
 	return started.ID
 }
 
 type artifact struct {
 	ID             string `json:"id"`
-	Meta           []byte `json:"meta"`
-	MetaEpoch      int64  `json:"meta_epoch"`
+	Name           string `json:"name"`
+	MIME           string `json:"mime"`
+	Path           string `json:"path"`
 	ProjectID      string `json:"project_id"`
 	Size           int64  `json:"size"`
 	CurrentVersion int64  `json:"current_version"`
@@ -111,7 +100,7 @@ func spaceProject(t *testing.T, p *apitest.Person, spaceID string) string {
 	var made struct {
 		ID string `json:"id"`
 	}
-	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/projects", map[string]string{"name": "Work"}, device()).
+	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/projects", map[string]string{"name": "Work"}).
 		Want(http.StatusCreated).Decode(&made)
 	if made.ID == "" {
 		t.Fatal("the new Project has no id")
@@ -122,12 +111,12 @@ func spaceProject(t *testing.T, p *apitest.Person, spaceID string) string {
 func shareProject(t *testing.T, p *apitest.Person, spaceID string, other *apitest.Person) {
 	t.Helper()
 	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/projects/"+spaceProject(t, p, spaceID)+"/members",
-		map[string]string{"user_id": other.ID}, device()).Want(http.StatusOK)
+		map[string]string{"user_id": other.ID}).Want(http.StatusOK)
 }
 
 func newArtifactBody(t *testing.T, p *apitest.Person, spaceID, name, uploadID string) map[string]any {
 	t.Helper()
-	return map[string]any{"id": newArtifactID(), "meta": sealedMeta(0, name), "upload_id": uploadID, "project_id": spaceProject(t, p, spaceID)}
+	return map[string]any{"id": newArtifactID(), "name": name, "mime": "text/plain", "upload_id": uploadID, "project_id": spaceProject(t, p, spaceID)}
 }
 
 func createArtifact(t *testing.T, p *apitest.Person, spaceID, name string, content []byte) artifact {
@@ -135,7 +124,7 @@ func createArtifact(t *testing.T, p *apitest.Person, spaceID, name string, conte
 	uploadID := uploadArtifactContent(t, p, spaceID, content)
 	var created artifact
 	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/artifacts",
-		newArtifactBody(t, p, spaceID, name, uploadID), device()).
+		newArtifactBody(t, p, spaceID, name, uploadID)).
 		Want(http.StatusCreated).Decode(&created)
 	return created
 }
@@ -152,7 +141,7 @@ func addVersion(t *testing.T, p *apitest.Person, spaceID, artifactID string, con
 	uploadID := uploadArtifactContent(t, p, spaceID, content)
 	var saved artifact
 	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/artifacts/"+artifactID+"/versions",
-		map[string]any{"upload_id": uploadID, "version": next}, device()).Want(http.StatusOK).Decode(&saved)
+		map[string]any{"upload_id": uploadID, "version": next}).Want(http.StatusOK).Decode(&saved)
 	return saved
 }
 

@@ -16,13 +16,10 @@ type Content struct {
 	JSON   map[string]any
 }
 
-func (rs *Rooms) Read(ctx context.Context, token, spaceID, key string, asJSON bool) (Content, error) {
-	rec, _, err := rs.authorize(ctx, token, spaceID, key, nil, false)
+func (rs *Rooms) Read(ctx context.Context, credential admit.Credential, spaceID, key string, asJSON bool) (Content, error) {
+	rec, _, err := rs.authorize(ctx, credential, spaceID, key, nil, false)
 	if err != nil {
 		return Content{}, err
-	}
-	if rec.Options.Sealed {
-		return Content{}, admit.Refuse(wire.CloseForbidden, "a sealed room is read only by its members' devices")
 	}
 	rs.mu.Lock()
 	room := rs.rooms[rec.ID]
@@ -79,16 +76,13 @@ func contentOf(doc *ydoc.Doc, asJSON bool) (Content, error) {
 	return Content{Update: update}, err
 }
 
-func (rs *Rooms) Change(ctx context.Context, token, spaceID, key string, update []byte, options json.RawMessage) error {
+func (rs *Rooms) Change(ctx context.Context, credential admit.Credential, spaceID, key string, update []byte, options json.RawMessage) error {
 	if len(update) > wire.MaxFrameBytes {
 		return admit.Refuse(wire.CloseTooLarge, "the update is too large")
 	}
-	rec, grant, err := rs.authorize(ctx, token, spaceID, key, options, true)
+	rec, grant, err := rs.authorize(ctx, credential, spaceID, key, options, true)
 	if err != nil {
 		return err
-	}
-	if rec.Options.Sealed {
-		return admit.Refuse(wire.CloseForbidden, "a sealed room is changed only by its members' devices")
 	}
 	if grant.Role != admit.RoleEdit {
 		return admit.Refuse(wire.CloseForbidden, "this token can only view the room")

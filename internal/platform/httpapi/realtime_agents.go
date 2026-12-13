@@ -105,7 +105,9 @@ func (s *RealtimeService) broadcastAgents(client *RealtimeClient, spaceID string
 			continue
 		}
 		for target := range s.clientsByUser[member.UserID] {
-			targets = append(targets, target)
+			if !target.host {
+				targets = append(targets, target)
+			}
 		}
 	}
 	s.Mu.RUnlock()

@@ -1,38 +1,48 @@
 package db
 
 import (
-	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
 )
 
-func sealedForChannel(epoch uint64, body string) []byte {
-	out := append([]byte("MSC1"), make([]byte, 8)...)
-	binary.BigEndian.PutUint64(out[4:12], epoch)
-	return append(out, body...)
+func TestAgentBodiesAreJSONWithinTheirLimit(t *testing.T) {
+	for _, good := range []string{`{"text":"hello"}`, `"hello"`, `[1,2]`, `0`} {
+		if body, err := cleanAgentBody(json.RawMessage(good), 64); err != nil || string(body) != good {
+			t.Fatalf("cleanAgentBody(%s) = %s, %v", good, body, err)
+		}
+	}
+	for name, bad := range map[string]string{
+		"nothing":  ``,
+		"null":     `null`,
+		"not JSON": `hello, in the clear`,
+		"cut":      `{"text":"hel`,
+		"too big":  `"` + strings.Repeat("x", 100) + `"`,
+	} {
+		if _, err := cleanAgentBody(json.RawMessage(bad), 64); !errors.Is(err, ErrSpaceInvalid) {
+			t.Errorf("%s = %v, want ErrSpaceInvalid", name, err)
+		}
+	}
 }
 
-func TestChannelSealedEpochChecksTheMagicTheEpochAndTheSize(t *testing.T) {
-	if epoch, err := ChannelSealedEpoch(4, sealedForChannel(4, "hello"), 64); err != nil || epoch != 4 {
-		t.Fatalf("a sealed body = %d, %v", epoch, err)
+func TestAgentTitlesAreOneLineOfPlainText(t *testing.T) {
+	if title, err := cleanAgentTitle(nil); err != nil || title != nil {
+		t.Fatalf("no title = %v, %v", title, err)
 	}
-	for name, attempt := range map[string]struct {
-		epoch  int64
-		sealed []byte
-		limit  int
-	}{
-		"plain text":           {0, []byte("hello, in the clear"), 64},
-		"another label":        {0, append([]byte("MSM1"), make([]byte, 8)...), 64},
-		"a different epoch":    {3, sealedForChannel(4, "hello"), 64},
-		"a negative epoch":     {-1, sealedForChannel(0, "hello"), 64},
-		"too big":              {0, sealedForChannel(0, strings.Repeat("x", 100)), 64},
-		"no bytes":             {0, nil, 64},
-		"a header cut in half": {0, []byte("MSC1\x00\x00\x00"), 64},
-	} {
-		if _, err := ChannelSealedEpoch(attempt.epoch, attempt.sealed, attempt.limit); !errors.Is(err, ErrSpaceInvalid) {
-			t.Errorf("%s = %v, want ErrSpaceInvalid", name, err)
+	for raw, want := range map[string]string{"  Pricing audit ": "Pricing audit", strings.Repeat("é", MaxAgentTitleRunes): strings.Repeat("é", MaxAgentTitleRunes)} {
+		if title, err := cleanAgentTitle(&raw); err != nil || title == nil || *title != want {
+			t.Fatalf("cleanAgentTitle(%q) = %v, %v", raw, title, err)
+		}
+	}
+	blank := "   "
+	if title, err := cleanAgentTitle(&blank); err != nil || title != nil {
+		t.Fatalf("a blank title = %v, %v", title, err)
+	}
+	for _, bad := range []string{strings.Repeat("x", MaxAgentTitleRunes+1), "two\nlines", "bell\a", "\xff"} {
+		if _, err := cleanAgentTitle(&bad); !errors.Is(err, ErrSpaceInvalid) {
+			t.Errorf("cleanAgentTitle(%q) = %v", bad, err)
 		}
 	}
 }

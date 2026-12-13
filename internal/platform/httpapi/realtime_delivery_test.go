@@ -97,7 +97,7 @@ func TestRealtimeFanoutPreservesAccountAndResourceBoundaries(t *testing.T) {
 	}
 	private := "space_conversation_" + uuid.NewString()
 	exec(`INSERT INTO space_members(space_id,user_id,role) VALUES($1,$2,'member')`, space.ID, member)
-	exec(`INSERT INTO space_conversations(id,space_id,title,created_by_user_id,visible_to_space) VALUES($1,$2,'Private',$3,FALSE)`, private, space.ID, owner)
+	exec(`INSERT INTO space_conversations(id,space_id,title,created_by_user_id,visible_to_space,audience) VALUES($1,$2,'Private',$3,FALSE,'direct')`, private, space.ID, owner)
 	updated := event("space.updated", `{}`)
 	message := event("message.created", `{"conversation_id":"`+private+`"}`)
 

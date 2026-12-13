@@ -60,6 +60,12 @@ func (db *Database) ScheduleAccountDeletion(
 			return err
 		}
 		for _, spaceID := range spaceIDs {
+			if err := dropMemberPrivateChannelsTx(ctx, tx, spaceID, userID, userID); err != nil {
+				return err
+			}
+			if err := removeMemberAgentsTx(ctx, tx, spaceID, userID, userID); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `
 				DELETE FROM space_conversation_members cm
 				USING space_conversations c

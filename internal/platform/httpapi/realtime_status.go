@@ -28,16 +28,17 @@ func (s *RealtimeService) setIdle(client *RealtimeClient, idle bool) {
 }
 
 func (s *RealtimeService) connectionStatusLocked(userID string) string {
-	clients := s.clientsByUser[userID]
-	if len(clients) == 0 {
-		return "offline"
-	}
-	for client := range clients {
+	status := "offline"
+	for client := range s.clientsByUser[userID] {
+		if client.host {
+			continue
+		}
 		if !client.idle {
 			return "online"
 		}
+		status = "idle"
 	}
-	return "idle"
+	return status
 }
 
 func shownStatus(userID, connection string, chosen db.ChosenStatus) AccountStatus {
@@ -117,7 +118,9 @@ func (s *RealtimeService) SendToUsers(userIDs []string, payload []byte) {
 	s.Mu.RLock()
 	for _, id := range userIDs {
 		for client := range s.clientsByUser[id] {
-			targets = append(targets, client)
+			if !client.host {
+				targets = append(targets, client)
+			}
 		}
 	}
 	s.Mu.RUnlock()

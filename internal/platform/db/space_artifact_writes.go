@@ -1,7 +1,6 @@
 package db
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -17,14 +16,11 @@ func (db *Database) CreateArtifact(ctx context.Context, in ArtifactCreateInput) 
 }
 
 func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, resolve func(*sql.Tx) (artifactBlob, int64, []string, error)) (*ArtifactWrite, error) {
-	if !ValidArtifactID(in.ID) || !validArtifactTag(in.ThreadID, maxArtifactTagBytes) {
+	if !ValidArtifactID(in.ID) || !validArtifactTag(in.ThreadID, maxArtifactTagBytes) ||
+		!validArtifactTag(in.Path, maxArtifactPath) {
 		return nil, ErrLibraryInvalid
 	}
-	metaEpoch, err := artifactMetaEpoch(in.Meta)
-	if err != nil {
-		return nil, err
-	}
-	epoch, err := artifactContentEpoch(in.Header)
+	mime, err := normalizeArtifactMIME(in.MIME)
 	if err != nil {
 		return nil, err
 	}
@@ -48,16 +44,14 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		name, err := normalizeArtifactNameTx(ctx, tx, in.Name)
+		if err != nil {
+			return err
+		}
 		if err := requireArtifactAgentTx(ctx, tx, in.SpaceID, in.AgentID); err != nil {
 			return err
 		}
 		if err := requireArtifactProjectTx(ctx, tx, in.UserID, in.SpaceID, in.ProjectID); err != nil {
-			return err
-		}
-		if err := requireWritableEpochTx(ctx, tx, in.ProjectID, metaEpoch); err != nil {
-			return err
-		}
-		if err := requireWritableEpochTx(ctx, tx, in.ProjectID, epoch); err != nil {
 			return err
 		}
 		blob, held, discard, err := resolve(tx)
@@ -68,13 +62,13 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 		if err := RequireStorageRoomTx(ctx, tx, in.UserID, in.SpaceID, blob.size-held); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifacts(id,space_id,meta,meta_epoch,current_version,last_version,revision,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifacts(id,space_id,name,mime,path,current_version,last_version,revision,
 			agent_id,thread_id,project_id,created_by,updated_by)
-			VALUES($1,$2,$3,$4,1,1,1,$5,$6,$7,$8,$8)`,
-			in.ID, in.SpaceID, in.Meta, int64(metaEpoch), in.AgentID, in.ThreadID, in.ProjectID, in.UserID); err != nil {
+			VALUES($1,$2,$3,$4,$5,1,1,1,$6,$7,$8,$9,$9)`,
+			in.ID, in.SpaceID, name, mime, in.Path, in.AgentID, in.ThreadID, in.ProjectID, in.UserID); err != nil {
 			return err
 		}
-		if err := insertArtifactVersionTx(ctx, tx, in.SpaceID, in.ID, 1, epoch, blob, in.UserID, in.AgentID, in.ThreadID); err != nil {
+		if err := insertArtifactVersionTx(ctx, tx, in.SpaceID, in.ID, 1, blob, in.UserID, in.AgentID, in.ThreadID); err != nil {
 			return err
 		}
 		if out.Artifact, err = artifactTx(ctx, tx, in.UserID, in.SpaceID, in.ID, false); err != nil {
@@ -89,20 +83,17 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 	return out, nil
 }
 
-func saveArtifactVersionTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, artifact Artifact, version int64, epoch uint64, blob artifactBlob, held int64, agentID, threadID string) (Artifact, error) {
+func saveArtifactVersionTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, artifact Artifact, version int64, blob artifactBlob, held int64, agentID, threadID string) (Artifact, error) {
 	if blob.sha == artifact.SHA256 && blob.size == artifact.Size && version == artifact.CurrentVersion {
 		return artifact, nil
 	}
 	if version != artifact.LastVersion+1 {
 		return Artifact{}, ArtifactStaleError{Revision: artifact.LastVersion}
 	}
-	if err := requireWritableEpochTx(ctx, tx, artifact.ProjectID, epoch); err != nil {
-		return Artifact{}, err
-	}
 	if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, blob.size-held); err != nil {
 		return Artifact{}, err
 	}
-	if err := insertArtifactVersionTx(ctx, tx, spaceID, artifact.ID, version, epoch, blob, userID, agentID, threadID); err != nil {
+	if err := insertArtifactVersionTx(ctx, tx, spaceID, artifact.ID, version, blob, userID, agentID, threadID); err != nil {
 		return Artifact{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE space_artifacts SET current_version=$2,last_version=$2,revision=revision+1,
@@ -120,12 +111,8 @@ func (db *Database) AddArtifactVersion(ctx context.Context, in ArtifactVersionIn
 	if in.UploadID == "" || in.Version < 2 || !validArtifactTag(in.ThreadID, maxArtifactTagBytes) {
 		return nil, ErrLibraryInvalid
 	}
-	epoch, err := artifactContentEpoch(in.Header)
-	if err != nil {
-		return nil, err
-	}
 	out := &ArtifactWrite{DiscardKeys: []string{}, RetireKeys: []string{}}
-	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
+	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if err := requireArtifactWriteTx(ctx, tx, in.UserID, in.SpaceID); err != nil {
 			return err
 		}
@@ -141,7 +128,7 @@ func (db *Database) AddArtifactVersion(ctx context.Context, in ArtifactVersionIn
 			return err
 		}
 		out.DiscardKeys = discard
-		out.Artifact, err = saveArtifactVersionTx(ctx, tx, in.UserID, in.SpaceID, artifact, in.Version, epoch, blob, held, in.AgentID, in.ThreadID)
+		out.Artifact, err = saveArtifactVersionTx(ctx, tx, in.UserID, in.SpaceID, artifact, in.Version, blob, held, in.AgentID, in.ThreadID)
 		return err
 	})
 	if err != nil {
@@ -150,13 +137,17 @@ func (db *Database) AddArtifactVersion(ctx context.Context, in ArtifactVersionIn
 	return out, nil
 }
 
-func (db *Database) SetArtifactMeta(ctx context.Context, userID, spaceID, artifactID string, meta []byte) (*Artifact, error) {
-	metaEpoch, err := artifactMetaEpoch(meta)
-	if err != nil {
-		return nil, err
+type ArtifactPatch struct {
+	Name *string
+	Path *string
+}
+
+func (db *Database) UpdateArtifact(ctx context.Context, userID, spaceID, artifactID string, patch ArtifactPatch) (*Artifact, error) {
+	if (patch.Name == nil && patch.Path == nil) || (patch.Path != nil && !validArtifactTag(*patch.Path, maxArtifactPath)) {
+		return nil, ErrLibraryInvalid
 	}
 	var out Artifact
-	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
+	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if err := requireArtifactWriteTx(ctx, tx, userID, spaceID); err != nil {
 			return err
 		}
@@ -164,15 +155,21 @@ func (db *Database) SetArtifactMeta(ctx context.Context, userID, spaceID, artifa
 		if err != nil {
 			return err
 		}
-		if bytes.Equal(meta, artifact.Meta) {
+		name, path := artifact.Name, artifact.Path
+		if patch.Name != nil {
+			if name, err = normalizeArtifactNameTx(ctx, tx, *patch.Name); err != nil {
+				return err
+			}
+		}
+		if patch.Path != nil {
+			path = *patch.Path
+		}
+		if name == artifact.Name && path == artifact.Path {
 			out = artifact
 			return nil
 		}
-		if err := requireWritableEpochTx(ctx, tx, artifact.ProjectID, metaEpoch); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE space_artifacts SET meta=$2,meta_epoch=$3,updated_by=$4,updated_at=NOW() WHERE id=$1`,
-			artifactID, meta, int64(metaEpoch), userID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE space_artifacts SET name=$2,path=$3,updated_by=$4,updated_at=NOW() WHERE id=$1`,
+			artifactID, name, path, userID); err != nil {
 			return err
 		}
 		if out, err = artifactTx(ctx, tx, userID, spaceID, artifactID, false); err != nil {

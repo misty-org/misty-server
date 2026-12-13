@@ -1,7 +1,6 @@
 package db
 
 import (
-	"bytes"
 	"errors"
 	"testing"
 	"time"
@@ -59,7 +58,7 @@ func TestArtifactUploadsAreReusedReleasedAndDeduplicated(t *testing.T) {
 	}
 
 	early := ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
-		Meta: sealedArtifactMeta(0, "draft.md"), Header: sealedArtifactHeader(0), UploadID: first.Upload.ID}
+		Name: "draft.md", UploadID: first.Upload.ID}
 	if _, err := f.database.CreateArtifact(f.ctx, early); !errors.Is(err, ErrArtifactUploadIncomplete) {
 		t.Fatalf("an artifact from an upload that hasn't landed = %v", err)
 	}
@@ -79,7 +78,7 @@ func TestArtifactUploadsAreReusedReleasedAndDeduplicated(t *testing.T) {
 		t.Fatalf("a stranger found the upload's object: %v", err)
 	}
 	made, err := f.database.CreateArtifact(f.ctx, early)
-	if err != nil || !made.Created || !bytes.Equal(made.Artifact.Meta, early.Meta) {
+	if err != nil || !made.Created || made.Artifact.Name != early.Name {
 		t.Fatalf("CreateArtifact() = %+v, %v", made, err)
 	}
 	if usage := f.usage(t); usage.SpaceReservedBytes != 0 || usage.SpaceUsedBytes != 5 {
@@ -94,7 +93,7 @@ func TestArtifactUploadsAreReusedReleasedAndDeduplicated(t *testing.T) {
 		t.Fatalf("the object of content already on the server = %q, %v, want %q", key, err, made.Artifact.BlobKey)
 	}
 	twin, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.rest.ID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
-		Meta: sealedArtifactMeta(0, "twin.md"), Header: sealedArtifactHeader(0), UploadID: pending.Upload.ID})
+		Name: "twin.md", UploadID: pending.Upload.ID})
 	if err != nil || twin.Artifact.BlobKey != made.Artifact.BlobKey {
 		t.Fatalf("the same content stored twice: %+v, %v", twin, err)
 	}
@@ -119,7 +118,7 @@ func TestRejectedArtifactUploadsGiveBackTheirRoom(t *testing.T) {
 		t.Fatalf("rejecting twice = %v", err)
 	}
 	lost := ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
-		Meta: sealedArtifactMeta(0, "lost.md"), Header: sealedArtifactHeader(0), UploadID: start.Upload.ID}
+		Name: "lost.md", UploadID: start.Upload.ID}
 	if _, err := f.database.CreateArtifact(f.ctx, lost); !errors.Is(err, ErrArtifactUploadIncomplete) {
 		t.Fatalf("an artifact from a rejected upload = %v", err)
 	}
@@ -157,7 +156,7 @@ func TestArtifactsStopAtTheStorageLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.owner.ID, SpaceID: f.space.ID, ArtifactID: made.ID,
-		Version: 2, Header: sealedArtifactHeader(0), UploadID: upload}); err != nil {
+		Version: 2, UploadID: upload}); err != nil {
 		t.Fatalf("an upload whose room was already held = %v", err)
 	}
 	if again := f.saveAt(t, f.owner.ID, made.ID, "too large", 2); again.VersionCount != 2 || again.CurrentVersion != 2 {
@@ -169,7 +168,7 @@ func TestArtifactsStopAtTheStorageLimit(t *testing.T) {
 		t.Fatalf("starting content already on the server = %+v, %v", reused, err)
 	}
 	if _, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.owner.ID, SpaceID: f.space.ID, ArtifactID: other.ID,
-		Version: 2, Header: sealedArtifactHeader(0), UploadID: reused.Upload.ID}); !errors.Is(err, ErrLibraryQuota) {
+		Version: 2, UploadID: reused.Upload.ID}); !errors.Is(err, ErrLibraryQuota) {
 		t.Fatalf("a save of stored content past the limit = %v", err)
 	}
 }
@@ -183,7 +182,7 @@ func TestMessagesCarryOnlyTheirSpacesArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(message.Artifacts) != 2 || message.Artifacts[0].ID != notes.ID || !bytes.Equal(message.Artifacts[1].Meta, sealedArtifactMeta(0, "plan.md")) || message.Artifacts[1].ProjectID != f.project || message.Artifacts[1].Size != int64(len("the plan")) {
+	if len(message.Artifacts) != 2 || message.Artifacts[0].ID != notes.ID || message.Artifacts[1].Name != "plan.md" || message.Artifacts[1].MIME != "text/markdown" || message.Artifacts[1].ProjectID != f.project || message.Artifacts[1].Size != int64(len("the plan")) {
 		t.Fatalf("message artifacts = %+v", message.Artifacts)
 	}
 	other := createTestSpace(t, f.database, f.ctx, f.stranger.ID, "Other")

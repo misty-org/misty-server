@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/lib/pq"
 
+	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/internal/collab"
 	"github.com/misty-org/misty-server/internal/collab/admit"
 	"github.com/misty-org/misty-server/internal/collab/history"
@@ -48,26 +49,34 @@ func NewCollabServiceAt(database *db.Database, library api.LibraryObjectStore, s
 		Store:     store,
 		Gate:      collabGate(database, signer, publicAPIOrigin()),
 		Bindings:  []collab.BindingFactory{history.Factory(store, store.HistoryDays)},
-		Sealed:    store,
 		SelfURL:   self,
 		PublicURL: public,
 	})
 	store.OnLost = rooms.HandBack
 	service := &CollabService{Database: database, Store: store, Rooms: rooms, Router: chi.NewRouter()}
 	service.Router.Use(middleware.Recoverer)
+	service.Router.Use(accounts.SessionMiddleware)
 	service.Router.Get("/health", service.health())
 	(&api.CollabTransports{Rooms: rooms}).Mount(service.Router)
 	return service, nil
 }
 
+const collabSessionCheckBound = 5 * time.Second
+
 func collabGate(database *db.Database, signer *security.SessionSigner, apiOrigin string) admit.Gate {
 	return admit.Gate{
 		VerifyPerson: func(token string) (admit.PersonToken, error) {
-			claims, err := signer.Verify(token, "access")
-			if err != nil {
+			claims, err := signer.Verify(token, "room")
+			if err != nil || accounts.SessionRevoked(claims.SessionID) {
 				return admit.PersonToken{}, admit.ErrUnauthorized
 			}
-			return admit.PersonToken{UserID: claims.Subject, SessionID: security.SessionPublicID(claims.SessionID)}, nil
+			ctx, cancel := context.WithTimeout(context.Background(), collabSessionCheckBound)
+			defer cancel()
+			live, err := database.AccountSessionLive(ctx, claims.SessionID, claims.Subject)
+			if err != nil || !live {
+				return admit.PersonToken{}, admit.ErrUnauthorized
+			}
+			return admit.PersonToken{UserID: claims.Subject, SessionID: claims.SessionID, JKT: claims.JKT()}, nil
 		},
 		VerifyIntegration: func(token string) (admit.IntegrationToken, error) {
 			claims, err := signer.VerifyIntegration(token)
@@ -89,8 +98,8 @@ func collabGate(database *db.Database, signer *security.SessionSigner, apiOrigin
 			return out, nil
 		},
 		SpaceExists: database.CollabSpaceExists,
-		Sealed: func(ctx context.Context, spaceID, projectID, artifactID, userID string) (admit.FileAccess, error) {
-			read, write, err := database.CollabSealedAccess(ctx, spaceID, projectID, artifactID, userID)
+		File: func(ctx context.Context, spaceID, artifactID, userID string) (admit.FileAccess, error) {
+			read, write, err := database.CollabFileAccess(ctx, spaceID, artifactID, userID)
 			if err != nil {
 				return admit.FileAccess{}, collabAccessError(err)
 			}
@@ -154,6 +163,7 @@ func (service *CollabService) listen(ctx context.Context) error {
 					return
 				}
 				if notification != nil {
+					accounts.RevokeFromSignal([]byte(notification.Extra))
 					service.Rooms.Control([]byte(notification.Extra))
 				}
 			}

@@ -41,7 +41,7 @@ func (db *Database) CallGrant(ctx context.Context, userID, room string) (CallGra
 
 func voiceChannelPermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, channelID string) (spaces.PermissionSet, error) {
 	var voice bool
-	err := tx.QueryRowContext(ctx, `SELECT kind='voice' FROM space_conversations WHERE id=$1 AND space_id=$2`,
+	err := tx.QueryRowContext(ctx, `SELECT kind='voice' OR audience='direct' FROM space_conversations WHERE id=$1 AND space_id=$2`,
 		channelID, spaceID).Scan(&voice)
 	if errors.Is(err, sql.ErrNoRows) {
 		return spaces.PermissionSet{}, nil

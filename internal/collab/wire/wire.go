@@ -116,12 +116,18 @@ func ValidKey(key string) bool {
 	return true
 }
 
+type AgentIdentity struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 type Identity struct {
-	Kind   string `json:"kind"`
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Avatar string `json:"avatar,omitempty"`
-	Tone   string `json:"tone,omitempty"`
+	Kind   string         `json:"kind"`
+	ID     string         `json:"id"`
+	Name   string         `json:"name"`
+	Avatar string         `json:"avatar,omitempty"`
+	Tone   string         `json:"tone,omitempty"`
+	Agent  *AgentIdentity `json:"agent,omitempty"`
 }
 
 type Opened struct {

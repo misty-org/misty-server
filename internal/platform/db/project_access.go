@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 )
 
@@ -33,22 +32,4 @@ func projectMemberTx(ctx context.Context, tx *sql.Tx, projectID, userID string) 
 		return nil, err
 	}
 	return member, nil
-}
-
-func deviceKeyTx(ctx context.Context, tx *sql.Tx, userID, deviceID string) ([]byte, bool, error) {
-	var endpoint string
-	var confirmed bool
-	err := tx.QueryRowContext(ctx, `SELECT endpoint_id, confirmed_at IS NOT NULL FROM account_devices
-		WHERE user_id=$1 AND device_id=$2`, userID, deviceID).Scan(&endpoint, &confirmed)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	key, err := hex.DecodeString(endpoint)
-	if err != nil {
-		return nil, false, nil
-	}
-	return key, confirmed, nil
 }

@@ -37,23 +37,31 @@ func recordReadMarkerTx(ctx context.Context, tx *sql.Tx, spaceID, userID, conver
 	return err
 }
 
-func (db *Database) CreateRealtimeTicket(ctx context.Context, userID, sessionID, tokenHash string, after int64, expires time.Time) error {
+type RealtimeTicket struct {
+	UserID    string
+	SessionID string
+	JKT       string
+	After     int64
+}
+
+func (db *Database) CreateRealtimeTicket(ctx context.Context, ticket RealtimeTicket, tokenHash string, expires time.Time) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO realtime_tickets(token_hash,user_id,session_id,after_cursor,expires_at) VALUES($1,$2,$3,$4,$5)`, tokenHash, userID, sessionID, after, expires)
+		_, err := tx.ExecContext(ctx, `INSERT INTO realtime_tickets(token_hash,user_id,session_id,after_cursor,expires_at,dpop_jkt) VALUES($1,$2,$3,$4,$5,$6)`,
+			tokenHash, ticket.UserID, ticket.SessionID, ticket.After, expires, ticket.JKT)
 		return err
 	})
 }
 
-func (db *Database) ConsumeRealtimeTicket(ctx context.Context, tokenHash string) (string, string, int64, error) {
-	var userID, sessionID string
-	var after int64
+func (db *Database) ConsumeRealtimeTicket(ctx context.Context, tokenHash string) (RealtimeTicket, error) {
+	var ticket RealtimeTicket
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `UPDATE realtime_tickets SET consumed_at=NOW() WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>NOW() RETURNING user_id,session_id,after_cursor`, tokenHash).Scan(&userID, &sessionID, &after)
+		return tx.QueryRowContext(ctx, `UPDATE realtime_tickets SET consumed_at=NOW() WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>NOW()
+			RETURNING user_id,session_id,after_cursor,dpop_jkt`, tokenHash).Scan(&ticket.UserID, &ticket.SessionID, &ticket.After, &ticket.JKT)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", 0, ErrSpaceForbidden
+		return RealtimeTicket{}, ErrSpaceForbidden
 	}
-	return userID, sessionID, after, err
+	return ticket, err
 }
 
 type SpaceReplay struct {

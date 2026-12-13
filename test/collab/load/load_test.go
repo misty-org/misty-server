@@ -109,7 +109,10 @@ func TestCollabLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := signer.Mint(user.ID, "load-session", "access", time.Now().Add(time.Hour))
+	if err := database.CreateSession(security.HashToken("load-session"), user.ID, testkit.TestThumbprint); err != nil {
+		t.Fatal(err)
+	}
+	token, err := signer.Mint(user.ID, security.SessionPublicID("load-session"), "room", testkit.TestThumbprint, time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

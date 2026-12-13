@@ -79,14 +79,14 @@ func (s *GoogleSignInService) Complete() http.HandlerFunc {
 			return
 		}
 		if body.Token == "" || len(body.Token) > 256 || len(body.CompletionCode) > 64 {
-			http.Error(w, "invalid sign-in token", 400)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid sign-in token"})
 			return
 		}
 		completionHash := ""
 		if strings.TrimSpace(body.CompletionCode) != "" {
 			code := normalizeGoogleCompletionCode(body.CompletionCode)
 			if code == "" {
-				http.Error(w, "That code is not valid. Check the code shown in your browser.", http.StatusBadRequest)
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "That code is not valid. Check the code shown in your browser."})
 				return
 			}
 			completionHash = security.HashToken(code)
@@ -97,11 +97,11 @@ func (s *GoogleSignInService) Complete() http.HandlerFunc {
 			return
 		}
 		if errors.Is(err, db.ErrGoogleFlowInvalid) {
-			http.Error(w, err.Error(), http.StatusGone)
+			writeJSON(w, http.StatusGone, map[string]string{"error": err.Error()})
 			return
 		}
 		if err != nil {
-			http.Error(w, "internal error", 500)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 			return
 		}
 		if flow == nil {
@@ -113,17 +113,17 @@ func (s *GoogleSignInService) Complete() http.HandlerFunc {
 			return
 		}
 		if flow.ErrorCode != "" {
-			http.Error(w, googleSignInError(flow.ErrorCode), http.StatusConflict)
+			writeJSON(w, http.StatusConflict, map[string]string{"error": googleSignInError(flow.ErrorCode)})
 			return
 		}
 		user, err := s.store.GetUserByID(flow.UserID)
 		if err != nil || user == nil || user.Provider != "google" {
-			http.Error(w, "Google sign-in is no longer available for this account", http.StatusUnauthorized)
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Google sign-in is no longer available for this account"})
 			return
 		}
 		if flow.ReauthenticateUserID != "" {
 			if user.ID != flow.ReauthenticateUserID {
-				http.Error(w, "Google account does not match", http.StatusForbidden)
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "Google account does not match"})
 				return
 			}
 			token, err := security.GenerateSecureToken()
@@ -200,6 +200,23 @@ func googleSignInError(code string) string {
 	}
 }
 
+const googleSignInStyle = `
+:root{color-scheme:dark light;--bg:#111110;--card:#181817;--well:#121211;--line:rgba(243,241,234,.09);--line-strong:rgba(243,241,234,.16);--fg:#f3f1ea;--muted:#a19f97;--dim:#73716a;--btn-bg:#f3f1ea;--btn-fg:#111110;--btn-hover:#ffffff}
+@media (prefers-color-scheme:light){:root{--bg:#f6f5f0;--card:#ffffff;--well:#f1efe9;--line:rgba(17,17,16,.09);--line-strong:rgba(17,17,16,.16);--fg:#141413;--muted:#5c5b56;--dim:#84827b;--btn-bg:#141413;--btn-fg:#f6f5f0;--btn-hover:#262624}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;background:var(--bg);color:var(--fg);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+main{width:100%;max-width:400px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:32px 28px}
+h1{margin:0 0 8px;font-size:20px;font-weight:600;letter-spacing:-.02em;line-height:1.25}
+p{margin:0;color:var(--muted);font-size:14px;line-height:1.55}
+.cta{display:flex;align-items:center;justify-content:center;width:100%;margin-top:22px;padding:11px 16px;border-radius:10px;background:var(--btn-bg);color:var(--btn-fg);font-size:14px;font-weight:550;text-decoration:none;transition:background .15s ease}
+.cta:hover{background:var(--btn-hover)}
+.divider{height:1px;background:var(--line);margin:24px 0 18px}
+.label{font-size:12px;color:var(--dim);margin-bottom:10px}
+.code-box{display:flex;align-items:center;justify-content:center;padding:14px 16px;border-radius:10px;background:var(--well);border:1px solid var(--line-strong)}
+code{font:600 22px/1 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;letter-spacing:.14em;color:var(--fg);user-select:all;-webkit-user-select:all}
+.note{margin-top:16px;font-size:12.5px;color:var(--dim);line-height:1.5}
+`
+
 func googleSignInCompletePage(w http.ResponseWriter, code string) {
 	link := "misty://auth/google/complete?code=" + url.QueryEscape(code)
 	display := code[:googleCompletionLength/2] + "-" + code[googleCompletionLength/2:]
@@ -208,7 +225,8 @@ func googleSignInCompletePage(w http.ResponseWriter, code string) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=%[1]s"><title>Misty sign-in</title><style>body{background:#111;color:#fff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:28rem;margin:2rem;padding:2rem;border:1px solid #444;border-radius:12px}p{color:#ccc;line-height:1.6}a{color:#fff}code{font:600 1.4rem ui-monospace,monospace;letter-spacing:.08em;color:#fff}</style><main><h1>Misty sign-in</h1><p>Google confirmed your account. Misty finishes signing in when it opens. <a href="%[1]s">Open Misty</a></p><p>If Misty doesn't open, enter this code in Misty on this computer: <code>%[2]s</code></p><p>Never share this code. If you didn't start signing in to Misty on this computer, close this tab.</p></main></html>`, html.EscapeString(link), html.EscapeString(display))
+	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=%[1]s"><title>Misty sign-in</title><style>%[3]s</style></head><body><main><h1>You're signed in</h1><p>Google confirmed your account. Misty will finish signing in as soon as it opens.</p><a class="cta" href="%[1]s">Open Misty</a><div class="divider"></div><p class="label">Didn't open automatically? Enter this code in Misty:</p><div class="code-box"><code>%[2]s</code></div><p class="note">Never share this code. If you didn't start signing in to Misty on this computer, close this tab.</p></main></body></html>`,
+		html.EscapeString(link), html.EscapeString(display), googleSignInStyle)
 }
 
 func googleSignInPage(w http.ResponseWriter, status int, message string) {
@@ -217,5 +235,6 @@ func googleSignInPage(w http.ResponseWriter, status int, message string) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Misty sign-in</title><style>body{background:#111;color:#fff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:28rem;margin:2rem;padding:2rem;border:1px solid #444;border-radius:12px}p{color:#ccc;line-height:1.6}</style><main><h1>Misty sign-in</h1><p>%s</p></main></html>`, html.EscapeString(message))
+	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Misty sign-in</title><style>%[2]s</style></head><body><main><h1>Misty sign-in</h1><p>%[1]s</p></main></body></html>`,
+		html.EscapeString(message), googleSignInStyle)
 }

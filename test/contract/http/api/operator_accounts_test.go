@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/misty-org/misty-server/internal/accounts"
 	. "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/test/testkit"
 )
@@ -47,6 +48,8 @@ func operatorServer(t *testing.T) http.Handler {
 	return router
 }
 
+var clientKey = testkit.NewProofKey()
+
 func call(t *testing.T, handler http.Handler, method, path, token, body string, cookies ...*http.Cookie) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -57,8 +60,9 @@ func call(t *testing.T, handler http.Handler, method, path, token, body string, 
 	for _, cookie := range cookies {
 		req.AddCookie(cookie)
 	}
+	req.Header.Set("DPoP", clientKey.Proof(method, path, ""))
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	accounts.SessionMiddleware(handler).ServeHTTP(rec, req)
 	var decoded map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &decoded)
 	return rec, decoded

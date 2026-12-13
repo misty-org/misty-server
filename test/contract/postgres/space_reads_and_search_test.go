@@ -85,18 +85,20 @@ func TestChannelReadMarkersOnlyMoveForward(t *testing.T) {
 
 func TestRealtimeTicketsAreSingleUseAndExpire(t *testing.T) {
 	f := newChannelsFixture(t, "realtime-tickets")
-	if err := f.database.CreateRealtimeTicket(f.ctx, f.rest.ID, "session-a", "ticket-live", 42, time.Now().Add(time.Minute)); err != nil {
+	live := RealtimeTicket{UserID: f.rest.ID, SessionID: "session-a", JKT: "key-a", After: 42}
+	if err := f.database.CreateRealtimeTicket(f.ctx, live, "ticket-live", time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.database.CreateRealtimeTicket(f.ctx, f.rest.ID, "session-a", "ticket-old", 0, time.Now().Add(-time.Second)); err != nil {
+	old := RealtimeTicket{UserID: f.rest.ID, SessionID: "session-a", JKT: "key-a"}
+	if err := f.database.CreateRealtimeTicket(f.ctx, old, "ticket-old", time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	user, session, after, err := f.database.ConsumeRealtimeTicket(f.ctx, "ticket-live")
-	if err != nil || user != f.rest.ID || session != "session-a" || after != 42 {
-		t.Fatalf("ConsumeRealtimeTicket = %q %q %d %v", user, session, after, err)
+	ticket, err := f.database.ConsumeRealtimeTicket(f.ctx, "ticket-live")
+	if err != nil || ticket != live {
+		t.Fatalf("ConsumeRealtimeTicket = %#v %v", ticket, err)
 	}
 	for _, ticket := range []string{"ticket-live", "ticket-old", "ticket-unknown"} {
-		if _, _, _, err := f.database.ConsumeRealtimeTicket(f.ctx, ticket); !errors.Is(err, ErrSpaceForbidden) {
+		if _, err := f.database.ConsumeRealtimeTicket(f.ctx, ticket); !errors.Is(err, ErrSpaceForbidden) {
 			t.Fatalf("ticket %s redeemed: %v", ticket, err)
 		}
 	}

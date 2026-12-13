@@ -193,13 +193,17 @@ func writeAuthSessionWith(
 	status int,
 	extra map[string]any,
 ) {
-	if asked, err := requireSecondFactorChallenge(w, r, database, user.ID); err != nil {
+	proof, ok := signInProof(w, r)
+	if !ok {
+		return
+	}
+	if asked, err := requireSecondFactorChallenge(w, r, database, user.ID, proof.JKT); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	} else if asked {
 		return
 	}
-	writeVerifiedSession(w, r, database, user, status, extra)
+	writeVerifiedSession(w, r, database, user, status, extra, signInBinding{jkt: proof.JKT})
 }
 
 func writeVerifiedSession(
@@ -209,6 +213,7 @@ func writeVerifiedSession(
 	user *db.User,
 	status int,
 	extra map[string]any,
+	binding signInBinding,
 ) {
 	if suspended, err := database.AccountSuspended(r.Context(), user.ID); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -217,7 +222,14 @@ func writeVerifiedSession(
 		writeSuspendedSignIn(w, user.ID)
 		return
 	}
-	if err := issueSession(w, r, database, user.ID, db.SessionTTL); err != nil {
+	if err := issueSession(w, r, database, user.ID, binding); err != nil {
+		if errors.Is(err, db.ErrDeviceMismatch) {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"code":    "device_mismatch",
+				"message": "This device's sign-in key doesn't match an existing session on this account. Sign out the old session or remove the stale device and try again.",
+			})
+			return
+		}
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -245,16 +257,29 @@ func Logout(database *db.Database) http.HandlerFunc {
 			http.Error(w, "authentication unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		var bound []*security.SessionClaims
 		for _, presented := range presentedSessionTokens(r) {
-			claims, err := signer.Verify(presented.token, presented.kind)
-			if err != nil {
-				continue
+			if claims, err := signer.Verify(presented.token, presented.kind); err == nil {
+				bound = append(bound, claims)
 			}
-			if err := database.DeleteSession(security.HashToken(claims.SessionID)); err != nil {
-				http.Error(w, "could not revoke session", http.StatusServiceUnavailable)
+		}
+		if len(bound) > 0 {
+			proof, ok := signInProof(w, r)
+			if !ok {
 				return
 			}
-			signalSessionEnded(r, database, claims.SessionID)
+			for _, claims := range bound {
+				if claims.JKT() != proof.JKT {
+					continue
+				}
+				ended, err := database.EndSession(r.Context(), security.HashToken(claims.SessionID))
+				if err != nil {
+					http.Error(w, "could not revoke session", http.StatusServiceUnavailable)
+					return
+				}
+				accounts.RevokeSession(security.SessionPublicID(claims.SessionID))
+				revokeEnded(ended)
+			}
 		}
 		clearAuthCookies(w, r)
 
@@ -266,7 +291,7 @@ type sessionToken struct{ token, kind string }
 
 func presentedSessionTokens(r *http.Request) []sessionToken {
 	var tokens []sessionToken
-	if token, ok := BearerTokenFromRequest(r); ok {
+	if token, scheme, ok := accounts.AuthorizationToken(r); ok && scheme == security.DPoPScheme {
 		tokens = append(tokens, sessionToken{token, "refresh"}, sessionToken{token, "access"})
 	}
 	if cookie, err := r.Cookie(RefreshCookieName); err == nil {

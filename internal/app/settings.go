@@ -11,6 +11,7 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/email"
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
+	"github.com/misty-org/misty-server/internal/platform/push"
 )
 
 const (
@@ -54,8 +55,8 @@ var requiredSettings = []struct{ Name, Where string }{
 }
 
 var forbiddenSettings = []string{
-	"AI_GATEWAY_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
-	"NVIDIA_API_KEY", "ELEVENLABS_API_KEY", "SONIOX_API_KEY", "OLLAMA_API_KEY", "OPENAI_COMPATIBLE_API_KEY",
+	"AI_GATEWAY_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
+	"NVIDIA_API_KEY", "SONIOX_API_KEY", "OLLAMA_API_KEY", "OPENAI_COMPATIBLE_API_KEY",
 	"VERCEL_OIDC_TOKEN", "MISTY_AGENT_MODEL", "MISTY_AGENT_RUNTIME_URL",
 	"MISTY_AGENT_RUNTIME_CONTROL_SECRET", "MISTY_COMPOSIO_API_KEY",
 }
@@ -72,7 +73,7 @@ func ValidateSettings() error {
 	}
 	for _, name := range forbiddenSettings {
 		if setting(name) != "" {
-			return fmt.Errorf("%s is set, but a Misty server holds no model keys or models; remove it (models run on each person's computer)", name)
+			return fmt.Errorf("%s is set, but a Misty server runs no models and holds no model keys but Core's relay keys, OPENROUTER_API_KEY and ELEVENLABS_API_KEY; remove it (agents run on each person's computer)", name)
 		}
 	}
 	switch setting("MISTY_ENVIRONMENT") {
@@ -93,6 +94,9 @@ func ValidateSettings() error {
 		return fmt.Errorf("MISTY_OWNER_EMAIL must be a plain email address, such as owner@example.com: %s", inMistyConf)
 	}
 	if _, err := email.FromEnv(); err != nil {
+		return err
+	}
+	if _, err := push.ConfigFromEnv(); err != nil {
 		return err
 	}
 	if err := api.ValidateSignupLimits(); err != nil {

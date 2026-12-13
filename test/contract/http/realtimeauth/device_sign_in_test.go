@@ -13,21 +13,22 @@ import (
 type deviceRequest struct {
 	ID       string `json:"id"`
 	UserCode string `json:"user_code"`
+	device   *apitest.Person
 }
 
 func startDeviceSignIn(t *testing.T, s *apitest.Server, name string) deviceRequest {
 	t.Helper()
-	var out deviceRequest
-	s.Anonymous().Do(http.MethodPost, "/v1/auth/device", map[string]string{"name": name}).Want(http.StatusCreated).Decode(&out)
+	out := deviceRequest{device: s.Anonymous()}
+	out.device.Do(http.MethodPost, "/v1/auth/device", map[string]string{"name": name}).Want(http.StatusCreated).Decode(&out)
 	if out.ID == "" || len(out.UserCode) != 9 {
 		t.Fatalf("device request %+v", out)
 	}
 	return out
 }
 
-func waitDevice(t *testing.T, s *apitest.Server, id string) (string, map[string]any) {
+func waitDevice(t *testing.T, request deviceRequest) (string, map[string]any) {
 	t.Helper()
-	response := s.Anonymous().Do(http.MethodGet, "/v1/auth/device/"+id, nil).Want(http.StatusOK)
+	response := request.device.Do(http.MethodGet, "/v1/auth/device/"+request.ID, nil).Want(http.StatusOK)
 	event, data := "", map[string]any{}
 	for _, line := range strings.Split(response.Body.String(), "\n") {
 		if value, ok := strings.CutPrefix(line, "event: "); ok {
@@ -63,16 +64,17 @@ func TestAnApprovedDeviceSignInDeliversOneWorkingSession(t *testing.T) {
 	ana.Do(http.MethodPost, "/v1/auth/device/approve", map[string]string{"user_code": request.UserCode}).Want(http.StatusNoContent)
 	ana.Do(http.MethodPost, "/v1/auth/device/approve", map[string]string{"user_code": request.UserCode}).Want(http.StatusNotFound)
 
-	event, session := waitDevice(t, s, request.ID)
+	s.Anonymous().Do(http.MethodGet, "/v1/auth/device/"+request.ID, nil).Want(http.StatusUnauthorized)
+	event, session := waitDevice(t, request)
 	if event != "approved" || session["access_token"] == nil || session["refresh_token"] == nil {
 		t.Fatalf("wait gave %s %v", event, session)
 	}
-	device := s.Anonymous()
-	device.Bearer, _ = session["access_token"].(string)
+	device := request.device
+	device.Token, _ = session["access_token"].(string)
 	if device.Do(http.MethodGet, "/v1/me", nil).Want(http.StatusOK).Map()["id"] != ana.ID {
 		t.Fatal("the device signed in as someone else")
 	}
-	device.Bearer, _ = session["refresh_token"].(string)
+	device.Token, _ = session["refresh_token"].(string)
 	device.Do(http.MethodPost, "/v1/auth/refresh", nil, apitest.Header{"Origin": "", "X-Misty-Token-Transport": "bearer"}).Want(http.StatusNoContent)
 
 	s.Anonymous().Do(http.MethodGet, "/v1/auth/device/"+request.ID, nil).Want(http.StatusNotFound)
@@ -98,7 +100,7 @@ func TestARefusedDeviceSignInEndsTheWait(t *testing.T) {
 	ana := s.Person("ana")
 	request := startDeviceSignIn(t, s, "Unknown laptop")
 	ana.Do(http.MethodPost, "/v1/auth/device/refuse", map[string]string{"user_code": request.UserCode}).Want(http.StatusNoContent)
-	if event, _ := waitDevice(t, s, request.ID); event != "refused" {
+	if event, _ := waitDevice(t, request); event != "refused" {
 		t.Fatalf("event %q", event)
 	}
 	ana.Do(http.MethodPost, "/v1/auth/device/approve", map[string]string{"user_code": request.UserCode}).Want(http.StatusNotFound)
@@ -112,7 +114,7 @@ func TestGuessingTheCodeTooOftenRefusesTheRequest(t *testing.T) {
 		ana.Do(http.MethodGet, "/v1/auth/device/lookup?code="+wrongCode(request.UserCode), nil).Want(http.StatusNotFound)
 	}
 	ana.Do(http.MethodPost, "/v1/auth/device/approve", map[string]string{"user_code": request.UserCode}).Want(http.StatusNotFound)
-	if event, _ := waitDevice(t, s, request.ID); event != "refused" {
+	if event, _ := waitDevice(t, request); event != "refused" {
 		t.Fatalf("event %q", event)
 	}
 }
@@ -124,7 +126,7 @@ func TestAnExpiredDeviceCodeCannotBeUsed(t *testing.T) {
 	service(t, s, `UPDATE device_sign_in_requests SET created_at=now()-interval '5 minutes', expires_at=now()-interval '1 second' WHERE name='Slow laptop'`)
 	ana.Do(http.MethodGet, "/v1/auth/device/lookup?code="+request.UserCode, nil).Want(http.StatusNotFound)
 	ana.Do(http.MethodPost, "/v1/auth/device/approve", map[string]string{"user_code": request.UserCode}).Want(http.StatusNotFound)
-	if event, _ := waitDevice(t, s, request.ID); event != "expired" {
+	if event, _ := waitDevice(t, request); event != "expired" {
 		t.Fatalf("event %q", event)
 	}
 }
@@ -137,7 +139,7 @@ func TestAnApprovalForASuspendedAccountDeliversNoSession(t *testing.T) {
 	if err := s.Database.SuspendAccount(context.Background(), ana.ID); err != nil {
 		t.Fatal(err)
 	}
-	event, data := waitDevice(t, s, request.ID)
+	event, data := waitDevice(t, request)
 	if event != "refused" || data["access_token"] != nil {
 		t.Fatalf("event %q %v", event, data)
 	}

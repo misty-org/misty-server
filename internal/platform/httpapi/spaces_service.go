@@ -97,6 +97,8 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "invitee_not_found"})
 	case errors.Is(err, db.ErrUserNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "user_not_found"})
+	case errors.Is(err, db.ErrAgentProjectMember):
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "project_member_required"})
 	case errors.Is(err, db.ErrSpaceForbidden), errors.Is(err, db.ErrLibraryForbidden):
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
 	case errors.Is(err, db.ErrSpaceLimit):

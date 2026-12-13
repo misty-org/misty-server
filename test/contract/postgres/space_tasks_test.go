@@ -175,10 +175,6 @@ func TestAProjectIsOpenOnlyToItsMembers(t *testing.T) {
 	if _, err := f.database.SpaceTaskDetail(f.ctx, f.rest.ID, f.space.ID, task.ID); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("a removed member still reads the project's task: %v", err)
 	}
-	minEpoch, pending, err := f.database.ProjectKeyStateForTest(f.ctx, project.ID)
-	if err != nil || minEpoch < 1 || !pending {
-		t.Fatalf("removing a member didn't call for a new key: %d, %v, %v", minEpoch, pending, err)
-	}
 }
 
 func TestANewSpaceStartsWithNoProject(t *testing.T) {

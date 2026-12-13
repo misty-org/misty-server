@@ -28,8 +28,12 @@ type OperatorAccount struct {
 }
 
 type AccountUse struct {
-	StorageBytes *int64    `json:"storage_bytes,omitempty"`
-	PeriodStart  time.Time `json:"period_start"`
+	StorageBytes           *int64    `json:"storage_bytes,omitempty"`
+	PeriodStart            time.Time `json:"period_start"`
+	CoreSpentCents         int64     `json:"core_spent_cents"`
+	CoreAllowanceLeftCents *int64    `json:"core_allowance_left_cents"`
+	CoreCreditCents        int64     `json:"core_credit_cents"`
+	CallSeconds            int64     `json:"call_seconds"`
 }
 
 func (db *Database) CreateOperatorAccount(ctx context.Context, email string, limits AccountLimits) (user *User, created bool, err error) {
@@ -82,7 +86,8 @@ func (db *Database) CreateOperatorAccount(ctx context.Context, email string, lim
 
 const operatorAccountColumns = `u.id,u.email,u.username,u.created_at,
 	u.provider,
-	c.suspended_at,c.delete_at,c.period_anchor,c.storage_bytes,c.devices,c.shared_spaces,c.space_members,c.spaces,c.upload_bytes,c.integrations_per_space,c.tasks_per_space
+	c.suspended_at,c.delete_at,c.period_anchor,c.storage_bytes,c.devices,c.shared_spaces,c.space_members,c.spaces,c.upload_bytes,c.integrations_per_space,c.tasks_per_space,
+	c.core_allowance_cents,c.core_models,c.call_seconds,c.call_video_height
 	FROM users u LEFT JOIN account_controls c ON c.user_id=u.id`
 
 func scanOperatorAccount(row interface{ Scan(...any) error }) (OperatorAccount, error) {
@@ -90,8 +95,11 @@ func scanOperatorAccount(row interface{ Scan(...any) error }) (OperatorAccount, 
 	var provider string
 	var suspended, deleteAt, anchor sql.NullTime
 	var storage, devices, sharedSpaces, spaceMembers, spaces, uploads, integrations, tasks sql.NullInt64
+	var coreAllowance, callSeconds, callVideoHeight sql.NullInt64
+	var coreModels sql.NullString
 	if err := row.Scan(&a.ID, &a.Email, &a.Username, &a.CreatedAt, &provider, &suspended, &deleteAt, &anchor,
-		&storage, &devices, &sharedSpaces, &spaceMembers, &spaces, &uploads, &integrations, &tasks); err != nil {
+		&storage, &devices, &sharedSpaces, &spaceMembers, &spaces, &uploads, &integrations, &tasks,
+		&coreAllowance, &coreModels, &callSeconds, &callVideoHeight); err != nil {
 		return a, err
 	}
 	a.Owner = IsServerOwnerAccount(a.Email, provider)
@@ -106,6 +114,8 @@ func scanOperatorAccount(row interface{ Scan(...any) error }) (OperatorAccount, 
 		SharedSpaces: nullableInt(sharedSpaces), SpaceMembers: nullableInt(spaceMembers),
 		Spaces: nullableInt(spaces), UploadBytes: nullableInt(uploads),
 		IntegrationsPerSpace: nullableInt(integrations), TasksPerSpace: nullableInt(tasks),
+		CoreAllowanceCents: nullableInt(coreAllowance), CoreModels: nullableString(coreModels),
+		CallSeconds: nullableInt(callSeconds), CallVideoHeight: nullableInt(callVideoHeight),
 	}
 	if suspended.Valid {
 		a.Suspended, a.SuspendedAt = true, &suspended.Time
@@ -119,6 +129,9 @@ func fillOperatorAccountTx(ctx context.Context, tx *sql.Tx, a *OperatorAccount, 
 		return err
 	}
 	if a.Setup, err = accountSetupStateTx(ctx, tx, a.ID); err != nil {
+		return err
+	}
+	if err = fillAccountMeteringTx(ctx, tx, a.ID, a.Limits, &a.Usage); err != nil {
 		return err
 	}
 	if storage {

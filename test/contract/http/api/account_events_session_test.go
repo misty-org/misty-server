@@ -2,7 +2,6 @@ package api
 
 import (
 	"bufio"
-	"context"
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/misty-org/misty-server/internal/accounts"
 	. "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 func TestAccountEventsRevalidateSessionWithoutReconnecting(t *testing.T) {
@@ -22,26 +23,17 @@ func TestAccountEventsRevalidateSessionWithoutReconnecting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sid, refresh := "sid-"+uniqueTestEmail("stream"), "refresh-"+uniqueTestEmail("stream")
-	if err := database.CreateRefreshSession(context.Background(), security.HashToken(sid), security.HashToken(refresh), user.ID, time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	signer, err := security.SessionSignerFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	access, err := signer.Mint(user.ID, sid, "access", time.Now().Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
+	session := testkit.NewBoundSession(t, database, user.ID, "stream")
+	sid := session.SID
 	service, err := NewSpacesService(database, base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(service.AccountEvents())
+	server := httptest.NewServer(accounts.SessionMiddleware(service.AccountEvents()))
 	defer server.Close()
 	req, _ := http.NewRequest(http.MethodGet, server.URL, nil)
-	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: access})
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: session.Access})
+	req.Header.Set("DPoP", session.Key.ProofFor(http.MethodGet, server.URL, ""))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil || res.StatusCode != http.StatusOK {
 		t.Fatal("open stream", res, err)

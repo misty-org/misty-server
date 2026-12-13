@@ -45,8 +45,12 @@ func (w *LiveKitRoomWatcher) Moderate(database *db.Database) http.HandlerFunc {
 		if body.Action == "mute" {
 			err = w.muteAudio(r.Context(), room, body.Person)
 		} else {
-			err = w.call(r.Context(), "RemoveParticipant", room,
-				map[string]any{"room": room, "identity": body.Person}, nil)
+			err = w.dropFromRoom(r.Context(), room, body.Person)
+			if err == nil {
+				if spaceID, channelID, ok := splitVoiceRoom(room); ok {
+					clearVoiceMember(spaceID, channelID, body.Person)
+				}
+			}
 		}
 		if err != nil {
 			writeJSON(rw, http.StatusBadGateway, map[string]string{"code": "call_unreachable"})
@@ -87,7 +91,7 @@ func (w *LiveKitRoomWatcher) muteAudio(ctx context.Context, room, identity strin
 		}
 		if err := w.call(ctx, "MutePublishedTrack", room, map[string]any{
 			"room": room, "identity": identity, "track_sid": track.SID, "muted": true,
-		}, nil); err != nil {
+		}, nil); err != nil && !liveKitRoomMissing(err) {
 			return err
 		}
 	}

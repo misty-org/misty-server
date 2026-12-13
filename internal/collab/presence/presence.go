@@ -3,6 +3,7 @@ package presence
 import (
 	"encoding/json"
 	"sort"
+	"strings"
 
 	"github.com/reearth/ygo/awareness"
 
@@ -44,12 +45,41 @@ func OwnedBySomeoneElse(owners map[uint64]Owner, sender Owner, clients []uint64)
 	return false
 }
 
+func claimedAgent(fields map[string]json.RawMessage) *wire.AgentIdentity {
+	raw, ok := fields["agent_identity"]
+	if !ok || len(raw) == 0 {
+		raw, ok = fields["agent"]
+	}
+	if !ok || len(raw) == 0 || len(raw) > 512 {
+		return nil
+	}
+	var claimed struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(raw, &claimed) != nil {
+		return nil
+	}
+	id := strings.TrimSpace(claimed.ID)
+	name := strings.TrimSpace(claimed.Name)
+	if id == "" || name == "" || len(id) > 128 || len(name) > 128 {
+		return nil
+	}
+	return &wire.AgentIdentity{ID: id, Name: name}
+}
+
 func withIdentity(state []byte, identity wire.Identity) ([]byte, bool) {
 	fields := map[string]json.RawMessage{}
 	if json.Unmarshal(state, &fields) != nil {
 		return nil, false
 	}
-	raw, err := json.Marshal(identity)
+	stamped := identity
+	if identity.Kind == "person" {
+		if agent := claimedAgent(fields); agent != nil {
+			stamped.Agent = agent
+		}
+	}
+	raw, err := json.Marshal(stamped)
 	if err != nil {
 		return nil, false
 	}

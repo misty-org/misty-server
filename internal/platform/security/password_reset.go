@@ -6,13 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"time"
 )
 
-const (
-	PasswordResetTokenTTL = 15 * time.Minute
-	passwordResetTokenLen = 32
-)
+const passwordResetTokenLen = 32
 
 func GenerateSecureToken() (string, error) {
 	buf := make([]byte, passwordResetTokenLen)

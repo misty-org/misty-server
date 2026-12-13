@@ -58,6 +58,9 @@ func (s *SocialService) Block() http.HandlerFunc {
 			writeSpaceError(w, err)
 			return
 		}
+		if r.Method != http.MethodDelete {
+			s.endDirectCallsBetween(r, userID, otherID)
+		}
 		s.publishStatus(userID)
 		s.publishStatus(otherID)
 		w.WriteHeader(http.StatusNoContent)
@@ -144,6 +147,16 @@ func (s *SocialService) Notices() http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"notices": notices})
+	}
+}
+
+func (s *SocialService) endDirectCallsBetween(r *http.Request, userID, otherID string) {
+	directs, err := s.database.DirectChatsBetween(r.Context(), userID, otherID)
+	if err != nil {
+		return
+	}
+	for _, direct := range directs {
+		endVoiceChannelCall(r.Context(), direct.SpaceID, direct.ConversationID)
 	}
 }
 

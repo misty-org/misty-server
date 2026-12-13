@@ -22,7 +22,6 @@ type Config struct {
 	Store     Store
 	Gate      admit.Gate
 	Bindings  []BindingFactory
-	Sealed    SealedStore
 	SelfURL   string
 	PublicURL string
 	Logf      func(format string, args ...any)
@@ -32,7 +31,6 @@ type Rooms struct {
 	store    Store
 	gate     admit.Gate
 	bindings []BindingFactory
-	sealed   SealedStore
 	self     string
 	public   string
 	logf     func(format string, args ...any)
@@ -53,14 +51,14 @@ func New(config Config) *Rooms {
 	if self == "" {
 		self = public
 	}
-	return &Rooms{store: config.Store, gate: config.Gate, bindings: config.Bindings, sealed: config.Sealed, self: self, public: public,
+	return &Rooms{store: config.Store, gate: config.Gate, bindings: config.Bindings, self: self, public: public,
 		logf: logf, rooms: map[string]*Room{}, refusals: map[int]int{}}
 }
 
 func (rs *Rooms) selfURL() string { return rs.self }
 
-func (rs *Rooms) Open(conn Conn, bearer string) *Session {
-	session := &Session{rooms: rs, conn: conn, bearer: bearer, opened: make(chan struct{})}
+func (rs *Rooms) Open(conn Conn, credential admit.Credential) *Session {
+	session := &Session{rooms: rs, conn: conn, credential: credential, opened: make(chan struct{})}
 	rs.mu.Lock()
 	closing := rs.closing
 	rs.mu.Unlock()
@@ -71,8 +69,8 @@ func (rs *Rooms) Open(conn Conn, bearer string) *Session {
 	return session
 }
 
-func (rs *Rooms) Identify(token string) (string, error) {
-	who, err := rs.gate.Authenticate(token)
+func (rs *Rooms) Identify(credential admit.Credential) (string, error) {
+	who, err := rs.gate.Identify(credential)
 	if err != nil {
 		return "", err
 	}
@@ -111,8 +109,8 @@ func (rs *Rooms) countRefusal(code int) {
 	}
 }
 
-func (rs *Rooms) authorize(ctx context.Context, token, spaceID, key string, rawOptions json.RawMessage, create bool) (Record, admit.Grant, error) {
-	who, err := rs.gate.Authenticate(token)
+func (rs *Rooms) authorize(ctx context.Context, credential admit.Credential, spaceID, key string, rawOptions json.RawMessage, create bool) (Record, admit.Grant, error) {
+	who, err := rs.gate.Identify(credential)
 	if err != nil {
 		return Record{}, admit.Grant{}, err
 	}
@@ -162,17 +160,14 @@ func (rs *Rooms) authorize(ctx context.Context, token, spaceID, key string, rawO
 }
 
 func (rs *Rooms) check(ctx context.Context, who admit.Who, spaceID, key string, options Options) (admit.Grant, error) {
-	if options.Sealed {
-		if rs.sealed == nil {
-			return admit.Grant{}, admit.Refuse(wire.CloseForbidden, "sealed rooms aren't open here")
-		}
-		return rs.gate.CheckSealed(ctx, who, spaceID, options.Project, options.File)
+	if options.File != "" {
+		return rs.gate.CheckFile(ctx, who, spaceID, options.File)
 	}
 	return rs.gate.Check(ctx, who, spaceID, key)
 }
 
-func (rs *Rooms) enter(ctx context.Context, token, spaceID, key string, rawOptions json.RawMessage) (*Room, admit.Grant, int64, error) {
-	rec, grant, err := rs.authorize(ctx, token, spaceID, key, rawOptions, true)
+func (rs *Rooms) enter(ctx context.Context, credential admit.Credential, spaceID, key string, rawOptions json.RawMessage) (*Room, admit.Grant, int64, error) {
+	rec, grant, err := rs.authorize(ctx, credential, spaceID, key, rawOptions, true)
 	if err != nil {
 		return nil, admit.Grant{}, 0, err
 	}

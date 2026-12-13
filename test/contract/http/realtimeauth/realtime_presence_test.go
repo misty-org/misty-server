@@ -3,6 +3,7 @@ package realtimeauth
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
@@ -118,6 +119,28 @@ func TestTypingReachesTheSpacesMembersOnly(t *testing.T) {
 
 	r.anaS.send(map[string]any{"type": "typing", "space_id": "", "active": true})
 	r.anaS.flush()
+}
+
+func TestTypingStaysOutOfABlockedDirectChat(t *testing.T) {
+	r := sharedTrio(t)
+	var direct struct {
+		ID string `json:"id"`
+	}
+	r.ana.Do(http.MethodPost, "/v1/spaces/"+r.shared+"/conversations", map[string]string{"audience": "direct", "user_id": r.bo.ID},
+		apitest.Key()).Want(http.StatusCreated).Decode(&direct)
+	inDirect := func(active bool) func(message) bool {
+		return func(m message) bool { return typingFrom(r.ana.ID, active)(m) && m.text("conversation_id") == direct.ID }
+	}
+	r.anaS.send(map[string]any{"type": "typing", "space_id": r.shared, "conversation_id": direct.ID, "active": true})
+	r.boS.until(inDirect(true))
+	r.anaS.send(map[string]any{"type": "typing", "space_id": r.shared, "conversation_id": direct.ID, "active": false})
+	r.boS.until(inDirect(false))
+
+	r.bo.Do(http.MethodPut, "/v1/blocks/"+r.ana.ID, nil, apitest.Key()).Want(http.StatusNoContent)
+	time.Sleep(300 * time.Millisecond)
+	r.anaS.send(map[string]any{"type": "typing", "space_id": r.shared, "conversation_id": direct.ID, "active": true})
+	r.anaS.flush()
+	none(t, r.boS.flush(), inDirect(true), "typing reached the one who blocked its sender")
 }
 
 func TestTypingLeftOpenIsClearedWhenTheConnectionCloses(t *testing.T) {

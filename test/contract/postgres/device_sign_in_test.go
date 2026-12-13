@@ -9,6 +9,7 @@ import (
 	"github.com/misty-org/misty-server/internal/accounts"
 	. "github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 func startDeviceSignIn(t *testing.T, database *Database, name string) (string, string) {
@@ -18,7 +19,7 @@ func startDeviceSignIn(t *testing.T, database *Database, name string) (string, s
 		t.Fatal(err)
 	}
 	idHash := accounts.HashDeviceSignInID(id)
-	code, expires, err := database.CreateDeviceSignIn(context.Background(), idHash, name)
+	code, expires, err := database.CreateDeviceSignIn(context.Background(), idHash, name, testkit.TestThumbprint)
 	if err != nil {
 		t.Fatalf("CreateDeviceSignIn() error = %v", err)
 	}
@@ -69,11 +70,11 @@ func TestDeviceSignInApprovesOnceAndDeliversASession(t *testing.T) {
 		t.Fatalf("DeviceSignInByID() = %#v, %v, %v", request, found, err)
 	}
 	sid := "device-sid"
-	outcome, err := database.CompleteDeviceSignIn(ctx, idHash, user.ID, security.HashToken(sid), security.HashToken("refresh"), time.Now().Add(time.Hour))
+	outcome, err := database.CompleteDeviceSignIn(ctx, idHash, boundSession(user.ID, sid, "refresh"), SignInAlerts{})
 	if err != nil || outcome != DeviceSignInDelivered {
 		t.Fatalf("CompleteDeviceSignIn() = %v, %v", outcome, err)
 	}
-	again, err := database.CompleteDeviceSignIn(ctx, idHash, user.ID, security.HashToken("other"), security.HashToken("refresh2"), time.Now().Add(time.Hour))
+	again, err := database.CompleteDeviceSignIn(ctx, idHash, boundSession(user.ID, "other", "refresh2"), SignInAlerts{})
 	if err != nil || again != DeviceSignInGone {
 		t.Fatalf("second delivery = %v, %v", again, err)
 	}
@@ -146,19 +147,21 @@ func TestSignOutOneSessionKeepsTheOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sid := range []string{"laptop", "desktop"} {
-		if err := database.CreateNamedRefreshSession(ctx, security.HashToken(sid), security.HashToken("r-"+sid), user.ID, "Misty on "+sid, time.Now().Add(time.Hour)); err != nil {
+		session := boundSession(user.ID, sid, "r-"+sid)
+		session.Name = "Misty on " + sid
+		if err := database.CreateBoundSession(ctx, session, SignInAlerts{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	found, err := database.SignOutAccountSession(ctx, user.ID, security.SessionPublicID("laptop"))
-	if err != nil || !found {
+	if err != nil || len(found) != 1 || found[0] != security.SessionPublicID("laptop") {
 		t.Fatalf("SignOutAccountSession() = %v, %v", found, err)
 	}
 	other, err := database.CreateUserWithUsername("sessions_ed", "sessions_ed@example.com", "password-long-enough")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if found, err := database.SignOutAccountSession(ctx, other.ID, security.SessionPublicID("desktop")); err != nil || found {
+	if found, err := database.SignOutAccountSession(ctx, other.ID, security.SessionPublicID("desktop")); err != nil || len(found) != 0 {
 		t.Fatalf("someone else signed out a session: %v, %v", found, err)
 	}
 	sessions, err := database.AccountSessions(ctx, user.ID, "")
@@ -167,8 +170,9 @@ func TestSignOutOneSessionKeepsTheOthers(t *testing.T) {
 	}
 	before := sessions[0].LastUsedAt
 	time.Sleep(10 * time.Millisecond)
-	if ok, err := database.RotateRefreshSession(ctx, security.HashToken("desktop"), security.HashToken("r-desktop"), security.HashToken("r2"), user.ID); err != nil || !ok {
-		t.Fatalf("RotateRefreshSession() = %v, %v", ok, err)
+	if outcome, err := database.RotateRefreshSession(ctx, security.HashToken("desktop"), security.HashToken("r-desktop"), user.ID,
+		testkit.TestThumbprint, SignInAlerts{}, func(time.Time) (string, error) { return security.HashToken("r2"), nil }); err != nil || outcome != RefreshRotated {
+		t.Fatalf("RotateRefreshSession() = %v, %v", outcome, err)
 	}
 	sessions, err = database.AccountSessions(ctx, user.ID, "")
 	if err != nil || !sessions[0].LastUsedAt.After(before) {

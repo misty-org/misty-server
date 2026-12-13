@@ -13,7 +13,7 @@ const maxAgentReplyBodyBytes = 256 << 10
 func (s *SpacesService) AgentReplies() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok || !requireDevice(w, r) {
+		if !ok || !requireDevice(w, r, s.database, userID) {
 			return
 		}
 		var body db.AgentReplyInput

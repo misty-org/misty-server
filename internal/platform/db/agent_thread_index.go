@@ -1,0 +1,326 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	DefaultSpaceAgentThreadPage = 100
+	MaxSpaceAgentThreadPage     = 500
+)
+
+const (
+	AgentRunWorking  = "working"
+	AgentRunApproval = "approval"
+	AgentRunInput    = "input"
+)
+
+var (
+	agentRunStates    = map[string]bool{AgentRunWorking: true, AgentRunApproval: true, AgentRunInput: true}
+	agentTurnOutcomes = map[string]bool{"done": true, "failed": true, "limited": true, "stopped": true}
+	agentPinOrder     = regexp.MustCompile(`^[0-9A-Za-z]{1,64}$`)
+)
+
+type SpaceAgentThread struct {
+	ID              string     `json:"id"`
+	ConversationID  string     `json:"conversation_id"`
+	AgentID         *string    `json:"agent_id"`
+	Title           *string    `json:"title"`
+	Main            bool       `json:"main"`
+	Open            bool       `json:"open"`
+	MakerUserID     string     `json:"maker_user_id"`
+	LastSeq         int64      `json:"last_seq"`
+	ReadSeq         int64      `json:"read_seq"`
+	LeaseUserID     *string    `json:"lease_user_id"`
+	LeaseDeviceID   *string    `json:"lease_device_id"`
+	RunSenderUserID *string    `json:"run_sender_user_id"`
+	RunState        *string    `json:"run_state"`
+	RunStateSince   *time.Time `json:"run_state_since"`
+	CanApprove      bool       `json:"can_approve"`
+	LastOutcome     *string    `json:"last_outcome"`
+	LastOutcomeAt   *time.Time `json:"last_outcome_at"`
+	LastOutcomeBy   *string    `json:"last_outcome_by"`
+	LimitedUntil    *time.Time `json:"limited_until"`
+	LastActivityAt  time.Time  `json:"last_activity_at"`
+	Queued          int        `json:"queued"`
+	MyQueued        int        `json:"my_queued"`
+	PinnedAt        *time.Time `json:"pinned_at"`
+	PinOrder        *string    `json:"pin_order"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+type SpaceAgentThreadPage struct {
+	Threads []SpaceAgentThread `json:"threads"`
+	Next    string             `json:"next,omitempty"`
+}
+
+type AgentThreadPin struct {
+	ThreadID string     `json:"thread_id"`
+	ReadSeq  int64      `json:"read_seq"`
+	PinnedAt *time.Time `json:"pinned_at"`
+	PinOrder *string    `json:"pin_order"`
+}
+
+type spaceAgentThreadCursor struct {
+	at time.Time
+	id string
+}
+
+func EncodeSpaceAgentThreadCursor(at time.Time, id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(at.UTC().Format(time.RFC3339Nano) + "|" + id))
+}
+
+func parseSpaceAgentThreadCursor(raw string) (*spaceAgentThreadCursor, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	if len(raw) > 512 {
+		return nil, ErrSpaceInvalid
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, ErrSpaceInvalid
+	}
+	stamp, id, found := strings.Cut(string(decoded), "|")
+	if !found || id == "" || len(id) > 128 {
+		return nil, ErrSpaceInvalid
+	}
+	at, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil {
+		return nil, ErrSpaceInvalid
+	}
+	return &spaceAgentThreadCursor{at: at, id: id}, nil
+}
+
+const spaceAgentThreadIndexSQL = `WITH readable AS (
+	SELECT c.id, c.agent_id FROM space_conversations c
+	 WHERE c.space_id=$2 AND c.kind='agent' AND misty_can_read_space_conversation(c.id, $1)
+), idx AS (
+	SELECT t.id, t.channel_id, r.agent_id, t.title, t.main, t.open, t.maker_user_id, t.last_seq,
+	       COALESCE(rd.read_seq, 0) AS read_seq, l.user_id AS lease_user_id, l.device_id AS lease_device_id,
+	       m.sender_user_id AS run_sender_user_id, l.run_state, l.run_state_since,
+	       t.last_outcome, t.last_outcome_at, t.last_outcome_by, t.limited_until,
+	       GREATEST(t.updated_at, COALESCE(newest.created_at, t.created_at), COALESCE(l.granted_at, t.created_at),
+	                COALESCE(t.last_outcome_at, t.created_at)) AS last_activity_at,
+	       (SELECT count(*) FROM space_agent_queue q WHERE q.thread_id=t.id) AS queued,
+	       (SELECT count(*) FROM space_agent_queue q WHERE q.thread_id=t.id AND q.sender_user_id=$1) AS my_queued,
+	       rd.pinned_at, rd.pin_order, t.created_at, t.updated_at
+	  FROM space_agent_threads t
+	  JOIN readable r ON r.id=t.channel_id
+	  LEFT JOIN space_agent_thread_reads rd ON rd.thread_id=t.id AND rd.user_id=$1
+	  LEFT JOIN space_agent_leases l ON l.thread_id=t.id
+	  LEFT JOIN space_agent_messages m ON m.id=l.message_id
+	  LEFT JOIN LATERAL (SELECT mm.created_at FROM space_agent_messages mm WHERE mm.thread_id=t.id
+	                      ORDER BY mm.seq DESC LIMIT 1) newest ON TRUE
+	 WHERE t.space_id=$2
+), page AS (
+	SELECT * FROM idx
+	 WHERE $3::timestamptz IS NULL OR (last_activity_at, id) < ($3::timestamptz, $4::text)
+	 ORDER BY last_activity_at DESC, id DESC
+	 LIMIT $5
+), extra AS (
+	SELECT * FROM idx
+	 WHERE $3::timestamptz IS NULL AND (pinned_at IS NOT NULL OR lease_user_id IS NOT NULL)
+	   AND id NOT IN (SELECT id FROM page)
+)
+SELECT TRUE, * FROM page
+UNION ALL
+SELECT FALSE, * FROM extra
+ORDER BY 1 DESC, last_activity_at DESC, id DESC`
+
+func (db *Database) SpaceAgentThreads(ctx context.Context, userID, spaceID, cursor string, limit int) (SpaceAgentThreadPage, error) {
+	page := SpaceAgentThreadPage{Threads: []SpaceAgentThread{}}
+	after, err := parseSpaceAgentThreadCursor(cursor)
+	if err != nil {
+		return page, err
+	}
+	if limit < 0 {
+		return page, ErrSpaceInvalid
+	}
+	if limit == 0 {
+		limit = DefaultSpaceAgentThreadPage
+	}
+	if limit > MaxSpaceAgentThreadPage {
+		limit = MaxSpaceAgentThreadPage
+	}
+	var afterAt *time.Time
+	afterID := ""
+	if after != nil {
+		afterAt, afterID = &after.at, after.id
+	}
+	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
+		access, err := memberAccessTx(ctx, tx, spaceID, userID)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, spaceAgentThreadIndexSQL, userID, spaceID, afterAt, afterID, limit+1)
+		if err != nil {
+			return err
+		}
+		inPage := 0
+		for rows.Next() {
+			var thread SpaceAgentThread
+			var paged bool
+			if err := rows.Scan(&paged, &thread.ID, &thread.ConversationID, &thread.AgentID, &thread.Title, &thread.Main,
+				&thread.Open, &thread.MakerUserID, &thread.LastSeq, &thread.ReadSeq, &thread.LeaseUserID, &thread.LeaseDeviceID,
+				&thread.RunSenderUserID, &thread.RunState, &thread.RunStateSince, &thread.LastOutcome, &thread.LastOutcomeAt,
+				&thread.LastOutcomeBy, &thread.LimitedUntil, &thread.LastActivityAt, &thread.Queued, &thread.MyQueued, &thread.PinnedAt, &thread.PinOrder,
+				&thread.CreatedAt, &thread.UpdatedAt); err != nil {
+				rows.Close()
+				return err
+			}
+			if paged {
+				inPage++
+				if inPage > limit {
+					last := page.Threads[len(page.Threads)-1]
+					page.Next = EncodeSpaceAgentThreadCursor(last.LastActivityAt, last.ID)
+					continue
+				}
+			}
+			page.Threads = append(page.Threads, thread)
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		return markApprovableThreadsTx(ctx, tx, access, userID, spaceID, page.Threads)
+	})
+	return page, err
+}
+
+func markApprovableThreadsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, userID, spaceID string, threads []SpaceAgentThread) error {
+	approves := map[string]bool{}
+	for i := range threads {
+		thread := &threads[i]
+		if thread.RunState == nil || *thread.RunState != AgentRunApproval {
+			continue
+		}
+		can, checked := approves[thread.ConversationID]
+		if !checked {
+			permissions, _, err := channelPermissionsForTx(ctx, tx, access, userID, spaceID, thread.ConversationID)
+			if err != nil && !errors.Is(err, ErrSpaceForbidden) {
+				return err
+			}
+			can = err == nil && permissions.Has(PermissionMessagesRead) && permissions.Has(PermissionAgentsApprove)
+			approves[thread.ConversationID] = can
+		}
+		thread.CanApprove = can || (thread.LeaseUserID != nil && *thread.LeaseUserID == userID) ||
+			(thread.RunSenderUserID != nil && *thread.RunSenderUserID == userID)
+	}
+	return nil
+}
+
+func (db *Database) SetAgentThreadPinned(ctx context.Context, userID, spaceID, conversationID, threadID string, pinned bool, order *string) (AgentThreadPin, error) {
+	pin := AgentThreadPin{ThreadID: threadID}
+	if order != nil && (!pinned || !agentPinOrder.MatchString(*order)) {
+		return pin, ErrSpaceInvalid
+	}
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		channel, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false)
+		if err != nil {
+			return err
+		}
+		if pinned {
+			err = tx.QueryRowContext(ctx, `INSERT INTO space_agent_thread_reads(thread_id,user_id,read_seq,pinned_at,pin_order)
+				VALUES($1,$2,0,now(),$3)
+				ON CONFLICT(thread_id,user_id) DO UPDATE SET pinned_at=COALESCE(space_agent_thread_reads.pinned_at,now()),
+				  pin_order=excluded.pin_order,updated_at=now()
+				RETURNING read_seq,pinned_at,pin_order`, threadID, userID, order).Scan(&pin.ReadSeq, &pin.PinnedAt, &pin.PinOrder)
+		} else {
+			err = tx.QueryRowContext(ctx, `INSERT INTO space_agent_thread_reads(thread_id,user_id,read_seq) VALUES($1,$2,0)
+				ON CONFLICT(thread_id,user_id) DO UPDATE SET pinned_at=NULL,pin_order=NULL,updated_at=now()
+				RETURNING read_seq,pinned_at,pin_order`, threadID, userID).Scan(&pin.ReadSeq, &pin.PinnedAt, &pin.PinOrder)
+		}
+		if err != nil {
+			return err
+		}
+		return recordAgentThreadEventTx(ctx, tx, channel, userID, "read.agent_thread", threadID,
+			map[string]any{"read_seq": pin.ReadSeq, "pinned_at": pin.PinnedAt, "pin_order": pin.PinOrder})
+	})
+	return pin, err
+}
+
+type AgentRunStateChange struct {
+	SpaceID        string    `json:"space_id"`
+	ConversationID string    `json:"conversation_id"`
+	ThreadID       string    `json:"thread_id"`
+	UserID         string    `json:"user_id"`
+	State          string    `json:"state"`
+	Since          time.Time `json:"since"`
+	Changed        bool      `json:"-"`
+}
+
+func ValidAgentRunState(state string) bool { return agentRunStates[state] }
+
+func (db *Database) SetAgentRunState(ctx context.Context, userID, connectionID, threadID, state string) (AgentRunStateChange, error) {
+	change := AgentRunStateChange{ThreadID: threadID, UserID: userID, State: state}
+	if !agentRunStates[state] || connectionID == "" {
+		return change, ErrSpaceInvalid
+	}
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		spaceID, conversationID, err := agentThreadPlaceTx(ctx, tx, threadID)
+		if err != nil {
+			return err
+		}
+		change.SpaceID, change.ConversationID = spaceID, conversationID
+		var current string
+		err = tx.QueryRowContext(ctx, `SELECT run_state,run_state_since FROM space_agent_leases
+			WHERE thread_id=$1 AND user_id=$2 AND connection_id=$3 FOR UPDATE`, threadID, userID, connectionID).
+			Scan(&current, &change.Since)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrAgentNotRunner
+		}
+		if err != nil || current == state {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, `UPDATE space_agent_leases SET run_state=$2,run_state_since=now(),
+			waiting_since=CASE WHEN $2='working' THEN NULL ELSE COALESCE(waiting_since,now()) END
+			WHERE thread_id=$1 RETURNING run_state_since`, threadID, state).Scan(&change.Since); err != nil {
+			return err
+		}
+		change.Changed = true
+		channel := &agentChannel{spaceID: spaceID, conversationID: conversationID}
+		return recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.state", threadID,
+			map[string]any{"state": state, "since": change.Since, "user_id": userID})
+	})
+	return change, err
+}
+
+func cleanAgentTurnOutcome(in AgentTurn) error {
+	if in.Outcome == "" && in.LimitedUntil == nil {
+		return nil
+	}
+	if !in.Done || !agentTurnOutcomes[in.Outcome] {
+		return ErrSpaceInvalid
+	}
+	if (in.LimitedUntil != nil) != (in.Outcome == "limited") {
+		return ErrSpaceInvalid
+	}
+	return nil
+}
+
+func storeAgentTurnOutcomeTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, userID, threadID string, lease *agentLease, in AgentTurn) error {
+	if !in.Done {
+		return nil
+	}
+	outcome, limitedUntil := in.Outcome, in.LimitedUntil
+	if outcome == "" {
+		outcome = "done"
+	}
+	if lease.stoppedBy.Valid {
+		outcome, limitedUntil = "stopped", nil
+	}
+	var at time.Time
+	if err := tx.QueryRowContext(ctx, `UPDATE space_agent_threads SET last_outcome=$2,last_outcome_at=now(),limited_until=$3,
+		last_outcome_by=$4 WHERE id=$1 RETURNING last_outcome_at`, threadID, outcome, limitedUntil, userID).Scan(&at); err != nil {
+		return err
+	}
+	return recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.outcome", threadID,
+		map[string]any{"outcome": outcome, "outcome_at": at, "limited_until": limitedUntil, "user_id": userID})
+}

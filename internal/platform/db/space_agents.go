@@ -39,6 +39,7 @@ type SpaceAgent struct {
 	Connectors      []string        `json:"connectors"`
 	CanEdit         bool            `json:"can_edit"`
 	AllowWake       bool            `json:"allow_wake"`
+	ProjectMember   bool            `json:"project_member"`
 }
 
 type SpaceAgentDefinition struct {
@@ -60,7 +61,7 @@ type SpaceAgentDefinition struct {
 	Connectors      []string        `json:"connectors"`
 }
 
-const spaceAgentColumns = `m.space_id,s.name,m.project_id,m.agent_id,m.agent_name,m.owner_user_id,COALESCE(u.username,''),m.added_at,m.visibility,
+const spaceAgentColumns = `m.space_id,s.name,COALESCE(m.project_id,''),m.agent_id,m.agent_name,m.owner_user_id,COALESCE(u.username,''),m.added_at,m.visibility,
 	m.role,m.description,m.instructions,m.icon,m.avatar,m.engine_id,m.engine_model,m.reasoning_effort,m.origin,
 	m.revision,m.updated_at,COALESCE(m.updated_by_user_id,''),m.skills,m.plugins,m.mcp_servers,m.connectors,m.allow_wake`
 
@@ -184,8 +185,8 @@ func canMakeSpaceAgent(access *memberAccess) bool {
 	return access.owner || access.base.Has(PermissionAgentsMake)
 }
 
-func canEditSpaceAgent(projectRole, ownerUserID, userID string) bool {
-	return projectRole != "" && (ownerUserID == userID || projectRole == ProjectRoleAdmin)
+func canEditSpaceAgent(access *memberAccess, ownerUserID, userID string) bool {
+	return ownerUserID == userID || access.owner || access.base.Has(PermissionAdministrator) || access.base.Has(PermissionChannelsManage)
 }
 
 func agentProjectRoleTx(ctx context.Context, tx *sql.Tx, projectID, userID string) (string, error) {
@@ -222,24 +223,11 @@ func (db *Database) PutSpaceAgent(ctx context.Context, userID, spaceID, agentID 
 		}
 		var ownerID, visibility, projectID string
 		var revision int64
-		err = tx.QueryRowContext(ctx, `SELECT owner_user_id,visibility,revision,project_id FROM space_agents WHERE space_id=$1 AND agent_id=$2 FOR UPDATE`, spaceID, agentID).Scan(&ownerID, &visibility, &revision, &projectID)
+		err = tx.QueryRowContext(ctx, `SELECT owner_user_id,visibility,revision,COALESCE(project_id,'') FROM space_agents WHERE space_id=$1 AND agent_id=$2 FOR UPDATE`, spaceID, agentID).Scan(&ownerID, &visibility, &revision, &projectID)
 		event := "agent.updated"
-		var role string
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			if def.Revision != 0 {
-				return ErrSpaceNotFound
-			}
-			if def.ProjectID == "" {
-				return ErrSpaceInvalid
-			}
-			if err := projectSpaceTx(ctx, tx, userID, spaceID, def.ProjectID); err != nil {
-				return err
-			}
-			if role, err = agentProjectRoleTx(ctx, tx, def.ProjectID, userID); err != nil {
-				return err
-			}
-			if role == "" {
 				return ErrSpaceNotFound
 			}
 			if !canMakeSpaceAgent(access) {
@@ -250,7 +238,7 @@ func (db *Database) PutSpaceAgent(ctx context.Context, userID, spaceID, agentID 
 			}
 			result, err := tx.ExecContext(ctx, `INSERT INTO space_agents(space_id,agent_id,owner_user_id,agent_name,role,description,instructions,icon,avatar,
 				engine_id,engine_model,reasoning_effort,origin,revision,updated_at,updated_by_user_id,skills,plugins,mcp_servers,connectors,project_id)
-				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,NOW(),$3,$14,$15,$16,$17,$18)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,1,NOW(),$3,$14,$15,$16,$17,NULLIF($18,''))
 				ON CONFLICT (space_id,agent_id) DO NOTHING`,
 				spaceID, agentID, userID, def.Name, def.Role, def.Description, def.Instructions, def.Icon, string(def.Avatar),
 				def.EngineID, def.EngineModel, def.ReasoningEffort, def.Origin,
@@ -268,19 +256,13 @@ func (db *Database) PutSpaceAgent(ctx context.Context, userID, spaceID, agentID 
 		case err != nil:
 			return err
 		default:
-			if role, err = agentProjectRoleTx(ctx, tx, projectID, userID); err != nil {
-				return err
-			}
-			if role == "" || (visibility == VisibilityPrivate && ownerID != userID) {
+			if visibility == VisibilityPrivate && ownerID != userID {
 				return ErrSpaceNotFound
-			}
-			if def.ProjectID != "" && def.ProjectID != projectID {
-				return ErrSpaceInvalid
 			}
 			if revision == 0 && ownerID != userID {
 				return ErrSpaceConflict
 			}
-			if !canEditSpaceAgent(role, ownerID, userID) {
+			if !canEditSpaceAgent(access, ownerID, userID) {
 				return ErrSpaceForbidden
 			}
 			if def.Revision != revision {
@@ -299,7 +281,10 @@ func (db *Database) PutSpaceAgent(ctx context.Context, userID, spaceID, agentID 
 		if err := scanSpaceAgent(tx.QueryRowContext(ctx, `SELECT `+spaceAgentColumns+spaceAgentJoins+` WHERE m.space_id=$1 AND m.agent_id=$2`, spaceID, agentID), out); err != nil {
 			return err
 		}
-		out.CanEdit = canEditSpaceAgent(role, out.OwnerUserID, userID)
+		out.CanEdit = canEditSpaceAgent(access, out.OwnerUserID, userID)
+		if out.ProjectMember, err = agentProjectMemberTx(ctx, tx, userID, out.ProjectID); err != nil {
+			return err
+		}
 		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, event, agentID, spaceAgentEventPayload(out))
 		return err
 	})
@@ -311,11 +296,12 @@ func (db *Database) PutSpaceAgent(ctx context.Context, userID, spaceID, agentID 
 
 func (db *Database) RemoveSpaceAgent(ctx context.Context, userID, spaceID, agentID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
+		access, err := memberAccessTx(ctx, tx, spaceID, userID)
+		if err != nil {
 			return err
 		}
-		var ownerID, visibility, projectID string
-		err := tx.QueryRowContext(ctx, `SELECT owner_user_id,visibility,project_id FROM space_agents WHERE space_id=$1 AND agent_id=$2 FOR UPDATE`, spaceID, agentID).Scan(&ownerID, &visibility, &projectID)
+		var ownerID, visibility string
+		err = tx.QueryRowContext(ctx, `SELECT owner_user_id,visibility FROM space_agents WHERE space_id=$1 AND agent_id=$2 FOR UPDATE`, spaceID, agentID).Scan(&ownerID, &visibility)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
@@ -325,24 +311,51 @@ func (db *Database) RemoveSpaceAgent(ctx context.Context, userID, spaceID, agent
 		if visibility == VisibilityPrivate && ownerID != userID {
 			return ErrSpaceNotFound
 		}
-		role, err := agentProjectRoleTx(ctx, tx, projectID, userID)
-		if err != nil {
-			return err
+		if !canEditSpaceAgent(access, ownerID, userID) {
+			return ErrSpaceForbidden
 		}
-		if !canEditSpaceAgent(role, ownerID, userID) {
-			return ErrSpaceNotFound
-		}
-		if err := deleteAgentChannelsTx(ctx, tx, spaceID, userID, agentID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM space_agents WHERE space_id=$1 AND agent_id=$2`, spaceID, agentID); err != nil {
-			return err
-		}
-		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "agent.removed", agentID, map[string]any{
-			"agent_id": agentID, "owner_user_id": ownerID, "visibility": visibility,
-		})
-		return err
+		return removeAgentTx(ctx, tx, spaceID, userID, userID, agentID, ownerID, visibility)
 	})
+}
+
+func removeAgentTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, exceptUserID, agentID, ownerID, visibility string) error {
+	if err := deleteAgentChannelsTx(ctx, tx, spaceID, actorID, exceptUserID, agentID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM space_agents WHERE space_id=$1 AND agent_id=$2`, spaceID, agentID); err != nil {
+		return err
+	}
+	_, err := recordSpaceEventTx(ctx, tx, spaceID, actorID, "agent.removed", agentID, map[string]any{
+		"agent_id": agentID, "owner_user_id": ownerID, "visibility": visibility,
+	})
+	return err
+}
+
+func removeMemberAgentsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, memberID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT agent_id,visibility FROM space_agents WHERE space_id=$1 AND owner_user_id=$2
+		ORDER BY agent_id FOR UPDATE`, spaceID, memberID)
+	if err != nil {
+		return err
+	}
+	type ownedAgent struct{ id, visibility string }
+	agents := []ownedAgent{}
+	for rows.Next() {
+		var agent ownedAgent
+		if err := rows.Scan(&agent.id, &agent.visibility); err != nil {
+			rows.Close()
+			return err
+		}
+		agents = append(agents, agent)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, agent := range agents {
+		if err := removeAgentTx(ctx, tx, spaceID, actorID, memberID, agent.id, memberID, agent.visibility); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const maxListedSpaceAgents = 2000
@@ -357,7 +370,6 @@ func (db *Database) SpaceAgents(ctx context.Context, userID, spaceID string) ([]
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+spaceAgentColumns+spaceAgentJoins+`
 			JOIN space_members viewer ON viewer.space_id=m.space_id AND viewer.user_id=$1
-			JOIN project_members pm ON pm.project_id=m.project_id AND pm.user_id=$1
 			WHERE ($2='' OR m.space_id=$2) AND (m.visibility='public' OR m.owner_user_id=$1)
 			ORDER BY s.name,m.agent_name,m.agent_id LIMIT $3`, userID, spaceID, maxListedSpaceAgents)
 		if err != nil {
@@ -378,12 +390,27 @@ func (db *Database) SpaceAgents(ctx context.Context, userID, spaceID string) ([]
 		if iterated != nil {
 			return iterated
 		}
+		accessBySpace := map[string]*memberAccess{}
+		memberOf := map[string]bool{}
 		for index := range items {
-			role, err := agentProjectRoleTx(ctx, tx, items[index].ProjectID, userID)
-			if err != nil {
-				return err
+			sid := items[index].SpaceID
+			access, ok := accessBySpace[sid]
+			if !ok {
+				if access, err = memberAccessTx(ctx, tx, sid, userID); err != nil {
+					return err
+				}
+				accessBySpace[sid] = access
 			}
-			items[index].CanEdit = canEditSpaceAgent(role, items[index].OwnerUserID, userID)
+			items[index].CanEdit = canEditSpaceAgent(access, items[index].OwnerUserID, userID)
+			projectID := items[index].ProjectID
+			member, ok := memberOf[projectID]
+			if !ok {
+				if member, err = agentProjectMemberTx(ctx, tx, userID, projectID); err != nil {
+					return err
+				}
+				memberOf[projectID] = member
+			}
+			items[index].ProjectMember = member
 		}
 		return nil
 	})
@@ -399,8 +426,7 @@ func agentInSpaceTx(ctx context.Context, tx *sql.Tx, ownerUserID, spaceID, agent
 func agentVisibleTx(ctx context.Context, tx *sql.Tx, userID, spaceID, agentID string) (bool, error) {
 	var visible bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_agents a
-		JOIN project_members pm ON pm.project_id=a.project_id AND pm.user_id=$3
-		JOIN space_members sm ON sm.space_id=pm.space_id AND sm.user_id=pm.user_id
+		JOIN space_members sm ON sm.space_id=a.space_id AND sm.user_id=$3
 		WHERE a.space_id=$1 AND a.agent_id=$2 AND (a.visibility='public' OR a.owner_user_id=$3))`, spaceID, agentID, userID).Scan(&visible)
 	return visible, err
 }

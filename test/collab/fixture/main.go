@@ -24,6 +24,8 @@ import (
 	"github.com/misty-org/misty-server/internal/spaces"
 )
 
+const fixtureThumbprint = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
 type fixture struct {
 	database *db.Database
 	signer   *security.SessionSigner
@@ -50,7 +52,7 @@ func main() {
 		"/spaces":              f.space,
 		"/spaces/delete":       f.deleteSpace,
 		"/members/remove":      f.removeMember,
-		"/files/sealed":        f.sealedFile,
+		"/files":               f.file,
 		"/projects/remove":     f.removeProjectMember,
 		"/tokens/person":       f.personToken,
 		"/tokens/integration":  f.integrationToken,
@@ -185,11 +187,7 @@ func (f *fixture) removeMember(ctx context.Context, body json.RawMessage) (any, 
 	return map[string]bool{"ok": true}, f.database.RemoveSpaceMember(ctx, in.Owner, in.Space, in.Member)
 }
 
-func sealedPart(magic, body string) []byte {
-	return append(append([]byte(magic), 0, 0, 0, 0, 0, 0, 0, 0), body...)
-}
-
-func (f *fixture) sealedFile(ctx context.Context, body json.RawMessage) (any, error) {
+func (f *fixture) file(ctx context.Context, body json.RawMessage) (any, error) {
 	in, err := read[struct {
 		User    string `json:"user"`
 		Space   string `json:"space"`
@@ -198,7 +196,7 @@ func (f *fixture) sealedFile(ctx context.Context, body json.RawMessage) (any, er
 	if err != nil {
 		return nil, err
 	}
-	content := sealedPart("MSA1", "sealed words "+randomHex(8))
+	content := []byte("words " + randomHex(8))
 	sum := sha256.Sum256(content)
 	started, err := f.database.StartArtifactUpload(ctx, in.User, in.Space, hex.EncodeToString(sum[:]), int64(len(content)), time.Now().Add(time.Hour))
 	if err != nil {
@@ -210,7 +208,7 @@ func (f *fixture) sealedFile(ctx context.Context, body json.RawMessage) (any, er
 		}
 	}
 	written, err := f.database.CreateArtifact(ctx, db.ArtifactCreateInput{UserID: in.User, SpaceID: in.Space, ProjectID: in.Project,
-		ID: "art_" + uuid.NewString(), Meta: sealedPart("MSD1", "sealed name"), Header: sealedPart("MSA1", ""), UploadID: started.Upload.ID})
+		ID: "art_" + uuid.NewString(), Name: "notes.md", MIME: "text/markdown", UploadID: started.Upload.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +244,16 @@ func (f *fixture) personToken(_ context.Context, body json.RawMessage) (any, err
 	if ttl <= 0 {
 		ttl = time.Hour
 	}
-	token, err := f.signer.Mint(in.User, in.Session, "access", time.Now().Add(ttl))
+	holder, err := f.database.GetSessionUserID(security.HashToken(in.Session))
+	if err != nil {
+		return nil, err
+	}
+	if holder == "" {
+		if err := f.database.CreateSession(security.HashToken(in.Session), in.User, fixtureThumbprint); err != nil {
+			return nil, err
+		}
+	}
+	token, err := f.signer.Mint(in.User, security.SessionPublicID(in.Session), "room", fixtureThumbprint, time.Now().Add(ttl))
 	if err != nil {
 		return nil, err
 	}

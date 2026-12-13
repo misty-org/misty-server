@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
-	"github.com/misty-org/misty-server/internal/platform/security"
 	"net/http"
+
+	"github.com/misty-org/misty-server/internal/accounts"
+	"github.com/misty-org/misty-server/internal/platform/security"
 
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 
@@ -26,6 +28,11 @@ func (s *Server) MountHandlers() error {
 	if _, err := security.SessionSignerFromEnv(); err != nil {
 		return err
 	}
+	verifier, err := security.DPoPVerifierFromEnv()
+	if err != nil {
+		return err
+	}
+	accounts.UseDPoP(verifier)
 	if err := s.mountRequestMiddleware(); err != nil {
 		return err
 	}
@@ -47,13 +54,15 @@ func (s *Server) mountRequestMiddleware() error {
 	if err != nil {
 		return err
 	}
+	s.Router.Use(accounts.SessionMiddleware)
 	s.Router.Use(cors.Handler(cors.Options{
 		AllowOriginFunc:  func(_ *http.Request, origin string) bool { return IsAllowedCORSOrigin(origin) },
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   allowedCORSRequestHeaders,
 		AllowCredentials: true,
-		ExposedHeaders:   []string{"X-Misty-Signed-Download", "X-Request-ID", "Retry-After", "X-Misty-RateLimit-Scope"},
-		MaxAge:           300,
+		ExposedHeaders: []string{"X-Misty-Signed-Download", "X-Request-ID", "Retry-After", "X-Misty-RateLimit-Scope",
+			security.DPoPNonceHeader, "WWW-Authenticate"},
+		MaxAge: 300,
 	}))
 	s.Router.Use(minimumAppVersion)
 	s.Router.Use(api.CookieCSRFProtection(IsAllowedCORSOrigin))

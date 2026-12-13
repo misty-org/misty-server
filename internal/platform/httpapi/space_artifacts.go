@@ -26,7 +26,7 @@ const (
 	artifactPartURLTTL           = 60 * time.Minute
 	artifactDownloadURLTTL       = 15 * time.Minute
 	maxArtifactCompleteBodyBytes = 2 << 20
-	maxArtifactMetaBodyBytes     = 2*db.MaxArtifactMetaBytes + 4096
+	maxArtifactBodyBytes         = 16 << 10
 	artifactStoreConcurrency     = 16
 )
 
@@ -56,14 +56,6 @@ func NewSpaceArtifactService(database *db.Database, store LibraryObjectStore) (*
 	return service, nil
 }
 
-func requireDevice(w http.ResponseWriter, r *http.Request) bool {
-	if !db.ValidDeviceID(strings.ToLower(strings.TrimSpace(r.Header.Get(DeviceHeader)))) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "device_required"})
-		return false
-	}
-	return true
-}
-
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
 	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
 		return nil
@@ -91,8 +83,6 @@ func writeArtifactError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &stale):
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "version_conflict", "last_version": stale.Revision})
-	case errors.Is(err, db.ErrEpochRefused):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "key_rotation_needed"})
 	case errors.Is(err, db.ErrArtifactNotFound), errors.Is(err, db.ErrLibraryNotFound), errors.Is(err, ErrLibraryObjectNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
 	case errors.Is(err, db.ErrSpaceStorageLimit), errors.Is(err, db.ErrLibraryQuota):
@@ -193,30 +183,27 @@ func (s *SpaceArtifactService) GetArtifact() http.HandlerFunc {
 func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok || !requireDevice(w, r) {
+		if !ok || !requireDevice(w, r, s.database, userID) {
 			return
 		}
 		var body struct {
 			ID        string `json:"id"`
-			Meta      []byte `json:"meta"`
+			Name      string `json:"name"`
+			MIME      string `json:"mime"`
+			Path      string `json:"path"`
 			UploadID  string `json:"upload_id"`
 			AgentID   string `json:"agent_id"`
 			ThreadID  string `json:"thread_id"`
 			ProjectID string `json:"project_id"`
 		}
-		if decodeJSONUpTo(w, r, &body, maxArtifactMetaBodyBytes) != nil {
+		if decodeJSONUpTo(w, r, &body, maxArtifactBodyBytes) != nil {
 			return
 		}
 		spaceID := chi.URLParam(r, "spaceID")
 		uploadID := strings.TrimSpace(body.UploadID)
 		s.landArtifactUpload(r, userID, spaceID, uploadID)
-		header, err := s.uploadHeader(r.Context(), userID, spaceID, uploadID)
-		if err != nil {
-			writeArtifactError(w, err)
-			return
-		}
 		result, err := s.database.CreateArtifact(r.Context(), db.ArtifactCreateInput{
-			UserID: userID, SpaceID: spaceID, ID: strings.TrimSpace(body.ID), Meta: body.Meta, Header: header,
+			UserID: userID, SpaceID: spaceID, ID: strings.TrimSpace(body.ID), Name: body.Name, MIME: body.MIME, Path: body.Path,
 			UploadID: uploadID, AgentID: body.AgentID, ThreadID: body.ThreadID, ProjectID: body.ProjectID,
 		})
 		if err != nil {
@@ -232,19 +219,21 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 	}
 }
 
-func (s *SpaceArtifactService) RenameArtifact() http.HandlerFunc {
+func (s *SpaceArtifactService) UpdateArtifact() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok || !requireDevice(w, r) {
+		if !ok || !requireDevice(w, r, s.database, userID) {
 			return
 		}
 		var body struct {
-			Meta []byte `json:"meta"`
+			Name *string `json:"name"`
+			Path *string `json:"path"`
 		}
-		if decodeJSONUpTo(w, r, &body, maxArtifactMetaBodyBytes) != nil {
+		if decodeJSONUpTo(w, r, &body, maxArtifactBodyBytes) != nil {
 			return
 		}
-		artifact, err := s.database.SetArtifactMeta(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "artifactID"), body.Meta)
+		artifact, err := s.database.UpdateArtifact(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "artifactID"),
+			db.ArtifactPatch{Name: body.Name, Path: body.Path})
 		if err != nil {
 			writeArtifactError(w, err)
 			return
@@ -256,7 +245,7 @@ func (s *SpaceArtifactService) RenameArtifact() http.HandlerFunc {
 func (s *SpaceArtifactService) DeleteArtifact() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok || !requireDevice(w, r) {
+		if !ok || !requireDevice(w, r, s.database, userID) {
 			return
 		}
 		retire, err := s.database.DeleteArtifact(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "artifactID"))
@@ -272,7 +261,7 @@ func (s *SpaceArtifactService) DeleteArtifact() http.HandlerFunc {
 func (s *SpaceArtifactService) AddArtifactVersion() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok || !requireDevice(w, r) {
+		if !ok || !requireDevice(w, r, s.database, userID) {
 			return
 		}
 		var body struct {
@@ -287,14 +276,9 @@ func (s *SpaceArtifactService) AddArtifactVersion() http.HandlerFunc {
 		spaceID := chi.URLParam(r, "spaceID")
 		uploadID := strings.TrimSpace(body.UploadID)
 		s.landArtifactUpload(r, userID, spaceID, uploadID)
-		header, err := s.uploadHeader(r.Context(), userID, spaceID, uploadID)
-		if err != nil {
-			writeArtifactError(w, err)
-			return
-		}
 		result, err := s.database.AddArtifactVersion(r.Context(), db.ArtifactVersionInput{
 			UserID: userID, SpaceID: spaceID, ArtifactID: chi.URLParam(r, "artifactID"), UploadID: uploadID,
-			Version: body.Version, Header: header, AgentID: body.AgentID, ThreadID: body.ThreadID,
+			Version: body.Version, AgentID: body.AgentID, ThreadID: body.ThreadID,
 		})
 		if err != nil {
 			writeArtifactError(w, err)
@@ -340,7 +324,7 @@ func (s *SpaceArtifactService) ArtifactContent() http.HandlerFunc {
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
 		if s.Presigner != nil {
-			signed, err := s.Presigner.PresignGet(r.Context(), content.BlobKey, artifact.ID, artifactDownloadURLTTL)
+			signed, err := s.Presigner.PresignGet(r.Context(), content.BlobKey, artifact.Name, artifactDownloadURLTTL)
 			if err != nil {
 				writeArtifactError(w, err)
 				return
@@ -354,9 +338,9 @@ func (s *SpaceArtifactService) ArtifactContent() http.HandlerFunc {
 			return
 		}
 		defer body.Close()
-		w.Header().Set("Content-Type", db.ArtifactBlobMIME)
+		w.Header().Set("Content-Type", artifact.MIME)
 		w.Header().Set("Content-Length", strconv.FormatInt(content.Size, 10))
-		w.Header().Set("Content-Disposition", safeContentDisposition(artifact.ID))
+		w.Header().Set("Content-Disposition", safeContentDisposition(artifact.Name))
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, body)
@@ -366,7 +350,7 @@ func (s *SpaceArtifactService) ArtifactContent() http.HandlerFunc {
 func (s *SpaceArtifactService) RestoreArtifactVersion() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok || !requireDevice(w, r) {
+		if !ok || !requireDevice(w, r, s.database, userID) {
 			return
 		}
 		version, ok := artifactVersionParam(w, chi.URLParam(r, "version"))
@@ -385,7 +369,7 @@ func (s *SpaceArtifactService) RestoreArtifactVersion() http.HandlerFunc {
 func (s *SpaceArtifactService) DeleteArtifactVersion() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok || !requireDevice(w, r) {
+		if !ok || !requireDevice(w, r, s.database, userID) {
 			return
 		}
 		version, ok := artifactVersionParam(w, chi.URLParam(r, "version"))
@@ -405,7 +389,7 @@ func (s *SpaceArtifactService) DeleteArtifactVersion() http.HandlerFunc {
 func (s *SpaceArtifactService) ClearArtifactVersions() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok || !requireDevice(w, r) {
+		if !ok || !requireDevice(w, r, s.database, userID) {
 			return
 		}
 		result, err := s.database.ClearArtifactVersions(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "artifactID"))

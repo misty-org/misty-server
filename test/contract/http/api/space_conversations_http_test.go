@@ -10,8 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/misty-org/misty-server/internal/accounts"
+	"github.com/misty-org/misty-server/test/testkit"
 
 	. "github.com/misty-org/misty-server/internal/platform/httpapi"
 
@@ -20,16 +24,20 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
+var conversationTestKeys sync.Map
+
 func newConversationTestBearerToken(t *testing.T, database *db.Database, userID string) string {
 	t.Helper()
 	signer, err := security.SessionSignerFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := signer.Mint(userID, uniqueTestEmail("session"), "access", time.Now().Add(time.Minute))
+	key := testkit.NewProofKey()
+	token, err := signer.Mint(userID, uniqueTestEmail("session"), "access", key.Thumbprint(), time.Now().Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
+	conversationTestKeys.Store(token, key)
 	return token
 
 }
@@ -51,6 +59,9 @@ func performConversationRequest(t *testing.T, router *chi.Mux, method, path, tok
 	if signer, err := security.SessionSignerFromEnv(); err == nil {
 		if _, err := signer.Verify(token, "access"); err == nil {
 			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+			if key, ok := conversationTestKeys.Load(token); ok {
+				req.Header.Set("DPoP", key.(*testkit.ProofKey).Proof(method, path, ""))
+			}
 		} else {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -58,7 +69,7 @@ func performConversationRequest(t *testing.T, router *chi.Mux, method, path, tok
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
+	accounts.SessionMiddleware(router).ServeHTTP(rec, req)
 	return rec
 }
 

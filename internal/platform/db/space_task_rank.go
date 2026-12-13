@@ -8,18 +8,6 @@ const maxTaskRankLength = 64
 
 func taskRankDigit(c byte) int { return strings.IndexByte(taskRankDigits, c) }
 
-func validTaskRank(rank string) bool {
-	if rank == "" || len(rank) > maxTaskRankLength {
-		return false
-	}
-	for i := 0; i < len(rank); i++ {
-		if taskRankDigit(rank[i]) < 0 {
-			return false
-		}
-	}
-	return true
-}
-
 func taskRankBetween(before, after string) string {
 	if after != "" && before >= after {
 		after = ""

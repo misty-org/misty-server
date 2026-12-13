@@ -52,7 +52,7 @@ func TestOpenAnswersOpenedThenSyncStepOne(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	w := newWorld(t)
 	binary := newFakeConn("binary")
-	w.rooms.Open(binary, "").Receive(wire.BinaryFrame([]byte{0, 0, 0}))
+	w.rooms.Open(binary, admit.TokenCredential("")).Receive(wire.BinaryFrame([]byte{0, 0, 0}))
 	if code := binary.waitClosed(t); code != wire.CloseBadOpen {
 		t.Fatalf("binary open closed with %d", code)
 	}
@@ -65,9 +65,11 @@ func TestRefusals(t *testing.T) {
 		{"person-eve", "board", nil, wire.CloseForbidden},
 		{"person-ana", "", nil, wire.CloseBadOpen},
 		{"integration-one", "board", nil, wire.CloseForbidden},
-		{"person-ana", "file", map[string]any{"file": "drv_a"}, wire.CloseBadOpen},
-		{"person-ana", "text", map[string]any{"file": "drv_a", "text": nil}, wire.CloseBadOpen},
-		{"integration-one", "bot:sealed", map[string]any{"file": "art_a", "project": "prj_a", "sealed": true}, wire.CloseForbidden},
+		{"integration-anykey", "file:art_a", map[string]any{"file": "art_a"}, wire.CloseForbidden},
+		{"integration-anykey", "notes", map[string]any{"file": "art_a"}, wire.CloseForbidden},
+		{"person-ana", "file", map[string]any{"project": "prj_a"}, wire.CloseBadOpen},
+		{"person-ana", "mode", map[string]any{"mode": "invalid"}, wire.CloseBadOpen},
+		{"person-ana", "sealed", map[string]any{"file": "art_a", "project": "prj_a", "sealed": true}, wire.CloseBadOpen},
 	}
 	for i, c := range cases {
 		conn, _ := w.join(t, fmt.Sprint("c", i), c.token, c.key, c.options)
@@ -83,6 +85,14 @@ func TestRefusals(t *testing.T) {
 	}
 	same, _ := w.join(t, "same", "person-sam", "doc", nil)
 	same.text(t, "opened")
+	owner, _ := w.join(t, "file-owner", "person-ana", "file:art_b", map[string]any{"file": "art_b"})
+	owner.text(t, "opened")
+	later, _ := w.join(t, "file-later", "integration-anykey", "file:art_b", nil)
+	if code := later.waitClosed(t); code != wire.CloseForbidden {
+		t.Fatalf("an integration joined an open file room, closed with %d", code)
+	}
+	bot, _ := w.join(t, "bot-room", "integration-anykey", "bot:board", nil)
+	bot.text(t, "opened")
 }
 
 func TestAllSeatsTaken(t *testing.T) {
@@ -115,7 +125,7 @@ func TestTooMuchBeforeAdmission(t *testing.T) {
 	w := newWorld(t)
 	w.hold = make(chan struct{})
 	conn := newFakeConn("early")
-	session := w.rooms.Open(conn, "")
+	session := w.rooms.Open(conn, admit.TokenCredential(""))
 	session.Receive(openFrame(t, "person-ana", "early", nil))
 	for i := 0; i <= EarlyFrameLimit; i++ {
 		session.Receive(wire.BinaryFrame([]byte{3}))
@@ -130,14 +140,14 @@ func TestEarlyFramesApplyAfterAdmission(t *testing.T) {
 	w := newWorld(t)
 	w.hold = make(chan struct{})
 	writer := newFakeConn("writer")
-	session := w.rooms.Open(writer, "")
+	session := w.rooms.Open(writer, admit.TokenCredential(""))
 	session.Receive(openFrame(t, "person-ana", "early-apply", nil))
 	session.Receive(syncUpdate(textUpdate(t, "hello")))
 	close(w.hold)
 	writer.text(t, "opened")
 	w.hold = nil
 	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(20 * time.Millisecond) {
-		content, err := w.rooms.Read(context.Background(), "person-sam", "sp_one", "early-apply", true)
+		content, err := w.rooms.Read(context.Background(), admit.TokenCredential("person-sam"), "sp_one", "early-apply", true)
 		if err == nil && content.JSON["content"] == "hello" {
 			session.Closed()
 			return
@@ -264,17 +274,17 @@ func TestShutdownHandsRoomsBack(t *testing.T) {
 func TestRequestReadAndChange(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	if _, err := w.rooms.Read(ctx, "person-ana", "sp_one", "never", false); err != ErrNoRoom {
+	if _, err := w.rooms.Read(ctx, admit.TokenCredential("person-ana"), "sp_one", "never", false); err != ErrNoRoom {
 		t.Fatalf("reading a room that was never opened: %v", err)
 	}
-	if err := w.rooms.Change(ctx, "person-ana", "sp_one", "scripted", textUpdate(t, "from a script"), nil); err != nil {
+	if err := w.rooms.Change(ctx, admit.TokenCredential("person-ana"), "sp_one", "scripted", textUpdate(t, "from a script"), nil); err != nil {
 		t.Fatal(err)
 	}
-	content, err := w.rooms.Read(ctx, "person-sam", "sp_one", "scripted", true)
+	content, err := w.rooms.Read(ctx, admit.TokenCredential("person-sam"), "sp_one", "scripted", true)
 	if err != nil || content.JSON["content"] != "from a script" {
 		t.Fatalf("read %v %v", content.JSON, err)
 	}
-	if err := w.rooms.Change(ctx, "nobody", "sp_one", "scripted", textUpdate(t, "x"), nil); admit.CodeOf(err) != wire.CloseUnauthorized {
+	if err := w.rooms.Change(ctx, admit.TokenCredential("nobody"), "sp_one", "scripted", textUpdate(t, "x"), nil); admit.CodeOf(err) != wire.CloseUnauthorized {
 		t.Fatalf("an unknown token changed the room: %v", err)
 	}
 }

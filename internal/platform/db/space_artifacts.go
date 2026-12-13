@@ -14,8 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
-
-	"github.com/misty-org/misty-server/internal/seals"
 )
 
 var (
@@ -33,21 +31,25 @@ func (e ArtifactStaleError) Error() string {
 }
 
 const (
-	DefaultArtifactPage  = 50
-	MaxArtifactPage      = 200
-	maxArtifactTagBytes  = 128
-	MaxArtifactMetaBytes = 64 << 10
+	DefaultArtifactPage = 50
+	MaxArtifactPage     = 200
+	maxArtifactTagBytes = 128
+	maxArtifactPath     = 4096
 )
 
-var artifactIDPattern = regexp.MustCompile(`^art_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var (
+	artifactIDPattern   = regexp.MustCompile(`^art_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	artifactMIMEPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$`)
+)
 
 func ValidArtifactID(id string) bool { return artifactIDPattern.MatchString(id) }
 
 type Artifact struct {
 	ID             string    `json:"id"`
 	SpaceID        string    `json:"space_id"`
-	Meta           []byte    `json:"meta"`
-	MetaEpoch      int64     `json:"meta_epoch"`
+	Name           string    `json:"name"`
+	MIME           string    `json:"mime"`
+	Path           string    `json:"path"`
 	Size           int64     `json:"size"`
 	CurrentVersion int64     `json:"current_version"`
 	LastVersion    int64     `json:"last_version"`
@@ -66,7 +68,6 @@ type Artifact struct {
 
 type ArtifactVersion struct {
 	Version        int64     `json:"version"`
-	Epoch          int64     `json:"epoch"`
 	Size           int64     `json:"size"`
 	SHA256         string    `json:"sha256"`
 	SavedByUserID  string    `json:"saved_by_user_id"`
@@ -92,8 +93,9 @@ type ArtifactCreateInput struct {
 	UserID    string
 	SpaceID   string
 	ID        string
-	Meta      []byte
-	Header    []byte
+	Name      string
+	MIME      string
+	Path      string
 	UploadID  string
 	AgentID   string
 	ThreadID  string
@@ -105,7 +107,6 @@ type ArtifactVersionInput struct {
 	SpaceID    string
 	ArtifactID string
 	Version    int64
-	Header     []byte
 	UploadID   string
 	AgentID    string
 	ThreadID   string
@@ -118,7 +119,7 @@ type ArtifactWrite struct {
 	RetireKeys  []string
 }
 
-const artifactSelect = `SELECT a.id,a.space_id,a.meta,a.meta_epoch,v.byte_size,a.current_version,a.last_version,
+const artifactSelect = `SELECT a.id,a.space_id,a.name,a.mime,a.path,v.byte_size,a.current_version,a.last_version,
 	(SELECT count(*) FROM space_artifact_versions c WHERE c.artifact_id=a.id),
 	a.agent_id,a.thread_id,a.project_id,a.created_by,a.updated_by,a.created_at,a.updated_at,
 	a.revision,v.sha256,v.blob_key
@@ -126,17 +127,17 @@ const artifactSelect = `SELECT a.id,a.space_id,a.meta,a.meta_epoch,v.byte_size,a
 
 func scanArtifact(row interface{ Scan(...any) error }) (Artifact, error) {
 	var out Artifact
-	err := row.Scan(&out.ID, &out.SpaceID, &out.Meta, &out.MetaEpoch, &out.Size, &out.CurrentVersion, &out.LastVersion, &out.VersionCount,
+	err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.MIME, &out.Path, &out.Size, &out.CurrentVersion, &out.LastVersion, &out.VersionCount,
 		&out.AgentID, &out.ThreadID, &out.ProjectID, &out.CreatedBy, &out.UpdatedBy, &out.CreatedAt, &out.UpdatedAt,
 		&out.Revision, &out.SHA256, &out.BlobKey)
 	return out, err
 }
 
-const artifactVersionSelect = `SELECT version,epoch,byte_size,sha256,saved_by_user_id,saved_by_agent_id,created_at,blob_key FROM space_artifact_versions`
+const artifactVersionSelect = `SELECT version,byte_size,sha256,saved_by_user_id,saved_by_agent_id,created_at,blob_key FROM space_artifact_versions`
 
 func scanArtifactVersion(row interface{ Scan(...any) error }) (ArtifactVersion, error) {
 	var out ArtifactVersion
-	err := row.Scan(&out.Version, &out.Epoch, &out.Size, &out.SHA256, &out.SavedByUserID, &out.SavedByAgentID, &out.CreatedAt, &out.BlobKey)
+	err := row.Scan(&out.Version, &out.Size, &out.SHA256, &out.SavedByUserID, &out.SavedByAgentID, &out.CreatedAt, &out.BlobKey)
 	return out, err
 }
 
@@ -184,23 +185,40 @@ func artifactVersionTx(ctx context.Context, tx *sql.Tx, artifactID string, versi
 	return out, err
 }
 
-func artifactMetaEpoch(meta []byte) (uint64, error) {
-	if len(meta) > MaxArtifactMetaBytes {
-		return 0, ErrLibraryInvalid
+func normalizeArtifactNameTx(ctx context.Context, tx *sql.Tx, raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > 1024 || !utf8.ValidString(raw) || strings.ContainsAny(raw, "/\\") {
+		return "", ErrLibraryInvalid
 	}
-	epoch, ok := seals.ArtifactMetaEpoch(meta)
-	if !ok {
-		return 0, ErrLibraryInvalid
+	for _, r := range raw {
+		if unicode.IsControl(r) || hiddenNameRune(r) {
+			return "", ErrLibraryInvalid
+		}
 	}
-	return epoch, nil
+	var name string
+	if err := tx.QueryRowContext(ctx, `SELECT normalize($1::text, NFC)`, raw).Scan(&name); err != nil {
+		return "", err
+	}
+	if len(name) < 1 || len(name) > 255 || name == "." || name == ".." {
+		return "", ErrLibraryInvalid
+	}
+	return name, nil
 }
 
-func artifactContentEpoch(header []byte) (uint64, error) {
-	epoch, ok := seals.ArtifactEpoch(header)
-	if !ok {
-		return 0, ErrLibraryInvalid
+func hiddenNameRune(r rune) bool {
+	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) ||
+		(r >= 0x200B && r <= 0x200D) || r == 0x2060 || r == 0xFEFF
+}
+
+func normalizeArtifactMIME(raw string) (string, error) {
+	mime := strings.ToLower(strings.TrimSpace(strings.Split(raw, ";")[0]))
+	if mime == "" {
+		return ArtifactBlobMIME, nil
 	}
-	return epoch, nil
+	if !artifactMIMEPattern.MatchString(mime) {
+		return "", ErrLibraryInvalid
+	}
+	return mime, nil
 }
 
 func validArtifactTag(value string, most int) bool {
@@ -262,9 +280,9 @@ func artifactSourceID(artifactID string, version int64) string {
 	return fmt.Sprintf("%s#%d", artifactID, version)
 }
 
-func insertArtifactVersionTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID string, version int64, epoch uint64, blob artifactBlob, userID, agentID, threadID string) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifact_versions(artifact_id,space_id,version,epoch,sha256,byte_size,blob_key,saved_by_user_id,saved_by_agent_id,saved_by_thread_id)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, artifactID, spaceID, version, int64(epoch), blob.sha, blob.size, blob.key, userID, agentID, threadID); err != nil {
+func insertArtifactVersionTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID string, version int64, blob artifactBlob, userID, agentID, threadID string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifact_versions(artifact_id,space_id,version,sha256,byte_size,blob_key,saved_by_user_id,saved_by_agent_id,saved_by_thread_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, artifactID, spaceID, version, blob.sha, blob.size, blob.key, userID, agentID, threadID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_storage_contributions(id,space_id,user_id,file_id,source_kind,source_id,logical_bytes,state)

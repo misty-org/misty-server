@@ -2,12 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
@@ -27,10 +29,35 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "invalid_ticket"})
 			return
 		}
-		userID, sessionID, after, err := s.database.ConsumeRealtimeTicket(r.Context(), security.HashToken(token))
+		ticket, err := s.database.ConsumeRealtimeTicket(r.Context(), security.HashToken(token))
 		if err != nil {
 			log.Printf("Realtime WebSocket ticket rejected: %v", err)
 			writeSpaceError(w, err)
+			return
+		}
+		userID, sessionID, after := ticket.UserID, ticket.SessionID, ticket.After
+		if accounts.SessionRevoked(sessionID) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "invalid_ticket"})
+			return
+		}
+		if len(r.Header.Values(security.DPoPHeader)) > 0 {
+			proof, err := accounts.RequestProof(r)
+			if err != nil || proof.JKT != ticket.JKT {
+				if err == nil {
+					err = &security.DPoPError{Code: security.DPoPInvalidProof, Reason: "the proof's key did not ask for this ticket"}
+				}
+				writeProofRefused(w, err)
+				return
+			}
+		}
+		deviceID, sessionClient, err := s.database.RealtimeSessionDevice(r.Context(), userID, sessionID)
+		if errors.Is(err, db.ErrSessionNotFound) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "invalid_ticket"})
+			return
+		}
+		if err != nil {
+			log.Printf("Realtime WebSocket session device for user %s: %v", userID, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "internal_error"})
 			return
 		}
 		conn, err := realtimeUpgrader.Upgrade(w, r, nil)
@@ -38,11 +65,20 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 			log.Printf("Realtime WebSocket upgrade failed: %v", err)
 			return
 		}
-		client := &RealtimeClient{UserID: userID, SessionID: sessionID, conn: conn, Send: make(chan []byte, 256), Done: make(chan struct{})}
+		client := &RealtimeClient{UserID: userID, SessionID: sessionID, DeviceID: deviceID, jkt: ticket.JKT, conn: conn,
+			Send: make(chan []byte, 256), Done: make(chan struct{})}
+		client.presenceRole = db.PresenceApp
+		if sessionClient == db.SessionClientHost {
+			client.presenceRole = db.PresenceHost
+		}
 		if only := r.URL.Query().Get("only"); only == "artifact." {
 			client.eventPrefix = only
 		}
+		if r.URL.Query().Get("client") == "host" {
+			client.host, client.eventPrefix = true, "host."
+		}
 		s.Register(client)
+		s.enterPresence(client)
 		events, recent, resync, newest := []db.SpaceEvent{}, []db.SpaceEvent{}, false, int64(0)
 		if after >= 0 && r.URL.Query().Get("live") != "1" {
 			var replay db.SpaceReplay
@@ -121,6 +157,8 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 		client.viewingSpaceID = ""
 	}
 	client.device = nil
+	present := client.presence
+	client.presence = false
 	typing := make([]string, 0, len(client.typingScopes))
 	for scope := range client.typingScopes {
 		typing = append(typing, scope)
@@ -143,6 +181,7 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 		go s.releaseAgentLeases(client.ConnectionID, leases)
 	}
 	go s.leaveVoice(client)
+	go s.hostControlGone(client, present)
 	go s.PublishStatus(client.UserID)
 }
 

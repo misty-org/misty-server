@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -10,20 +11,20 @@ import (
 )
 
 type AgentQueueEntry struct {
-	ID           string     `json:"id"`
-	ThreadID     string     `json:"thread_id"`
-	SenderUserID string     `json:"sender_user_id"`
-	Position     int64      `json:"position"`
-	Epoch        int64      `json:"epoch"`
-	Sealed       []byte     `json:"sealed"`
-	ClientNonce  string     `json:"client_nonce"`
-	CreatedAt    time.Time  `json:"created_at"`
-	EditedAt     *time.Time `json:"edited_at"`
+	ID           string          `json:"id"`
+	ThreadID     string          `json:"thread_id"`
+	SenderUserID string          `json:"sender_user_id"`
+	Position     int64           `json:"position"`
+	Body         json.RawMessage `json:"body"`
+	ClientNonce  string          `json:"client_nonce"`
+	CreatedAt    time.Time       `json:"created_at"`
+	EditedAt     *time.Time      `json:"edited_at"`
+	Target       *string         `json:"target_device_id"`
+	Refused      *string         `json:"refused"`
 }
 
 type AgentClaim struct {
-	Epoch        int64
-	Sealed       []byte
+	Body         json.RawMessage
 	ConnectionID string
 }
 
@@ -33,17 +34,22 @@ type AgentPin struct {
 	PinnedAt time.Time          `json:"pinned_at"`
 }
 
-const agentQueueColumns = `id,thread_id,sender_user_id,position,epoch,sealed,client_nonce,created_at,edited_at`
+const agentQueueColumns = `id,thread_id,sender_user_id,position,body,client_nonce,created_at,edited_at,target_device_id,target_refused`
 
-func scanAgentQueueEntry(row interface{ Scan(...any) error }) (*AgentQueueEntry, error) {
+func (db *Database) scanAgentQueueEntry(row interface{ Scan(...any) error }) (*AgentQueueEntry, error) {
 	entry := &AgentQueueEntry{}
-	err := row.Scan(&entry.ID, &entry.ThreadID, &entry.SenderUserID, &entry.Position, &entry.Epoch, &entry.Sealed,
-		&entry.ClientNonce, &entry.CreatedAt, &entry.EditedAt)
+	var stored []byte
+	if err := row.Scan(&entry.ID, &entry.ThreadID, &entry.SenderUserID, &entry.Position, &stored,
+		&entry.ClientNonce, &entry.CreatedAt, &entry.EditedAt, &entry.Target, &entry.Refused); err != nil {
+		return entry, err
+	}
+	var err error
+	entry.Body, err = db.openAtRest("space_agent_queue", "body", entry.ID, stored)
 	return entry, err
 }
 
-func agentQueueEntryByNonceTx(ctx context.Context, tx *sql.Tx, threadID, userID, nonce string) (*AgentQueueEntry, error) {
-	entry, err := scanAgentQueueEntry(tx.QueryRowContext(ctx, `SELECT `+agentQueueColumns+` FROM space_agent_queue
+func (db *Database) agentQueueEntryByNonceTx(ctx context.Context, tx *sql.Tx, threadID, userID, nonce string) (*AgentQueueEntry, error) {
+	entry, err := db.scanAgentQueueEntry(tx.QueryRowContext(ctx, `SELECT `+agentQueueColumns+` FROM space_agent_queue
 		WHERE thread_id=$1 AND sender_user_id=$2 AND client_nonce=$3`, threadID, userID, nonce))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -51,12 +57,16 @@ func agentQueueEntryByNonceTx(ctx context.Context, tx *sql.Tx, threadID, userID,
 	return entry, err
 }
 
-func insertAgentQueueEntryTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, threadID string, entry *AgentQueueEntry) error {
+func (db *Database) insertAgentQueueEntryTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, threadID string, entry *AgentQueueEntry) error {
 	entry.ID = "agent_queue_" + uuid.NewString()
 	entry.ThreadID = threadID
-	if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_queue(id,thread_id,space_id,sender_user_id,epoch,sealed,client_nonce)
+	stored, err := db.sealAtRest("space_agent_queue", "body", entry.ID, entry.Body)
+	if err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_queue(id,thread_id,space_id,sender_user_id,body,client_nonce,target_device_id)
 		VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING position,created_at`, entry.ID, threadID, channel.spaceID, entry.SenderUserID,
-		entry.Epoch, entry.Sealed, entry.ClientNonce).Scan(&entry.Position, &entry.CreatedAt); err != nil {
+		stored, entry.ClientNonce, entry.Target).Scan(&entry.Position, &entry.CreatedAt); err != nil {
 		return err
 	}
 	if err := syncAgentThreadStorageTx(ctx, tx, channel.spaceID, threadID, entry.SenderUserID); err != nil {
@@ -77,7 +87,7 @@ func (db *Database) AgentThreadQueue(ctx context.Context, userID, spaceID, conve
 		}
 		defer rows.Close()
 		for rows.Next() {
-			entry, err := scanAgentQueueEntry(rows)
+			entry, err := db.scanAgentQueueEntry(rows)
 			if err != nil {
 				return err
 			}
@@ -88,8 +98,8 @@ func (db *Database) AgentThreadQueue(ctx context.Context, userID, spaceID, conve
 	return entries, err
 }
 
-func ownAgentQueueEntryTx(ctx context.Context, tx *sql.Tx, threadID, entryID, userID string) (*AgentQueueEntry, error) {
-	entry, err := scanAgentQueueEntry(tx.QueryRowContext(ctx, `SELECT `+agentQueueColumns+` FROM space_agent_queue
+func (db *Database) ownAgentQueueEntryTx(ctx context.Context, tx *sql.Tx, threadID, entryID, userID string) (*AgentQueueEntry, error) {
+	entry, err := db.scanAgentQueueEntry(tx.QueryRowContext(ctx, `SELECT `+agentQueueColumns+` FROM space_agent_queue
 		WHERE id=$1 AND thread_id=$2 FOR UPDATE`, entryID, threadID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSpaceNotFound
@@ -103,9 +113,13 @@ func ownAgentQueueEntryTx(ctx context.Context, tx *sql.Tx, threadID, entryID, us
 	return entry, nil
 }
 
-func (db *Database) EditAgentQueueEntry(ctx context.Context, userID, spaceID, conversationID, threadID, entryID string, epoch int64, sealed []byte) (*AgentQueueEntry, error) {
+func (db *Database) EditAgentQueueEntry(ctx context.Context, userID, spaceID, conversationID, threadID, entryID string, body json.RawMessage) (*AgentQueueEntry, error) {
 	var out *AgentQueueEntry
-	sealedEpoch, err := ChannelSealedEpoch(epoch, sealed, MaxAgentMessageBytes)
+	body, err := cleanAgentBody(body, MaxAgentMessageBytes)
+	if err != nil {
+		return nil, err
+	}
+	stored, err := db.sealAtRest("space_agent_queue", "body", entryID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -114,18 +128,15 @@ func (db *Database) EditAgentQueueEntry(ctx context.Context, userID, spaceID, co
 		if err != nil {
 			return err
 		}
-		if err := requireWritableEpochTx(ctx, tx, channel.projectID, sealedEpoch); err != nil {
-			return err
-		}
-		entry, err := ownAgentQueueEntryTx(ctx, tx, threadID, entryID, userID)
+		entry, err := db.ownAgentQueueEntryTx(ctx, tx, threadID, entryID, userID)
 		if err != nil {
 			return err
 		}
-		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(sealed)-len(entry.Sealed))); err != nil {
+		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(body)-len(entry.Body))); err != nil {
 			return err
 		}
-		if out, err = scanAgentQueueEntry(tx.QueryRowContext(ctx, `UPDATE space_agent_queue SET epoch=$2,sealed=$3,edited_at=now()
-			WHERE id=$1 RETURNING `+agentQueueColumns, entryID, epoch, sealed)); err != nil {
+		if out, err = db.scanAgentQueueEntry(tx.QueryRowContext(ctx, `UPDATE space_agent_queue SET body=$2,edited_at=now()
+			WHERE id=$1 RETURNING `+agentQueueColumns, entryID, stored)); err != nil {
 			return err
 		}
 		if err := syncAgentThreadStorageTx(ctx, tx, spaceID, threadID, userID); err != nil {
@@ -142,7 +153,7 @@ func (db *Database) WithdrawAgentQueueEntry(ctx context.Context, userID, spaceID
 		if err != nil {
 			return err
 		}
-		if _, err := ownAgentQueueEntryTx(ctx, tx, threadID, entryID, userID); err != nil {
+		if _, err := db.ownAgentQueueEntryTx(ctx, tx, threadID, entryID, userID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_agent_queue WHERE id=$1`, entryID); err != nil {
@@ -164,25 +175,25 @@ func (db *Database) WithdrawAgentQueueEntry(ctx context.Context, userID, spaceID
 
 func (db *Database) ClaimAgentQueueEntry(ctx context.Context, userID, spaceID, conversationID, threadID, entryID string, in AgentClaim, conns AgentConnections) (AgentSent, error) {
 	var out AgentSent
-	sealedEpoch, err := ChannelSealedEpoch(in.Epoch, in.Sealed, MaxAgentMessageBytes)
-	if err != nil {
-		return out, err
+	var claimed []byte
+	if len(in.Body) > 0 {
+		var err error
+		if claimed, err = cleanAgentBody(in.Body, MaxAgentMessageBytes); err != nil {
+			return out, err
+		}
 	}
-	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		channel, thread, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, true)
 		if err != nil {
 			return err
 		}
 		if !channel.canSend {
-			return ErrSpaceForbidden
+			return channel.sendRefused()
 		}
 		if thread.importing {
 			return ErrAgentImporting
 		}
-		if err := requireWritableEpochTx(ctx, tx, channel.projectID, sealedEpoch); err != nil {
-			return err
-		}
-		entry, err := ownAgentQueueEntryTx(ctx, tx, threadID, entryID, "")
+		entry, err := db.ownAgentQueueEntryTx(ctx, tx, threadID, entryID, "")
 		if err != nil {
 			return err
 		}
@@ -200,20 +211,28 @@ func (db *Database) ClaimAgentQueueEntry(ctx context.Context, userID, spaceID, c
 		if head != entryID {
 			return ErrAgentNotNext
 		}
-		if entry.SenderUserID != userID && conns != nil && conns.UserLive(entry.SenderUserID) {
+		if entry.Target != nil {
+			if err := claimTargetedTx(ctx, tx, userID, entry, in.ConnectionID); err != nil {
+				return err
+			}
+		} else if entry.SenderUserID != userID && conns != nil && conns.UserLive(entry.SenderUserID) {
 			return ErrAgentSenderOnline
 		}
 		if in.ConnectionID == "" || conns == nil || !conns.Live(userID, in.ConnectionID) {
 			return ErrAgentNoConnection
 		}
-		if err := RequireStorageRoomTx(ctx, tx, entry.SenderUserID, spaceID, int64(len(in.Sealed)-len(entry.Sealed))); err != nil {
+		body := []byte(entry.Body)
+		if claimed != nil {
+			body = claimed
+		}
+		if err := RequireStorageRoomTx(ctx, tx, entry.SenderUserID, spaceID, int64(len(body)-len(entry.Body))); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_agent_queue WHERE id=$1`, entryID); err != nil {
 			return err
 		}
-		message := &AgentThreadMessage{SenderUserID: entry.SenderUserID, Kind: "person", Epoch: &in.Epoch, Sealed: in.Sealed, ClientNonce: entry.ClientNonce}
-		if err := insertAgentMessageTx(ctx, tx, channel, threadID, message); err != nil {
+		message := &AgentThreadMessage{SenderUserID: entry.SenderUserID, Kind: "person", Body: body, ClientNonce: entry.ClientNonce}
+		if err := db.insertAgentMessageTx(ctx, tx, channel, threadID, message); err != nil {
 			return err
 		}
 		if err := recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.queue_changed", threadID, nil); err != nil {
@@ -289,8 +308,8 @@ func (db *Database) AgentThreadPins(ctx context.Context, userID, spaceID, conver
 		if _, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT m.id,m.seq,m.thread_id,m.sender_user_id,m.runner_user_id,m.kind,m.reply_to,m.epoch,m.sealed,
-			m.client_nonce,m.created_at,m.edited_at,m.stopped_by,p.pinned_by,p.pinned_at
+		rows, err := tx.QueryContext(ctx, `SELECT m.id,m.seq,m.thread_id,m.sender_user_id,m.runner_user_id,m.kind,m.reply_to,m.body,
+			m.client_nonce,m.created_at,m.edited_at,m.stopped_by,COALESCE(m.move_to,''),m.move_version,p.pinned_by,p.pinned_at
 			FROM space_agent_pins p JOIN space_agent_messages m ON m.id=p.message_id
 			WHERE p.thread_id=$1 ORDER BY p.pinned_at DESC, m.seq DESC`, threadID)
 		if err != nil {
@@ -301,7 +320,7 @@ func (db *Database) AgentThreadPins(ctx context.Context, userID, spaceID, conver
 			var pin AgentPin
 			var pinnedBy string
 			var pinnedAt time.Time
-			message, err := scanAgentMessage(pinScanner{rows, &pinnedBy, &pinnedAt})
+			message, err := db.scanAgentMessage(pinScanner{rows, &pinnedBy, &pinnedAt})
 			if err != nil {
 				return err
 			}

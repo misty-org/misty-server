@@ -71,12 +71,12 @@ func TestALargeArtifactIsUploadedInPartsAndKept(t *testing.T) {
 	s := apitest.Start(t)
 	ana := s.Person("ana")
 	space := ana.Space("Footage")
-	content := append(sealed(0, ""), bytes.Repeat([]byte("misty footage "), (150<<20)/14)...)
+	content := append([]byte(""), bytes.Repeat([]byte("misty footage "), (150<<20)/14)...)
 	parts := startInParts(t, s, content)
 	body := map[string]any{"sha256": digest(content), "size": len(content)}
 
 	var first, again multipartStart
-	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads", body, device()).Want(http.StatusOK).Decode(&first)
+	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads", body).Want(http.StatusOK).Decode(&first)
 	if first.Multipart == nil || first.Multipart.PartSize != 64<<20 || len(first.Multipart.Parts) != 3 {
 		t.Fatalf("a %d byte upload was offered %+v", len(content), first.Multipart)
 	}
@@ -85,7 +85,7 @@ func TestALargeArtifactIsUploadedInPartsAndKept(t *testing.T) {
 			t.Fatalf("part %d is %+v", index, part)
 		}
 	}
-	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads", body, device()).Want(http.StatusOK).Decode(&again)
+	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads", body).Want(http.StatusOK).Decode(&again)
 	if again.ID != first.ID || again.Multipart == nil || len(again.Multipart.Parts) != 3 || parts.created != 1 {
 		t.Fatalf("asking again started another multipart upload: %+v, %d created", again, parts.created)
 	}
@@ -97,17 +97,17 @@ func TestALargeArtifactIsUploadedInPartsAndKept(t *testing.T) {
 		{"parts": []map[string]any{{"number": 1, "etag": "  "}}},
 		{"parts": []map[string]any{{"number": 10001, "etag": "a"}}},
 	} {
-		ana.Do(http.MethodPost, complete, bad, device()).Want(http.StatusBadRequest)
+		ana.Do(http.MethodPost, complete, bad).Want(http.StatusBadRequest)
 	}
 	if len(parts.completed) != 0 {
 		t.Fatal("a malformed completion reached the store")
 	}
 
 	finished := map[string]any{"parts": []map[string]any{{"number": 1, "etag": "a"}, {"number": 2, "etag": "b"}, {"number": 3, "etag": "c"}}}
-	ana.Do(http.MethodPost, complete, finished, device()).Want(http.StatusOK)
+	ana.Do(http.MethodPost, complete, finished).Want(http.StatusOK)
 	var created artifact
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts",
-		newArtifactBody(t, ana, space, "take.mov", first.ID), device()).
+		newArtifactBody(t, ana, space, "take.mov", first.ID)).
 		Want(http.StatusCreated).Decode(&created)
 	if created.Size != int64(len(content)) {
 		t.Fatalf("the artifact kept %d bytes, want %d", created.Size, len(content))
@@ -118,20 +118,20 @@ func TestAMultipartUploadTheStoreCannotFinishStaysIncomplete(t *testing.T) {
 	s := apitest.Start(t)
 	ana := s.Person("ana")
 	space := ana.Space("Footage")
-	content := append(sealed(0, ""), bytes.Repeat([]byte("unfinished "), (120<<20)/11)...)
+	content := append([]byte(""), bytes.Repeat([]byte("unfinished "), (120<<20)/11)...)
 	parts := startInParts(t, s, content)
 	parts.refuse = true
 	var started multipartStart
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads",
-		map[string]any{"sha256": digest(content), "size": len(content)}, device()).Want(http.StatusOK).Decode(&started)
+		map[string]any{"sha256": digest(content), "size": len(content)}).Want(http.StatusOK).Decode(&started)
 	if started.Multipart == nil || len(started.Multipart.Parts) != 2 {
 		t.Fatalf("a %d byte upload was offered %+v", len(content), started.Multipart)
 	}
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads/"+started.ID+"/complete",
-		map[string]any{"parts": []map[string]any{{"number": 1, "etag": "a"}, {"number": 2, "etag": "b"}}}, device()).
+		map[string]any{"parts": []map[string]any{{"number": 1, "etag": "a"}, {"number": 2, "etag": "b"}}}).
 		Want(http.StatusConflict)
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts",
-		newArtifactBody(t, ana, space, "take.mov", started.ID), device()).
+		newArtifactBody(t, ana, space, "take.mov", started.ID)).
 		Want(http.StatusConflict)
 }
 
@@ -142,7 +142,7 @@ func TestArtifactUploadsSayWhenTheStoreCannotSignTransfers(t *testing.T) {
 	s.Artifacts.Presigner = nil
 	content := []byte("a small clip")
 	response := ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts/uploads",
-		map[string]any{"sha256": digest(content), "size": len(content)}, device()).Want(http.StatusServiceUnavailable)
+		map[string]any{"sha256": digest(content), "size": len(content)}).Want(http.StatusServiceUnavailable)
 	if code := response.Map()["code"]; code != "direct_transfer_unavailable" {
 		t.Fatalf("answered code %v", code)
 	}

@@ -30,14 +30,14 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"second_factor_challenges", "user_id"},
 	{"account_backup_codes", "user_id"},
 	{"account_second_factors", "user_id"},
-	{"account_sealed_project_keys", "user_id"},
-	{"account_recovery_keys", "user_id"},
-	{"device_key_packages", "user_id"},
 	{"space_join_requests", "user_id"},
 	{"space_join_requests", "invited_by_user_id"},
 	{"project_members", "user_id"},
 	{"space_agent_thread_reads", "user_id"},
-	{"space_agent_thread_members", "user_id"},
+	{"account_sign_in_keys", "user_id"},
+	{"account_core_credits", "user_id"},
+	{"account_core_charges", "user_id"},
+	{"account_call_sessions", "user_id"},
 }
 
 var accountPurgeKept = map[string]string{
@@ -47,6 +47,7 @@ var accountPurgeKept = map[string]string{
 	"space_message_reactions.user_id":            "reactions on those messages",
 	"space_message_attachments.uploader_user_id": "files attached to those messages",
 	"space_conversations.created_by_user_id":     "chats in those Spaces",
+	"space_conversations.left_user_id":           "who left a direct chat the other person keeps",
 	"space_notes.creator_user_id":                "notes in those Spaces",
 	"space_note_assets.uploader_user_id":         "files in those notes",
 	"space_item_aliases.created_by_user_id":      "links in those Spaces",
@@ -55,8 +56,6 @@ var accountPurgeKept = map[string]string{
 	"space_artifacts.updated_by":                 "artifacts in those Spaces",
 	"space_artifact_versions.saved_by_user_id":   "the versions of those artifacts",
 	"project_members.added_by_user_id":           "who added the Project's members",
-	"project_memory.updated_by":                  "the sealed memory of those Projects",
-	"project_memory.person_user_id":              "the sealed memory folders of those Projects",
 	"space_storage_contributions.user_id":        "the storage those items count against",
 	"space_upload_reservations.user_id":          "reservations in those Spaces",
 	"library_files.uploader_user_id":             "those attachments' and notes' files",
@@ -86,9 +85,21 @@ func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
 		WHERE owner_user_id=$1`, userID); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM space_members m USING spaces s
-		WHERE m.space_id=s.id AND m.user_id=$1 AND s.owner_user_id<>$1`, userID); err != nil {
+	shared, err := idsTx(ctx, tx, `SELECT m.space_id FROM space_members m JOIN spaces s ON s.id=m.space_id
+		WHERE m.user_id=$1 AND s.owner_user_id<>$1 ORDER BY m.space_id`, userID)
+	if err != nil {
 		return err
+	}
+	for _, spaceID := range shared {
+		if err := dropMemberPrivateChannelsTx(ctx, tx, spaceID, userID, userID); err != nil {
+			return err
+		}
+		if err := removeMemberAgentsTx(ctx, tx, spaceID, userID, userID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM space_members WHERE space_id=$1 AND user_id=$2`, spaceID, userID); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE space_agents SET updated_by_user_id=NULL WHERE updated_by_user_id=$1`, userID); err != nil {
 		return err

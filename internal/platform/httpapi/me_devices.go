@@ -49,3 +49,27 @@ func RemoveDevice(database *db.Database, realtime *RealtimeService) http.Handler
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
+
+func MakeMainDevice(database *db.Database, realtime *RealtimeService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := authenticatedUser(w, r, database)
+		if !ok {
+			return
+		}
+		device, err := database.SetMainAccountDevice(r.Context(), userID, strings.ToLower(chi.URLParam(r, "deviceID")))
+		switch {
+		case errors.Is(err, db.ErrDeviceNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
+			return
+		case errors.Is(err, db.ErrSpaceInvalid):
+			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "not_a_computer"})
+			return
+		case err != nil:
+			writeSpaceError(w, err)
+			return
+		}
+		realtime.MainDeviceChanged(userID, device.ID)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, device)
+	}
+}

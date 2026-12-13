@@ -7,9 +7,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/google/uuid"
-	"github.com/misty-org/misty-server/internal/spaces"
 )
 
 type SpaceActorRef struct {
@@ -26,24 +23,35 @@ type SpaceConversationParticipant struct {
 }
 
 type SpaceConversation struct {
-	ID              string                         `json:"id"`
-	SpaceID         string                         `json:"space_id"`
-	Title           string                         `json:"title"`
-	Kind            string                         `json:"kind"`
-	AgentID         *string                        `json:"agent_id"`
-	ProjectID       *string                        `json:"project_id"`
-	ProjectName     string                         `json:"project_name,omitempty"`
-	Readable        bool                           `json:"readable"`
-	CreatedByUserID string                         `json:"created_by_user_id"`
-	VisibleToSpace  bool                           `json:"visible_to_space"`
-	CategoryID      *string                        `json:"category_id"`
-	Position        int                            `json:"position"`
-	Participants    []SpaceConversationParticipant `json:"participants"`
-	Overwrites      []SpaceConversationOverwrite   `json:"overwrites"`
-	Permissions     []string                       `json:"permissions"`
-	UnreadCount     int64                          `json:"unread_count"`
-	CreatedAt       time.Time                      `json:"created_at"`
-	UpdatedAt       time.Time                      `json:"updated_at"`
+	ID                      string                         `json:"id"`
+	SpaceID                 string                         `json:"space_id"`
+	Title                   string                         `json:"title"`
+	Kind                    string                         `json:"kind"`
+	Audience                string                         `json:"audience"`
+	AgentID                 *string                        `json:"agent_id"`
+	ProjectID               *string                        `json:"project_id"`
+	ProjectName             string                         `json:"project_name,omitempty"`
+	ProjectMember           *bool                          `json:"project_member,omitempty"`
+	AgentUnavailable        string                         `json:"agent_unavailable,omitempty"`
+	Readable                bool                           `json:"readable"`
+	CreatedByUserID         string                         `json:"created_by_user_id"`
+	VisibleToSpace          bool                           `json:"visible_to_space"`
+	CategoryID              *string                        `json:"category_id"`
+	Position                int                            `json:"position"`
+	Participants            []SpaceConversationParticipant `json:"participants"`
+	Overwrites              []SpaceConversationOverwrite   `json:"overwrites"`
+	Permissions             []string                       `json:"permissions"`
+	UnreadCount             int64                          `json:"unread_count"`
+	LeftUserID              *string                        `json:"left_user_id"`
+	LeftName                string                         `json:"left_name,omitempty"`
+	LeftAt                  *time.Time                     `json:"left_at"`
+	IsOrchestrator          bool                           `json:"is_orchestrator,omitempty"`
+	RepositoryURL           *string                        `json:"repository_url,omitempty"`
+	RepositoryDefaultBranch *string                        `json:"repository_default_branch,omitempty"`
+	RepositoryKey           string                         `json:"repository_key,omitempty"`
+	ArchivedAt              *time.Time                     `json:"archived_at,omitempty"`
+	CreatedAt               time.Time                      `json:"created_at"`
+	UpdatedAt               time.Time                      `json:"updated_at"`
 }
 
 func normalizeConversationTitle(title string) (string, error) {
@@ -69,7 +77,7 @@ func loadSpaceConversationParticipantsForTx(ctx context.Context, tx *sql.Tx, con
 	if err := loadAllSpaceConversationParticipantsTx(ctx, tx, conversation); err != nil {
 		return err
 	}
-	if !conversation.VisibleToSpace || !isChannelKind(conversation.Kind) {
+	if !rolesApply(conversation.Audience) {
 		return nil
 	}
 	if readers == nil {
@@ -125,6 +133,17 @@ func loadAllSpaceConversationParticipantsTx(ctx context.Context, tx *sql.Tx, con
 
 const spaceUnreadCap = 100
 
+const conversationColumns = `c.id,c.space_id,c.title,c.kind,c.audience,c.agent_id,COALESCE(c.created_by_user_id,''),c.visible_to_space,
+	CASE WHEN c.audience='space' THEN c.category_id ELSE cm.category_id END,
+	CASE WHEN c.audience='space' THEN c.position ELSE COALESCE(cm.position,0) END,
+	c.left_user_id,COALESCE(lu.username,''),c.left_at,c.is_orchestrator,c.archived_at,c.created_at,c.updated_at`
+
+func conversationFields(item *SpaceConversation) []any {
+	return []any{&item.ID, &item.SpaceID, &item.Title, &item.Kind, &item.Audience, &item.AgentID, &item.CreatedByUserID,
+		&item.VisibleToSpace, &item.CategoryID, &item.Position, &item.LeftUserID, &item.LeftName, &item.LeftAt,
+		&item.IsOrchestrator, &item.ArchivedAt, &item.CreatedAt, &item.UpdatedAt}
+}
+
 func (db *Database) SpaceConversations(ctx context.Context, userID, spaceID string) ([]SpaceConversation, error) {
 	items, _, err := db.spaceConversations(ctx, userID, spaceID, false)
 	return items, err
@@ -152,19 +171,18 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 				  AND (cm.joined_at IS NULL OR m.created_at>=cm.joined_at)
 				LIMIT $3) unread)`
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT c.id,c.space_id,c.title,c.kind,c.agent_id,c.created_by_user_id,
-			c.visible_to_space,c.category_id,c.position,c.created_at,c.updated_at,`+unread+`
+		rows, err := tx.QueryContext(ctx, `SELECT `+conversationColumns+`,`+unread+`
 			FROM space_conversations c
 			LEFT JOIN space_conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2
-			WHERE c.space_id=$1 AND (c.visible_to_space OR cm.user_id=$2)
+			LEFT JOIN users lu ON lu.id=c.left_user_id
+			WHERE c.space_id=$1 AND (c.audience='space' OR cm.user_id=$2) AND (c.audience<>'direct' OR cm.hidden_at IS NULL)
 			ORDER BY c.updated_at DESC,c.id`, args...)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
 			var item SpaceConversation
-			if err := rows.Scan(&item.ID, &item.SpaceID, &item.Title, &item.Kind, &item.AgentID, &item.CreatedByUserID,
-				&item.VisibleToSpace, &item.CategoryID, &item.Position, &item.CreatedAt, &item.UpdatedAt, &item.UnreadCount); err != nil {
+			if err := rows.Scan(append(conversationFields(&item), &item.UnreadCount)...); err != nil {
 				rows.Close()
 				return err
 			}
@@ -182,7 +200,7 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 			if err := fillConversationAccessTx(ctx, tx, access, &item); err != nil {
 				return err
 			}
-			if isChannelKind(item.Kind) && !slices.Contains(item.Permissions, PermissionMessagesRead) {
+			if !slices.Contains(item.Permissions, PermissionMessagesRead) {
 				continue
 			}
 			if err := fillAgentChannelTx(ctx, tx, userID, &item); err != nil {
@@ -210,121 +228,6 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 			LIMIT $3) unread`, spaceID, userID, spaceUnreadCap).Scan(&everyoneUnread)
 	})
 	return items, everyoneUnread, err
-}
-
-func (db *Database) CreateSpaceConversation(ctx context.Context, userID, spaceID, title string, participantRefs []SpaceActorRef) (*SpaceConversation, error) {
-	return db.CreateSpaceConversationWithOverwrites(ctx, userID, spaceID, title, participantRefs, nil)
-}
-
-func (db *Database) CreateSpaceConversationWithOverwrites(ctx context.Context, userID, spaceID, title string, participantRefs []SpaceActorRef, overwrites []SpaceConversationOverwrite) (*SpaceConversation, error) {
-	return db.createSpaceChannel(ctx, userID, spaceID, title, participantRefs, overwrites, ChannelKindText, "", "")
-}
-
-func (db *Database) CreateSpaceVoiceChannel(ctx context.Context, userID, spaceID, title string, overwrites []SpaceConversationOverwrite) (*SpaceConversation, error) {
-	return db.createSpaceChannel(ctx, userID, spaceID, title, nil, overwrites, ChannelKindVoice, "", "")
-}
-
-func (db *Database) CreateSpaceChannelInCategory(ctx context.Context, userID, spaceID, title string, participantRefs []SpaceActorRef, overwrites []SpaceConversationOverwrite, kind, agentID, categoryID string) (*SpaceConversation, error) {
-	return db.createSpaceChannel(ctx, userID, spaceID, title, participantRefs, overwrites, kind, agentID, categoryID)
-}
-
-func (db *Database) createSpaceChannel(ctx context.Context, userID, spaceID, title string, participantRefs []SpaceActorRef, overwrites []SpaceConversationOverwrite, kind, agentID, categoryID string) (*SpaceConversation, error) {
-	title, err := normalizeConversationTitle(title)
-	if err != nil {
-		return nil, err
-	}
-	kind, err = NormalizeChannelKind(kind)
-	if err != nil {
-		return nil, err
-	}
-	agentID = strings.TrimSpace(agentID)
-	if (kind == ChannelKindAgent) != (agentID != "") {
-		return nil, ErrSpaceInvalid
-	}
-	normalized, ok := spaces.NormalizeOverwrites(domainOverwrites(overwrites))
-	if !ok {
-		return nil, ErrSpaceInvalid
-	}
-	participants := normalizeSpaceActorRefs(participantRefs)
-	if kind != ChannelKindText {
-		participants = nil
-	}
-	out := &SpaceConversation{
-		ID: "space_conversation_" + uuid.NewString(), SpaceID: spaceID, Title: title,
-		Kind: kind, CreatedByUserID: userID, VisibleToSpace: true,
-	}
-	if agentID != "" {
-		out.AgentID = &agentID
-	}
-	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := lockSpaceRolesTx(ctx, tx, spaceID); err != nil {
-			return err
-		}
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
-			return err
-		}
-		if !access.base.Has(PermissionChannelsManage) {
-			return ErrSpaceForbidden
-		}
-		if !access.owner && !spaces.OverwriteChangesHeld(access.base, nil, normalized) {
-			return ErrSpaceForbidden
-		}
-		if kind == ChannelKindAgent {
-			if err := requireAgentChannelAgentTx(ctx, tx, userID, spaceID, agentID); err != nil {
-				return err
-			}
-		}
-		if err := requireSpaceRoleIDsTx(ctx, tx, spaceID, normalized); err != nil {
-			return err
-		}
-		if err := validateSpaceActorRefsTx(ctx, tx, userID, spaceID, participants); err != nil {
-			return err
-		}
-		if categoryID == "" {
-			if categoryID, err = defaultChannelCategoryTx(ctx, tx, spaceID); err != nil {
-				return err
-			}
-		}
-		if err := requireSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID); err != nil {
-			return err
-		}
-		out.CategoryID = &categoryID
-		if err := tx.QueryRowContext(ctx, `INSERT INTO space_conversations(id,space_id,title,created_by_user_id,visible_to_space,kind,agent_id,category_id,position)
-			VALUES($1,$2,$3,$4,TRUE,$5,NULLIF($6,''),NULLIF($7,''),(SELECT COALESCE(max(position)+1,0) FROM space_conversations
-			  WHERE space_id=$2 AND category_id IS NOT DISTINCT FROM NULLIF($7,'')))
-			RETURNING position,created_at,updated_at`, out.ID, spaceID, title, userID, kind, agentID, categoryID).
-			Scan(&out.Position, &out.CreatedAt, &out.UpdatedAt); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_conversation_members(conversation_id,user_id)
-			SELECT $1,user_id FROM space_members WHERE space_id=$2`, out.ID, spaceID); err != nil {
-			return err
-		}
-		if err := insertConversationOverwritesTx(ctx, tx, out.ID, normalized); err != nil {
-			return err
-		}
-		if kind == ChannelKindAgent {
-			if err := createMainAgentThreadTx(ctx, tx, spaceID, out.ID, userID); err != nil {
-				return err
-			}
-		}
-		payload := map[string]any{"conversation_id": out.ID, "title": title, "kind": kind}
-		if agentID != "" {
-			payload["agent_id"] = agentID
-		}
-		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "conversation.created", out.ID, payload); err != nil {
-			return err
-		}
-		if err := loadSpaceConversationParticipantsTx(ctx, tx, out); err != nil {
-			return err
-		}
-		if err := fillConversationAccessTx(ctx, tx, access, out); err != nil {
-			return err
-		}
-		return fillAgentChannelTx(ctx, tx, userID, out)
-	})
-	return out, err
 }
 
 func normalizeSpaceActorRefs(values []SpaceActorRef) []SpaceActorRef {

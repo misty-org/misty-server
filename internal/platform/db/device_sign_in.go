@@ -26,6 +26,7 @@ var (
 
 type DeviceSignIn struct {
 	Name           string
+	JKT            string
 	State          string
 	ApprovedUserID string
 	CreatedAt      time.Time
@@ -40,7 +41,7 @@ const (
 	DeviceSignInRefusedAtDelivery
 )
 
-func (db *Database) CreateDeviceSignIn(ctx context.Context, idHash, name string) (string, time.Time, error) {
+func (db *Database) CreateDeviceSignIn(ctx context.Context, idHash, name, jkt string) (string, time.Time, error) {
 	for attempt := 0; attempt < 8; attempt++ {
 		code, err := accounts.NewUserCode()
 		if err != nil {
@@ -54,11 +55,11 @@ func (db *Database) CreateDeviceSignIn(ctx context.Context, idHash, name string)
 				WHERE state='pending' AND code_prefix=$1 AND expires_at<=now()`, prefix); err != nil {
 				return err
 			}
-			err := tx.QueryRowContext(ctx, `INSERT INTO device_sign_in_requests(id_hash,name,code_prefix,code_hash,expires_at)
-				VALUES($1,$2,$3,$4,now()+make_interval(secs => $5))
+			err := tx.QueryRowContext(ctx, `INSERT INTO device_sign_in_requests(id_hash,name,code_prefix,code_hash,expires_at,dpop_jkt)
+				VALUES($1,$2,$3,$4,now()+make_interval(secs => $5),$6)
 				ON CONFLICT (code_prefix) WHERE state='pending' DO NOTHING
 				RETURNING expires_at`, idHash, name, prefix, accounts.HashUserCode(code),
-				accounts.DeviceSignInTTL.Seconds()).Scan(&expiresAt)
+				accounts.DeviceSignInTTL.Seconds(), jkt).Scan(&expiresAt)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
@@ -82,8 +83,8 @@ func (db *Database) DeviceSignInByID(ctx context.Context, idHash string) (Device
 		var approved sql.NullString
 		err := tx.QueryRowContext(ctx, `SELECT name,
 			CASE WHEN state IN ('pending','approved') AND expires_at<=now() THEN 'expired' ELSE state END,
-			approved_user_id,created_at,expires_at
-			FROM device_sign_in_requests WHERE id_hash=$1`, idHash).Scan(&out.Name, &out.State, &approved, &out.CreatedAt, &out.ExpiresAt)
+			approved_user_id,created_at,expires_at,dpop_jkt
+			FROM device_sign_in_requests WHERE id_hash=$1`, idHash).Scan(&out.Name, &out.State, &approved, &out.CreatedAt, &out.ExpiresAt, &out.JKT)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -172,19 +173,20 @@ func notifyDeviceSignInTx(ctx context.Context, tx *sql.Tx, idHash string) error 
 	return err
 }
 
-func (db *Database) CompleteDeviceSignIn(ctx context.Context, idHash, userID, sessionHash, refreshHash string, expires time.Time) (DeviceSignInOutcome, error) {
+func (db *Database) CompleteDeviceSignIn(ctx context.Context, idHash string, session NewSession, alerts SignInAlerts) (DeviceSignInOutcome, error) {
 	outcome := DeviceSignInGone
+	userID := session.UserID
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		var name, approvedUserID string
-		err := tx.QueryRowContext(ctx, `SELECT name,approved_user_id FROM device_sign_in_requests
-			WHERE id_hash=$1 AND state='approved' AND expires_at>now() FOR UPDATE`, idHash).Scan(&name, &approvedUserID)
+		var name, approvedUserID, jkt string
+		err := tx.QueryRowContext(ctx, `SELECT name,approved_user_id,dpop_jkt FROM device_sign_in_requests
+			WHERE id_hash=$1 AND state='approved' AND expires_at>now() FOR UPDATE`, idHash).Scan(&name, &approvedUserID, &jkt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if approvedUserID != userID {
+		if approvedUserID != userID || jkt == "" || jkt != session.JKT {
 			return nil
 		}
 		var allowed bool
@@ -203,7 +205,15 @@ func (db *Database) CompleteDeviceSignIn(ctx context.Context, idHash, userID, se
 		if _, err := tx.ExecContext(ctx, `DELETE FROM device_sign_in_requests WHERE id_hash=$1`, idHash); err != nil {
 			return err
 		}
-		if err := insertRefreshSessionTx(ctx, tx, sessionHash, refreshHash, userID, name, expires); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account_second_factors WHERE user_id=$1 AND confirmed_at IS NOT NULL)`,
+			userID).Scan(&session.SecondFactor); err != nil {
+			return err
+		}
+		session.Name = name
+		if err := insertRefreshSessionTx(ctx, tx, session); err != nil {
+			return err
+		}
+		if err := recordSignInKeyTx(ctx, tx, session, alerts); err != nil {
 			return err
 		}
 		outcome = DeviceSignInDelivered

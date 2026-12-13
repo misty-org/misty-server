@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -38,21 +40,60 @@ func (s *AgentThreadService) QueueEntry() http.HandlerFunc {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		var body agentSealedBody
+		var body struct {
+			agentBody
+			Target  json.RawMessage `json:"target_device_id"`
+			Refused string          `json:"refused"`
+		}
 		if err := decodeJSONUpTo(w, r, &body, agentMessageBodyLimit); err != nil {
 			return
 		}
-		if !body.present() {
-			writeAgentThreadError(w, db.ErrSpaceInvalid)
+		entry, err := s.changeQueueEntry(w, r, at, entryID, body.Body, body.Target, body.Refused)
+		if err == errQueueAnswered {
 			return
 		}
-		entry, err := s.database.EditAgentQueueEntry(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, entryID, *body.Epoch, body.Sealed)
 		if err != nil {
 			writeAgentThreadError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, entry)
 	}
+}
+
+var errQueueAnswered = errors.New("the request was already answered")
+
+func (s *AgentThreadService) changeQueueEntry(w http.ResponseWriter, r *http.Request, at agentThreadPlace, entryID string,
+	body, target json.RawMessage, refused string) (*db.AgentQueueEntry, error) {
+	kinds := 0
+	for _, given := range []bool{len(body) > 0, len(target) > 0, refused != ""} {
+		if given {
+			kinds++
+		}
+	}
+	if kinds != 1 {
+		return nil, db.ErrSpaceInvalid
+	}
+	if len(body) > 0 {
+		return s.database.EditAgentQueueEntry(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, entryID, body)
+	}
+	device, ok := sessionDevice(w, r, s.database, at.userID)
+	if !ok {
+		return nil, errQueueAnswered
+	}
+	if refused != "" {
+		return s.database.RefuseAgentQueueEntry(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, entryID, device, refused)
+	}
+	picked := ""
+	if string(target) != "null" {
+		if err := json.Unmarshal(target, &picked); err != nil {
+			return nil, db.ErrSpaceInvalid
+		}
+		if picked == "" {
+			return nil, db.ErrSpaceInvalid
+		}
+	}
+	return s.database.RetargetAgentQueueEntry(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, entryID,
+		device, picked, s.connections())
 }
 
 func (s *AgentThreadService) Claim() http.HandlerFunc {
@@ -62,18 +103,14 @@ func (s *AgentThreadService) Claim() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			agentSealedBody
+			agentBody
 			ConnectionID string `json:"connection_id"`
 		}
 		if err := decodeJSONUpTo(w, r, &body, agentMessageBodyLimit); err != nil {
 			return
 		}
-		if !body.present() {
-			writeAgentThreadError(w, db.ErrSpaceInvalid)
-			return
-		}
 		sent, err := s.database.ClaimAgentQueueEntry(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, chi.URLParam(r, "entryID"),
-			db.AgentClaim{Epoch: *body.Epoch, Sealed: body.Sealed, ConnectionID: body.ConnectionID}, s.connections())
+			db.AgentClaim{Body: body.Body, ConnectionID: body.ConnectionID}, s.connections())
 		s.writeSent(w, at.threadID, body.ConnectionID, sent, err)
 	}
 }

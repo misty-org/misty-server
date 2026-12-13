@@ -6,6 +6,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/misty-org/misty-server/internal/platform/config"
 )
@@ -55,7 +56,12 @@ func liveKitProxyFromEnv() (http.Handler, error) {
 }
 
 func prefixProxy(target *url.URL, prefix string) http.Handler {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = 128
+	transport.MaxIdleConnsPerHost = 32
+	transport.ResponseHeaderTimeout = 15 * time.Second
 	return &httputil.ReverseProxy{
+		Transport: transport,
 		Rewrite: func(out *httputil.ProxyRequest) {
 			out.SetURL(target)
 			path := strings.TrimPrefix(out.In.URL.Path, prefix)

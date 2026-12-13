@@ -8,7 +8,12 @@ import (
 
 func (s *Server) mountAgentThreadRoutes(prefix string, threads *api.AgentThreadService) {
 	base := prefix + "/spaces/{spaceID}/conversations/{conversationID}/agent-threads"
+	memory := prefix + "/spaces/{spaceID}/conversations/{conversationID}/memory"
+	s.Router.MethodFunc(http.MethodGet, memory, threads.ChannelMemory())
+	s.Router.MethodFunc(http.MethodPut, memory, threads.ChannelMemory())
+	s.Router.MethodFunc(http.MethodDelete, memory, threads.ChannelMemory())
 	thread := base + "/{threadID}"
+	s.Router.MethodFunc(http.MethodGet, prefix+"/spaces/{spaceID}/agent-threads", threads.SpaceThreads())
 	s.Router.MethodFunc(http.MethodGet, base, threads.Threads())
 	s.Router.MethodFunc(http.MethodPost, base, threads.Threads())
 	s.Router.MethodFunc(http.MethodPatch, thread, threads.Thread())
@@ -32,6 +37,8 @@ func (s *Server) mountAgentThreadRoutes(prefix string, threads *api.AgentThreadS
 	s.Router.MethodFunc(http.MethodDelete, thread+"/queue/{entryID}", threads.QueueEntry())
 	s.Router.MethodFunc(http.MethodPost, thread+"/queue/{entryID}/claim", threads.Claim())
 	s.Router.MethodFunc(http.MethodPost, thread+"/read", threads.Read())
+	s.Router.MethodFunc(http.MethodPut, thread+"/pinned", threads.Pinned())
+	s.Router.MethodFunc(http.MethodDelete, thread+"/pinned", threads.Pinned())
 	s.Router.MethodFunc(http.MethodPost, thread+"/import", threads.Import())
 	s.Router.MethodFunc(http.MethodPost, thread+"/import/lease", threads.ImportLease())
 	s.Router.MethodFunc(http.MethodPost, thread+"/import/done", threads.ImportDone())

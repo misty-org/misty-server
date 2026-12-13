@@ -91,8 +91,7 @@ func TestRemovingADeviceSignsItOut(t *testing.T) {
 	s := apitest.Start(t)
 	desk := s.Person("ana")
 	laptop := signInAgain(t, desk, "Laptop")
-	device := db.AccountDevice{ID: "dev_11111111-2222-3333-4444-555555555555", Name: "Laptop", Platform: "macos",
-		EndpointID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	device := db.AccountDevice{ID: "dev_11111111-2222-3333-4444-555555555555", Name: "Laptop", Platform: "macos"}
 	if _, err := s.Database.HelloAccountDevice(context.Background(), desk.ID, currentSession(t, laptop), device); err != nil {
 		t.Fatal(err)
 	}

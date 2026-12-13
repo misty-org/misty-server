@@ -23,7 +23,7 @@ func TestSessionCRUDAndExpiry(t *testing.T) {
 	}
 
 	tokenHash := security.HashToken("session-token")
-	if err := database.CreateSession(tokenHash, user.ID); err != nil {
+	if err := database.CreateSession(tokenHash, user.ID, testkit.TestThumbprint); err != nil {
 		t.Fatalf("CreateSession() error = %v", err)
 	}
 
@@ -63,7 +63,7 @@ func TestSessionCacheHitsAndEviction(t *testing.T) {
 	}
 
 	tokenHash := security.HashToken("cached-session-token")
-	if err := database.CreateSession(tokenHash, user.ID); err != nil {
+	if err := database.CreateSession(tokenHash, user.ID, testkit.TestThumbprint); err != nil {
 		t.Fatalf("CreateSession() error = %v", err)
 	}
 
@@ -93,7 +93,7 @@ func TestSessionLookupWorksWithRuntimeRLSRole(t *testing.T) {
 		t.Fatalf("CreateUser() error = %v", err)
 	}
 	tokenHash := security.HashToken("runtime-session-token")
-	if err := database.CreateSession(tokenHash, user.ID); err != nil {
+	if err := database.CreateSession(tokenHash, user.ID, testkit.TestThumbprint); err != nil {
 		t.Fatalf("CreateSession() error = %v", err)
 	}
 

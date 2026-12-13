@@ -9,17 +9,15 @@ import (
 )
 
 const (
-	PermissionMessagesRead     = spaces.PermissionMessagesRead
-	PermissionMessagesWrite    = spaces.PermissionMessagesWrite
-	PermissionAttachmentUpload = spaces.PermissionAttachmentUpload
-	PermissionStorageViewOwn   = spaces.PermissionStorageViewOwn
-	PermissionStudioView       = spaces.PermissionStudioView
-	PermissionAskRun           = spaces.PermissionAskRun
-	PermissionArtifactsWrite   = spaces.PermissionArtifactsWrite
-	PermissionArtifactsManage  = spaces.PermissionArtifactsManage
-	PermissionTasksManage      = spaces.PermissionTasksManage
-	PermissionAgentsMake       = spaces.PermissionAgentsMake
-	PermissionProjectsCreate   = spaces.PermissionProjectsCreate
+	PermissionMessagesRead    = spaces.PermissionMessagesRead
+	PermissionMessagesWrite   = spaces.PermissionMessagesWrite
+	PermissionStorageViewOwn  = spaces.PermissionStorageViewOwn
+	PermissionStudioView      = spaces.PermissionStudioView
+	PermissionArtifactsWrite  = spaces.PermissionArtifactsWrite
+	PermissionArtifactsManage = spaces.PermissionArtifactsManage
+	PermissionTasksManage     = spaces.PermissionTasksManage
+	PermissionAgentsMake      = spaces.PermissionAgentsMake
+	PermissionProjectsCreate  = spaces.PermissionProjectsCreate
 )
 
 const (

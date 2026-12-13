@@ -33,6 +33,8 @@ var removedRoutePrefixes = []string{
 	"/spaces/{spaceID}/chat-agents", "/spaces/{spaceID}/agents/{agentID}/runs", "/spaces/{spaceID}/sources",
 	"/spaces/{spaceID}/provider-resources", "/spaces/{spaceID}/integrations/{integrationID}/resources",
 	"/spaces/{spaceID}/conversations/direct", "/projects/{projectID}/repo",
+	"/projects/{projectID}/keys", "/me/recovery-key", "/me/sealed-project-keys", "/me/devices/confirm",
+	"/me/devices/key-packages", "/projects/{projectID}/memory",
 }
 
 var removedRoutePaths = []string{"/spaces/{spaceID}/library"}
@@ -41,6 +43,8 @@ var removedRouteParts = []string{
 	"/agent-runtime", "/embeddings", "/workflow-node-jobs", "/agent-execution",
 	"/routine-agent", "/routine-wait", "/automation-rules",
 }
+
+var coreRelayRoutes = map[string]bool{"/core/chat/completions": true, "/core/transcription-token": true}
 
 var forbiddenRouteWord = regexp.MustCompile(`(?i)(^|[-_])(prompt|prompts|completion|completions|invocation|invocations|mcp|toolbox|tool-result|tool-results|tool-output|model-output)($|[-_])`)
 
@@ -51,7 +55,7 @@ var agentDefinitionFields = map[string]bool{
 	"added_at": true, "visibility": true, "name": true, "role": true, "description": true, "instructions": true,
 	"icon": true, "avatar": true, "engine_id": true, "engine_model": true, "reasoning_effort": true,
 	"origin": true, "revision": true, "updated_at": true, "updated_by_user_id": true, "can_edit": true,
-	"skills": true, "plugins": true, "mcp_servers": true, "connectors": true, "allow_wake": true,
+	"skills": true, "plugins": true, "mcp_servers": true, "connectors": true, "allow_wake": true, "project_member": true,
 }
 
 func routeProblem(path string) string {
@@ -72,6 +76,9 @@ func routeProblem(path string) string {
 		if strings.Contains(normalized, part+"/") || strings.HasSuffix(normalized, part) {
 			return "removed path " + part
 		}
+	}
+	if coreRelayRoutes[normalized] {
+		return ""
 	}
 	for _, segment := range strings.Split(normalized, "/") {
 		if !strings.HasPrefix(segment, "{") && forbiddenRouteWord.MatchString(segment) {
@@ -94,6 +101,11 @@ func TestNoAgentsChecksCatchWhatTheyClaimTo(t *testing.T) {
 		"/devices/{deviceID}/workflow-node-jobs/claim", "/spaces/{spaceID}/prompts", "/runs/{id}/tool-results",
 		"/v1/spaces/{spaceID}/library", "/v1/me/apps/inbox/personal-connections", "/spaces/{spaceID}/automation-rules",
 		"/v1/projects/{projectID}/repo/packs/{packID}", "/v1/projects/{projectID}/repo/log",
+		"/v1/projects/{projectID}/keys", "/v1/projects/{projectID}/keys/commits", "/v1/me/recovery-key",
+		"/v1/me/sealed-project-keys", "/v1/me/devices/confirm", "/v1/me/devices/key-packages",
+		"/v1/projects/{projectID}/memory/{agentID}", "/v1/projects/{projectID}/memory/{agentID}/{person}/{name}",
+		"/v1/core/completions", "/v1/core/chat/completions/{id}", "/v1/spaces/{spaceID}/core/chat/completions",
+		"/v1/core/prompts", "/v1/core/invocations",
 	} {
 		if routeProblem(path) == "" {
 			t.Errorf("%s passed the route check", path)
@@ -101,8 +113,10 @@ func TestNoAgentsChecksCatchWhatTheyClaimTo(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/spaces/{spaceID}/agents/{agentID}", "/me/space-agents", "/me/settings", "/spaces/{spaceID}/messages/agent-replies",
-		"/spaces/{spaceID}/library/usage", "/me/devices",
+		"/spaces/{spaceID}/library/usage", "/me/devices", "/projects/{projectID}/mailbox",
+		"/spaces/{spaceID}/conversations/{conversationID}/memory",
 		"/api/spaces/{spaceID}/messages", "/server/alerts", "/auth/google",
+		"/v1/core/chat/completions", "/v1/core/transcription-token",
 	} {
 		if problem := routeProblem(path); problem != "" {
 			t.Errorf("%s failed the route check: %s", path, problem)
@@ -157,7 +171,8 @@ func TestRouteGoldenHasNoRemovedRoutes(t *testing.T) {
 		if problem := routeProblem(path); problem != "" {
 			t.Errorf("routes.golden has %s: %s", line, problem)
 		}
-		if !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/operator/v1/") && path != "/health" && path != "/metrics" {
+		if !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/operator/v1/") && path != "/health" && path != "/metrics" &&
+			path != "/.well-known/misty-push-key" {
 			t.Errorf("routes.golden has a route outside /v1: %s", line)
 		}
 	}
@@ -192,6 +207,92 @@ func TestServerHandlersDeclareNoFieldForAModelsWork(t *testing.T) {
 				}
 				return true
 			})
+		}
+	}
+}
+
+var sealedPackages = []string{
+	"github.com/misty-org/misty-server/internal/seals",
+	"github.com/misty-org/misty-server/internal/devicetrust",
+}
+
+var sealedJSONField = map[string]bool{"sealed": true, "epoch": true, "min_epoch": true, "meta_epoch": true}
+
+var callKeyFiles = map[string]bool{"realtime_voice.go": true, "social_calls.go": true}
+
+func sealingProblems(file string, parsed *ast.File) []string {
+	problems := []string{}
+	for _, imported := range parsed.Imports {
+		path, _ := strconv.Unquote(imported.Path.Value)
+		for _, sealed := range sealedPackages {
+			if path == sealed || strings.HasPrefix(path, sealed+"/") {
+				problems = append(problems, "imports "+path)
+			}
+		}
+	}
+	if strings.HasSuffix(file, "_test.go") || callKeyFiles[filepath.Base(file)] {
+		return problems
+	}
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		field, ok := node.(*ast.Field)
+		if !ok || field.Tag == nil {
+			return true
+		}
+		tag, err := strconv.Unquote(field.Tag.Value)
+		if err != nil {
+			return true
+		}
+		if name, _, _ := strings.Cut(reflect.StructTag(tag).Get("json"), ","); sealedJSONField[name] {
+			problems = append(problems, "declares the JSON field "+strconv.Quote(name))
+		}
+		return true
+	})
+	return problems
+}
+
+func TestNothingIsSealedOnTheServer(t *testing.T) {
+	sample, err := parser.ParseFile(token.NewFileSet(), "sample.go", `package sample
+import _ "github.com/misty-org/misty-server/internal/seals"
+type message struct {
+	Epoch  int64  `+"`json:\"epoch\"`"+`
+	Sealed []byte `+"`json:\"sealed,omitempty\"`"+`
+	Body   []byte `+"`json:\"body\"`"+`
+}`, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if problems := sealingProblems("sample.go", sample); len(problems) != 3 {
+		t.Fatalf("the sealing check found %v in a sample with three problems", problems)
+	}
+	for root, nested := range map[string]bool{
+		"../../../../internal/platform/db": false, "../../../../internal/platform/httpapi": false, "../../../../internal/collab": true,
+	} {
+		checked := 0
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				if path != root && !nested {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(path, ".go") {
+				return nil
+			}
+			parsed, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				return err
+			}
+			checked++
+			for _, problem := range sealingProblems(path, parsed) {
+				t.Errorf("%s %s", path, problem)
+			}
+			return nil
+		})
+		if err != nil || checked == 0 {
+			t.Fatalf("no sources checked in %s: %v", root, err)
 		}
 	}
 }

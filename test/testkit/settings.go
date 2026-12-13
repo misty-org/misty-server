@@ -3,9 +3,12 @@ package testkit
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/misty-org/misty-server/internal/platform/config"
+	"github.com/misty-org/misty-server/internal/platform/serverenv"
 )
 
 func testKey(purpose string) string {
@@ -43,6 +46,45 @@ var testSettings = [][2]string{
 	{"MISTY_AUTH_SIGNING_KEY", testKey("auth-signing")},
 	{"MISTY_OPERATOR_TOKEN", "misty_op_test"},
 	{"MISTY_METRICS_TOKEN", "misty-test-metrics"},
+	{"MISTY_PUSH_APPLE", ""},
+	{"MISTY_PUSH_VAPID_KEY", derivedTestKey("MISTY_PUSH_VAPID_KEY")},
+	{"MISTY_PUSH_SIGNING_KEY", derivedTestKey("MISTY_PUSH_SIGNING_KEY")},
+}
+
+var outsideSettings = []string{"MISTY_EMAIL_FROM", "MAILJET_API_KEY", "MAILJET_SECRET_KEY",
+	"MISTY_PUSH_RELAY_URL", "APNS_TEAM_ID", "APNS_KEY_ID", "APNS_BUNDLE_ID", "APNS_PRIVATE_KEY"}
+
+func derivedTestKey(name string) string {
+	key, ok := serverenv.Lookup(name)
+	if !ok {
+		panic("unknown key " + name)
+	}
+	sum := sha256.Sum256([]byte("misty-server-tests/" + key.Purpose))
+	value, err := key.Value(sum[:], 1)
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
+func init() {
+	for _, setting := range testSettings {
+		if !strings.HasPrefix(setting[0], "DB_") {
+			_ = os.Unsetenv(setting[0])
+		}
+	}
+	for _, name := range outsideSettings {
+		_ = os.Unsetenv(name)
+	}
+}
+
+func TestSetting(name string) string {
+	for _, setting := range testSettings {
+		if setting[0] == name {
+			return setting[1]
+		}
+	}
+	return ""
 }
 
 func ApplySettings(t testing.TB) {

@@ -75,9 +75,13 @@ func TestAuthLifecycle(t *testing.T) {
 		t.Fatalf("/me status = %d, want %d, body = %q", meRec.Code, http.StatusOK, meRec.Body.String())
 	}
 
-	bearerMeRec := performBearerJSONRequest(t, api.GetMe(database), http.MethodGet, "/me", nil, sessionCookie.Value)
-	if bearerMeRec.Code != http.StatusOK {
-		t.Fatalf("access token refused as bearer: %d", bearerMeRec.Code)
+	headerMeRec := performTokenJSONRequest(t, api.GetMe(database), http.MethodGet, "/me", nil, "DPoP", sessionCookie.Value)
+	if headerMeRec.Code != http.StatusOK {
+		t.Fatalf("access token refused in the DPoP header: %d", headerMeRec.Code)
+	}
+	bearerMeRec := performTokenJSONRequest(t, api.GetMe(database), http.MethodGet, "/me", nil, "Bearer", sessionCookie.Value)
+	if bearerMeRec.Code != http.StatusUnauthorized {
+		t.Fatalf("a bound access token was accepted as bearer: %d", bearerMeRec.Code)
 	}
 	refreshRec := performJSONRequest(t, api.RefreshSession(database), http.MethodPost, "/auth/refresh", nil, refreshCookie)
 	if refreshRec.Code != http.StatusNoContent {
@@ -101,8 +105,8 @@ func TestAuthLifecycle(t *testing.T) {
 		t.Fatalf("refresh after logout=%d", replayRec.Code)
 	}
 	meAfterLogout := performJSONRequest(t, api.GetMe(database), http.MethodGet, "/me", nil, sessionCookie)
-	if meAfterLogout.Code != http.StatusOK {
-		t.Fatalf("access token should remain valid until expiry: %d", meAfterLogout.Code)
+	if meAfterLogout.Code != http.StatusUnauthorized {
+		t.Fatalf("the access token outlived its session: %d", meAfterLogout.Code)
 	}
 
 }

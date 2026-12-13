@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -37,6 +38,8 @@ func addAgentThreadRoutePolicies(policies map[string]RateLimitPolicy) {
 	policies["POST "+thread+"/lease"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
 	policies["POST "+thread+"/moves"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
 	policies["POST "+thread+"/read"] = RateLimitPolicy{Limit: 120, Window: time.Minute}
+	policies["PUT "+thread+"/pinned"] = RateLimitPolicy{Limit: 120, Window: time.Minute}
+	policies["DELETE "+thread+"/pinned"] = RateLimitPolicy{Limit: 120, Window: time.Minute}
 	policies["POST "+thread+"/chunks/missing"] = RateLimitPolicy{Limit: 120, Window: time.Minute}
 	policies["PUT "+thread+"/chunks/{id}"] = RateLimitPolicy{Limit: 1200, Window: time.Minute}
 	policies["GET "+thread+"/chunks/{id}"] = RateLimitPolicy{Limit: 1200, Window: time.Minute}
@@ -88,6 +91,14 @@ func writeAgentThreadError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "no_folder"})
 	case errors.Is(err, db.ErrSpaceLimit):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "limit_reached"})
+	case errors.Is(err, db.ErrRemoteControlOff):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "remote_control_off"})
+	case errors.Is(err, db.ErrAgentOtherDevice):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "other_device"})
+	case errors.Is(err, db.ErrAgentTargetAwake):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "target_awake"})
+	case errors.Is(err, db.ErrDeviceNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"code": "unknown_device"})
 	default:
 		writeProjectError(w, err)
 	}
@@ -107,12 +118,11 @@ func (s *AgentThreadService) place(w http.ResponseWriter, r *http.Request) (agen
 		conversationID: chi.URLParam(r, "conversationID"), threadID: chi.URLParam(r, "threadID")}, true
 }
 
-type agentSealedBody struct {
-	Epoch  *int64 `json:"epoch"`
-	Sealed []byte `json:"sealed"`
+type agentBody struct {
+	Body json.RawMessage `json:"body"`
 }
 
-func (b agentSealedBody) present() bool { return b.Epoch != nil && b.Sealed != nil }
+func (b agentBody) present() bool { return len(b.Body) > 0 }
 
 func (s *AgentThreadService) Threads() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +140,7 @@ func (s *AgentThreadService) Threads() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			agentSealedBody
+			Title    *string  `json:"title"`
 			Open     bool     `json:"open"`
 			Imported bool     `json:"imported"`
 			Members  []string `json:"members"`
@@ -138,14 +148,7 @@ func (s *AgentThreadService) Threads() http.HandlerFunc {
 		if err := decodeJSONUpTo(w, r, &body, agentThreadBodyLimit); err != nil {
 			return
 		}
-		in := db.AgentThreadInput{Open: body.Open, Imported: body.Imported, Members: body.Members}
-		if body.Epoch != nil || body.Sealed != nil {
-			if !body.present() {
-				writeAgentThreadError(w, db.ErrSpaceInvalid)
-				return
-			}
-			in.Epoch, in.Sealed = *body.Epoch, body.Sealed
-		}
+		in := db.AgentThreadInput{Open: body.Open, Imported: body.Imported, Members: body.Members, Title: body.Title}
 		thread, err := s.database.CreateAgentThread(r.Context(), at.userID, at.spaceID, at.conversationID, in)
 		if err != nil {
 			writeAgentThreadError(w, err)
@@ -175,13 +178,13 @@ func (s *AgentThreadService) Thread() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			agentSealedBody
-			Open *bool `json:"open"`
+			Title *string `json:"title"`
+			Open  *bool   `json:"open"`
 		}
 		if err := decodeJSONUpTo(w, r, &body, agentThreadBodyLimit); err != nil {
 			return
 		}
-		patch := db.AgentThreadPatch{Open: body.Open, Epoch: body.Epoch, Sealed: body.Sealed}
+		patch := db.AgentThreadPatch{Open: body.Open, Title: body.Title}
 		thread, err := s.database.UpdateAgentThread(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, patch)
 		if err != nil {
 			writeAgentThreadError(w, err)
@@ -235,9 +238,10 @@ func (s *AgentThreadService) Messages() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			agentSealedBody
+			agentBody
 			ClientNonce  string `json:"client_nonce"`
 			ConnectionID string `json:"connection_id"`
+			Target       string `json:"target_device_id"`
 		}
 		if err := decodeJSONUpTo(w, r, &body, agentMessageBodyLimit); err != nil {
 			return
@@ -246,8 +250,14 @@ func (s *AgentThreadService) Messages() http.HandlerFunc {
 			writeAgentThreadError(w, db.ErrSpaceInvalid)
 			return
 		}
+		send := db.AgentSend{Body: body.Body, ClientNonce: body.ClientNonce, ConnectionID: body.ConnectionID, Target: body.Target}
+		if body.Target != "" {
+			if send.SenderDevice, ok = sessionDevice(w, r, s.database, at.userID); !ok {
+				return
+			}
+		}
 		sent, err := s.database.SendAgentThreadMessage(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID,
-			db.AgentSend{Epoch: *body.Epoch, Sealed: body.Sealed, ClientNonce: body.ClientNonce, ConnectionID: body.ConnectionID}, s.connections())
+			send, s.connections())
 		s.writeSent(w, at.threadID, body.ConnectionID, sent, err)
 	}
 }
@@ -268,11 +278,13 @@ func (s *AgentThreadService) writeSent(w http.ResponseWriter, threadID, connecti
 }
 
 type agentTurnBody struct {
-	agentSealedBody
-	TurnNonce    string `json:"turn_nonce"`
-	ConnectionID string `json:"connection_id"`
-	ReplyTo      string `json:"reply_to"`
-	Done         bool   `json:"done"`
+	agentBody
+	TurnNonce    string     `json:"turn_nonce"`
+	ConnectionID string     `json:"connection_id"`
+	ReplyTo      string     `json:"reply_to"`
+	Done         bool       `json:"done"`
+	Outcome      string     `json:"outcome"`
+	LimitedUntil *time.Time `json:"limited_until"`
 }
 
 func (s *AgentThreadService) Turns() http.HandlerFunc {
@@ -289,8 +301,8 @@ func (s *AgentThreadService) Turns() http.HandlerFunc {
 			writeAgentThreadError(w, db.ErrSpaceInvalid)
 			return
 		}
-		in := db.AgentTurn{Epoch: *body.Epoch, Sealed: body.Sealed, TurnNonce: body.TurnNonce, ConnectionID: body.ConnectionID,
-			ReplyTo: body.ReplyTo, Done: body.Done}
+		in := db.AgentTurn{Body: body.Body, TurnNonce: body.TurnNonce, ConnectionID: body.ConnectionID,
+			ReplyTo: body.ReplyTo, Done: body.Done, Outcome: body.Outcome, LimitedUntil: body.LimitedUntil}
 		var turn *db.AgentThreadMessage
 		var released bool
 		var err error
@@ -349,7 +361,7 @@ func (s *AgentThreadService) Session() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			agentSealedBody
+			agentBody
 			Version      *int64 `json:"version"`
 			Expected     *int64 `json:"expected"`
 			ConnectionID string `json:"connection_id"`
@@ -362,7 +374,7 @@ func (s *AgentThreadService) Session() http.HandlerFunc {
 			return
 		}
 		version, err := s.database.PutAgentThreadSession(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID,
-			db.AgentSessionWrite{Epoch: *body.Epoch, Sealed: body.Sealed, Version: *body.Version, Expected: *body.Expected, ConnectionID: body.ConnectionID})
+			db.AgentSessionWrite{Body: body.Body, Version: *body.Version, Expected: *body.Expected, ConnectionID: body.ConnectionID})
 		if err != nil {
 			writeAgentThreadError(w, err)
 			return

@@ -20,7 +20,7 @@ func startedServer(t *testing.T) *Server {
 		t.Skip("requires the disposable PostgreSQL from misty server test --isolated")
 	}
 	t.Setenv("MISTY_METRICS_TOKEN", "worker-metrics-token")
-	testkit.ApplySettings(t)
+	testkit.ApplyDatabaseEnvironment(t)
 	server, err := CreateServerWithStore(api.NewMemoryLibraryObjectStore())
 	if err != nil {
 		t.Fatal(err)

@@ -8,7 +8,7 @@ import (
 )
 
 type agentImportItemBody struct {
-	agentSealedBody
+	agentBody
 	Kind        string     `json:"kind"`
 	ClientNonce string     `json:"client_nonce"`
 	TurnNonce   string     `json:"turn_nonce"`
@@ -33,7 +33,7 @@ func (b agentImportItemBody) item() (db.AgentImportItem, bool) {
 	default:
 		return db.AgentImportItem{}, false
 	}
-	return db.AgentImportItem{Kind: b.Kind, Nonce: nonce, Epoch: *b.Epoch, Sealed: b.Sealed, CreatedAt: *b.CreatedAt}, true
+	return db.AgentImportItem{Kind: b.Kind, Nonce: nonce, Body: b.Body, CreatedAt: *b.CreatedAt}, true
 }
 
 func (s *AgentThreadService) Import() http.HandlerFunc {

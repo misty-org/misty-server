@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/test/testkit"
 )
@@ -36,13 +37,16 @@ func performJSONRequest(t *testing.T, handler http.HandlerFunc, method string, p
 	for _, cookie := range cookies {
 		req.AddCookie(cookie)
 	}
+	req.Header.Set("DPoP", clientKey.Proof(method, path, ""))
 
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	accounts.SessionMiddleware(handler).ServeHTTP(rec, req)
 	return rec
 }
 
-func performBearerJSONRequest(t *testing.T, handler http.HandlerFunc, method string, path string, body any, token string) *httptest.ResponseRecorder {
+var clientKey = testkit.NewProofKey()
+
+func performTokenJSONRequest(t *testing.T, handler http.HandlerFunc, method string, path string, body any, scheme, token string) *httptest.ResponseRecorder {
 	t.Helper()
 
 	var payload bytes.Buffer
@@ -56,10 +60,11 @@ func performBearerJSONRequest(t *testing.T, handler http.HandlerFunc, method str
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", scheme+" "+token)
+	req.Header.Set("DPoP", clientKey.Proof(method, path, token))
 
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	accounts.SessionMiddleware(handler).ServeHTTP(rec, req)
 	return rec
 }
 

@@ -49,10 +49,14 @@ func TestSomeoneWhoJoinsARoomTheyMayNotBeInIsRemoved(t *testing.T) {
 
 func TestTheRoomWatcherLearnsOfRoomsItMissedOrMiscounted(t *testing.T) {
 	s, fake := startWithLiveKit(t)
+	owner, member := s.Person("owner"), s.Person("member")
+	space := owner.Space("Harbor")
+	owner.Invite(space, member)
+	heard := voiceChannel(t, owner, space)
 	fake.put("space:s1:voice:missed", "ana", "ben")
-	fake.put("space:s1:voice:heard", "ana", "ben")
-	body, _ := json.Marshal(map[string]any{"event": "participant_joined", "room": map[string]string{"name": "space:s1:voice:heard", "sid": "RM_space:s1:voice:heard"},
-		"participant": map[string]string{"sid": "PA_ana", "identity": "ana"}})
+	fake.put(heard, owner.ID, member.ID)
+	body, _ := json.Marshal(map[string]any{"event": "participant_joined", "room": map[string]string{"name": heard, "sid": "RM_" + heard},
+		"participant": map[string]string{"sid": "PA_" + owner.ID, "identity": owner.ID}})
 	s.Anonymous().Do(http.MethodPost, "/v1/calls/livekit-events", body, signedEvent(t, body, liveKitSecret)).Want(http.StatusOK)
 	if err := s.LiveKitRooms.Sweep(context.Background()); err != nil {
 		t.Fatal(err)
@@ -60,13 +64,13 @@ func TestTheRoomWatcherLearnsOfRoomsItMissedOrMiscounted(t *testing.T) {
 	if !fake.saw("ListParticipants space:s1:voice:missed") {
 		t.Fatal("a room the watcher never heard of was not read")
 	}
-	if fake.saw("ListParticipants space:s1:voice:heard") {
+	if fake.saw("ListParticipants " + heard) {
 		t.Fatal("one miscount was enough to reread a room")
 	}
 	if err := s.LiveKitRooms.Sweep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !fake.saw("ListParticipants space:s1:voice:heard") {
+	if !fake.saw("ListParticipants " + heard) {
 		t.Fatal("a room miscounted twice was not reread")
 	}
 	fake.server.Close()

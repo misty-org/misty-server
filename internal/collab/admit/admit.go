@@ -30,6 +30,7 @@ var (
 type PersonToken struct {
 	UserID    string
 	SessionID string
+	JKT       string
 }
 
 type IntegrationToken struct {
@@ -56,7 +57,7 @@ type Gate struct {
 	VerifyIntegration func(token string) (IntegrationToken, error)
 	Member            func(ctx context.Context, spaceID, userID string) (Member, error)
 	SpaceExists       func(ctx context.Context, spaceID string) (bool, error)
-	Sealed            func(ctx context.Context, spaceID, projectID, fileID, userID string) (FileAccess, error)
+	File              func(ctx context.Context, spaceID, fileID, userID string) (FileAccess, error)
 }
 
 type Who struct {
@@ -89,13 +90,49 @@ func CodeOf(err error) int {
 	return wire.CloseInternal
 }
 
-func (g Gate) Authenticate(token string) (Who, error) {
+type Credential struct {
+	Token  string
+	Person *PersonToken
+	Proof  string
+}
+
+func TokenCredential(token string) Credential { return Credential{Token: token} }
+
+func ProvenTokenCredential(token, proofJKT string) Credential {
+	return Credential{Token: token, Proof: proofJKT}
+}
+
+func (c Credential) WithToken(token string) Credential {
+	return Credential{Token: token, Proof: c.Proof}
+}
+
+func PersonCredential(person PersonToken) Credential { return Credential{Person: &person} }
+
+func (c Credential) Empty() bool { return c.Person == nil && strings.TrimSpace(c.Token) == "" }
+
+func (g Gate) Identify(credential Credential) (Who, error) {
+	if person := credential.Person; person != nil {
+		if person.UserID == "" {
+			return Who{}, Refuse(wire.CloseUnauthorized, "the person is not recognized")
+		}
+		return Who{Kind: KindPerson, ID: person.UserID, SessionID: person.SessionID,
+			Identity: wire.Identity{Kind: KindPerson, ID: person.UserID}}, nil
+	}
+	return g.authenticate(credential.Token, credential.Proof)
+}
+
+func (g Gate) Authenticate(token string) (Who, error) { return g.authenticate(token, "") }
+
+func (g Gate) authenticate(token, proof string) (Who, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return Who{}, Refuse(wire.CloseUnauthorized, "a token is required")
 	}
 	if g.VerifyPerson != nil {
 		if person, err := g.VerifyPerson(token); err == nil && person.UserID != "" {
+			if proof != "" && person.JKT != proof {
+				return Who{}, Refuse(wire.CloseUnauthorized, "the proof's key did not ask for this ticket")
+			}
 			return Who{Kind: KindPerson, ID: person.UserID, SessionID: person.SessionID,
 				Identity: wire.Identity{Kind: KindPerson, ID: person.UserID}}, nil
 		}
@@ -149,18 +186,18 @@ func (g Gate) Check(ctx context.Context, who Who, spaceID, key string) (Grant, e
 	return grant, nil
 }
 
-func (g Gate) CheckSealed(ctx context.Context, who Who, spaceID, projectID, fileID string) (Grant, error) {
+func (g Gate) CheckFile(ctx context.Context, who Who, spaceID, fileID string) (Grant, error) {
 	if who.Kind != KindPerson {
-		return Grant{}, Refuse(wire.CloseForbidden, "only a Project's members open its sealed rooms")
+		return Grant{}, Refuse(wire.CloseForbidden, "only people may open a file's room")
 	}
-	if g.Sealed == nil || projectID == "" || fileID == "" {
-		return Grant{}, Refuse(wire.CloseForbidden, "sealed rooms aren't open here")
+	if g.File == nil || fileID == "" {
+		return Grant{}, Refuse(wire.CloseForbidden, "no access to this file")
 	}
 	grant, err := g.Check(ctx, who, spaceID, "")
 	if err != nil {
 		return Grant{}, err
 	}
-	access, err := g.Sealed(ctx, spaceID, projectID, fileID, who.ID)
+	access, err := g.File(ctx, spaceID, fileID, who.ID)
 	if err != nil {
 		return Grant{}, spaceRefusal(err)
 	}

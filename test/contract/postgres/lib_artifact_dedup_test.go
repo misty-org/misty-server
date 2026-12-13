@@ -18,9 +18,9 @@ func (f artifactsFixture) libStart(t *testing.T, userID, content string) *Artifa
 	return start
 }
 
-func (f artifactsFixture) sealedInput(userID, name, uploadID string) ArtifactCreateInput {
+func (f artifactsFixture) inputFor(userID, name, uploadID string) ArtifactCreateInput {
 	return ArtifactCreateInput{UserID: userID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
-		Meta: sealedArtifactMeta(0, name), Header: sealedArtifactHeader(0), UploadID: uploadID}
+		Name: name, MIME: "text/markdown", UploadID: uploadID}
 }
 
 func TestLibTwoUploadsOfTheSameContentKeepOneBlob(t *testing.T) {
@@ -36,11 +36,11 @@ func TestLibTwoUploadsOfTheSameContentKeepOneBlob(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	made, err := f.database.CreateArtifact(f.ctx, f.sealedInput(f.crew.ID, "a.md", first.Upload.ID))
+	made, err := f.database.CreateArtifact(f.ctx, f.inputFor(f.crew.ID, "a.md", first.Upload.ID))
 	if err != nil || len(made.DiscardKeys) != 0 || made.Artifact.BlobKey != first.Upload.ObjectKey {
 		t.Fatalf("the first create = %+v, %v", made, err)
 	}
-	twin, err := f.database.CreateArtifact(f.ctx, f.sealedInput(f.rest.ID, "b.md", second.Upload.ID))
+	twin, err := f.database.CreateArtifact(f.ctx, f.inputFor(f.rest.ID, "b.md", second.Upload.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestLibTwoUploadsOfTheSameContentKeepOneBlob(t *testing.T) {
 	if state := text(t, f.database, `SELECT state FROM space_library_uploads WHERE id=$1`, second.Upload.ID); state != "deleted" {
 		t.Fatalf("the losing upload = %s, want deleted", state)
 	}
-	again, err := f.database.CreateArtifact(f.ctx, f.sealedInput(f.rest.ID, "c.md", second.Upload.ID))
+	again, err := f.database.CreateArtifact(f.ctx, f.inputFor(f.rest.ID, "c.md", second.Upload.ID))
 	if err != nil || again.Artifact.BlobKey != first.Upload.ObjectKey || len(again.DiscardKeys) != 0 {
 		t.Fatalf("reusing the finished upload = %+v, %v", again, err)
 	}
@@ -84,7 +84,7 @@ func TestLibAReadyUploadWhoseBlobWasRetiredIsRefused(t *testing.T) {
 	if state := text(t, f.database, `SELECT state FROM space_library_uploads WHERE id=$1`, start.Upload.ID); state != "ready" {
 		t.Fatalf("an upload pointing at the content under another key = %s", state)
 	}
-	_, err = f.database.CreateArtifact(f.ctx, f.sealedInput(f.crew.ID, "late.md", start.Upload.ID))
+	_, err = f.database.CreateArtifact(f.ctx, f.inputFor(f.crew.ID, "late.md", start.Upload.ID))
 	if !errors.Is(err, ErrArtifactBlobMissing) {
 		t.Fatalf("an artifact from content that is gone = %v", err)
 	}
@@ -118,7 +118,7 @@ func TestLibStartingStoredContentReleasesPendingUploads(t *testing.T) {
 	if err := f.database.MarkArtifactUploadLanded(f.ctx, f.rest.ID, f.space.ID, pending.Upload.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.database.CreateArtifact(f.ctx, f.sealedInput(f.rest.ID, "x.md", pending.Upload.ID)); !errors.Is(err, ErrArtifactUploadIncomplete) {
+	if _, err := f.database.CreateArtifact(f.ctx, f.inputFor(f.rest.ID, "x.md", pending.Upload.ID)); !errors.Is(err, ErrArtifactUploadIncomplete) {
 		t.Fatalf("an artifact from a superseded upload = %v", err)
 	}
 	reused := f.libStart(t, f.rest.ID, content)

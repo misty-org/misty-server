@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log"
 	"time"
 
@@ -22,12 +23,25 @@ type threadReaders struct {
 }
 
 type agentThreadFrame struct {
-	Type      string `json:"type"`
-	ThreadID  string `json:"thread_id"`
-	TurnNonce string `json:"turn_nonce"`
-	Epoch     int64  `json:"epoch"`
-	Sealed    []byte `json:"sealed"`
+	Type      string          `json:"type"`
+	ThreadID  string          `json:"thread_id"`
+	TurnNonce string          `json:"turn_nonce"`
+	Event     json.RawMessage `json:"event"`
+	RequestID string          `json:"request_id"`
+	Decision  json.RawMessage `json:"decision"`
 }
+
+type agentAnswerDecision struct {
+	Decision string `json:"decision"`
+	Note     string `json:"note,omitempty"`
+}
+
+var agentAnswerDecisions = map[string]bool{
+	"allow_once": true, "allow_thread": true, "allow_always": true,
+	"deny": true, "deny_with_note": true, "cancel": true,
+}
+
+const agentAnswerNoteLimit = 8000
 
 func newRealtimeInstanceID() string {
 	raw := make([]byte, 12)
@@ -62,6 +76,7 @@ func (s *RealtimeService) holdInstance() error {
 		if _, err := s.database.ReleaseDeadAgentLeases(ctx, s.instanceID); err != nil {
 			log.Printf("releasing the runs of stopped servers: %v", err)
 		}
+		s.clearDeadPresence()
 	}()
 	return nil
 }
@@ -82,7 +97,21 @@ func (s *RealtimeService) UserLive(userID string) bool {
 	}
 	s.Mu.RLock()
 	defer s.Mu.RUnlock()
-	return len(s.clientsByUser[userID]) > 0
+	for client := range s.clientsByUser[userID] {
+		if !client.host {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *RealtimeService) appConnectedLocked(userID string) bool {
+	for client := range s.clientsByUser[userID] {
+		if !client.host {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *RealtimeService) Holder(connectionID string) (bool, bool) {
@@ -170,8 +199,7 @@ func parseAgentTurnEvent(frame agentThreadFrame) bool {
 	if frame.ThreadID == "" || len(frame.ThreadID) > 128 || frame.TurnNonce == "" || len(frame.TurnNonce) > 128 {
 		return false
 	}
-	_, err := db.ChannelSealedEpoch(frame.Epoch, frame.Sealed, agentTurnEventLimit)
-	return err == nil
+	return len(frame.Event) > 0 && len(frame.Event) <= agentTurnEventLimit && json.Valid(frame.Event) && string(frame.Event) != "null"
 }
 
 func (s *RealtimeService) handleAgentThreadMessage(client *RealtimeClient, payload []byte) bool {
@@ -184,6 +212,10 @@ func (s *RealtimeService) handleAgentThreadMessage(client *RealtimeClient, paylo
 		s.relayAgentTurnEvent(client, frame)
 	case "agent_stop":
 		s.stopAgentTurn(client, frame.ThreadID)
+	case "agent_answer":
+		s.answerAgentRequest(client, frame)
+	case "agent_turn_state":
+		s.setAgentTurnState(client, payload)
 	default:
 		return false
 	}
@@ -206,7 +238,7 @@ func (s *RealtimeService) relayAgentTurnEvent(client *RealtimeClient, frame agen
 	}
 	out, err := json.Marshal(map[string]any{
 		"type": "agent_turn_event", "thread_id": frame.ThreadID, "turn_nonce": frame.TurnNonce,
-		"epoch": frame.Epoch, "sealed": frame.Sealed, "user_id": client.UserID,
+		"event": frame.Event, "user_id": client.UserID,
 	})
 	if err != nil {
 		return
@@ -215,7 +247,7 @@ func (s *RealtimeService) relayAgentTurnEvent(client *RealtimeClient, frame agen
 	targets := make([]*RealtimeClient, 0)
 	for _, userID := range readers {
 		for target := range s.clientsByUser[userID] {
-			if target != client {
+			if target != client && !target.host {
 				targets = append(targets, target)
 			}
 		}
@@ -245,5 +277,94 @@ func (s *RealtimeService) stopAgentTurn(client *RealtimeClient, threadID string)
 	out, err := json.Marshal(map[string]any{"type": "agent_stop", "thread_id": threadID, "by_user_id": client.UserID})
 	if err == nil {
 		s.deliver(holder, out)
+	}
+}
+
+func parseAgentAnswer(frame agentThreadFrame) (agentAnswerDecision, bool) {
+	var decision agentAnswerDecision
+	if frame.ThreadID == "" || len(frame.ThreadID) > 128 || frame.RequestID == "" || len(frame.RequestID) > 256 {
+		return decision, false
+	}
+	if len(frame.Decision) == 0 || len(frame.Decision) > agentTurnEventLimit || json.Unmarshal(frame.Decision, &decision) != nil {
+		return decision, false
+	}
+	if !agentAnswerDecisions[decision.Decision] || len([]rune(decision.Note)) > agentAnswerNoteLimit {
+		return decision, false
+	}
+	if decision.Decision != "deny_with_note" {
+		decision.Note = ""
+	} else if decision.Note == "" {
+		return decision, false
+	}
+	return decision, true
+}
+
+func (s *RealtimeService) answerAgentRequest(client *RealtimeClient, frame agentThreadFrame) {
+	decision, ok := parseAgentAnswer(frame)
+	if !ok {
+		s.refuseAgentAnswer(client, frame, "invalid")
+		return
+	}
+	if s.database == nil {
+		s.refuseAgentAnswer(client, frame, "not_running")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	connectionID, err := s.database.AnswerAgentRequest(ctx, client.UserID, frame.ThreadID)
+	if err != nil {
+		code := "not_running"
+		if errors.Is(err, db.ErrSpaceForbidden) {
+			code = "forbidden"
+		}
+		s.refuseAgentAnswer(client, frame, code)
+		return
+	}
+	targets := s.answerTargets(connectionID)
+	if len(targets) == 0 {
+		s.refuseAgentAnswer(client, frame, "not_running")
+		return
+	}
+	out, err := json.Marshal(map[string]any{
+		"type": "agent_answer", "thread_id": frame.ThreadID, "request_id": frame.RequestID,
+		"decision": decision, "by_user_id": client.UserID,
+	})
+	if err != nil {
+		s.refuseAgentAnswer(client, frame, "invalid")
+		return
+	}
+	for _, target := range targets {
+		s.deliver(target, out)
+	}
+}
+
+func (s *RealtimeService) answerTargets(connectionID string) []*RealtimeClient {
+	s.Mu.RLock()
+	defer s.Mu.RUnlock()
+	holder := s.connections[connectionID]
+	if holder == nil {
+		return nil
+	}
+	if !holder.host {
+		return []*RealtimeClient{holder}
+	}
+	targets := make([]*RealtimeClient, 0)
+	for target := range s.clientsByUser[holder.UserID] {
+		if !target.host {
+			targets = append(targets, target)
+		}
+	}
+	return targets
+}
+
+func (s *RealtimeService) refuseAgentAnswer(client *RealtimeClient, frame agentThreadFrame, code string) {
+	if frame.ThreadID == "" || len(frame.ThreadID) > 128 || frame.RequestID == "" || len(frame.RequestID) > 256 {
+		return
+	}
+	out, err := json.Marshal(map[string]any{
+		"type": "agent_answer_refused", "thread_id": frame.ThreadID, "request_id": frame.RequestID, "code": code,
+	})
+	if err == nil {
+		s.deliver(client, out)
 	}
 }

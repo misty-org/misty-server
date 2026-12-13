@@ -143,12 +143,27 @@ func TestEmailSettingsFollowMistyEmail(t *testing.T) {
 
 func TestSettingsRefuseServerModelKeys(t *testing.T) {
 	applyProductionSettings(t)
-	for _, name := range []string{"OPENAI_API_KEY", "AI_GATEWAY_API_KEY", "ELEVENLABS_API_KEY", "MISTY_AGENT_MODEL"} {
+	for _, name := range []string{"OPENAI_API_KEY", "AI_GATEWAY_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "SONIOX_API_KEY",
+		"MISTY_AGENT_MODEL", "MISTY_AGENT_RUNTIME_URL"} {
 		t.Setenv(name, "configured")
 		if err := ValidateSettings(); err == nil || !strings.Contains(err.Error(), name) {
 			t.Fatalf("with %s = %v", name, err)
 		}
 		t.Setenv(name, "")
+	}
+}
+
+func TestSettingsAllowOnlyCoresRelayKeys(t *testing.T) {
+	applyProductionSettings(t)
+	t.Setenv("OPENROUTER_API_KEY", "")
+	t.Setenv("ELEVENLABS_API_KEY", "")
+	if err := ValidateSettings(); err != nil {
+		t.Fatalf("without Core's keys = %v", err)
+	}
+	t.Setenv("OPENROUTER_API_KEY", "configured")
+	t.Setenv("ELEVENLABS_API_KEY", "configured")
+	if err := ValidateSettings(); err != nil {
+		t.Fatalf("with Core's keys = %v", err)
 	}
 }
 

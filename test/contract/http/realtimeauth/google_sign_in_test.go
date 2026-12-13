@@ -169,7 +169,7 @@ func TestGoogleReauthenticationIsOnlyForTheSameGoogleAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	signedIn := s.Anonymous()
-	signedIn.Bearer = bearerFor(t, s, googler.ID)
+	signInDirectly(t, s, signedIn, googler.ID)
 
 	flow := beginGoogle(t, signedIn, map[string]any{"reauthenticate": true})
 	startGoogle(t, signedIn, flow, "")

@@ -178,6 +178,26 @@ func humanMemberIDsForConversationTx(ctx context.Context, tx *sql.Tx, conversati
 	return ids, rows.Err()
 }
 
+func deleteConversationTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, conversationID string, participantUserIDs []string) error {
+	ids, err := messageIDsForConversationTx(ctx, tx, spaceID, conversationID)
+	if err != nil {
+		return err
+	}
+	if err := cleanupSpaceMessagesTx(ctx, tx, spaceID, ids); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM space_conversations WHERE id=$1 AND space_id=$2`, conversationID, spaceID)
+	if err != nil {
+		return err
+	}
+	if changed, _ := result.RowsAffected(); changed != 1 {
+		return ErrSpaceNotFound
+	}
+	_, err = recordSpaceEventTx(ctx, tx, spaceID, actorID, "conversation.deleted", conversationID,
+		map[string]any{"conversation_id": conversationID, "participant_user_ids": participantUserIDs})
+	return err
+}
+
 func (db *Database) DeleteOrClearSpaceConversation(ctx context.Context, userID, spaceID, conversationID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		permissions, _, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
@@ -187,16 +207,17 @@ func (db *Database) DeleteOrClearSpaceConversation(ctx context.Context, userID, 
 		if !permissions.Has(PermissionMessagesRead) {
 			return ErrSpaceNotFound
 		}
-		var kind, creator string
-		if err := tx.QueryRowContext(ctx, `SELECT kind,created_by_user_id
+		var audience string
+		var left bool
+		if err := tx.QueryRowContext(ctx, `SELECT audience,left_at IS NOT NULL
 			FROM space_conversations WHERE id=$1 AND space_id=$2 FOR UPDATE`, conversationID, spaceID).
-			Scan(&kind, &creator); err != nil {
+			Scan(&audience, &left); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrSpaceNotFound
 			}
 			return err
 		}
-		if !isChannelKind(kind) || !permissions.Has(PermissionChannelsManage) {
+		if !permissions.Has(PermissionChannelsManage) && !(audience == ChannelAudienceDirect && left) {
 			return ErrSpaceForbidden
 		}
 		participantUserIDs, err := humanMemberIDsForConversationTx(ctx, tx, conversationID)
@@ -216,24 +237,6 @@ func (db *Database) DeleteOrClearSpaceConversation(ctx context.Context, userID, 
 			}
 			participantUserIDs = readable
 		}
-		ids, err := messageIDsForConversationTx(ctx, tx, spaceID, conversationID)
-		if err != nil {
-			return err
-		}
-		if err := cleanupSpaceMessagesTx(ctx, tx, spaceID, ids); err != nil {
-			return err
-		}
-		result, err := tx.ExecContext(ctx, `DELETE FROM space_conversations WHERE id=$1 AND space_id=$2`, conversationID, spaceID)
-		if err != nil {
-			return err
-		}
-		if changed, _ := result.RowsAffected(); changed != 1 {
-			return ErrSpaceNotFound
-		}
-		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "conversation.deleted",
-			conversationID, map[string]any{
-				"conversation_id": conversationID, "participant_user_ids": participantUserIDs,
-			})
-		return err
+		return deleteConversationTx(ctx, tx, spaceID, userID, conversationID, participantUserIDs)
 	})
 }

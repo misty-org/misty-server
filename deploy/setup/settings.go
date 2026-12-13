@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -34,7 +35,15 @@ var (
 		{"DB_MIGRATION_USER", "database.env"},
 		{"CLOUDFLARE_API_TOKEN", "cloudflare.env"},
 	}
-	mailSettings = []string{"MAILJET_API_KEY", "MAILJET_SECRET_KEY", "MISTY_EMAIL_FROM"}
+	mailSettings  = []string{"MAILJET_API_KEY", "MAILJET_SECRET_KEY", "MISTY_EMAIL_FROM"}
+	coreSettings  = []string{"OPENROUTER_API_KEY", "ELEVENLABS_API_KEY"}
+	appleSettings = []setting{
+		{"APNS_TEAM_ID", "apns.env"},
+		{"APNS_KEY_ID", "apns.env"},
+		{"APNS_BUNDLE_ID", "apns.env"},
+		{"APNS_PRIVATE_KEY", "apns.env"},
+	}
+	pushSettings = []string{"APNS_TEAM_ID", "APNS_KEY_ID", "APNS_BUNDLE_ID", "APNS_PRIVATE_KEY"}
 )
 
 func parseSections(text string) map[string]map[string]string {
@@ -137,7 +146,7 @@ func gather(home string) (map[string]string, error) {
 	for name, value := range sections["server"] {
 		all[name] = value
 	}
-	for _, file := range []string{"cloudflare.env", "oauth.env", "database.env", "mailjet.env"} {
+	for _, file := range []string{"cloudflare.env", "oauth.env", "database.env", "mailjet.env", "core.env", "apns.env"} {
 		for name, value := range readOptional(filepath.Join(root, ".env", "server", file)) {
 			all[name] = value
 		}
@@ -166,10 +175,35 @@ func gather(home string) (map[string]string, error) {
 	default:
 		return nil, fmt.Errorf("MISTY_EMAIL must be on or off, not %q, in misty.conf [server]", all["MISTY_EMAIL"])
 	}
+	pushMissing, err := checkPushSettings(all)
+	if err != nil {
+		return nil, err
+	}
+	missing = append(missing, pushMissing...)
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("missing %s", strings.Join(missing, ", "))
 	}
 	return all, nil
+}
+
+func checkPushSettings(all map[string]string) ([]string, error) {
+	var anySet bool
+	for _, s := range appleSettings {
+		if strings.TrimSpace(all[s.Name]) != "" {
+			anySet = true
+			break
+		}
+	}
+	if !anySet {
+		return nil, nil
+	}
+	var missing []string
+	for _, s := range appleSettings {
+		if strings.TrimSpace(all[s.Name]) == "" {
+			missing = append(missing, fmt.Sprintf("%s in %s", s.Name, s.Where))
+		}
+	}
+	return missing, nil
 }
 
 func pick(all map[string]string, names ...string) map[string]string {
@@ -186,9 +220,9 @@ func serviceSettings(all map[string]string) map[string]map[string]string {
 	database := []string{"DB_NAME", "DB_USER", "DB_MIGRATION_USER"}
 	setup := pick(all, "MISTY_URL", "BILLING_URL", "CLOUDFLARE_API_TOKEN")
 	setup["MISTY_PORT"] = apiPort
-	api := pick(all, "MISTY_URL", "MISTY_OWNER_EMAIL", "MISTY_EMAIL", "MISTY_MIN_APP_VERSION",
+	api := pick(all, append([]string{"MISTY_URL", "MISTY_OWNER_EMAIL", "MISTY_EMAIL", "MISTY_MIN_APP_VERSION",
 		"GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "DB_NAME", "DB_USER",
-		"MAILJET_API_KEY", "MAILJET_SECRET_KEY", "MISTY_EMAIL_FROM")
+		"MAILJET_API_KEY", "MAILJET_SECRET_KEY", "MISTY_EMAIL_FROM"}, slices.Concat(coreSettings, pushSettings)...)...)
 	api["MISTY_PORT"] = apiPort
 	alerts := pick(all, append([]string{"MISTY_URL"}, database...)...)
 	alerts["MISTY_PORT"] = apiPort

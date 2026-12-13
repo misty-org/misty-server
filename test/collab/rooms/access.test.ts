@@ -1,10 +1,10 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { closedWith, textIs } from "../harness/helpers.js";
-import { CLOSE_CODES, VIAS, type Client } from "../harness/sdk.js";
+import { CLOSE_CODES, VIAS, type Client, type RoomWireOptions } from "../harness/sdk.js";
 import { suite } from "../harness/suite.js";
 import { pause, until } from "../harness/wait.js";
-import { call, world } from "../harness/world.js";
+import { call, database, world } from "../harness/world.js";
 
 describe.each(VIAS)("admission over %s", (via) => {
   const s = suite(via, "Access");
@@ -158,13 +158,53 @@ describe("access rules", () => {
     expect(editor.doc.getText("content").toString()).toBe("visible");
   });
 
-  test("a plain file room over an artifact can't be opened, since a file opens live only as a sealed room", async () => {
+  test("a file room over an artifact opens for the Project's members, who edit it as one document", async () => {
+    const { ada, ben } = s.world.people;
+    const file = await s.world.file();
+    const key = s.key("file");
+    const writer = await s.open(ada, key, { options: { file } });
+    const reader = await s.open(ben, key, { options: { file } });
+    await Promise.all([writer.room.synced, reader.room.synced]);
+    expect(writer.room.latest?.role).toBe("edit");
+    writer.doc.getText("content").insert(0, "plain words");
+    await textIs(reader, "content", "plain words");
+    reader.doc.getText("content").insert(0, "both ");
+    await textIs(writer, "content", "both plain words");
+    const room = (
+      await database().query(`SELECT options FROM collab_rooms WHERE space_id=$1 AND room_key=$2`, [s.world.space, key])
+    ).rows[0]?.options as Record<string, unknown>;
+    expect(room.file).toBe(file);
+    expect(room.sealed).toBeUndefined();
+  });
+
+  test("a file room over an artifact that isn't there is refused, and a sealed room can't be asked for", async () => {
     const { ada } = s.world.people;
-    const file = `art_${crypto.randomUUID()}`;
-    const refused = await s.open(ada, s.key("sealed-file"), { options: { file } });
-    await closedWith(refused, CLOSE_CODES.bad_open);
-    expect(refused.opens.items).toEqual([]);
-    refused.close();
+    const missing = await s.open(ada, s.key("missing-file"), { options: { file: `art_${crypto.randomUUID()}` } });
+    await closedWith(missing, CLOSE_CODES.not_found);
+    expect(missing.opens.items).toEqual([]);
+    missing.close();
+    const file = await s.world.file();
+    const options = { file, project: s.world.project, sealed: true } as unknown as RoomWireOptions;
+    const sealed = await s.open(ada, s.key("sealed-file"), { options });
+    await closedWith(sealed, CLOSE_CODES.bad_open);
+    expect(sealed.opens.items).toEqual([]);
+    sealed.close();
+  });
+
+  test("someone outside the Project is refused a file room, and leaving the Project closes it", async () => {
+    const own = await world("File removal");
+    const { ada, ben } = own.people;
+    const file = await own.file();
+    const key = s.key("file-removal");
+    const writer = await s.open(ada, key, { space: own.space, token: (await own.token(ada)).token, options: { file } });
+    const reader = await s.open(ben, key, { space: own.space, token: (await own.token(ben)).token, options: { file } });
+    await Promise.all([writer.room.synced, reader.room.synced]);
+    await own.leaveProject(ben);
+    await closedWith(reader, CLOSE_CODES.access_changed);
+    await pause(300);
+    expect(writer.closes.items).toEqual([]);
+    const again = await s.open(ben, key, { space: own.space, token: (await own.token(ben)).token, options: { file } });
+    await closedWith(again, CLOSE_CODES.not_found);
   });
 
   test("removing a member closes their connections with access_changed and leaves everyone else", async () => {

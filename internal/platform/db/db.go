@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/misty-org/misty-server/internal/platform/config"
+	"github.com/misty-org/misty-server/internal/platform/security"
 
 	_ "github.com/lib/pq"
 )
@@ -26,6 +27,10 @@ type Database struct {
 	events    *accountEventHub
 	workersMu sync.Mutex
 	workers   *workerEventHub
+
+	atRestOnce sync.Once
+	atRest     *security.AtRest
+	atRestErr  error
 }
 
 func (db *Database) GetDSN() string {

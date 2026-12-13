@@ -4,14 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
-
-	"github.com/misty-org/misty-server/internal/seals"
+	"unicode/utf8"
 )
 
 const (
 	MaxMailHops        = 2
 	MaxMailPerPairHour = 20
+	MaxMailBodyRunes   = 8000
 	maxMailPage        = 200
 )
 
@@ -25,8 +26,7 @@ type AgentMessage struct {
 	FromAgentID string     `json:"from_agent_id"`
 	FromUserID  string     `json:"from_user_id"`
 	ToAgentID   string     `json:"to_agent_id"`
-	Epoch       int64      `json:"epoch"`
-	Sealed      []byte     `json:"sealed"`
+	Body        string     `json:"body"`
 	Hop         int        `json:"hop"`
 	CausedBy    *int64     `json:"caused_by,omitempty"`
 	ReadAt      *time.Time `json:"read_at,omitempty"`
@@ -49,10 +49,16 @@ func projectAgentTx(ctx context.Context, tx *sql.Tx, projectID, agentID string) 
 	return agent, err
 }
 
-func (db *Database) SendAgentMessage(ctx context.Context, actorID, projectID, fromAgent, toAgent string, sealed []byte, causedBy *int64) (AgentMessage, error) {
+func cleanMailBody(body string) (string, bool) {
+	runes := utf8.RuneCountInString(body)
+	return body, runes > 0 && runes <= MaxMailBodyRunes && utf8.ValidString(body) && !strings.ContainsRune(body, 0) &&
+		strings.TrimSpace(body) != ""
+}
+
+func (db *Database) SendAgentMessage(ctx context.Context, actorID, projectID, fromAgent, toAgent, body string, causedBy *int64) (AgentMessage, error) {
 	out := AgentMessage{FromAgentID: fromAgent, ToAgentID: toAgent, FromUserID: actorID}
-	epoch, ok := seals.MailEpoch(sealed)
-	if !ok || len(sealed) > 8192 || fromAgent == toAgent {
+	body, ok := cleanMailBody(body)
+	if !ok || fromAgent == toAgent {
 		return out, ErrSpaceInvalid
 	}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
@@ -65,9 +71,6 @@ func (db *Database) SendAgentMessage(ctx context.Context, actorID, projectID, fr
 		}
 		recipient, err := projectAgentTx(ctx, tx, projectID, toAgent)
 		if err != nil {
-			return err
-		}
-		if err := requireWritableEpochTx(ctx, tx, projectID, epoch); err != nil {
 			return err
 		}
 		if causedBy != nil {
@@ -98,12 +101,12 @@ func (db *Database) SendAgentMessage(ctx context.Context, actorID, projectID, fr
 		if recent >= MaxMailPerPairHour {
 			return ErrMailRateLimited
 		}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO project_agent_messages(project_id,from_agent_id,from_user_id,to_agent_id,epoch,sealed,hop,caused_by)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,created_at`, projectID, fromAgent, actorID, toAgent, int64(epoch), sealed, out.Hop, causedBy).
+		if err := tx.QueryRowContext(ctx, `INSERT INTO project_agent_messages(project_id,from_agent_id,from_user_id,to_agent_id,body,hop,caused_by)
+			VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,created_at`, projectID, fromAgent, actorID, toAgent, body, out.Hop, causedBy).
 			Scan(&out.ID, &out.CreatedAt); err != nil {
 			return err
 		}
-		out.Epoch, out.Sealed, out.CausedBy = int64(epoch), sealed, causedBy
+		out.Body, out.CausedBy = body, causedBy
 		out.WakesAgent = recipient.allowWake && out.Hop < MaxMailHops
 		_, err = recordSpaceEventTx(ctx, tx, member.spaceID, actorID, "project.mail", projectID,
 			map[string]any{"project_id": projectID, "to_agent_id": toAgent, "id": out.ID, "wakes": out.WakesAgent})
@@ -127,7 +130,7 @@ func (db *Database) AgentMailbox(ctx context.Context, actorID, projectID, agentI
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,from_agent_id,from_user_id,to_agent_id,epoch,sealed,hop,caused_by,read_at,created_at
+		rows, err := tx.QueryContext(ctx, `SELECT id,from_agent_id,from_user_id,to_agent_id,body,hop,caused_by,read_at,created_at
 			FROM project_agent_messages WHERE project_id=$1 AND (to_agent_id=$2 OR from_agent_id=$2) AND id>$3
 			ORDER BY id LIMIT $4`, projectID, agentID, since, maxMailPage)
 		if err != nil {
@@ -136,8 +139,8 @@ func (db *Database) AgentMailbox(ctx context.Context, actorID, projectID, agentI
 		defer rows.Close()
 		for rows.Next() {
 			var message AgentMessage
-			if err := rows.Scan(&message.ID, &message.FromAgentID, &message.FromUserID, &message.ToAgentID, &message.Epoch,
-				&message.Sealed, &message.Hop, &message.CausedBy, &message.ReadAt, &message.CreatedAt); err != nil {
+			if err := rows.Scan(&message.ID, &message.FromAgentID, &message.FromUserID, &message.ToAgentID, &message.Body,
+				&message.Hop, &message.CausedBy, &message.ReadAt, &message.CreatedAt); err != nil {
 				return err
 			}
 			message.WakesAgent = message.ToAgentID == agentID && agent.allowWake && message.Hop < MaxMailHops

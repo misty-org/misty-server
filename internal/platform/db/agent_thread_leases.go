@@ -69,11 +69,17 @@ func liveAgentLeaseTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, th
 }
 
 func grantAgentLeaseTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, threadID, userID, connectionID, messageID string) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_leases(thread_id,user_id,connection_id,message_id) VALUES($1,$2,$3,$4)`,
-		threadID, userID, connectionID, messageID); err != nil {
+	var deviceID sql.NullString
+	if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_leases(thread_id,user_id,connection_id,message_id,device_id)
+		VALUES($1,$2,$3,$4,(SELECT p.device_id FROM device_presence p WHERE p.connection_id=$3 AND p.user_id=$2))
+		RETURNING device_id`, threadID, userID, connectionID, messageID).Scan(&deviceID); err != nil {
 		return err
 	}
-	return recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.lease", threadID, map[string]any{"user_id": userID})
+	fields := map[string]any{"user_id": userID, "device_id": nil}
+	if deviceID.Valid {
+		fields["device_id"] = deviceID.String
+	}
+	return recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.lease", threadID, fields)
 }
 
 func grantAgentImportLeaseTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, threadID, userID, connectionID string) error {
@@ -86,16 +92,20 @@ func grantAgentImportLeaseTx(ctx context.Context, tx *sql.Tx, channel *agentChan
 
 func announceAgentQueueNextTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, actorID, threadID string) error {
 	var entryID, senderID string
-	err := tx.QueryRowContext(ctx, `SELECT id,sender_user_id FROM space_agent_queue WHERE thread_id=$1 ORDER BY position LIMIT 1`, threadID).
-		Scan(&entryID, &senderID)
+	var target sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT id,sender_user_id,target_device_id FROM space_agent_queue WHERE thread_id=$1 ORDER BY position LIMIT 1`, threadID).
+		Scan(&entryID, &senderID, &target)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return recordAgentThreadEventTx(ctx, tx, channel, actorID, "agent_thread.queue_next", threadID,
-		map[string]any{"entry_id": entryID, "sender_user_id": senderID})
+	fields := map[string]any{"entry_id": entryID, "sender_user_id": senderID, "target_device_id": nil}
+	if target.Valid {
+		fields["target_device_id"] = target.String
+	}
+	return recordAgentThreadEventTx(ctx, tx, channel, actorID, "agent_thread.queue_next", threadID, fields)
 }
 
 func releaseAgentLeaseTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, actorID, threadID, connectionID string) (bool, error) {
@@ -209,32 +219,75 @@ func (db *Database) StopAgentTurn(ctx context.Context, userID, threadID string) 
 		if err != nil {
 			return err
 		}
-		channel, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false)
-		if err != nil {
+		if _, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false); err != nil {
 			return err
 		}
-		if !channel.canSend {
-			return ErrSpaceForbidden
-		}
-		err = tx.QueryRowContext(ctx, `UPDATE space_agent_leases SET stopped_by=COALESCE(stopped_by,$2) WHERE thread_id=$1 RETURNING connection_id`,
-			threadID, userID).Scan(&connectionID)
+		var runnerID, senderID string
+		err = tx.QueryRowContext(ctx, `SELECT l.user_id,COALESCE(m.sender_user_id,'') FROM space_agent_leases l
+			LEFT JOIN space_agent_messages m ON m.id=l.message_id WHERE l.thread_id=$1 FOR UPDATE OF l`, threadID).
+			Scan(&runnerID, &senderID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if userID != runnerID && userID != senderID {
+			return ErrSpaceForbidden
+		}
+		return tx.QueryRowContext(ctx, `UPDATE space_agent_leases SET stopped_by=COALESCE(stopped_by,$2) WHERE thread_id=$1 RETURNING connection_id`,
+			threadID, userID).Scan(&connectionID)
 	})
 	return connectionID, err
+}
+
+func (db *Database) AnswerAgentRequest(ctx context.Context, userID, threadID string) (string, error) {
+	connectionID := ""
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		spaceID, conversationID, err := agentThreadPlaceTx(ctx, tx, threadID)
+		if err != nil {
+			return err
+		}
+		if _, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false); err != nil {
+			return err
+		}
+		var runnerID, senderID string
+		err = tx.QueryRowContext(ctx, `SELECT l.user_id,COALESCE(m.sender_user_id,''),l.connection_id FROM space_agent_leases l
+			LEFT JOIN space_agent_messages m ON m.id=l.message_id WHERE l.thread_id=$1`, threadID).
+			Scan(&runnerID, &senderID, &connectionID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrSpaceNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if userID == runnerID || userID == senderID {
+			return nil
+		}
+		permissions, _, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
+		if err != nil {
+			return err
+		}
+		if !permissions.Has(PermissionMessagesRead) || !permissions.Has(PermissionAgentsApprove) {
+			return ErrSpaceForbidden
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return connectionID, nil
 }
 
 func syncAgentThreadStorageTx(ctx context.Context, tx *sql.Tx, spaceID, threadID, userID string) error {
 	var total int64
 	if err := tx.QueryRowContext(ctx, `SELECT
-		COALESCE((SELECT sum(octet_length(sealed)) FROM space_agent_messages WHERE thread_id=$1 AND sender_user_id=$2),0)
-		+ COALESCE((SELECT sum(octet_length(sealed)) FROM space_agent_queue WHERE thread_id=$1 AND sender_user_id=$2),0)
+		COALESCE((SELECT sum(octet_length(body)) FROM space_agent_messages WHERE thread_id=$1 AND sender_user_id=$2),0)
+		+ COALESCE((SELECT sum(octet_length(body)) FROM space_agent_queue WHERE thread_id=$1 AND sender_user_id=$2),0)
 		+ COALESCE((SELECT sum(byte_size) FROM space_agent_thread_chunks WHERE thread_id=$1 AND uploaded_by=$2),0)
-		+ COALESCE((SELECT sum(octet_length(sealed)) FROM space_agent_thread_manifests WHERE thread_id=$1 AND created_by=$2),0)
-		+ COALESCE((SELECT CASE WHEN sealed_by=$2 THEN octet_length(sealed) ELSE 0 END
-		             + CASE WHEN session_by=$2 THEN octet_length(session_sealed) ELSE 0 END
+		+ COALESCE((SELECT sum(octet_length(body)) FROM space_agent_thread_manifests WHERE thread_id=$1 AND created_by=$2),0)
+		+ COALESCE((SELECT CASE WHEN title_by=$2 THEN octet_length(title) ELSE 0 END
+		             + CASE WHEN session_by=$2 THEN octet_length(session_state) ELSE 0 END
 		            FROM space_agent_threads WHERE id=$1),0)`, threadID, userID).Scan(&total); err != nil {
 		return err
 	}

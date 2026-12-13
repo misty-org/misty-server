@@ -92,18 +92,21 @@ func grantAgentImportLeaseTx(ctx context.Context, tx *sql.Tx, channel *agentChan
 
 func announceAgentQueueNextTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, actorID, threadID string) error {
 	var entryID, senderID string
-	var target sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT id,sender_user_id,target_device_id FROM space_agent_queue WHERE thread_id=$1 ORDER BY position LIMIT 1`, threadID).
-		Scan(&entryID, &senderID, &target)
+	var target, targetUser sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT id,sender_user_id,target_device_id,target_user_id FROM space_agent_queue WHERE thread_id=$1 ORDER BY position LIMIT 1`, threadID).
+		Scan(&entryID, &senderID, &target, &targetUser)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	fields := map[string]any{"entry_id": entryID, "sender_user_id": senderID, "target_device_id": nil}
+	fields := map[string]any{"entry_id": entryID, "sender_user_id": senderID, "target_device_id": nil, "target_user_id": nil}
 	if target.Valid {
 		fields["target_device_id"] = target.String
+	}
+	if targetUser.Valid {
+		fields["target_user_id"] = targetUser.String
 	}
 	return recordAgentThreadEventTx(ctx, tx, channel, actorID, "agent_thread.queue_next", threadID, fields)
 }

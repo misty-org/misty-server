@@ -93,6 +93,8 @@ func writeAgentThreadError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "limit_reached"})
 	case errors.Is(err, db.ErrRemoteControlOff):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "remote_control_off"})
+	case errors.Is(err, db.ErrChannelHostingOff):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "hosting_off"})
 	case errors.Is(err, db.ErrAgentOtherDevice):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "other_device"})
 	case errors.Is(err, db.ErrAgentTargetAwake):

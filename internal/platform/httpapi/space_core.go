@@ -1,6 +1,8 @@
 package api
 
 import (
+	"encoding/json"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -82,12 +84,13 @@ func (s *SpacesService) SpaceCoreMessages() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			Content string `json:"content"`
+			Content string          `json:"content"`
+			Meta    json.RawMessage `json:"meta,omitempty"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
-		message, err := s.database.CreateSpaceCoreMessage(r.Context(), userID, spaceID, "user", body.Content)
+		message, err := s.database.CreateSpaceCoreMessage(r.Context(), userID, spaceID, "user", body.Content, body.Meta)
 		if err != nil {
 			writeSpaceError(w, err)
 			return
@@ -103,16 +106,39 @@ func (s *SpacesService) SpaceCoreReplies() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			Content string `json:"content"`
+			Content string          `json:"content"`
+			Meta    json.RawMessage `json:"meta,omitempty"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
-		reply, err := s.database.CreateSpaceCoreMessage(r.Context(), userID, chi.URLParam(r, "spaceID"), "assistant", body.Content)
+		spaceID := chi.URLParam(r, "spaceID")
+		reply, err := s.database.CreateSpaceCoreMessage(r.Context(), userID, spaceID, "assistant", body.Content, body.Meta)
 		if err != nil {
 			writeSpaceError(w, err)
 			return
 		}
+		if taskID, report, ok := coreReport(body.Meta); ok {
+			if err := s.database.PostSpaceCoreReport(r.Context(), userID, spaceID, taskID, reply.Content, report); err != nil {
+				log.Printf("core: task report in Hub's chat: %v", err)
+			}
+		}
 		writeJSON(w, http.StatusCreated, map[string]any{"reply": reply})
 	}
+}
+
+func coreReport(meta json.RawMessage) (string, json.RawMessage, bool) {
+	var parsed struct {
+		Report json.RawMessage `json:"report"`
+	}
+	if len(meta) == 0 || json.Unmarshal(meta, &parsed) != nil || len(parsed.Report) == 0 {
+		return "", nil, false
+	}
+	var report struct {
+		TaskID string `json:"taskId"`
+	}
+	if json.Unmarshal(parsed.Report, &report) != nil || report.TaskID == "" {
+		return "", nil, false
+	}
+	return report.TaskID, parsed.Report, true
 }

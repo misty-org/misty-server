@@ -9,7 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
+	"github.com/misty-org/misty-server/internal/spaces"
 )
 
 const (
@@ -20,11 +20,14 @@ const (
 
 type SpaceOrchestrator struct {
 	SpaceID        string          `json:"space_id"`
-	ConversationID string          `json:"conversation_id"`
-	AgentID        string          `json:"agent_id"`
+	ConversationID string          `json:"conversation_id,omitempty"`
+	AgentID        string          `json:"agent_id,omitempty"`
 	Name           string          `json:"name"`
 	Instructions   string          `json:"instructions"`
 	ContextText    string          `json:"context_text"`
+	VoiceID        string          `json:"voice_id"`
+	VoiceKeySaved  bool            `json:"voice_key_saved"`
+	VoiceTurns     int             `json:"voice_turns_per_day"`
 	Appearance     json.RawMessage `json:"appearance"`
 	Skills         []string        `json:"skills"`
 	Enabled        bool            `json:"enabled"`
@@ -36,19 +39,23 @@ type SpaceOrchestratorPatch struct {
 	Name         *string          `json:"name"`
 	Instructions *string          `json:"instructions"`
 	ContextText  *string          `json:"context_text"`
+	VoiceID      *string          `json:"voice_id"`
 	Appearance   *json.RawMessage `json:"appearance"`
 	Skills       *[]string        `json:"skills"`
 	Enabled      *bool            `json:"enabled"`
+	ChannelID    *string          `json:"conversation_id"`
+	AgentID      *string          `json:"agent_id"`
+	VoiceTurns   *int             `json:"voice_turns_per_day"`
 }
 
-const spaceOrchestratorColumns = `space_id,conversation_id,agent_id,name,instructions,context_text,appearance,skills,enabled,created_at,updated_at`
+const spaceOrchestratorColumns = `space_id,COALESCE(conversation_id,''),COALESCE(agent_id,''),name,instructions,context_text,COALESCE(voice_id,''),appearance,skills,enabled,created_at,updated_at,voice_key_sealed IS NOT NULL,voice_turns_per_day`
 
 func scanSpaceOrchestrator(row interface{ Scan(...any) error }, out *SpaceOrchestrator) error {
 	var appearanceBytes, skillsBytes []byte
 	if err := row.Scan(
 		&out.SpaceID, &out.ConversationID, &out.AgentID, &out.Name, &out.Instructions,
-		&out.ContextText, &appearanceBytes, &skillsBytes, &out.Enabled,
-		&out.CreatedAt, &out.UpdatedAt,
+		&out.ContextText, &out.VoiceID, &appearanceBytes, &skillsBytes, &out.Enabled,
+		&out.CreatedAt, &out.UpdatedAt, &out.VoiceKeySaved, &out.VoiceTurns,
 	); err != nil {
 		return err
 	}
@@ -86,51 +93,11 @@ func (db *Database) GetOrInitSpaceOrchestrator(ctx context.Context, userID, spac
 }
 
 func initSpaceOrchestratorTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, out *SpaceOrchestrator) error {
-	agentID := "orchestrator_" + spaceID
-	convID := "space_conversation_" + uuid.NewString()
-
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_agents(
-			space_id,agent_id,owner_user_id,agent_name,role,description,instructions,icon,avatar,
-			engine_id,engine_model,reasoning_effort,origin,revision,updated_at,updated_by_user_id,
-			skills,plugins,mcp_servers,connectors,project_id
-		) VALUES($1,$2,$3,$4,'Space Core','Shared companion for this Space',$5,'','{}',
-			'claude','','','orchestrator',1,NOW(),$3,'[]','[]','[]','[]',NULL)
-		ON CONFLICT (space_id,agent_id) DO NOTHING`,
-		spaceID, agentID, userID, defaultOrchestratorName, defaultOrchestratorInstructions,
-	); err != nil {
-		return err
-	}
-
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_conversations(
-			id,space_id,title,created_by_user_id,visible_to_space,kind,agent_id,category_id,position,is_orchestrator
-		) VALUES($1,$2,$3,$4,TRUE,$5,$6,NULL,0,TRUE)
-		ON CONFLICT DO NOTHING`,
-		convID, spaceID, defaultOrchestratorName, userID, ChannelKindAgent, agentID,
-	); err != nil {
-		return err
-	}
-
-	if err := tx.QueryRowContext(ctx,
-		`SELECT id FROM space_conversations WHERE space_id=$1 AND is_orchestrator=TRUE`, spaceID,
-	).Scan(&convID); err != nil {
-		return err
-	}
-
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_conversation_members(conversation_id,user_id)
-		SELECT $1,user_id FROM space_members WHERE space_id=$2
-		ON CONFLICT DO NOTHING`, convID, spaceID); err != nil {
-		return err
-	}
-
-	if err := createMainAgentThreadTx(ctx, tx, spaceID, convID, userID); err != nil {
-		return err
-	}
-
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_orchestrators(
-			space_id,conversation_id,agent_id,name,instructions
-		) VALUES($1,$2,$3,$4,$5)
+			space_id,conversation_id,agent_id,name,instructions,enabled,voice_id
+		) VALUES($1,NULL,'',$2,$3,FALSE,'')
 		ON CONFLICT (space_id) DO NOTHING`,
-		spaceID, convID, agentID, defaultOrchestratorName, defaultOrchestratorInstructions,
+		spaceID, defaultOrchestratorName, defaultOrchestratorInstructions,
 	); err != nil {
 		return err
 	}
@@ -142,6 +109,14 @@ func initSpaceOrchestratorTx(ctx context.Context, tx *sql.Tx, userID, spaceID st
 }
 
 func (db *Database) UpdateSpaceOrchestrator(ctx context.Context, userID, spaceID string, patch SpaceOrchestratorPatch) (*SpaceOrchestrator, error) {
+	if patch.VoiceTurns != nil {
+		if *patch.VoiceTurns < 0 || *patch.VoiceTurns > 1000 {
+			return nil, ErrSpaceInvalid
+		}
+		if err := db.RequireSpacePermission(ctx, userID, spaceID, spaces.PermissionAdministrator); err != nil {
+			return nil, err
+		}
+	}
 	out := &SpaceOrchestrator{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
@@ -195,8 +170,25 @@ func (db *Database) UpdateSpaceOrchestrator(ctx context.Context, userID, spaceID
 			}
 			out.Skills = cleaned
 		}
+		if patch.VoiceID != nil {
+			v := strings.TrimSpace(*patch.VoiceID)
+			if len(v) > 128 {
+				return ErrSpaceInvalid
+			}
+			out.VoiceID = v
+		}
 		if patch.Enabled != nil {
 			out.Enabled = *patch.Enabled
+		}
+
+		if patch.ChannelID != nil && patch.AgentID != nil {
+			if err := bindOrchestratorChannelTx(ctx, tx, userID, spaceID, *patch.ChannelID, *patch.AgentID, out); err != nil {
+				return err
+			}
+		}
+
+		if patch.VoiceTurns != nil {
+			out.VoiceTurns = *patch.VoiceTurns
 		}
 
 		skillsJSON, err := json.Marshal(out.Skills)
@@ -204,36 +196,52 @@ func (db *Database) UpdateSpaceOrchestrator(ctx context.Context, userID, spaceID
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, `UPDATE space_orchestrators
-			SET name=$2,instructions=$3,context_text=$4,appearance=$5::jsonb,skills=$6::jsonb,
-				enabled=$7,updated_at=NOW()
+			SET name=$2,instructions=$3,context_text=$4,voice_id=$5,appearance=$6::jsonb,skills=$7::jsonb,
+				enabled=$8,conversation_id=NULLIF($9,''),agent_id=$10,voice_turns_per_day=$11,updated_at=NOW()
 			WHERE space_id=$1
 			RETURNING updated_at`,
-			spaceID, out.Name, out.Instructions, out.ContextText, string(out.Appearance), string(skillsJSON),
-			out.Enabled,
+			spaceID, out.Name, out.Instructions, out.ContextText, out.VoiceID, string(out.Appearance), string(skillsJSON),
+			out.Enabled, out.ConversationID, out.AgentID, out.VoiceTurns,
 		).Scan(&out.UpdatedAt); err != nil {
 			return err
 		}
 
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE space_agents SET agent_name=$3,instructions=$4,updated_at=NOW(),updated_by_user_id=$5 WHERE space_id=$1 AND agent_id=$2`,
-			spaceID, out.AgentID, out.Name, out.Instructions, userID,
-		); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE space_conversations SET title=$3,updated_at=NOW() WHERE id=$1 AND space_id=$2`,
-			out.ConversationID, spaceID, out.Name,
-		); err != nil {
-			return err
-		}
-		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "orchestrator.updated", out.ConversationID, map[string]any{
-			"space_id":        spaceID,
-			"conversation_id": out.ConversationID,
-			"name":            out.Name,
+		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "orchestrator.updated", spaceID, map[string]any{
+			"space_id": spaceID,
+			"name":     out.Name,
+			"enabled":  out.Enabled,
+			"voice_id": out.VoiceID,
 		})
 		return err
 	})
 	return out, err
+}
+
+func bindOrchestratorChannelTx(ctx context.Context, tx *sql.Tx, userID, spaceID, channelID, agentID string, out *SpaceOrchestrator) error {
+	if out.ConversationID != "" && out.ConversationID != channelID {
+		var live bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_conversations
+			WHERE id=$1 AND space_id=$2 AND archived_at IS NULL)`, out.ConversationID, spaceID).Scan(&live); err != nil {
+			return err
+		}
+		if live {
+			return ErrSpaceConflict
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE space_conversations SET is_orchestrator=TRUE
+		WHERE id=$1 AND space_id=$2 AND agent_id=$3 AND kind='agent' AND audience='space' AND created_by_user_id=$4`,
+		channelID, spaceID, agentID, userID)
+	if err != nil {
+		return err
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		if err == nil {
+			err = ErrSpaceInvalid
+		}
+		return err
+	}
+	out.ConversationID, out.AgentID = channelID, agentID
+	return nil
 }
 
 func (db *Database) ArchiveSpaceConversation(ctx context.Context, userID, spaceID, conversationID string, archived bool) (*SpaceConversation, error) {

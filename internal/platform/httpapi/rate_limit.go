@@ -90,6 +90,7 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"GET /spaces/{spaceID}/members/{id}/avatar":              {Limit: avatarReadLimit, Window: time.Minute},
 			"POST /me/export":                                        {Limit: 3, Window: time.Hour},
 			"POST /me/deletion":                                      {Limit: 3, Window: time.Hour},
+			"POST /spaces/{spaceID}/core/voice-token":                {Limit: 12, Window: time.Minute},
 			"POST /spaces/{spaceID}/invitations":                     {Limit: 10, Window: time.Minute},
 			"POST /spaces/{spaceID}/notes/{id}/collaboration-ticket": {Limit: collaborationTicketLimit, Window: time.Minute},
 			"POST /spaces/{spaceID}/apps/{id}/rooms/{id}/collaboration-ticket": {
@@ -106,7 +107,6 @@ func NewAPIRateLimiter() *APIRateLimiter {
 	}
 	addSignInRoutePolicies(limiter.RoutePolicies)
 	addAgentThreadRoutePolicies(limiter.RoutePolicies)
-	addCoreRoutePolicies(limiter.RoutePolicies)
 	return limiter
 }
 

@@ -22,6 +22,11 @@ type SpacesService struct {
 	avatarStore LibraryObjectStore
 	aead        cipher.AEAD
 	keyVer      int16
+	inCall      func(userID, spaceID string) bool
+}
+
+func (s *SpacesService) GateVoiceOnCall(inCall func(userID, spaceID string) bool) {
+	s.inCall = inCall
 }
 
 func NewSpacesService(database *db.Database, encryptionKey string) (*SpacesService, error) {

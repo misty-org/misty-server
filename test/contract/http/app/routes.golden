@@ -23,6 +23,7 @@ DELETE /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}
 DELETE /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/pin
 DELETE /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/reactions/{emoji}
 DELETE /v1/spaces/{spaceID}/core/memories/{memoryID}
+DELETE /v1/spaces/{spaceID}/core/voice-key
 DELETE /v1/spaces/{spaceID}/integrations/{integrationID}
 DELETE /v1/spaces/{spaceID}/invitations/{inviteID}
 DELETE /v1/spaces/{spaceID}/members/{userID}
@@ -99,6 +100,7 @@ GET /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}
 GET /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/pins
 GET /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/queue
 GET /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/session
+GET /v1/spaces/{spaceID}/conversations/{conversationID}/devices
 GET /v1/spaces/{spaceID}/conversations/{conversationID}/memory
 GET /v1/spaces/{spaceID}/conversations/{conversationID}/messages
 GET /v1/spaces/{spaceID}/conversations/{conversationID}/pins
@@ -159,7 +161,6 @@ PATCH /v1/spaces/{spaceID}/tasks/{taskID}
 POST /operator/v1/accounts
 POST /operator/v1/accounts/proof
 POST /operator/v1/accounts/{id}/close
-POST /operator/v1/accounts/{id}/core-credits
 POST /operator/v1/accounts/{id}/export
 POST /operator/v1/accounts/{id}/resume
 POST /operator/v1/accounts/{id}/setup-key
@@ -179,8 +180,6 @@ POST /v1/auth/web-handoff
 POST /v1/calls/livekit-events
 POST /v1/calls/{room}/moderate
 POST /v1/calls/{room}/token
-POST /v1/core/chat/completions
-POST /v1/core/transcription-token
 POST /v1/login
 POST /v1/logout
 POST /v1/me/account-proof
@@ -231,6 +230,7 @@ POST /v1/spaces/{spaceID}/conversations/{conversationID}/read
 POST /v1/spaces/{spaceID}/core/memories
 POST /v1/spaces/{spaceID}/core/messages
 POST /v1/spaces/{spaceID}/core/replies
+POST /v1/spaces/{spaceID}/core/voice-token
 POST /v1/spaces/{spaceID}/integrations
 POST /v1/spaces/{spaceID}/integrations/{integrationID}/token
 POST /v1/spaces/{spaceID}/invitations
@@ -282,6 +282,8 @@ PUT /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/messages/{messageID}/pin
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/pinned
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/session
+PUT /v1/spaces/{spaceID}/conversations/{conversationID}/default-device
+PUT /v1/spaces/{spaceID}/conversations/{conversationID}/hosting
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/memory
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/pin
@@ -289,6 +291,7 @@ PUT /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/rea
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/overwrites
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/place
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/repository
+PUT /v1/spaces/{spaceID}/core/voice-key
 PUT /v1/spaces/{spaceID}/items/{kind}/{itemID}/visibility
 PUT /v1/spaces/{spaceID}/members/{userID}/roles
 PUT /v1/spaces/{spaceID}/messages/{messageID}

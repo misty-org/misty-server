@@ -178,7 +178,7 @@ func (db *Database) SendAgentThreadMessage(ctx context.Context, userID, spaceID,
 		if thread.importing {
 			return ErrAgentImporting
 		}
-		target, err := agentQueueTargetTx(ctx, tx, userID, in.SenderDevice, in.Target, false)
+		target, targetUser, err := agentQueueTargetTx(ctx, tx, channel, userID, in.SenderDevice, in.Target, false)
 		if err != nil {
 			return err
 		}
@@ -212,7 +212,7 @@ func (db *Database) SendAgentThreadMessage(ctx context.Context, userID, spaceID,
 			out.Message, out.Lease = message, true
 			return grantAgentLeaseTx(ctx, tx, channel, threadID, userID, in.ConnectionID, message.ID)
 		}
-		entry := &AgentQueueEntry{SenderUserID: userID, Body: body, ClientNonce: nonce, Target: target}
+		entry := &AgentQueueEntry{SenderUserID: userID, Body: body, ClientNonce: nonce, Target: target, TargetUserID: targetUser}
 		if err := db.insertAgentQueueEntryTx(ctx, tx, channel, threadID, entry); err != nil {
 			return err
 		}

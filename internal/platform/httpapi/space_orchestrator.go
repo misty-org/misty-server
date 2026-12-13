@@ -20,7 +20,22 @@ func (s *SpacesService) SpaceOrchestrator() http.HandlerFunc {
 				writeSpaceError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, item)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"space_id":          item.SpaceID,
+				"conversation_id":   item.ConversationID,
+				"agent_id":          item.AgentID,
+				"name":              item.Name,
+				"instructions":      item.Instructions,
+				"context_text":      item.ContextText,
+				"voice_id":          item.VoiceID,
+				"voice_key_saved":   item.VoiceKeySaved,
+				"voice_turns_per_day": item.VoiceTurns,
+				"appearance":        item.Appearance,
+				"skills":            item.Skills,
+				"enabled":           item.Enabled,
+				"created_at":        item.CreatedAt,
+				"updated_at":        item.UpdatedAt,
+			})
 			return
 		}
 		if r.Method != http.MethodPatch {

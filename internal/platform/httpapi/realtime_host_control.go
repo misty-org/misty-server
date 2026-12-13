@@ -32,7 +32,8 @@ var (
 	hostErrorCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	hostPlatforms        = map[string]bool{"macos": true, "windows": true}
 	hostOps              = map[string]bool{
-		"status.get": true, "approval.answer": true, "turn.steer": true, "turn.stop": true,
+		"status.get": true, "host.subscribe": true, "runs.list": true,
+		"approval.answer": true, "turn.steer": true, "turn.stop": true,
 		"terminal.list": true, "terminal.open": true, "terminal.attach": true, "terminal.input": true,
 		"terminal.resize": true, "terminal.close": true, "folder.list": true, "folder.read": true,
 		"changes.get": true, "usage.get": true,

@@ -33,8 +33,7 @@ var accountKeyedRoutes = map[string]bool{
 	"/spaces/{spaceID}/notes/{id}/collaboration-ticket":           true,
 	"/spaces/{spaceID}/code-sessions/{id}/collaboration-ticket":   true,
 	"/spaces/{spaceID}/apps/{id}/rooms/{id}/collaboration-ticket": true,
-	"/core/chat/completions":                                      true,
-	"/core/transcription-token":                                   true,
+	"/spaces/{spaceID}/core/voice-token":                          true,
 }
 
 var costBearingRoutes = map[string]bool{

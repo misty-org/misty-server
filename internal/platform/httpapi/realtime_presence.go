@@ -10,7 +10,7 @@ import (
 )
 
 func (s *RealtimeService) HandleClientMessage(client *RealtimeClient, payload []byte) {
-	if s.handleVoiceMessage(client, payload) || s.handleAgentThreadMessage(client, payload) || s.handleHostMessage(client, payload) {
+	if s.handleVoiceMessage(client, payload) || s.handleCoreVoiceMessage(client, payload) || s.handleAgentThreadMessage(client, payload) || s.handleHostMessage(client, payload) || s.handleDeviceReadinessMessage(client, payload) {
 		return
 	}
 	var msg struct {

@@ -69,7 +69,6 @@ func (s *Server) mountPublicFeatureRoutes(prefix string, deps *mountDeps) {
 		s.mountArtifactRoutes(prefix, s.Artifacts)
 	}
 	s.mountAgentMailRoutes(prefix, api.NewAgentMailService(s.Database))
-	s.mountCoreRoutes(prefix)
 }
 
 func (s *Server) mountOperationalRoutes(deps *mountDeps) {

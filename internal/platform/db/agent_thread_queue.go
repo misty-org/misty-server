@@ -20,6 +20,7 @@ type AgentQueueEntry struct {
 	CreatedAt    time.Time       `json:"created_at"`
 	EditedAt     *time.Time      `json:"edited_at"`
 	Target       *string         `json:"target_device_id"`
+	TargetUserID *string         `json:"target_user_id,omitempty"`
 	Refused      *string         `json:"refused"`
 }
 
@@ -34,13 +35,13 @@ type AgentPin struct {
 	PinnedAt time.Time          `json:"pinned_at"`
 }
 
-const agentQueueColumns = `id,thread_id,sender_user_id,position,body,client_nonce,created_at,edited_at,target_device_id,target_refused`
+const agentQueueColumns = `id,thread_id,sender_user_id,position,body,client_nonce,created_at,edited_at,target_device_id,target_user_id,target_refused`
 
 func (db *Database) scanAgentQueueEntry(row interface{ Scan(...any) error }) (*AgentQueueEntry, error) {
 	entry := &AgentQueueEntry{}
 	var stored []byte
 	if err := row.Scan(&entry.ID, &entry.ThreadID, &entry.SenderUserID, &entry.Position, &stored,
-		&entry.ClientNonce, &entry.CreatedAt, &entry.EditedAt, &entry.Target, &entry.Refused); err != nil {
+		&entry.ClientNonce, &entry.CreatedAt, &entry.EditedAt, &entry.Target, &entry.TargetUserID, &entry.Refused); err != nil {
 		return entry, err
 	}
 	var err error
@@ -64,9 +65,9 @@ func (db *Database) insertAgentQueueEntryTx(ctx context.Context, tx *sql.Tx, cha
 	if err != nil {
 		return err
 	}
-	if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_queue(id,thread_id,space_id,sender_user_id,body,client_nonce,target_device_id)
-		VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING position,created_at`, entry.ID, threadID, channel.spaceID, entry.SenderUserID,
-		stored, entry.ClientNonce, entry.Target).Scan(&entry.Position, &entry.CreatedAt); err != nil {
+	if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_queue(id,thread_id,space_id,sender_user_id,body,client_nonce,target_device_id,target_user_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING position,created_at`, entry.ID, threadID, channel.spaceID, entry.SenderUserID,
+		stored, entry.ClientNonce, entry.Target, entry.TargetUserID).Scan(&entry.Position, &entry.CreatedAt); err != nil {
 		return err
 	}
 	if err := syncAgentThreadStorageTx(ctx, tx, channel.spaceID, threadID, entry.SenderUserID); err != nil {
@@ -212,7 +213,7 @@ func (db *Database) ClaimAgentQueueEntry(ctx context.Context, userID, spaceID, c
 			return ErrAgentNotNext
 		}
 		if entry.Target != nil {
-			if err := claimTargetedTx(ctx, tx, userID, entry, in.ConnectionID); err != nil {
+			if err := claimTargetedTx(ctx, tx, channel.conversationID, userID, entry, in.ConnectionID); err != nil {
 				return err
 			}
 		} else if entry.SenderUserID != userID && conns != nil && conns.UserLive(entry.SenderUserID) {

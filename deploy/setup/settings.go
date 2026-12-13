@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -36,7 +35,6 @@ var (
 		{"CLOUDFLARE_API_TOKEN", "cloudflare.env"},
 	}
 	mailSettings  = []string{"MAILJET_API_KEY", "MAILJET_SECRET_KEY", "MISTY_EMAIL_FROM"}
-	coreSettings  = []string{"OPENROUTER_API_KEY", "ELEVENLABS_API_KEY"}
 	appleSettings = []setting{
 		{"APNS_TEAM_ID", "apns.env"},
 		{"APNS_KEY_ID", "apns.env"},
@@ -146,7 +144,7 @@ func gather(home string) (map[string]string, error) {
 	for name, value := range sections["server"] {
 		all[name] = value
 	}
-	for _, file := range []string{"cloudflare.env", "oauth.env", "database.env", "mailjet.env", "core.env", "apns.env"} {
+	for _, file := range []string{"cloudflare.env", "oauth.env", "database.env", "mailjet.env", "apns.env"} {
 		for name, value := range readOptional(filepath.Join(root, ".env", "server", file)) {
 			all[name] = value
 		}
@@ -222,7 +220,7 @@ func serviceSettings(all map[string]string) map[string]map[string]string {
 	setup["MISTY_PORT"] = apiPort
 	api := pick(all, append([]string{"MISTY_URL", "MISTY_OWNER_EMAIL", "MISTY_EMAIL", "MISTY_MIN_APP_VERSION",
 		"GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "DB_NAME", "DB_USER",
-		"MAILJET_API_KEY", "MAILJET_SECRET_KEY", "MISTY_EMAIL_FROM"}, slices.Concat(coreSettings, pushSettings)...)...)
+		"MAILJET_API_KEY", "MAILJET_SECRET_KEY", "MISTY_EMAIL_FROM"}, pushSettings...)...)
 	api["MISTY_PORT"] = apiPort
 	alerts := pick(all, append([]string{"MISTY_URL"}, database...)...)
 	alerts["MISTY_PORT"] = apiPort

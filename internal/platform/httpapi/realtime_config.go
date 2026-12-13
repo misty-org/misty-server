@@ -73,9 +73,12 @@ type RealtimeService struct {
 	instanceID    string
 	instanceLock  *sql.Conn
 	connections   map[string]*RealtimeClient
-	threadReaders map[string]threadReaders
-	readersMu     sync.Mutex
-	hosts         *hostControl
+	threadReaders  map[string]threadReaders
+	readersMu      sync.Mutex
+	hosts          *hostControl
+	coreVoiceTurns map[string]*coreVoiceTurn
+	coreVoiceJoined map[string]bool
+	coreVoiceIdle map[string]*time.Timer
 }
 
 func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
@@ -89,8 +92,9 @@ func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
 		closed:        make(chan struct{}),
 		instanceID:    newRealtimeInstanceID(),
 		connections:   map[string]*RealtimeClient{},
-		threadReaders: map[string]threadReaders{},
-		hosts:         newHostControl(database),
+		threadReaders:  map[string]threadReaders{},
+		hosts:          newHostControl(database),
+		coreVoiceTurns: map[string]*coreVoiceTurn{},
 	}
 }
 

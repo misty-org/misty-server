@@ -86,7 +86,6 @@ func (o *OperatorAccounts) Mount(r chi.Router) {
 	r.Post("/accounts/{id}/resume", o.resume)
 	r.Post("/accounts/{id}/close", o.close)
 	r.Post("/accounts/{id}/setup-key", o.newSetupKey)
-	r.Post("/accounts/{id}/core-credits", o.addCoreCredit)
 	r.Get("/accounts/{id}/usage", o.usage)
 	r.Get("/spaces/{spaceID}", o.space)
 	r.Put("/spaces/{spaceID}/boosts/{id}", o.setSpaceBoosts)
@@ -352,8 +351,6 @@ func writeOperatorError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request", "message": "email must be an email address"})
 	case errors.Is(err, db.ErrAccountNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "account_not_found"})
-	case errors.Is(err, db.ErrCoreCreditConflict):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "core_credit_conflict", "message": "This credit id was already added with a different amount."})
 	case errors.Is(err, db.ErrAccountPendingDeletion):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "account_pending_deletion", "message": "This email's account is being deleted. It can be created again once the deletion finishes."})
 	default:

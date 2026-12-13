@@ -14,9 +14,8 @@
 The server behind [Misty](https://github.com/misty-org/misty): accounts, Spaces and their chat, projects and
 files, live co-editing rooms, and calls through LiveKit. It's written in Go on PostgreSQL and runs as one Docker
 Compose stack, published through a Cloudflare Tunnel. No AI runs here: agents and their engines run on each
-person's computer. The one exception is Core, a relay for hosted models: with `OPENROUTER_API_KEY` and
-`ELEVENLABS_API_KEY` in the optional `core.env`, signed-in people reach OpenRouter and ElevenLabs through the server's
-keys, metered per account. Without them Core answers that it is unavailable; the server holds no other model keys.
+person's computer. The server holds no model keys of its own. A Space may store its own ElevenLabs key for
+voice, encrypted, which the server uses only to mint single-use tokens.
 
 ## Run your own
 
@@ -26,7 +25,7 @@ read-only, checks everything and tells each service only what it needs. What Mis
 section of `~/.misty/misty.conf` (`MISTY_URL`, `MISTY_OWNER_EMAIL`, `MISTY_EMAIL` and `MISTY_MIN_APP_VERSION`).
 Everything about a provider goes in its file in the root's `.env/server`: `oauth.env` (the Google client's ID and
 secret), `cloudflare.env`, `database.env` (`DB_NAME`, `DB_USER`, `DB_MIGRATION_USER`), `mailjet.env` while
-`MISTY_EMAIL` is on, and optionally `core.env` (`OPENROUTER_API_KEY`, `ELEVENLABS_API_KEY`). Anyone who can reach the server's address can sign up. A setup container generates the server's
+`MISTY_EMAIL` is on. Anyone who can reach the server's address can sign up. A setup container generates the server's
 secret and provisions the tunnel, DNS and R2 buckets on first start.
 
 ```sh

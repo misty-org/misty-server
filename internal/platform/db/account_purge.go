@@ -35,8 +35,6 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"project_members", "user_id"},
 	{"space_agent_thread_reads", "user_id"},
 	{"account_sign_in_keys", "user_id"},
-	{"account_core_credits", "user_id"},
-	{"account_core_charges", "user_id"},
 	{"account_call_sessions", "user_id"},
 }
 

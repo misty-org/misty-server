@@ -17,55 +17,114 @@ var (
 	computerPlatforms = map[string]bool{"macos": true, "windows": true, "linux": true}
 )
 
-func agentQueueTargetTx(ctx context.Context, tx *sql.Tx, userID, senderDevice, target string, keepOwn bool) (*string, error) {
+func agentQueueTargetTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, userID, senderDevice, target string, keepOwn bool) (*string, *string, error) {
 	target = strings.ToLower(strings.TrimSpace(target))
-	own := target != "" && target == senderDevice
-	if target == "" || (own && !keepOwn) {
-		return nil, nil
+	if target == "" {
+		if !keepOwn && channel != nil {
+			defDev, defUser, err := channelDefaultDeviceTx(ctx, tx, channel.spaceID, channel.conversationID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if defDev != "" {
+				if defUser == userID && defDev == senderDevice {
+					return nil, nil, nil
+				}
+				return &defDev, &defUser, nil
+			}
+		}
+		return nil, nil, nil
+	}
+	own := target == senderDevice
+	if own && !keepOwn {
+		return nil, nil, nil
 	}
 	if !ValidDeviceID(target) {
-		return nil, ErrSpaceInvalid
+		return nil, nil, ErrSpaceInvalid
 	}
 	var platform string
 	var remote bool
 	err := tx.QueryRowContext(ctx, `SELECT platform,remote_control FROM account_devices WHERE user_id=$1 AND device_id=$2`,
 		userID, target).Scan(&platform, &remote)
+	if err == nil {
+		if !computerPlatforms[platform] {
+			return nil, nil, ErrSpaceInvalid
+		}
+		if !remote && !own {
+			return nil, nil, ErrRemoteControlOff
+		}
+		return &target, &userID, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, err
+	}
+	if channel == nil {
+		return nil, nil, ErrDeviceNotFound
+	}
+	var hostUserID string
+	var takeRuns bool
+	err = tx.QueryRowContext(ctx, `SELECT h.user_id,h.take_runs
+		FROM space_channel_hosts h
+		JOIN space_members sm ON sm.space_id=$1 AND sm.user_id=h.user_id
+		WHERE h.conversation_id=$2 AND h.device_id=$3`,
+		channel.spaceID, channel.conversationID, target).Scan(&hostUserID, &takeRuns)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrDeviceNotFound
+		return nil, nil, ErrDeviceNotFound
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if !computerPlatforms[platform] {
-		return nil, ErrSpaceInvalid
+	if !takeRuns {
+		return nil, nil, ErrChannelHostingOff
 	}
-	if !remote && !own {
-		return nil, ErrRemoteControlOff
+	if channel.projectID != "" {
+		ok, err := agentProjectMemberTx(ctx, tx, hostUserID, channel.projectID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !ok {
+			return nil, nil, ErrChannelHostingOff
+		}
 	}
-	return &target, nil
+	return &target, &hostUserID, nil
 }
 
 func hostAwakeTx(ctx context.Context, tx *sql.Tx, userID, deviceID string) (bool, error) {
 	var awake bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM device_presence WHERE user_id=$1 AND device_id=$2 AND role='host')`,
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM device_presence WHERE user_id=$1 AND device_id=$2)`,
 		userID, deviceID).Scan(&awake)
 	return awake, err
 }
 
-func claimTargetedTx(ctx context.Context, tx *sql.Tx, userID string, entry *AgentQueueEntry, connectionID string) error {
-	if userID == entry.SenderUserID {
+func claimTargetedTx(ctx context.Context, tx *sql.Tx, conversationID, userID string, entry *AgentQueueEntry, connectionID string) error {
+	targetOwner := entry.SenderUserID
+	if entry.TargetUserID != nil && *entry.TargetUserID != "" {
+		targetOwner = *entry.TargetUserID
+	}
+	if userID == targetOwner {
 		var device string
 		err := tx.QueryRowContext(ctx, `SELECT device_id FROM device_presence WHERE connection_id=$1 AND user_id=$2`,
 			connectionID, userID).Scan(&device)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && device != *entry.Target) {
 			return ErrAgentOtherDevice
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if targetOwner != entry.SenderUserID {
+			var takeRuns bool
+			err := tx.QueryRowContext(ctx, `SELECT COALESCE(take_runs,false) FROM space_channel_hosts
+				WHERE conversation_id=$1 AND user_id=$2 AND device_id=$3`, conversationID, userID, *entry.Target).Scan(&takeRuns)
+			if errors.Is(err, sql.ErrNoRows) || (err == nil && !takeRuns) {
+				return ErrChannelHostingOff
+			}
+			return err
+		}
+		return nil
 	}
 	if entry.Refused != nil {
 		return nil
 	}
-	awake, err := hostAwakeTx(ctx, tx, entry.SenderUserID, *entry.Target)
+	awake, err := hostAwakeTx(ctx, tx, targetOwner, *entry.Target)
 	if err != nil {
 		return err
 	}
@@ -94,12 +153,12 @@ func (db *Database) RetargetAgentQueueEntry(ctx context.Context, userID, spaceID
 		if _, err := db.ownAgentQueueEntryTx(ctx, tx, threadID, entryID, userID); err != nil {
 			return err
 		}
-		picked, err := agentQueueTargetTx(ctx, tx, userID, senderDevice, target, true)
+		picked, pickedUser, err := agentQueueTargetTx(ctx, tx, channel, userID, senderDevice, target, true)
 		if err != nil {
 			return err
 		}
-		if out, err = db.scanAgentQueueEntry(tx.QueryRowContext(ctx, `UPDATE space_agent_queue SET target_device_id=$2,target_refused=NULL
-			WHERE id=$1 RETURNING `+agentQueueColumns, entryID, picked)); err != nil {
+		if out, err = db.scanAgentQueueEntry(tx.QueryRowContext(ctx, `UPDATE space_agent_queue SET target_device_id=$2,target_user_id=$3,target_refused=NULL
+			WHERE id=$1 RETURNING `+agentQueueColumns, entryID, picked, pickedUser)); err != nil {
 			return err
 		}
 		if err := recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.queue_changed", threadID, nil); err != nil {
@@ -199,7 +258,7 @@ func (db *Database) AnnounceTargetedQueueHeads(ctx context.Context, userID, devi
 	}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		threads, err := queueThreadsTx(ctx, tx, `SELECT q.thread_id FROM space_agent_queue q
-			WHERE q.sender_user_id=$1 AND q.target_device_id=$2 AND q.target_refused IS NULL
+			WHERE COALESCE(q.target_user_id, q.sender_user_id)=$1 AND q.target_device_id=$2 AND q.target_refused IS NULL
 			AND NOT EXISTS(SELECT 1 FROM space_agent_queue h WHERE h.thread_id=q.thread_id AND h.position<q.position)
 			ORDER BY q.thread_id`, userID, deviceID)
 		if err != nil {

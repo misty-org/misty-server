@@ -114,25 +114,4 @@ func TestCoreKeysAreOptionalAndReachOnlyTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, has := serviceSettings(all)["api"]["OPENROUTER_API_KEY"]; has {
-		t.Fatal("the API got an OpenRouter key no file set")
-	}
-	files := map[string]string{"core.env": "OPENROUTER_API_KEY=or-key\nELEVENLABS_API_KEY=el-key\n"}
-	for name, text := range serverFiles {
-		files[name] = text
-	}
-	if all, err = gather(settingsHome(t, files)); err != nil {
-		t.Fatal(err)
-	}
-	services := serviceSettings(all)
-	if services["api"]["OPENROUTER_API_KEY"] != "or-key" || services["api"]["ELEVENLABS_API_KEY"] != "el-key" {
-		t.Fatalf("api = %v", services["api"])
-	}
-	for _, name := range []string{"setup", "migrate", "backups", "alerts", "postgres"} {
-		for _, key := range coreSettings {
-			if _, has := services[name][key]; has {
-				t.Fatalf("%s holds %s", name, key)
-			}
-		}
-	}
 }

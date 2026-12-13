@@ -44,8 +44,6 @@ var removedRouteParts = []string{
 	"/routine-agent", "/routine-wait", "/automation-rules",
 }
 
-var coreRelayRoutes = map[string]bool{"/core/chat/completions": true, "/core/transcription-token": true}
-
 var forbiddenRouteWord = regexp.MustCompile(`(?i)(^|[-_])(prompt|prompts|completion|completions|invocation|invocations|mcp|toolbox|tool-result|tool-results|tool-output|model-output)($|[-_])`)
 
 var forbiddenRequestField = regexp.MustCompile(`^(systemprompt|prompt|prompts|toolresult|toolresults|tooloutput|toolcall|toolcalls|modeloutput|modelresponse|modelturn|completion|assistantmessage|assistanttext|runtimeevent|agentrunkey|runkey|apikey|apikeys|secretkey|secret|credential|credentials|connectedapps|memory|memories|enginememory|enginesignin)$`)
@@ -76,9 +74,6 @@ func routeProblem(path string) string {
 		if strings.Contains(normalized, part+"/") || strings.HasSuffix(normalized, part) {
 			return "removed path " + part
 		}
-	}
-	if coreRelayRoutes[normalized] {
-		return ""
 	}
 	for _, segment := range strings.Split(normalized, "/") {
 		if !strings.HasPrefix(segment, "{") && forbiddenRouteWord.MatchString(segment) {
@@ -116,7 +111,6 @@ func TestNoAgentsChecksCatchWhatTheyClaimTo(t *testing.T) {
 		"/spaces/{spaceID}/library/usage", "/me/devices", "/projects/{projectID}/mailbox",
 		"/spaces/{spaceID}/conversations/{conversationID}/memory",
 		"/api/spaces/{spaceID}/messages", "/server/alerts", "/auth/google",
-		"/v1/core/chat/completions", "/v1/core/transcription-token",
 	} {
 		if problem := routeProblem(path); problem != "" {
 			t.Errorf("%s failed the route check: %s", path, problem)

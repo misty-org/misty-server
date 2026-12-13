@@ -13,9 +13,7 @@ name: misty
 #   (CLOUDFLARE_API_TOKEN), database.env (DB_NAME, DB_USER, DB_MIGRATION_USER),
 #   while MISTY_EMAIL is on, mailjet.env (MAILJET_API_KEY,
 #   MAILJET_SECRET_KEY, MISTY_EMAIL_FROM), while MISTY_PUSH_APPLE is direct,
-#   apns.env (APNS_PRIVATE_KEY, the .p8 key on one line) and, optionally,
-#   core.env (OPENROUTER_API_KEY, ELEVENLABS_API_KEY), the keys Core relays
-#   through.
+#   apns.env (APNS_PRIVATE_KEY, the .p8 key on one line).
 # Each service mounts only its own folder of the settings volume, so the API
 # never sees the Cloudflare token. The ports are fixed: the API listens on 8080
 # inside Docker, and LiveKit uses 7881 (TCP), 7882 (UDP) and 3478 (UDP).

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,15 +23,16 @@ type SpaceCoreMemory struct {
 }
 
 type SpaceCoreMessage struct {
-	ID           string    `json:"id"`
-	SpaceID      string    `json:"space_id"`
-	Role         string    `json:"role"`
-	SenderUserID *string   `json:"sender_user_id,omitempty"`
-	SenderName   string    `json:"sender_name,omitempty"`
-	RunByUserID  *string   `json:"run_by_user_id,omitempty"`
-	RunByName    string    `json:"run_by_name,omitempty"`
-	Content      string    `json:"content"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           string          `json:"id"`
+	SpaceID      string          `json:"space_id"`
+	Role         string          `json:"role"`
+	SenderUserID *string         `json:"sender_user_id,omitempty"`
+	SenderName   string          `json:"sender_name,omitempty"`
+	RunByUserID  *string         `json:"run_by_user_id,omitempty"`
+	RunByName    string          `json:"run_by_name,omitempty"`
+	Content      string          `json:"content"`
+	Meta         json.RawMessage `json:"meta,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
 }
 
 func (db *Database) ListSpaceCoreMemories(ctx context.Context, userID, spaceID string) ([]SpaceCoreMemory, error) {
@@ -115,9 +117,9 @@ func (db *Database) ListSpaceCoreMessages(ctx context.Context, userID, spaceID s
 		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,space_id,role,sender_user_id,sender_name,run_by_user_id,run_by_name,content,created_at FROM (
+		rows, err := tx.QueryContext(ctx, `SELECT id,space_id,role,sender_user_id,sender_name,run_by_user_id,run_by_name,content,meta,created_at FROM (
 			SELECT m.id,m.space_id,m.role,m.sender_user_id,COALESCE(u.username,'') AS sender_name,
-				m.run_by_user_id,COALESCE(r.username,'') AS run_by_name,m.content,m.created_at
+				m.run_by_user_id,COALESCE(r.username,'') AS run_by_name,m.content,m.meta,m.created_at
 			FROM space_core_messages m LEFT JOIN users u ON u.id=m.sender_user_id LEFT JOIN users r ON r.id=m.run_by_user_id
 			WHERE m.space_id=$1 ORDER BY m.created_at DESC LIMIT $2
 		) recent ORDER BY created_at ASC`, spaceID, limit)
@@ -127,8 +129,12 @@ func (db *Database) ListSpaceCoreMessages(ctx context.Context, userID, spaceID s
 		defer rows.Close()
 		for rows.Next() {
 			var item SpaceCoreMessage
-			if err := rows.Scan(&item.ID, &item.SpaceID, &item.Role, &item.SenderUserID, &item.SenderName, &item.RunByUserID, &item.RunByName, &item.Content, &item.CreatedAt); err != nil {
+			var metaBytes []byte
+			if err := rows.Scan(&item.ID, &item.SpaceID, &item.Role, &item.SenderUserID, &item.SenderName, &item.RunByUserID, &item.RunByName, &item.Content, &metaBytes, &item.CreatedAt); err != nil {
 				return err
+			}
+			if len(metaBytes) > 0 {
+				item.Meta = json.RawMessage(metaBytes)
 			}
 			items = append(items, item)
 		}
@@ -137,13 +143,22 @@ func (db *Database) ListSpaceCoreMessages(ctx context.Context, userID, spaceID s
 	return items, err
 }
 
-func (db *Database) CreateSpaceCoreMessage(ctx context.Context, userID, spaceID, role, content string) (*SpaceCoreMessage, error) {
+func (db *Database) CreateSpaceCoreMessage(ctx context.Context, userID, spaceID, role, content string, meta ...json.RawMessage) (*SpaceCoreMessage, error) {
 	content = strings.TrimSpace(content)
 	if content == "" || utf8.RuneCountInString(content) > 16000 || (role != "user" && role != "assistant") {
 		return nil, ErrSpaceInvalid
 	}
+	var metaArg any
+	var metaRaw json.RawMessage
+	if len(meta) > 0 && len(meta[0]) > 0 {
+		if len(meta[0]) > 64<<10 || !json.Valid(meta[0]) {
+			return nil, ErrSpaceInvalid
+		}
+		metaRaw = meta[0]
+		metaArg = string(meta[0])
+	}
 	out := &SpaceCoreMessage{
-		ID: "core_msg_" + uuid.NewString(), SpaceID: spaceID, Role: role, Content: content,
+		ID: "core_msg_" + uuid.NewString(), SpaceID: spaceID, Role: role, Content: content, Meta: metaRaw,
 	}
 	var senderArg, runByArg any
 	if role == "user" {
@@ -157,9 +172,9 @@ func (db *Database) CreateSpaceCoreMessage(ctx context.Context, userID, spaceID,
 		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO space_core_messages(id,space_id,role,sender_user_id,run_by_user_id,content)
-			VALUES($1,$2,$3,$4,$5,$6) RETURNING created_at`,
-			out.ID, spaceID, role, senderArg, runByArg, content,
+		if err := tx.QueryRowContext(ctx, `INSERT INTO space_core_messages(id,space_id,role,sender_user_id,run_by_user_id,content,meta)
+			VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) RETURNING created_at`,
+			out.ID, spaceID, role, senderArg, runByArg, content, metaArg,
 		).Scan(&out.CreatedAt); err != nil {
 			return err
 		}

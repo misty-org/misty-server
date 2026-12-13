@@ -17,7 +17,7 @@ type operatorLimits struct {
 	fields map[string]json.RawMessage
 }
 
-var retiredLimits = map[string]bool{"searches_per_month": true, "app_actions_per_month": true, "friend_requests_per_day": true}
+var retiredLimits = map[string]bool{"searches_per_month": true, "app_actions_per_month": true, "friend_requests_per_day": true, "core_allowance_cents": true, "core_models": true}
 
 func (l *operatorLimits) UnmarshalJSON(data []byte) error {
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
@@ -27,7 +27,7 @@ func (l *operatorLimits) UnmarshalJSON(data []byte) error {
 }
 
 const knownLimitNames = "storage_bytes, devices, shared_spaces, space_members, spaces, upload_bytes, integrations_per_space, tasks_per_space, " +
-	"core_allowance_cents, core_models, call_seconds and call_video_height"
+	"call_seconds and call_video_height"
 
 func (l operatorLimits) apply(base db.AccountLimits) (db.AccountLimits, error) {
 	targets := map[string]**int64{
@@ -36,7 +36,6 @@ func (l operatorLimits) apply(base db.AccountLimits) (db.AccountLimits, error) {
 		"spaces": &base.Spaces, "upload_bytes": &base.UploadBytes,
 		"integrations_per_space": &base.IntegrationsPerSpace,
 		"tasks_per_space":        &base.TasksPerSpace,
-		"core_allowance_cents":   &base.CoreAllowanceCents,
 		"call_seconds":           &base.CallSeconds,
 		"call_video_height":      &base.CallVideoHeight,
 	}
@@ -45,18 +44,6 @@ func (l operatorLimits) apply(base db.AccountLimits) (db.AccountLimits, error) {
 			continue
 		}
 		null := bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
-		if name == "core_models" {
-			if null {
-				base.CoreModels = nil
-				continue
-			}
-			var models string
-			if err := json.Unmarshal(raw, &models); err != nil || (models != db.CoreModelsFree && models != db.CoreModelsFull) {
-				return base, operatorInvalid(`core_models must be "free" or "full", or null for full`)
-			}
-			base.CoreModels = &models
-			continue
-		}
 		target, known := targets[name]
 		if !known {
 			return base, operatorInvalid("unknown limit " + strconv.Quote(name) + "; limits are " + knownLimitNames)

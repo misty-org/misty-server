@@ -153,20 +153,6 @@ func TestSettingsRefuseServerModelKeys(t *testing.T) {
 	}
 }
 
-func TestSettingsAllowOnlyCoresRelayKeys(t *testing.T) {
-	applyProductionSettings(t)
-	t.Setenv("OPENROUTER_API_KEY", "")
-	t.Setenv("ELEVENLABS_API_KEY", "")
-	if err := ValidateSettings(); err != nil {
-		t.Fatalf("without Core's keys = %v", err)
-	}
-	t.Setenv("OPENROUTER_API_KEY", "configured")
-	t.Setenv("ELEVENLABS_API_KEY", "configured")
-	if err := ValidateSettings(); err != nil {
-		t.Fatalf("with Core's keys = %v", err)
-	}
-}
-
 func TestProductionNeedsAnHTTPSPublicURLUnderV1(t *testing.T) {
 	applyProductionSettings(t)
 	t.Setenv("MISTY_PUBLIC_API_URL", "http://api.example.com/v1")

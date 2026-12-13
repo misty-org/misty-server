@@ -73,7 +73,7 @@ func ValidateSettings() error {
 	}
 	for _, name := range forbiddenSettings {
 		if setting(name) != "" {
-			return fmt.Errorf("%s is set, but a Misty server runs no models and holds no model keys but Core's relay keys, OPENROUTER_API_KEY and ELEVENLABS_API_KEY; remove it (agents run on each person's computer)", name)
+			return fmt.Errorf("%s is set, but a Misty server runs no models and holds no model keys; remove it (agents run on each person's computer)", name)
 		}
 	}
 	switch setting("MISTY_ENVIRONMENT") {

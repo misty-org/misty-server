@@ -16,8 +16,6 @@ type AccountLimits struct {
 	UploadBytes          *int64  `json:"upload_bytes"`
 	IntegrationsPerSpace *int64  `json:"integrations_per_space"`
 	TasksPerSpace        *int64  `json:"tasks_per_space"`
-	CoreAllowanceCents   *int64  `json:"core_allowance_cents"`
-	CoreModels           *string `json:"core_models"`
 	CallSeconds          *int64  `json:"call_seconds"`
 	CallVideoHeight      *int64  `json:"call_video_height"`
 }
@@ -37,16 +35,15 @@ func (db *Database) SetAccountLimits(ctx context.Context, userID string, limits 
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO account_controls(user_id,storage_bytes,devices,shared_spaces,space_members,spaces,upload_bytes,integrations_per_space,tasks_per_space,
-			core_allowance_cents,core_models,call_seconds,call_video_height)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+			call_seconds,call_video_height)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 			ON CONFLICT(user_id) DO UPDATE SET storage_bytes=EXCLUDED.storage_bytes,devices=EXCLUDED.devices,
 			shared_spaces=EXCLUDED.shared_spaces,space_members=EXCLUDED.space_members,spaces=EXCLUDED.spaces,
 			upload_bytes=EXCLUDED.upload_bytes,
 			integrations_per_space=EXCLUDED.integrations_per_space,tasks_per_space=EXCLUDED.tasks_per_space,
-			core_allowance_cents=EXCLUDED.core_allowance_cents,core_models=EXCLUDED.core_models,
 			call_seconds=EXCLUDED.call_seconds,call_video_height=EXCLUDED.call_video_height,updated_at=now()`,
 			userID, limits.StorageBytes, limits.Devices, limits.SharedSpaces, limits.SpaceMembers, limits.Spaces, limits.UploadBytes,
-			limits.IntegrationsPerSpace, limits.TasksPerSpace, limits.CoreAllowanceCents, limits.CoreModels,
+			limits.IntegrationsPerSpace, limits.TasksPerSpace,
 			limits.CallSeconds, limits.CallVideoHeight)
 		return err
 	})
@@ -65,13 +62,12 @@ func (db *Database) AccountLimitsFor(ctx context.Context, userID string) (Accoun
 func accountControlsTx(ctx context.Context, tx *sql.Tx, userID string) (AccountLimits, *time.Time, error) {
 	var limits AccountLimits
 	var storage, devices, sharedSpaces, spaceMembers, spaces, uploads, integrations, tasks sql.NullInt64
-	var coreAllowance, callSeconds, callVideoHeight sql.NullInt64
-	var coreModels sql.NullString
+	var callSeconds, callVideoHeight sql.NullInt64
 	var suspended sql.NullTime
 	err := tx.QueryRowContext(ctx, `SELECT storage_bytes,devices,shared_spaces,space_members,spaces,upload_bytes,integrations_per_space,tasks_per_space,suspended_at,
-		core_allowance_cents,core_models,call_seconds,call_video_height
+		call_seconds,call_video_height
 		FROM account_controls WHERE user_id=$1`, userID).Scan(&storage, &devices, &sharedSpaces, &spaceMembers, &spaces, &uploads, &integrations, &tasks, &suspended,
-		&coreAllowance, &coreModels, &callSeconds, &callVideoHeight)
+		&callSeconds, &callVideoHeight)
 	if errors.Is(err, sql.ErrNoRows) {
 		return limits, nil, nil
 	}
@@ -83,7 +79,6 @@ func accountControlsTx(ctx context.Context, tx *sql.Tx, userID string) (AccountL
 		SharedSpaces: nullableInt(sharedSpaces), SpaceMembers: nullableInt(spaceMembers),
 		Spaces: nullableInt(spaces), UploadBytes: nullableInt(uploads),
 		IntegrationsPerSpace: nullableInt(integrations), TasksPerSpace: nullableInt(tasks),
-		CoreAllowanceCents: nullableInt(coreAllowance), CoreModels: nullableString(coreModels),
 		CallSeconds: nullableInt(callSeconds), CallVideoHeight: nullableInt(callVideoHeight),
 	}
 	if suspended.Valid {

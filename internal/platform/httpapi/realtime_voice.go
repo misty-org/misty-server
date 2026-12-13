@@ -10,11 +10,7 @@ import (
 
 const maxVoicePeople = 8
 
-const (
-	voiceFramesPerSecond = 20
-	maxVoiceSealedBytes  = 512
-	maxVoicePublicKey    = 256
-)
+const voiceFramesPerSecond = 20
 
 var voiceIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
@@ -22,11 +18,6 @@ type voiceMessage struct {
 	Type      string `json:"type"`
 	SpaceID   string `json:"space_id"`
 	ChannelID string `json:"channel_id"`
-	KeyID     string `json:"key_id"`
-	PublicKey string `json:"public_key"`
-	ToUserID  string `json:"to_user_id"`
-	ToKeyID   string `json:"to_key_id"`
-	Sealed    string `json:"sealed"`
 }
 
 type voicePerson struct {
@@ -48,7 +39,7 @@ func (s *RealtimeService) handleVoiceMessage(client *RealtimeClient, payload []b
 		return false
 	}
 	switch msg.Type {
-	case "voice", "voice.sync", "voice.key_request", "voice.key":
+	case "voice", "voice.sync":
 	default:
 		return false
 	}
@@ -60,10 +51,6 @@ func (s *RealtimeService) handleVoiceMessage(client *RealtimeClient, payload []b
 		s.setVoice(client, msg)
 	case "voice.sync":
 		s.sendVoiceState(client, msg.SpaceID)
-	case "voice.key_request":
-		s.relayVoiceKeyRequest(client, msg)
-	case "voice.key":
-		s.relayVoiceKey(client, msg)
 	}
 	return true
 }
@@ -85,7 +72,7 @@ func (s *RealtimeService) allowVoiceFrame(client *RealtimeClient) bool {
 func (s *RealtimeService) setVoice(client *RealtimeClient, msg voiceMessage) {
 	channelID := msg.ChannelID
 	if channelID != "" {
-		if !voiceIDPattern.MatchString(channelID) || !voiceIDPattern.MatchString(msg.KeyID) {
+		if !voiceIDPattern.MatchString(channelID) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -102,23 +89,23 @@ func (s *RealtimeService) setVoice(client *RealtimeClient, msg voiceMessage) {
 	s.Mu.Lock()
 	previousSpace := client.voiceSpaceID
 	if channelID == "" {
-		client.voiceSpaceID, client.voiceChannelID, client.voiceKeyID = "", "", ""
+		client.voiceSpaceID, client.voiceChannelID = "", ""
 	} else {
-		client.voiceSpaceID, client.voiceChannelID, client.voiceKeyID = msg.SpaceID, channelID, msg.KeyID
+		client.voiceSpaceID, client.voiceChannelID = msg.SpaceID, channelID
 	}
 	s.Mu.Unlock()
 	if previousSpace != "" && previousSpace != msg.SpaceID {
 		go s.broadcastVoice(previousSpace, client.UserID)
 	}
 	// Run broadcastVoice asynchronously so the joiner's WebSocket readLoop is never
-	// blocked by O(members x channels) DB checks while voice.key_request frames arrive.
+	// blocked by O(members x channels) DB checks.
 	go s.broadcastVoice(msg.SpaceID, client.UserID)
 }
 
 func (s *RealtimeService) leaveVoice(client *RealtimeClient) {
 	s.Mu.Lock()
 	spaceID := client.voiceSpaceID
-	client.voiceSpaceID, client.voiceChannelID, client.voiceKeyID = "", "", ""
+	client.voiceSpaceID, client.voiceChannelID = "", ""
 	s.Mu.Unlock()
 	if spaceID != "" {
 		go s.broadcastVoice(spaceID, client.UserID)
@@ -250,64 +237,6 @@ func (s *RealtimeService) sendVoiceState(client *RealtimeClient, spaceID string)
 	})
 }
 
-func (s *RealtimeService) relayVoiceKeyRequest(client *RealtimeClient, msg voiceMessage) {
-	if len(msg.PublicKey) == 0 || len(msg.PublicKey) > maxVoicePublicKey {
-		return
-	}
-	s.Mu.RLock()
-	inChannel := client.voiceSpaceID == msg.SpaceID && client.voiceChannelID == msg.ChannelID &&
-		msg.ChannelID != "" && client.voiceKeyID == msg.KeyID
-	targets := []*RealtimeClient{}
-	if inChannel {
-		for other := range s.clients {
-			if other != client && other.voiceSpaceID == msg.SpaceID && other.voiceChannelID == msg.ChannelID {
-				targets = append(targets, other)
-			}
-		}
-	}
-	s.Mu.RUnlock()
-	if len(targets) == 0 {
-		return
-	}
-	payload, err := json.Marshal(map[string]any{
-		"type": "voice.key_request", "space_id": msg.SpaceID, "channel_id": msg.ChannelID,
-		"from": client.UserID, "key_id": msg.KeyID, "public_key": msg.PublicKey,
-	})
-	if err != nil {
-		return
-	}
-	for _, target := range targets {
-		s.deliver(target, payload)
-	}
-}
-
-func (s *RealtimeService) relayVoiceKey(client *RealtimeClient, msg voiceMessage) {
-	if len(msg.Sealed) == 0 || len(msg.Sealed) > maxVoiceSealedBytes || !voiceIDPattern.MatchString(msg.ToKeyID) {
-		return
-	}
-	s.Mu.RLock()
-	inChannel := client.voiceSpaceID == msg.SpaceID && client.voiceChannelID == msg.ChannelID && msg.ChannelID != ""
-	targets := []*RealtimeClient{}
-	if inChannel {
-		for target := range s.clientsByUser[msg.ToUserID] {
-			if target.voiceSpaceID == msg.SpaceID && target.voiceChannelID == msg.ChannelID && target.voiceKeyID == msg.ToKeyID {
-				targets = append(targets, target)
-			}
-		}
-	}
-	s.Mu.RUnlock()
-	payload, err := json.Marshal(map[string]any{
-		"type": "voice.key", "space_id": msg.SpaceID, "channel_id": msg.ChannelID,
-		"from": client.UserID, "sealed": msg.Sealed,
-	})
-	if err != nil {
-		return
-	}
-	for _, target := range targets {
-		s.deliver(target, payload)
-	}
-}
-
 func (s *RealtimeService) sendJSON(client *RealtimeClient, message map[string]any) {
 	payload, err := json.Marshal(message)
 	if err == nil {
@@ -330,7 +259,7 @@ func (s *RealtimeService) clearVoiceFor(spaceID string, userIDs []string) {
 	for client := range s.clients {
 		if gone[client.UserID] {
 			if client.voiceSpaceID == spaceID {
-				client.voiceSpaceID, client.voiceChannelID, client.voiceKeyID = "", "", ""
+				client.voiceSpaceID, client.voiceChannelID = "", ""
 				changed = true
 			}
 			continue
@@ -359,7 +288,7 @@ func (s *RealtimeService) clearVoiceInChannel(spaceID, channelID, userID string)
 	actor := ""
 	for client := range s.clients {
 		if client.UserID == userID && client.voiceSpaceID == spaceID && client.voiceChannelID == channelID {
-			client.voiceSpaceID, client.voiceChannelID, client.voiceKeyID = "", "", ""
+			client.voiceSpaceID, client.voiceChannelID = "", ""
 			changed = true
 		}
 		if actor == "" && (client.UserID == userID || client.voiceSpaceID == spaceID || client.viewingSpaceID == spaceID) {
@@ -381,7 +310,7 @@ func (s *RealtimeService) clearVoiceChannel(spaceID, channelID string) {
 	actor := ""
 	for client := range s.clients {
 		if client.voiceSpaceID == spaceID && client.voiceChannelID == channelID {
-			client.voiceSpaceID, client.voiceChannelID, client.voiceKeyID = "", "", ""
+			client.voiceSpaceID, client.voiceChannelID = "", ""
 			changed = true
 			if actor == "" {
 				actor = client.UserID

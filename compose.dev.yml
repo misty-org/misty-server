@@ -149,10 +149,9 @@ services:
     volumes:
       - operator-token:/run/misty/operator-token
 
-  # LiveKit carries calls (DMs and Space voice channels), as on a deployed server (compose.yml),
-  # always on here. Calls are end-to-end encrypted between the people's computers, so neither the
-  # server nor LiveKit can hear or see them. Signalling reaches it through the API; sound and
-  # video are UDP, which a tunnel can't carry, so they go straight to this Mac at the local network
+  # LiveKit carries calls in Spaces' voice channels, as on a deployed server (compose.yml),
+  # always on here. Calls are encrypted in transit and not end-to-end. Signalling reaches it
+  # through the API; sound and video are UDP, which a tunnel can't carry, so they go straight to this Mac at the local network
   # address you set as MISTY_DEV_LAN_IP, on the ports livekit.env names, the
   # same inside and out, since LiveKit tells each person the ports to reach it at. Someone on another
   # network needs MISTY_LIVEKIT_TCP_PORT (TCP), MISTY_LIVEKIT_UDP_PORT and MISTY_LIVEKIT_TURN_UDP_PORT (UDP)

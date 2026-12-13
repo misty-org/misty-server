@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -168,9 +167,9 @@ func liveKitRoomMissing(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "livekit answered 404")
 }
 
-func (w *LiveKitRoomWatcher) prepareCallRoom(ctx context.Context, room, userID string, most int) ([]string, bool, error) {
+func (w *LiveKitRoomWatcher) prepareCallRoom(ctx context.Context, room, userID string, most int) (bool, error) {
 	if w == nil {
-		return nil, false, nil
+		return false, nil
 	}
 	var (
 		createErr error
@@ -191,22 +190,21 @@ func (w *LiveKitRoomWatcher) prepareCallRoom(ctx context.Context, room, userID s
 	}()
 	wg.Wait()
 	if createErr != nil {
-		return nil, false, fmt.Errorf("create room %q: %w", room, createErr)
+		return false, fmt.Errorf("create room %q: %w", room, createErr)
 	}
 	if listErr != nil {
 		if liveKitRoomMissing(listErr) {
-			return []string{}, false, nil
+			return false, nil
 		}
-		return nil, false, fmt.Errorf("list participants of %q: %w", room, listErr)
+		return false, fmt.Errorf("list participants of %q: %w", room, listErr)
 	}
-	others := []string{}
+	others := 0
 	for identity := range present {
 		if identity != userID {
-			others = append(others, identity)
+			others++
 		}
 	}
-	sort.Strings(others)
-	return others, len(others) >= most, nil
+	return others >= most, nil
 }
 
 func (w *LiveKitRoomWatcher) removeFromRoom(ctx context.Context, room string, identities []string) error {

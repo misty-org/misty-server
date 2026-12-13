@@ -58,12 +58,11 @@ func (s *SocialService) CallToken() http.HandlerFunc {
 			return
 		}
 		checking, cancel := context.WithTimeout(r.Context(), callRoomCheckTimeout)
-		people, full, err := callAdmin().prepareCallRoom(checking, room, userID, maxVoicePeople)
+		full, err := callAdmin().prepareCallRoom(checking, room, userID, maxVoicePeople)
 		cancel()
 		if err != nil {
 			log.Printf("calls: prepare room before a token: %v", err)
 		}
-		knowsPeople := err == nil && people != nil
 		if full {
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "room_full"})
 			return
@@ -90,9 +89,6 @@ func (s *SocialService) CallToken() http.HandlerFunc {
 			return
 		}
 		out := map[string]any{"token": token, "url": s.liveKitURL, "room": room}
-		if knowsPeople {
-			out["people"] = people
-		}
 		if allowance.MaxVideoHeight != nil {
 			out["max_video_height"] = *allowance.MaxVideoHeight
 		}

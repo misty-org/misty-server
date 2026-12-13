@@ -155,9 +155,8 @@ services:
       retries: 3
     networks: [edge, database]
 
-  # LiveKit carries calls (DMs and Space voice channels). The server only mints room tokens; calls are
-  # end-to-end encrypted between the people's computers, so neither the server nor LiveKit can hear or
-  # see them.
+  # LiveKit carries calls in Spaces' voice channels, encrypted in transit and not end-to-end: whoever
+  # runs this server can access them. The server mints room tokens and nothing of a call is kept.
   # Its signalling reaches it through the API, at https://MISTY_URL/v1/calls/rtc, so 7880 stays
   # on the Docker network; media goes straight to this machine on 7881 (TCP), 7882 (UDP) and
   # 3478 (UDP), the same inside and out, since LiveKit tells each person the ports to reach it at.

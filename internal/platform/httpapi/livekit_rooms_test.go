@@ -406,18 +406,18 @@ func TestLiveKitRemovesMembersFromTheirSpacesVoiceRooms(t *testing.T) {
 
 func TestLiveKitCallRoomIsCappedAndCounted(t *testing.T) {
 	h := newLiveKitHarness(t)
-	people, full, err := h.watcher.prepareCallRoom(context.Background(), "space:s1:voice:general", "user-PA", maxVoicePeople)
-	if err != nil || full || people == nil || len(people) != 0 {
-		t.Fatalf("new room people=%v full=%v err=%v", people, full, err)
+	full, err := h.watcher.prepareCallRoom(context.Background(), "space:s1:voice:general", "user-PA", maxVoicePeople)
+	if err != nil || full {
+		t.Fatalf("new room full=%v err=%v", full, err)
 	}
 	h.fake.setRoom("space:s1:voice:general", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8")
-	people, full, err = h.watcher.prepareCallRoom(context.Background(), "space:s1:voice:general", "user-P9", maxVoicePeople)
-	if err != nil || !full || len(people) != 8 {
-		t.Fatalf("eight others people=%v full=%v err=%v", people, full, err)
+	full, err = h.watcher.prepareCallRoom(context.Background(), "space:s1:voice:general", "user-P9", maxVoicePeople)
+	if err != nil || !full {
+		t.Fatalf("eight others full=%v err=%v", full, err)
 	}
-	people, full, err = h.watcher.prepareCallRoom(context.Background(), "space:s1:voice:general", "user-P1", maxVoicePeople)
-	if err != nil || full || len(people) != 7 || people[0] != "user-P2" {
-		t.Fatalf("rejoining member people=%v full=%v err=%v", people, full, err)
+	full, err = h.watcher.prepareCallRoom(context.Background(), "space:s1:voice:general", "user-P1", maxVoicePeople)
+	if err != nil || full {
+		t.Fatalf("rejoining member full=%v err=%v", full, err)
 	}
 	h.fake.mu.Lock()
 	defer h.fake.mu.Unlock()

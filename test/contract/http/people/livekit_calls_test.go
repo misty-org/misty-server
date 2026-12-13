@@ -19,12 +19,11 @@ func TestAMemberGetsACallTokenForTheirOwnRoomOnly(t *testing.T) {
 	}
 	fake.put(room, ben.ID)
 	var issued struct {
-		Token  string   `json:"token"`
-		Room   string   `json:"room"`
-		People []string `json:"people"`
+		Token string `json:"token"`
+		Room  string `json:"room"`
 	}
 	ana.Do(http.MethodPost, "/v1/calls/"+room+"/token", nil).Want(http.StatusOK).Decode(&issued)
-	if issued.Room != room || len(issued.People) != 1 || issued.People[0] != ben.ID {
+	if issued.Room != room {
 		t.Fatalf("token answer %+v", issued)
 	}
 	claims := jwt.MapClaims{}
@@ -56,7 +55,7 @@ func TestACallTokenStillComesWhenLiveKitCannotBeAsked(t *testing.T) {
 	room := voiceChannel(t, ana, ana.Space("Harbor"))
 	fake.server.Close()
 	answer := ana.Do(http.MethodPost, "/v1/calls/"+room+"/token", nil).Want(http.StatusOK).Map()
-	if answer["token"] == "" || answer["people"] != nil {
+	if answer["token"] == "" {
 		t.Fatalf("token without LiveKit's room list %v", answer)
 	}
 }

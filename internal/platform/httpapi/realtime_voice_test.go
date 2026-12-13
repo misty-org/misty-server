@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-func inVoice(s *RealtimeService, client *RealtimeClient, spaceID, channelID, keyID string) {
+func inVoice(s *RealtimeService, client *RealtimeClient, spaceID, channelID string) {
 	s.Mu.Lock()
-	client.voiceSpaceID, client.voiceChannelID, client.voiceKeyID = spaceID, channelID, keyID
+	client.voiceSpaceID, client.voiceChannelID = spaceID, channelID
 	s.Mu.Unlock()
 }
 
@@ -33,11 +33,11 @@ func TestVoiceChannelHoldsEightPeople(t *testing.T) {
 	room := voiceRoom("spc_1", "cnv_general")
 	for index := 0; index < maxVoicePeople; index++ {
 		user := string(rune('a' + index))
-		inVoice(s, testRealtimeClient(s, user, 4), "spc_1", "cnv_general", "key_"+user)
+		inVoice(s, testRealtimeClient(s, user, 4), "spc_1", "cnv_general")
 	}
-	inVoice(s, testRealtimeClient(s, "a", 4), "spc_1", "cnv_general", "key_a2")
-	inVoice(s, testRealtimeClient(s, "z", 4), "spc_1", "cnv_other", "key_z")
-	inVoice(s, testRealtimeClient(s, "y", 4), "spc_2", "cnv_general", "key_y")
+	inVoice(s, testRealtimeClient(s, "a", 4), "spc_1", "cnv_general")
+	inVoice(s, testRealtimeClient(s, "z", 4), "spc_1", "cnv_other")
+	inVoice(s, testRealtimeClient(s, "y", 4), "spc_2", "cnv_general")
 
 	if !s.VoiceRoomFull(room, "ninth") {
 		t.Fatal("a ninth person got into a voice channel of eight")
@@ -71,63 +71,6 @@ func TestVoiceRoomNamesParseOnlyWhole(t *testing.T) {
 		if ok != c.ok || (ok && (space != c.space || channel != c.channel)) {
 			t.Errorf("splitVoiceRoom(%q) = (%q, %q, %v), want (%q, %q, %v)", c.room, space, channel, ok, c.space, c.channel, c.ok)
 		}
-	}
-}
-
-func TestVoiceKeysPassOnlyWithinTheChannel(t *testing.T) {
-	s := NewRealtimeService(nil, "")
-	joiner := testRealtimeClient(s, "joiner", 8)
-	joinerOther := testRealtimeClient(s, "joiner", 8)
-	there := testRealtimeClient(s, "there", 8)
-	elsewhere := testRealtimeClient(s, "elsewhere", 8)
-	outside := testRealtimeClient(s, "outside", 8)
-	inVoice(s, there, "spc_1", "cnv_general", "key_there")
-	inVoice(s, elsewhere, "spc_1", "cnv_other", "key_elsewhere")
-
-	request := voiceMessage{Type: "voice.key_request", SpaceID: "spc_1", ChannelID: "cnv_general", KeyID: "key_joiner", PublicKey: "pub"}
-	s.relayVoiceKeyRequest(joiner, request)
-	if got := received(t, there); len(got) != 0 {
-		t.Fatalf("a request from outside the channel was passed on: %v", got)
-	}
-
-	inVoice(s, joiner, "spc_1", "cnv_general", "key_joiner")
-	inVoice(s, joinerOther, "spc_1", "cnv_general", "key_joiner_other")
-	s.relayVoiceKeyRequest(joiner, voiceMessage{Type: "voice.key_request", SpaceID: "spc_1", ChannelID: "cnv_general", KeyID: "key_stolen", PublicKey: "pub"})
-	if got := received(t, there); len(got) != 0 {
-		t.Fatalf("a request under another key was passed on: %v", got)
-	}
-	s.relayVoiceKeyRequest(joiner, request)
-	got := received(t, there)
-	if len(got) != 1 || got[0]["type"] != "voice.key_request" || got[0]["from"] != "joiner" ||
-		got[0]["key_id"] != "key_joiner" || got[0]["public_key"] != "pub" {
-		t.Fatalf("the channel heard %v", got)
-	}
-	for name, client := range map[string]*RealtimeClient{"another channel": elsewhere, "someone outside": outside} {
-		if got := received(t, client); len(got) != 0 {
-			t.Fatalf("%s heard the request: %v", name, got)
-		}
-	}
-	received(t, joinerOther)
-
-	answer := voiceMessage{Type: "voice.key", SpaceID: "spc_1", ChannelID: "cnv_general", ToUserID: "joiner", ToKeyID: "key_joiner", Sealed: "sealed-bytes"}
-	s.relayVoiceKey(outside, answer)
-	if got := received(t, joiner); len(got) != 0 {
-		t.Fatalf("a key from outside the channel reached the joiner: %v", got)
-	}
-	s.relayVoiceKey(there, answer)
-	got = received(t, joiner)
-	if len(got) != 1 || got[0]["type"] != "voice.key" || got[0]["from"] != "there" || got[0]["sealed"] != "sealed-bytes" {
-		t.Fatalf("the joiner got %v", got)
-	}
-	if got := received(t, joinerOther); len(got) != 0 {
-		t.Fatalf("the joiner's other computer got a key sealed for another: %v", got)
-	}
-
-	big := answer
-	big.Sealed = string(make([]byte, maxVoiceSealedBytes+1))
-	s.relayVoiceKey(there, big)
-	if got := received(t, joiner); len(got) != 0 {
-		t.Fatalf("an oversized key was passed on: %v", got)
 	}
 }
 

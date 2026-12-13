@@ -48,7 +48,6 @@ type RealtimeClient struct {
 	idle           bool
 	voiceSpaceID   string
 	voiceChannelID string
-	voiceKeyID     string
 	voiceWindowAt  time.Time
 	voiceFrames    int
 	eventPrefix    string

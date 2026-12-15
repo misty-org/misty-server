@@ -16,7 +16,7 @@ const (
 	QueueRefusedHostingOff = "hosting_off"
 )
 
-var ErrChannelHostingOff = errors.New("that computer is not taking runs for this channel")
+var ErrChannelHostingOff = errors.New("that device is not taking runs for this channel")
 
 type ChannelDevice struct {
 	ID          string `json:"id"`

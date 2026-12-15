@@ -45,7 +45,7 @@ func memberAccessTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (*m
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.position,r.permissions,r.is_default FROM space_roles r
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.position,r.permissions,r.is_default,s.is_personal FROM space_roles r JOIN spaces s ON s.id=r.space_id
 		WHERE r.space_id=$1 AND (r.is_default OR EXISTS(SELECT 1 FROM space_member_roles mr
 		  WHERE mr.space_id=r.space_id AND mr.user_id=$2 AND mr.role_id=r.id))`, spaceID, userID)
 	if err != nil {
@@ -53,10 +53,11 @@ func memberAccessTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (*m
 	}
 	defer rows.Close()
 	access := &memberAccess{userID: userID, owner: role == "owner"}
+	var personal bool
 	roles := []spaces.Role{}
 	for rows.Next() {
 		var item spaces.Role
-		if err := rows.Scan(&item.ID, &item.Position, pq.Array(&item.Permissions), &item.IsDefault); err != nil {
+		if err := rows.Scan(&item.ID, &item.Position, pq.Array(&item.Permissions), &item.IsDefault, &personal); err != nil {
 			return nil, err
 		}
 		if item.IsDefault {
@@ -75,6 +76,13 @@ func memberAccessTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (*m
 	access.highest = spaces.HighestPosition(roles)
 	if access.owner {
 		access.base = spaces.OwnerPermissions()
+		if personal {
+			delete(access.base, PermissionAdministrator)
+			delete(access.base, PermissionRolesManage)
+			delete(access.base, PermissionMembersRemove)
+			delete(access.base, PermissionSpaceInvite)
+			delete(access.base, PermissionDirectStart)
+		}
 	} else {
 		access.base = spaces.BasePermissions(roles)
 	}

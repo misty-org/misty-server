@@ -108,7 +108,7 @@ func (db *Database) runSchedule(ctx context.Context, actor, space, id string, du
 			if _, err = tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT automation_dispatch"); err != nil {
 				return err
 			}
-			status, message = "error", "Couldn’t queue this run. Check channel access and the selected computer."
+			status, message = "error", "Couldn’t queue this run. Check channel access and the selected device."
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE space_schedules SET last_status=$2,last_error=$3,last_run_at=now(),updated_at=now() WHERE id=$1`, config.ID, status, message)
 		return err

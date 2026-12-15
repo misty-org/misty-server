@@ -11,9 +11,9 @@ const QueueRefusedControlOff = "remote_control_off"
 
 var (
 	ErrAgentEngineNotReady = errors.New("the selected engine is not ready on this host")
-	ErrRemoteControlOff    = errors.New("that computer doesn't allow control from your other devices")
-	ErrAgentOtherDevice    = errors.New("this message waits for another of your computers")
-	ErrAgentTargetAwake    = errors.New("the computer this message waits for is there to run it")
+	ErrRemoteControlOff    = errors.New("that device doesn't allow control from your other devices")
+	ErrAgentOtherDevice    = errors.New("this message waits for another of your devices")
+	ErrAgentTargetAwake    = errors.New("the device this message waits for is there to run it")
 
 	computerPlatforms = map[string]bool{"macos": true, "windows": true, "linux": true}
 )

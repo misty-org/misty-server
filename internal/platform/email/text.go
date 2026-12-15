@@ -59,7 +59,7 @@ func keyEmail(signIn bool, link, server, key string) (subject, text, htmlBody st
 		subject, opening, button = "Sign in to Misty", "Here is your sign-in link.", "Sign in to Misty"
 		closing = "The key works once and expires in 7 days. It also lets you set a new password. If you didn't ask for it, ignore this email; your password stays the same."
 	}
-	open := "Open this link on the computer where Misty is installed:"
+	open := "Open this link on the device where Misty is installed:"
 	typed := "Or, in Misty's setup, enter this key"
 	if server != "" {
 		typed += " with the server " + server

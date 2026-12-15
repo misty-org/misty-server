@@ -34,7 +34,7 @@ var (
 	ErrAgentNoConnection  = errors.New("the run needs one of your live connections")
 	ErrAgentSenderOnline  = errors.New("the message's sender is online to run it")
 	ErrAgentMainThread    = errors.New("a channel's main thread stays open")
-	ErrAgentImporting     = errors.New("this thread is still being moved from a computer")
+	ErrAgentImporting     = errors.New("this thread is still being moved from a device")
 	ErrAgentNotImporting  = errors.New("this thread takes no import")
 	ErrAgentFolderExists  = errors.New("this thread already has a folder")
 	ErrAgentProjectMember = errors.New("the agent lives in a Project you aren't a member of")

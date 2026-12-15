@@ -11,7 +11,7 @@ import (
 func TestKeyEmailsSayWhatToDo(t *testing.T) {
 	link := "https://mistysys.com/setup#server=api.mistysys.com&key=misty_setup_abc"
 	subject, text, body := keyEmail(false, link, "api.mistysys.com", "misty_setup_abc")
-	for _, want := range []string{"on the computer where Misty is installed", link, "with the server api.mistysys.com", "misty_setup_abc", "works once and expires in 7 days"} {
+	for _, want := range []string{"on the device where Misty is installed", link, "with the server api.mistysys.com", "misty_setup_abc", "works once and expires in 7 days"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("setup text lacks %q:\n%s", want, text)
 		}

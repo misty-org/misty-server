@@ -85,8 +85,8 @@ func TestMentioningANonReaderInAPrivateChannelReachesNobodyElse(t *testing.T) {
 		t.Fatalf("mentioned non-reader got events %#v, %v", events, err)
 	}
 	conversations, everyoneUnread, err := f.database.SpaceConversationsWithUnread(f.ctx, f.rest.ID, f.space.ID)
-	if err != nil || len(conversations) != 0 || everyoneUnread != 0 {
-		t.Fatalf("mentioned non-reader sees %#v unread %d, %v; want nothing", conversations, everyoneUnread, err)
+	if err != nil || len(conversations) != 1 || !conversations[0].IsOrchestrator || conversations[0].ID == channel.ID || everyoneUnread != 0 {
+		t.Fatalf("mentioned non-reader sees %#v unread %d, %v; want only main with no unread messages", conversations, everyoneUnread, err)
 	}
 }
 
@@ -137,7 +137,7 @@ func TestCanReadSpaceConversationFunctionMatchesTheAPI(t *testing.T) {
 		t.Fatal("an administrator was kept out of the private channel")
 	}
 	listed, err := f.database.SpaceConversations(f.ctx, f.rest.ID, f.space.ID)
-	if err != nil || len(listed) != 1 || listed[0].ID != channel.ID {
+	if err != nil || onlyChannelBesideMain(listed, channel.ID) == nil {
 		t.Fatalf("SpaceConversations(administrator) = %#v, %v, want the channel", listed, err)
 	}
 }

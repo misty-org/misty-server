@@ -21,20 +21,21 @@ func (s *SpacesService) SpaceOrchestrator() http.HandlerFunc {
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				"space_id":          item.SpaceID,
-				"conversation_id":   item.ConversationID,
-				"agent_id":          item.AgentID,
-				"name":              item.Name,
-				"instructions":      item.Instructions,
-				"context_text":      item.ContextText,
-				"voice_id":          item.VoiceID,
-				"voice_key_saved":   item.VoiceKeySaved,
+				"space_id":            item.SpaceID,
+				"conversation_id":     item.ConversationID,
+				"agent_id":            item.AgentID,
+				"name":                item.Name,
+				"instructions":        item.Instructions,
+				"context_text":        item.ContextText,
+				"voice_id":            item.VoiceID,
+				"voice_key_saved":     item.VoiceKeySaved,
 				"voice_turns_per_day": item.VoiceTurns,
-				"appearance":        item.Appearance,
-				"skills":            item.Skills,
-				"enabled":           item.Enabled,
-				"created_at":        item.CreatedAt,
-				"updated_at":        item.UpdatedAt,
+				"appearance":          item.Appearance,
+				"skills":              item.Skills,
+				"enabled":             item.Enabled,
+				"can_edit":            item.CanEdit,
+				"created_at":          item.CreatedAt,
+				"updated_at":          item.UpdatedAt,
 			})
 			return
 		}

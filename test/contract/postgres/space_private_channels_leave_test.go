@@ -76,9 +76,6 @@ func TestLeavingDropsSinglesAndLeavesTheOtherADirectChat(t *testing.T) {
 
 func TestASingleChannelBecomesMultiWithItsHistory(t *testing.T) {
 	f := newAgentFixture(t, "private-multi")
-	if err := f.database.SetSpaceItemVisibility(f.ctx, f.crew.ID, f.space.ID, "agent", threadAgentID, VisibilityPrivate); err != nil {
-		t.Fatal(err)
-	}
 	single := f.single(t, f.crew.ID)
 	title := "Pricing audit"
 	thread, err := f.database.CreateAgentThread(f.ctx, f.crew.ID, f.space.ID, single.ID, AgentThreadInput{Open: true, Title: &title})
@@ -114,7 +111,7 @@ func TestASingleChannelBecomesMultiWithItsHistory(t *testing.T) {
 	}
 }
 
-func TestMultiChannelsMakeTheirMakersPrivateAgentPublic(t *testing.T) {
+func TestMultiChannelsRequireExplicitPromotionOfPrivateAgent(t *testing.T) {
 	f := newAgentFixture(t, "private-multi-agent")
 	stewards := f.role(t, "Stewards", spaces.PermissionChannelsManage)
 	for _, member := range []*User{f.crew, f.rest} {
@@ -127,6 +124,12 @@ func TestMultiChannelsMakeTheirMakersPrivateAgentPublic(t *testing.T) {
 	}
 	if _, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.rest.ID, f.space.ID, "Scout", nil, nil, "agent", threadAgentID, ""); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a Multi channel for someone else's private agent: %v", err)
+	}
+	if _, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.crew.ID, f.space.ID, "Scout", nil, nil, "agent", threadAgentID, ""); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("implicit widening: %v", err)
+	}
+	if err := f.database.SetSpaceItemVisibility(f.ctx, f.crew.ID, f.space.ID, "agent", threadAgentID, VisibilityPublic); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.crew.ID, f.space.ID, "Scout", nil, nil, "agent", threadAgentID, ""); err != nil {
 		t.Fatal(err)
@@ -211,6 +214,10 @@ func TestSharingASingleCarriesItsAccessInTheSameStep(t *testing.T) {
 
 func TestAnAgentStaysPublicWhileSomeoneElsesSingleUsesIt(t *testing.T) {
 	f := newAgentFixture(t, "private-single-agent")
+	stewards := f.role(t, "Stewards", spaces.PermissionChannelsManage)
+	if _, err := f.database.SetSpaceMemberRoles(f.ctx, f.owner.ID, f.space.ID, f.crew.ID, []string{stewards.ID}); err != nil {
+		t.Fatal(err)
+	}
 	f.single(t, f.crew.ID)
 	if err := f.database.SetSpaceItemVisibility(f.ctx, f.crew.ID, f.space.ID, "agent", threadAgentID, VisibilityPrivate); err != nil {
 		t.Fatalf("the owner's own single channel holding their agent public: %v", err)

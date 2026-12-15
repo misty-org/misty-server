@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
 func (s *SpacesService) Spaces() http.HandlerFunc {
@@ -67,12 +68,19 @@ func (s *SpacesService) Space() http.HandlerFunc {
 			writeJSON(w, http.StatusOK, space)
 		case http.MethodPatch, http.MethodPut:
 			var body struct {
-				Name string `json:"name"`
+				Name        string  `json:"name"`
+				GeneralName *string `json:"general_channel_name"`
 			}
 			if decodeJSON(w, r, &body) != nil {
 				return
 			}
-			space, err := s.database.RenameSpace(r.Context(), userID, spaceID, body.Name)
+			var space *db.Space
+			var err error
+			if body.GeneralName != nil {
+				space, err = s.database.RenameGeneralChannel(r.Context(), userID, spaceID, *body.GeneralName)
+			} else {
+				space, err = s.database.RenameSpace(r.Context(), userID, spaceID, body.Name)
+			}
 			if err != nil {
 				writeSpaceError(w, err)
 				return

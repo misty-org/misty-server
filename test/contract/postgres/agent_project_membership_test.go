@@ -112,10 +112,15 @@ func TestAMemberOutsideTheAgentsProjectReadsItsChannelButCantRunIt(t *testing.T)
 	if joined := channelAsSeenBy(t, f, f.carol); joined.ProjectMember == nil || !*joined.ProjectMember || joined.ProjectName == "" {
 		t.Fatalf("the channel once carol is in the Project = member %v, name %q", joined.ProjectMember, joined.ProjectName)
 	}
-	claimed, err := f.database.ClaimAgentQueueEntry(f.ctx, f.carol.ID, f.space.ID, f.channel.ID, thread, waiting.Queued.ID,
-		AgentClaim{ConnectionID: "i.carol"}, conns)
-	if err != nil || !claimed.Lease {
-		t.Fatalf("carol, now in the Project, running the queued message = %+v, %v", claimed, err)
+	if _, err := f.database.ClaimAgentQueueEntry(f.ctx, f.carol.ID, f.space.ID, f.channel.ID, thread, waiting.Queued.ID,
+		AgentClaim{ConnectionID: "i.carol"}, conns); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("project membership permitted takeover: %v", err)
+	}
+	if err := f.database.WithdrawAgentQueueEntry(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, thread, waiting.Queued.ID, conns); err != nil {
+		t.Fatal(err)
+	}
+	if !f.send(t, f.carol, thread, "carol-1", "i.carol", conns).Lease {
+		t.Fatal("carol could not start her own run")
 	}
 
 	if err := f.database.RemoveProjectMember(f.ctx, f.alice.ID, f.space.ID, project, f.carol.ID); err != nil {

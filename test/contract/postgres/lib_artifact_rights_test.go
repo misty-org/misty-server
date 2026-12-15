@@ -187,16 +187,12 @@ func TestLibArtifactInputsAreValidatedBeforeWriting(t *testing.T) {
 	}
 	for _, bad := range []ArtifactCreateInput{
 		{AgentID: "agent\x01"},
-		{ProjectID: strings.Repeat("p", 129)},
 		{ThreadID: "a\x00b"},
 		{MIME: "not a type"},
 		{Path: strings.Repeat("p", 4097)},
 	} {
 		bad.UserID, bad.SpaceID, bad.ID, bad.UploadID = f.crew.ID, f.space.ID, newArtifactID(), upload
 		bad.Name = "x.md"
-		if bad.ProjectID == "" {
-			bad.ProjectID = f.project
-		}
 		if _, err := f.database.CreateArtifact(f.ctx, bad); !errors.Is(err, ErrLibraryInvalid) {
 			t.Fatalf("CreateArtifact(%+v) = %v", bad, err)
 		}
@@ -213,22 +209,15 @@ func TestLibArtifactInputsAreValidatedBeforeWriting(t *testing.T) {
 	}
 }
 
-func TestLibArtifactsKeepTheAgentAndProjectThatMadeThem(t *testing.T) {
+func TestLibArtifactsKeepTheAgentThatMadeThem(t *testing.T) {
 	f := newArtifactsFixture(t, "lib-tags")
 	agent, err := addTestSpaceAgent(f.ctx, f.database, f.crew.ID, f.space.ID, "agent-lib-writer", "Writer")
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, err := f.makeProject(t, f.crew, projectNamed("Launch"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.database.AddProjectMember(f.ctx, f.crew.ID, f.space.ID, project.ID, f.rest.ID, ProjectRoleMember); err != nil {
-		t.Fatal(err)
-	}
 	made, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ID: newArtifactID(),
-		Name: "brief.md", AgentID: agent.AgentID, ProjectID: project.ID, ThreadID: "thread-a", UploadID: f.landedUpload(t, f.crew.ID, "brief")})
-	if err != nil || made.Artifact.AgentID != agent.AgentID || made.Artifact.ProjectID != project.ID {
+		Name: "brief.md", AgentID: agent.AgentID, ThreadID: "thread-a", UploadID: f.landedUpload(t, f.crew.ID, "brief")})
+	if err != nil || made.Artifact.AgentID != agent.AgentID {
 		t.Fatalf("CreateArtifact() = %+v, %v", made, err)
 	}
 	f.create(t, f.crew.ID, "loose.md", "loose")
@@ -240,7 +229,7 @@ func TestLibArtifactsKeepTheAgentAndProjectThatMadeThem(t *testing.T) {
 	if versions := f.versions(t, made.Artifact.ID); versions[0].SavedByAgentID != agent.AgentID || versions[0].SavedByUserID != f.rest.ID {
 		t.Fatalf("newest version = %+v", versions[0])
 	}
-	for _, filter := range []ArtifactFilter{{AgentID: agent.AgentID}, {ProjectID: project.ID}} {
+	for _, filter := range []ArtifactFilter{{AgentID: agent.AgentID}} {
 		page, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, filter)
 		if err != nil || len(page.Artifacts) != 1 || page.Artifacts[0].ID != made.Artifact.ID {
 			t.Fatalf("Artifacts(%+v) = %+v, %v", filter, page, err)
@@ -258,10 +247,8 @@ func TestLibArtifactsKeepTheAgentAndProjectThatMadeThem(t *testing.T) {
 	if !slices.Contains(ids, made.Artifact.ID) || len(ids) != 2 {
 		t.Fatalf("all artifacts = %v", ids)
 	}
-	for _, found := range f.libAll(t, f.owner.ID) {
-		if found.ID == made.Artifact.ID {
-			t.Fatal("someone outside the Project sees its artifact")
-		}
+	if got := f.libAll(t, f.owner.ID); len(got) != 2 {
+		t.Fatalf("another Space member sees %d artifacts, want 2", len(got))
 	}
 }
 

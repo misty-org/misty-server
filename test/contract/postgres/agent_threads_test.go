@@ -158,6 +158,12 @@ func TestAgentThreadsAreReadByWhoeverReadsTheirChannelAndAreAllOpen(t *testing.T
 	if _, err := f.database.DeleteAgentThread(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, closed.ID); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a member who didn't make the thread deleted it: %v", err)
 	}
+	if _, err := f.database.DeleteAgentThread(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, closed.ID); !errors.Is(err, ErrAgentThreadBusy) {
+		t.Fatalf("admin deleted another member's active run: %v", err)
+	}
+	if _, err := f.database.ReleaseAgentLease(f.ctx, closed.ID, "i.bob"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.database.DeleteAgentThread(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, closed.ID); err != nil {
 		t.Fatal(err)
 	}

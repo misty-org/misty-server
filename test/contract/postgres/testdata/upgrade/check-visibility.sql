@@ -1,0 +1,10 @@
+SELECT set_config('app.rls_mode','service',false);
+SELECT 'audience',c.space_id,c.id,c.audience,u.id,misty_can_read_space_conversation(c.id,u.id) FROM space_conversations c CROSS JOIN users u ORDER BY 2,3,5;
+SELECT 'members',space_id,user_id,role FROM space_members ORDER BY 2,3;
+SELECT 'agents',space_id,agent_id,owner_user_id FROM space_agents ORDER BY 2,3;
+SELECT 'messages',id,conversation_id,sender_user_id,md5(content::text) FROM space_messages ORDER BY 2;
+SELECT 'artifacts',a.space_id,a.id,a.name,v.version,v.sha256,md5(v.blob_key),a.created_by FROM space_artifacts a JOIN space_artifact_versions v ON v.artifact_id=a.id ORDER BY 2,3,5;
+SELECT 'threads',id,space_id,channel_id FROM space_agent_threads ORDER BY 2;
+SELECT 'turns',thread_id,id,kind,sender_user_id,runner_user_id,client_nonce,md5(body) FROM space_agent_messages ORDER BY 2,3;
+SELECT 'queue',thread_id,id,sender_user_id,client_nonce,target_device_id,md5(body) FROM space_agent_queue ORDER BY 2,3;
+SELECT 'devices',user_id,device_id,platform,remote_control,is_main FROM account_devices ORDER BY 2,3;

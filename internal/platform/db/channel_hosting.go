@@ -113,10 +113,10 @@ func (db *Database) ChannelDevices(ctx context.Context, userID, spaceID, convers
 		}
 		var defaultDevice sql.NullString
 		var engineID string
-		if err := tx.QueryRowContext(ctx, `SELECT c.default_device_id,COALESCE(a.engine_id,'')
+		if err := tx.QueryRowContext(ctx, `SELECT CASE WHEN c.default_device_user_id=$3 THEN c.default_device_id END,COALESCE(a.engine_id,'')
 			FROM space_conversations c
 			LEFT JOIN space_agents a ON a.space_id=c.space_id AND a.agent_id=c.agent_id
-			WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID).Scan(&defaultDevice, &engineID); err != nil {
+			WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID, userID).Scan(&defaultDevice, &engineID); err != nil {
 			return err
 		}
 		if defaultDevice.Valid {
@@ -135,7 +135,7 @@ func (db *Database) ChannelDevices(ctx context.Context, userID, spaceID, convers
 			JOIN space_members sm ON sm.space_id=$1 AND sm.user_id=d.user_id
 			LEFT JOIN space_channel_hosts h ON h.conversation_id=$2 AND h.user_id=d.user_id AND h.device_id=d.device_id
 			WHERE d.platform IN ('macos', 'windows', 'linux')
-			  AND (d.user_id=$3 OR COALESCE(h.take_runs, false) = true)
+			  AND d.user_id=$3
 			ORDER BY (d.device_id = $4) DESC, (d.user_id = $3) DESC, d.name ASC`,
 			spaceID, conversationID, userID, out.DefaultDeviceID)
 		if err != nil {
@@ -243,7 +243,7 @@ func (db *Database) SetChannelHosting(ctx context.Context, userID, spaceID, conv
 			}
 			threads, err := queueThreadsTx(ctx, tx, `UPDATE space_agent_queue q SET target_refused='hosting_off'
 				FROM space_agent_threads t
-				WHERE q.thread_id=t.id AND t.conversation_id=$1 AND q.target_user_id=$2 AND q.target_device_id=$3
+				WHERE q.thread_id=t.id AND t.channel_id=$1 AND q.target_user_id=$2 AND q.target_device_id=$3
 				  AND q.sender_user_id<>$2 AND q.target_refused IS NULL
 				RETURNING q.thread_id`, conversationID, userID, deviceID)
 			if err != nil {
@@ -257,7 +257,7 @@ func (db *Database) SetChannelHosting(ctx context.Context, userID, spaceID, conv
 		} else {
 			threads, err := queueThreadsTx(ctx, tx, `UPDATE space_agent_queue q SET target_refused=NULL
 				FROM space_agent_threads t
-				WHERE q.thread_id=t.id AND t.conversation_id=$1 AND q.target_user_id=$2 AND q.target_device_id=$3
+				WHERE q.thread_id=t.id AND t.channel_id=$1 AND q.target_user_id=$2 AND q.target_device_id=$3
 				  AND q.target_refused='hosting_off'
 				RETURNING q.thread_id`, conversationID, userID, deviceID)
 			if err != nil {
@@ -310,6 +310,9 @@ func (db *Database) SetChannelDefaultDevice(ctx context.Context, userID, spaceID
 			if err != nil {
 				return err
 			}
+			if hostUserID != userID {
+				return ErrSpaceForbidden
+			}
 			if _, err := tx.ExecContext(ctx, `UPDATE space_conversations SET default_device_id=$2,default_device_user_id=$3 WHERE id=$1`,
 				conversationID, deviceID, hostUserID); err != nil {
 				return err
@@ -325,48 +328,4 @@ func (db *Database) SetChannelDefaultDevice(ctx context.Context, userID, spaceID
 		return ChannelDevicesResult{}, err
 	}
 	return db.ChannelDevices(ctx, userID, spaceID, conversationID)
-}
-
-func channelHostReadyTx(ctx context.Context, tx *sql.Tx, spaceID, conversationID, hostUserID, deviceID string) (bool, error) {
-	var engineID, projectID string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(a.engine_id,''),COALESCE(a.project_id,'')
-		FROM space_conversations c
-		LEFT JOIN space_agents a ON a.space_id=c.space_id AND a.agent_id=c.agent_id
-		WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID).Scan(&engineID, &projectID); err != nil {
-		return false, err
-	}
-	if projectID != "" {
-		ok, err := agentProjectMemberTx(ctx, tx, hostUserID, projectID)
-		if err != nil || !ok {
-			return false, err
-		}
-	}
-	var engines pq.StringArray
-	var online bool
-	if err := tx.QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM device_presence WHERE user_id=$1 AND device_id=$2),
-		COALESCE((SELECT ARRAY_AGG(DISTINCT e) FROM device_presence p, UNNEST(p.ready_engines) e
-			WHERE p.user_id=$1 AND p.device_id=$2), '{}'::text[])`, hostUserID, deviceID).Scan(&online, &engines); err != nil {
-		return false, err
-	}
-	return online && engineInList(engineID, engines), nil
-}
-
-func channelDefaultDeviceTx(ctx context.Context, tx *sql.Tx, spaceID, conversationID string) (string, string, error) {
-	var deviceID, hostUserID sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT c.default_device_id,c.default_device_user_id
-		FROM space_conversations c
-		JOIN space_channel_hosts h ON h.conversation_id=c.id AND h.device_id=c.default_device_id AND h.user_id=c.default_device_user_id
-		WHERE c.id=$1 AND c.space_id=$2 AND h.take_runs=true`, conversationID, spaceID).Scan(&deviceID, &hostUserID)
-	if errors.Is(err, sql.ErrNoRows) || !deviceID.Valid || !hostUserID.Valid {
-		return "", "", nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	ready, err := channelHostReadyTx(ctx, tx, spaceID, conversationID, hostUserID.String, deviceID.String)
-	if err != nil || !ready {
-		return "", "", err
-	}
-	return deviceID.String, hostUserID.String, nil
 }

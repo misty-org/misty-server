@@ -184,15 +184,20 @@ func TestAnAnswerThatCantBeRelayedIsRefusedToItsSender(t *testing.T) {
 	}
 }
 
-func TestAnAnswerForATurnTheHostHoldsGoesToTheRunnersMisty(t *testing.T) {
+func TestAnAnswerGoesOnlyToTheConnectionHoldingTheLease(t *testing.T) {
 	s := NewRealtimeService(nil, "")
 	host := &RealtimeClient{UserID: "ana", Send: make(chan []byte, 4), Done: make(chan struct{}), host: true, eventPrefix: "host."}
 	s.Register(host)
 	app := testRealtimeClient(s, "ana", 4)
+	phone := testRealtimeClient(s, "ana", 4)
+	phone.sessionClient = db.SessionClientPhone
+	if s.Live("ana", phone.ConnectionID) {
+		t.Fatal("a phone cannot own an engine lease")
+	}
 	testRealtimeClient(s, "bo", 4)
 	targets := s.answerTargets(host.ConnectionID)
-	if len(targets) != 1 || targets[0] != app {
-		t.Fatalf("answer for a host-held turn went to %d connections, want ana's Misty alone", len(targets))
+	if len(targets) != 1 || targets[0] != host {
+		t.Fatalf("answer for a host-held turn went to %d connections, want the host alone", len(targets))
 	}
 	if got := s.answerTargets(app.ConnectionID); len(got) != 1 || got[0] != app {
 		t.Fatal("an answer for a turn Misty holds didn't go to that connection")

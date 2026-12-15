@@ -175,25 +175,11 @@ func requireMultiAgentTx(ctx context.Context, tx *sql.Tx, userID, spaceID, agent
 	if agentID == "" {
 		return ErrSpaceInvalid
 	}
-	var owner, visibility string
-	err := tx.QueryRowContext(ctx, `SELECT owner_user_id,visibility FROM space_agents WHERE space_id=$1 AND agent_id=$2 FOR UPDATE`,
-		spaceID, agentID).Scan(&owner, &visibility)
-	if errors.Is(err, sql.ErrNoRows) {
+	// A private definition requires an explicit, authorized visibility change.
+	var public bool
+	err := tx.QueryRowContext(ctx, `SELECT visibility='public' FROM space_agents WHERE space_id=$1 AND agent_id=$2 FOR UPDATE`, spaceID, agentID).Scan(&public)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !public) {
 		return ErrSpaceForbidden
 	}
-	if err != nil {
-		return err
-	}
-	if visibility == VisibilityPublic {
-		return nil
-	}
-	if owner != userID {
-		return ErrSpaceForbidden
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE space_agents SET visibility='public' WHERE space_id=$1 AND agent_id=$2`, spaceID, agentID); err != nil {
-		return err
-	}
-	_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "item.visibility_changed", agentID,
-		map[string]any{"kind": "agent", "visibility": VisibilityPublic})
 	return err
 }

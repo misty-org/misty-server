@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/lib/pq"
 )
 
 const (
@@ -29,8 +31,9 @@ type DeviceLeft struct {
 }
 
 type DeviceOnline struct {
-	App  bool
-	Host bool
+	ReadyHostEngines []string
+	App              bool
+	Host             bool
 }
 
 func (db *Database) EnterDevicePresence(ctx context.Context, userID, deviceID, connectionID, role string) (bool, error) {
@@ -192,8 +195,15 @@ func (db *Database) HostControlTarget(ctx context.Context, userID, deviceID stri
 func (db *Database) DevicesOnline(ctx context.Context, userID string) (map[string]DeviceOnline, error) {
 	online := map[string]DeviceOnline{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT device_id,bool_or(role='app'),bool_or(role='host') FROM device_presence
-			WHERE user_id=$1 GROUP BY device_id`, userID)
+		// Desktop may advertise the same engine while the background host
+		// is signed out. Only a consenting host can run a phone request.
+		rows, err := tx.QueryContext(ctx, `SELECT p.device_id,bool_or(p.role='app'),bool_or(p.role='host'),
+            COALESCE(array_agg(DISTINCT engine ORDER BY engine) FILTER (WHERE engine IS NOT NULL), '{}'::text[])
+            FROM device_presence p
+            LEFT JOIN account_devices d ON d.user_id=p.user_id AND d.device_id=p.device_id
+            LEFT JOIN LATERAL unnest(p.ready_engines) AS engines(engine)
+                ON p.role='host' AND d.remote_control AND d.platform IN ('macos','windows','linux')
+            WHERE p.user_id=$1 GROUP BY p.device_id`, userID)
 		if err != nil {
 			return err
 		}
@@ -201,7 +211,7 @@ func (db *Database) DevicesOnline(ctx context.Context, userID string) (map[strin
 		for rows.Next() {
 			var device string
 			var state DeviceOnline
-			if err := rows.Scan(&device, &state.App, &state.Host); err != nil {
+			if err := rows.Scan(&device, &state.App, &state.Host, pq.Array(&state.ReadyHostEngines)); err != nil {
 				return err
 			}
 			online[device] = state

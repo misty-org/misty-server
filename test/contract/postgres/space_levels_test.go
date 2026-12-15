@@ -89,15 +89,17 @@ func TestSpaceLevelsRiseWithMembersBoosts(t *testing.T) {
 		t.Fatal("an outsider read the Space's boosts")
 	}
 
-	for _, agent := range []string{"agent-a", "agent-b"} {
-		if _, err := addTestSpaceAgent(ctx, database, owner.ID, space.ID, agent, agent); err != nil {
-			t.Fatalf("%s = %v", agent, err)
-		}
+	// The protected main channel already occupies one of these two agent slots.
+	if got := count(t, database, `SELECT count(*) FROM space_agents WHERE space_id=$1 AND origin='orchestrator'`, space.ID); got != 1 {
+		t.Fatalf("main agents = %d", got)
+	}
+	if _, err := addTestSpaceAgent(ctx, database, owner.ID, space.ID, "agent-a", "a"); err != nil {
+		t.Fatalf("second agent = %v", err)
 	}
 	if _, err := addTestSpaceAgent(ctx, database, owner.ID, space.ID, "agent-a", "renamed"); err != nil {
 		t.Fatalf("rename = %v", err)
 	}
-	if _, err := addTestSpaceAgent(ctx, database, friend.ID, space.ID, "agent-c", "c"); !errors.Is(err, ErrSpaceAgentLimit) {
+	if _, err := addTestSpaceAgent(ctx, database, owner.ID, space.ID, "agent-c", "c"); !errors.Is(err, ErrSpaceAgentLimit) {
 		t.Fatalf("third agent = %v", err)
 	}
 

@@ -26,7 +26,7 @@ func (db *Database) CreateSpace(ctx context.Context, userID, name, idempotencyKe
 	}
 	result := &CreateSpaceResult{Space: Space{
 		ID: "space_" + uuid.NewString(), SecurityDomainID: "sd_" + uuid.NewString(),
-		OwnerUserID: userID, Name: name, Role: "owner", MemberCount: 1,
+		OwnerUserID: userID, Name: name, GeneralName: "general", Role: "owner", MemberCount: 1,
 		Permissions: ownerPermissionList(),
 	}}
 	fingerprintDigest := sha256.Sum256([]byte(name))
@@ -76,6 +76,9 @@ func (db *Database) CreateSpace(ctx context.Context, userID, name, idempotencyKe
 			return err
 		}
 		if _, err := defaultChannelCategoryTx(ctx, tx, result.Space.ID); err != nil {
+			return err
+		}
+		if err := ensureMainChannelTx(ctx, tx, result.Space.ID); err != nil {
 			return err
 		}
 		if _, err := recordSpaceEventTx(ctx, tx, result.Space.ID, userID, "space.created", result.Space.ID, map[string]any{"name": name}); err != nil {
@@ -138,6 +141,11 @@ func (db *Database) SpacePeople(ctx context.Context, userID string) ([]SpacePers
 func addSpaceMembershipTx(ctx context.Context, tx *sql.Tx, spaceID, userID, role string) error {
 	if role != "owner" && role != "member" {
 		return ErrSpaceInvalid
+	}
+	if role == "member" {
+		if err := requireSpaceAdmissionTx(ctx, tx, spaceID); err != nil {
+			return err
+		}
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO space_members(space_id,user_id,role) VALUES($1,$2,$3)`, spaceID, userID, role)
 	return err

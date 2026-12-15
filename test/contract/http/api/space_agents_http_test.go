@@ -59,7 +59,8 @@ func TestSpaceAgentRoutesKeepTheAgentsDefinition(t *testing.T) {
 	if err := json.Unmarshal(put.Body.Bytes(), &listed); err != nil {
 		t.Fatal(err)
 	}
-	if listed["agent_id"] != "agent-on-my-computer" || listed["agent_name"] != "Researcher" || listed["owner_user_id"] != owner.ID ||
+	if listed["agent_id"] != "agent-on-my-computer" || listed["agent_name"] != "Researcher" || listed["owner_kind"] != "space" ||
+		listed["owner_user_id"] != "" || listed["owner_name"] != "" || listed["created_by_user_id"] != owner.ID ||
 		listed["space_name"] != "Agents" || listed["instructions"] != "Check the sources." || listed["engine_id"] != "claude" ||
 		listed["revision"] != float64(1) || listed["can_edit"] != true {
 		t.Fatalf("definition = %v", listed)

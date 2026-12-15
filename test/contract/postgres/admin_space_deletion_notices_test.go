@@ -1,8 +1,12 @@
 package db
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,13 +23,36 @@ type adminControlNotice struct {
 
 func adminBulkMembers(t *testing.T, database *Database, spaceID, likeUserID string, n int) []string {
 	t.Helper()
+	// Recreate an oversized pre-ceiling Space rather than bypassing live
+	// admission. Replay both directions inside one isolated test transaction.
+	raw, err := os.ReadFile(filepath.Join(migrationsFolder, "20280929000000_space_member_portraits.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, down, ok := strings.Cut(string(raw), "-- +goose Down")
+	if !ok {
+		t.Fatal("portrait migration missing rollback")
+	}
 	ids := make([]string, n)
 	for index := range ids {
 		ids[index] = uuid.NewString()
 		name := fmt.Sprintf("admin_bulk_%d", index)
 		exec(t, database, `INSERT INTO users(id,email,password_hash,license_id,username)
 			SELECT $1,$2,password_hash,license_id,$3 FROM users WHERE id=$4`, ids[index], name+"@example.com", name, likeUserID)
-		exec(t, database, `INSERT INTO space_members(space_id,user_id,role) VALUES($1,$2,'member')`, spaceID, ids[index])
+	}
+	err = database.SpaceTx(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(down); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO space_members(space_id,user_id,role)
+			SELECT $1,id,'member' FROM unnest($2::text[]) id`, spaceID, pq.Array(ids)); err != nil {
+			return err
+		}
+		_, err := tx.Exec(up)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	return ids
 }

@@ -17,7 +17,7 @@ func loadSpaceMessageReferencesTx(ctx context.Context, tx *sql.Tx, message *Spac
 		return err
 	}
 	message.Artifacts = artifacts
-	rows, err := tx.QueryContext(ctx, `SELECT id,space_id,COALESCE(message_id,''),file_id,upload_id,uploader_user_id,display_name,lifecycle_state,created_at,deleted_at,recover_until FROM space_message_attachments WHERE message_id=$1 AND lifecycle_state='ready' ORDER BY created_at`, message.ID)
+	rows, err := tx.QueryContext(ctx, messageAttachmentSelect+` WHERE a.message_id=$1 AND a.lifecycle_state='ready' ORDER BY a.created_at`, message.ID)
 	if err != nil {
 		return err
 	}
@@ -95,7 +95,7 @@ func (db *Database) updateSpaceMessage(ctx context.Context, userID, spaceID, con
 			}
 			mentionedAgents[span.AgentID] = true
 		}
-		artifacts, err := requireMessageArtifactsTx(ctx, tx, userID, spaceID, artifactIDs)
+		artifacts, err := requireMessageArtifactsTx(ctx, tx, spaceID, artifactIDs)
 		if err != nil {
 			return err
 		}

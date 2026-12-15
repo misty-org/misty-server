@@ -64,7 +64,7 @@ func TestTalkChannelManagersCannotCreateChannelsGrantingWhatTheyLack(t *testing.
 		}
 	}
 	kept, err := f.database.SpaceConversations(f.ctx, f.owner.ID, f.space.ID)
-	if err != nil || len(kept) != 1 || kept[0].ID != quiet.ID {
+	if err != nil || onlyChannelBesideMain(kept, quiet.ID) == nil {
 		t.Fatalf("channels after refused changes = %#v, %v", kept, err)
 	}
 }

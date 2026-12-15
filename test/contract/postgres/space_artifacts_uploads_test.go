@@ -57,7 +57,7 @@ func TestArtifactUploadsAreReusedReleasedAndDeduplicated(t *testing.T) {
 		t.Fatalf("multipart = %+v", got)
 	}
 
-	early := ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
+	early := ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ID: newArtifactID(),
 		Name: "draft.md", UploadID: first.Upload.ID}
 	if _, err := f.database.CreateArtifact(f.ctx, early); !errors.Is(err, ErrArtifactUploadIncomplete) {
 		t.Fatalf("an artifact from an upload that hasn't landed = %v", err)
@@ -92,7 +92,7 @@ func TestArtifactUploadsAreReusedReleasedAndDeduplicated(t *testing.T) {
 	if key, err := f.database.ArtifactUploadObject(f.ctx, f.rest.ID, f.space.ID, pending.Upload.ID); err != nil || key != made.Artifact.BlobKey {
 		t.Fatalf("the object of content already on the server = %q, %v, want %q", key, err, made.Artifact.BlobKey)
 	}
-	twin, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.rest.ID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
+	twin, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.rest.ID, SpaceID: f.space.ID, ID: newArtifactID(),
 		Name: "twin.md", UploadID: pending.Upload.ID})
 	if err != nil || twin.Artifact.BlobKey != made.Artifact.BlobKey {
 		t.Fatalf("the same content stored twice: %+v, %v", twin, err)
@@ -117,7 +117,7 @@ func TestRejectedArtifactUploadsGiveBackTheirRoom(t *testing.T) {
 	if err := f.database.RejectArtifactUpload(f.ctx, f.crew.ID, f.space.ID, start.Upload.ID); err != nil {
 		t.Fatalf("rejecting twice = %v", err)
 	}
-	lost := ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
+	lost := ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ID: newArtifactID(),
 		Name: "lost.md", UploadID: start.Upload.ID}
 	if _, err := f.database.CreateArtifact(f.ctx, lost); !errors.Is(err, ErrArtifactUploadIncomplete) {
 		t.Fatalf("an artifact from a rejected upload = %v", err)
@@ -182,7 +182,7 @@ func TestMessagesCarryOnlyTheirSpacesArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(message.Artifacts) != 2 || message.Artifacts[0].ID != notes.ID || message.Artifacts[1].Name != "plan.md" || message.Artifacts[1].MIME != "text/markdown" || message.Artifacts[1].ProjectID != f.project || message.Artifacts[1].Size != int64(len("the plan")) {
+	if len(message.Artifacts) != 2 || message.Artifacts[0].ID != notes.ID || message.Artifacts[1].Name != "plan.md" || message.Artifacts[1].MIME != "text/markdown" || message.Artifacts[1].Size != int64(len("the plan")) {
 		t.Fatalf("message artifacts = %+v", message.Artifacts)
 	}
 	other := createTestSpace(t, f.database, f.ctx, f.stranger.ID, "Other")

@@ -49,7 +49,7 @@ func TestOneTurnRunsAtATimeAndTheQueueWaitsForIt(t *testing.T) {
 	if runner, err := f.database.AnswerAgentRequest(f.ctx, f.bob.ID, thread); err != nil || runner != "i.bob" {
 		t.Fatalf("the sender's answer reached %q, %v; want the runner's connection", runner, err)
 	}
-	if runner, err := f.database.AnswerAgentRequest(f.ctx, f.alice.ID, thread); err != nil || runner != "i.bob" {
+	if runner, err := f.database.AnswerAgentRequest(f.ctx, f.alice.ID, thread); !errors.Is(err, ErrSpaceForbidden) || runner != "" {
 		t.Fatalf("a member who may approve agent actions answered to %q, %v", runner, err)
 	}
 	if _, err := f.database.AnswerAgentRequest(f.ctx, f.carol.ID, thread); !errors.Is(err, ErrSpaceForbidden) {
@@ -78,12 +78,17 @@ func TestOneTurnRunsAtATimeAndTheQueueWaitsForIt(t *testing.T) {
 	delete(conns, "i.alice")
 	conns["i.alice-laptop"] = f.alice.ID
 	if _, err := f.database.ClaimAgentQueueEntry(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, waiting.Queued.ID,
-		AgentClaim{ConnectionID: "i.bob"}, conns); !errors.Is(err, ErrAgentSenderOnline) {
+		AgentClaim{ConnectionID: "i.bob"}, conns); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("someone took over a message whose sender is online: %v", err)
 	}
 	delete(conns, "i.alice-laptop")
-	claimed, err := f.database.ClaimAgentQueueEntry(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, waiting.Queued.ID,
-		AgentClaim{ConnectionID: "i.bob"}, conns)
+	if _, err := f.database.ClaimAgentQueueEntry(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, waiting.Queued.ID,
+		AgentClaim{ConnectionID: "i.bob"}, conns); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("offline sender's prompt was taken over: %v", err)
+	}
+	conns["i.alice-laptop"] = f.alice.ID
+	claimed, err := f.database.ClaimAgentQueueEntry(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, thread, waiting.Queued.ID,
+		AgentClaim{ConnectionID: "i.alice-laptop"}, conns)
 	if err != nil || !claimed.Lease || claimed.Message.SenderUserID != f.alice.ID || claimed.Message.ClientNonce != "alice-1" ||
 		string(claimed.Message.Body) != string(bodyFor("alice-1")) {
 		t.Fatalf("Run it here = %+v, %v", claimed, err)
@@ -94,8 +99,8 @@ func TestOneTurnRunsAtATimeAndTheQueueWaitsForIt(t *testing.T) {
 	if _, err := f.database.StopAgentTurn(f.ctx, f.carol.ID, thread); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a member who neither sent nor runs the turn stopped it: %v", err)
 	}
-	if stopper, err := f.database.StopAgentTurn(f.ctx, f.alice.ID, thread); err != nil || stopper != "i.bob" {
-		t.Fatalf("the sender of a taken-over turn stopping it reached %q, %v", stopper, err)
+	if stopper, err := f.database.StopAgentTurn(f.ctx, f.alice.ID, thread); err != nil || stopper != "i.alice-laptop" {
+		t.Fatalf("the sender of a queued turn stopping it reached %q, %v", stopper, err)
 	}
 
 	conns["i.alice"] = f.alice.ID
@@ -103,7 +108,7 @@ func TestOneTurnRunsAtATimeAndTheQueueWaitsForIt(t *testing.T) {
 	if behind.Queued == nil {
 		t.Fatalf("a message sent during the claimed run = %+v", behind)
 	}
-	if released, err := f.database.ReleaseAgentLease(f.ctx, thread, "i.bob"); err != nil || !released {
+	if released, err := f.database.ReleaseAgentLease(f.ctx, thread, "i.alice-laptop"); err != nil || !released {
 		t.Fatalf("closing the runner's connection released %v, %v", released, err)
 	}
 	if _, err := f.database.ClaimAgentQueueEntry(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, thread, behind.Queued.ID,
@@ -148,14 +153,17 @@ func TestTheSessionMovesOnOnlyFromTheVersionItWasRead(t *testing.T) {
 	if version, err := f.database.PutAgentThreadSession(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread, write); err != nil || version != 2 {
 		t.Fatalf("the next session = %d, %v", version, err)
 	}
-	session, err := f.database.AgentThreadSession(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, thread)
+	session, err := f.database.AgentThreadSession(f.ctx, f.bob.ID, f.space.ID, f.channel.ID, thread)
 	if err != nil || session.Version != 2 || string(session.Body) != string(bodyFor("session two")) {
 		t.Fatalf("the session read back = %+v, %v", session, err)
 	}
 	if stored := text(t, f.database, `SELECT encode(session_state,'escape') FROM space_agent_threads WHERE id=$1`, thread); strings.Contains(stored, "session two") {
 		t.Fatalf("the session is kept as %q, want it encrypted at rest", stored)
 	}
-	if read, err := f.database.AgentThreadSession(f.ctx, f.carol.ID, f.space.ID, f.channel.ID, thread); err != nil || read.Version != 2 {
+	if admin, err := f.database.AgentThreadSession(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, thread); err != nil || admin.Body != nil {
+		t.Fatalf("admin accessed another sender’s session: %v", err)
+	}
+	if read, err := f.database.AgentThreadSession(f.ctx, f.carol.ID, f.space.ID, f.channel.ID, thread); err != nil || read.Version != 2 || read.Body != nil {
 		t.Fatalf("a member who reads the channel read the session = %+v, %v", read, err)
 	}
 	if _, err := f.database.AgentThreadSession(f.ctx, f.outsider(t).ID, f.space.ID, f.channel.ID, thread); !errors.Is(err, ErrSpaceForbidden) {

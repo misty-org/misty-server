@@ -209,13 +209,21 @@ func TestAttackForgedInternalAndCrossSiteCalls(t *testing.T) {
 	for _, path := range []string{
 		"/internal/agent-runtime/runs/run_00000000-0000-0000-0000-000000000000/events",
 		"/internal/agent-runtime/runs/run_00000000-0000-0000-0000-000000000000/complete",
-		"/mcp",
 	} {
 		response := user.do(http.MethodPost, path, map[string]string{"tool": "space.delete"}, map[string]string{
 			"X-Misty-Agent-Timestamp": "1", "X-Misty-Agent-Signature": "00", "Idempotency-Key": "forged",
 		})
 		if response.Code != http.StatusNotFound {
 			t.Fatalf("forged %s = %d %s", path, response.Code, response.Body.String())
+		}
+	}
+	for _, path := range []string{"/mcp", "/spaces/space_00000000-0000-0000-0000-000000000000/mcp"} {
+		response := user.do(http.MethodPost, path, map[string]string{"tool": "space.delete"}, map[string]string{
+			"X-Misty-Agent-Timestamp": "1", "X-Misty-Agent-Signature": "00", "Idempotency-Key": "forged",
+		})
+		challenge := response.Header().Get("WWW-Authenticate")
+		if response.Code != http.StatusUnauthorized || !strings.HasPrefix(challenge, "Bearer ") || !strings.Contains(challenge, "/.well-known/oauth-protected-resource") {
+			t.Fatalf("expected OAuth challenge at %s, got %d %q", path, response.Code, challenge)
 		}
 	}
 	for _, headers := range []map[string]string{

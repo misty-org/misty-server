@@ -170,6 +170,22 @@ func (s *SpacesService) SpaceInvitationToken() http.HandlerFunc {
 	}
 }
 
+func (s *SpacesService) InvitationStatus() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		userID, ok := authenticatedUser(w, r, s.database)
+		if !ok {
+			return
+		}
+		status, err := s.database.ConsumedInvitationStatus(r.Context(), userID, security.HashToken(chi.URLParam(r, "token")))
+		if err != nil {
+			writeSpaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, status)
+	}
+}
+
 func (s *SpacesService) SpaceInvitationResponse() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)

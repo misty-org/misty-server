@@ -7,11 +7,12 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/test/testkit"
 )
 
 func testRealtimeClient(s *RealtimeService, user string, capacity int) *RealtimeClient {
-	c := &RealtimeClient{UserID: user, Send: make(chan []byte, capacity), Done: make(chan struct{})}
+	c := &RealtimeClient{sessionClient: db.SessionClientDesktop, UserID: user, Send: make(chan []byte, capacity), Done: make(chan struct{})}
 	s.Register(c)
 	return c
 }

@@ -43,10 +43,25 @@ func (s *Server) MountHandlers() error {
 	}
 
 	s.mountPublicRoutes("/v1", deps)
+	s.mountMCPOAuthRoutes()
 	s.Router.Get("/health", deps.health)
 	s.mountOperationalRoutes(deps)
 
 	return nil
+}
+
+func (s *Server) mountMCPOAuthRoutes() {
+	mcpOAuth := api.NewMCPOAuthService(s.Database, s.Realtime)
+	s.Router.Get("/.well-known/oauth-protected-resource", mcpOAuth.ProtectedResourceMetadata())
+	s.Router.Get("/.well-known/oauth-authorization-server", mcpOAuth.AuthorizationServerMetadata())
+	s.Router.Post("/oauth/register", mcpOAuth.RegisterClient())
+	s.Router.MethodFunc(http.MethodGet, "/oauth/authorize", mcpOAuth.Authorize())
+	s.Router.MethodFunc(http.MethodPost, "/oauth/authorize", mcpOAuth.Authorize())
+	s.Router.Post("/oauth/token", mcpOAuth.Token())
+	s.Router.MethodFunc(http.MethodGet, "/mcp", mcpOAuth.MCPStreamableHTTP())
+	s.Router.MethodFunc(http.MethodPost, "/mcp", mcpOAuth.MCPStreamableHTTP())
+	s.Router.MethodFunc(http.MethodGet, "/spaces/{spaceID}/mcp", mcpOAuth.MCPStreamableHTTP())
+	s.Router.MethodFunc(http.MethodPost, "/spaces/{spaceID}/mcp", mcpOAuth.MCPStreamableHTTP())
 }
 
 func (s *Server) mountRequestMiddleware() error {

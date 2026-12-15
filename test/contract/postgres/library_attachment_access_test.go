@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -155,5 +156,47 @@ func TestUploadsNeedTheRightToUploadWhereTheyGo(t *testing.T) {
 	if _, err := f.database.CreateLibraryUpload(f.ctx, f.owner.ID, f.space.ID, UploadPurposeChatAttachment, "short.txt", "text/plain", 5,
 		"abc", "library/short", "token-short", time.Now().Add(time.Hour)); !errors.Is(err, ErrLibraryInvalid) {
 		t.Fatalf("an upload with a short digest error = %v, want ErrLibraryInvalid", err)
+	}
+}
+
+func TestSpaceMessageAttachmentMetadataFollowsVisibleMessage(t *testing.T) {
+	f := newRolesFixture(t, "message-attachment-media")
+	channel := f.privateChannel(t)
+	digest := strings.Repeat("d", 64)
+	upload, err := f.database.CreateLibraryUpload(f.ctx, f.owner.ID, f.space.ID, UploadPurposeChatAttachment, "photo.png", "application/octet-stream", 42, digest, "library/photo.png", "token-photo", time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.database.SetLibraryUploadState(f.ctx, f.owner.ID, f.space.ID, upload.ID, "token-photo", "initiated", "uploaded_unverified"); err != nil {
+		t.Fatal(err)
+	}
+	file, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, upload.ID, "token-photo", 42, digest, "image/png", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(attachments []MessageAttachment) {
+		t.Helper()
+		if len(attachments) != 1 {
+			t.Fatal(attachments)
+		}
+		raw, err := json.Marshal(attachments[0])
+		if err != nil || !strings.Contains(string(raw), `"mime_type":"image/png"`) || !strings.Contains(string(raw), `"size_bytes":42`) || strings.Contains(string(raw), "library/photo.png") {
+			t.Fatalf("attachment %s, %v", raw, err)
+		}
+	}
+	check([]MessageAttachment{*file.Attachment})
+	sent, _, err := f.database.TestingCreateSpaceConversationMessageWithReferences(f.ctx, f.owner.ID, f.space.ID, channel.ID, []MessageSpan{{Type: "text", Text: "look"}}, nil, []string{file.Attachment.ID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(sent.Attachments)
+	history, err := f.database.SpaceConversationMessages(f.ctx, f.crew.ID, f.space.ID, channel.ID, 0, 10)
+	if err != nil || len(history) != 1 {
+		t.Fatal(history, err)
+	}
+	check(history[0].Attachments)
+	hidden, _ := f.database.SpaceConversationMessages(f.ctx, f.rest.ID, f.space.ID, channel.ID, 0, 10)
+	if len(hidden) != 0 {
+		t.Fatal("private attachment metadata exposed")
 	}
 }

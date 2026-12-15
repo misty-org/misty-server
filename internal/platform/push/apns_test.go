@@ -152,6 +152,9 @@ func TestAppleRequestsForEachDelivery(t *testing.T) {
 		t.Fatalf("start %s %s", start.PushType, start.Payload)
 	}
 	attributes := aps["attributes"].(map[string]any)
+	if aps["attributes-type"] != "MistyTurnActivityAttributes" || attributes["threadId"] != "thr_1" || attributes["channelId"] != "chn_1" || attributes["spaceId"] != "spc_1" || attributes["thread"] != "Pricing audit" || attributes["mark"] != "S" {
+		t.Fatalf("ActivityKit attributes %v", attributes)
+	}
 	if attributes["agent"] != "Scout" || attributes["route"] != "space/spc_1/c/chn_1/t/thr_1" {
 		t.Fatalf("attributes %v", attributes)
 	}
@@ -161,8 +164,20 @@ func TestAppleRequestsForEachDelivery(t *testing.T) {
 		t.Fatalf("update %s", update.Payload)
 	}
 	state := aps["content-state"].(map[string]any)
+	if state["state"] != "working" || state["startedAt"] != float64(now.UnixMilli()) {
+		t.Fatalf("ActivityKit state %v", state)
+	}
 	if state["code"] != "turn.running" || state["doing"] != "Reading files" {
 		t.Fatalf("content-state %v", state)
+	}
+	waiting, _ := New(TurnWaiting, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", At: now})
+	action, err := BuildAppleRequest("com.mistysys.mobile", db.PushKindAPNsActivity, waiting, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(action.Payload, &payload)
+	if payload["aps"].(map[string]any)["content-state"].(map[string]any)["state"] != "waiting" {
+		t.Fatal("missing waiting state")
 	}
 	finished, _ := New(TurnFinished, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", Agent: "Scout", At: now})
 	end, _ := BuildAppleRequest("com.mistysys.mobile", db.PushKindAPNsActivity, finished, now)

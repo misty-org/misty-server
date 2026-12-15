@@ -136,12 +136,13 @@ func TestAssigningRolesShowsOnTheMember(t *testing.T) {
 	ana.Invite(space, ben)
 	crew := role(ana, space, "Crew")
 	var member struct {
-		UserID  string   `json:"user_id"`
-		RoleIDs []string `json:"role_ids"`
+		PortraitSlot *int     `json:"portrait_slot"`
+		UserID       string   `json:"user_id"`
+		RoleIDs      []string `json:"role_ids"`
 	}
 	ana.Do(http.MethodPut, "/v1/spaces/"+space+"/members/"+ben.ID+"/roles", map[string]any{"role_ids": []string{crew}}).
 		Want(http.StatusOK).Decode(&member)
-	if len(member.RoleIDs) != 1 || member.RoleIDs[0] != crew {
+	if member.PortraitSlot == nil || *member.PortraitSlot != 1 || len(member.RoleIDs) != 1 || member.RoleIDs[0] != crew {
 		t.Fatalf("assigned roles %+v", member)
 	}
 	ana.Do(http.MethodPut, "/v1/spaces/"+space+"/members/"+ben.ID+"/roles", map[string]any{"role_ids": []string{"role_missing"}}).

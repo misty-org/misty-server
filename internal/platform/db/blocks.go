@@ -56,6 +56,9 @@ func (db *Database) Block(ctx context.Context, userID, otherID string) error {
 		return ErrSpaceInvalid
 	}
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := lockSocialActorsTx(ctx, tx, userID, otherID); err != nil {
+			return err
+		}
 		if ok, err := activeUserIDTx(ctx, tx, otherID); err != nil {
 			return err
 		} else if !ok {
@@ -64,12 +67,30 @@ func (db *Database) Block(ctx context.Context, userID, otherID string) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO user_blocks(blocker_id,blocked_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, userID, otherID); err != nil {
 			return err
 		}
+		if err := disconnectSocialPairTx(ctx, tx, userID, otherID); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE personal_library_grants SET revoked_at=now()
+ WHERE revoked_at IS NULL AND ((owner_id=$1 AND recipient_id=$2) OR (owner_id=$2 AND recipient_id=$1))`, userID, otherID)
+		if err != nil {
+			return err
+		}
+		if changed, err := res.RowsAffected(); err != nil {
+			return err
+		} else if changed != 0 {
+			if err := socialNoticeTx(ctx, tx, []string{userID, otherID}, "library.changed", ""); err != nil {
+				return err
+			}
+		}
 		return announceDirectsBetweenTx(ctx, tx, userID, otherID)
 	})
 }
 
 func (db *Database) Unblock(ctx context.Context, userID, otherID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := lockSocialActorsTx(ctx, tx, userID, otherID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM user_blocks WHERE blocker_id=$1 AND blocked_id=$2`, userID, otherID); err != nil {
 			return err
 		}

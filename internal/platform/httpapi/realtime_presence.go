@@ -6,7 +6,10 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"time"
+
+	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
 func (s *RealtimeService) HandleClientMessage(client *RealtimeClient, payload []byte) {
@@ -222,6 +225,20 @@ type PresenceViewer struct {
 	ItemID string `json:"item_id,omitempty"`
 }
 
+func presenceThreadID(itemID string) string {
+	if idx := strings.LastIndex(itemID, "/"); idx >= 0 && idx+1 < len(itemID) {
+		return itemID[idx+1:]
+	}
+	return itemID
+}
+
+func presenceItemRoot(itemID string) string {
+	if idx := strings.Index(itemID, "/"); idx > 0 {
+		return itemID[:idx]
+	}
+	return itemID
+}
+
 func (s *RealtimeService) broadcastPresence(spaceID string) {
 	s.Mu.RLock()
 	viewers := s.Viewers[spaceID]
@@ -258,28 +275,42 @@ func (s *RealtimeService) broadcastPresence(spaceID string) {
 	}
 
 	threadReaders := map[string]map[string]bool{}
+	hasChannelPlace := false
+	hasProjectPlace := false
+	hasFilePlace := false
 	for _, viewer := range presenceViewers {
-		if viewer.Place == "thread" && viewer.ItemID != "" {
-			if _, seen := threadReaders[viewer.ItemID]; !seen {
-				allowed := map[string]bool{}
-				if readers, err := s.readersOf(viewer.ItemID); err == nil {
-					for _, uid := range readers {
-						allowed[uid] = true
+		switch viewer.Place {
+		case "thread":
+			if viewer.ItemID != "" {
+				if _, seen := threadReaders[viewer.ItemID]; !seen {
+					allowed := map[string]bool{}
+					bareThreadID := presenceThreadID(viewer.ItemID)
+					if readers, err := s.readersOf(bareThreadID); err == nil {
+						for _, uid := range readers {
+							allowed[uid] = true
+						}
 					}
+					threadReaders[viewer.ItemID] = allowed
 				}
-				threadReaders[viewer.ItemID] = allowed
+			}
+		case "channel":
+			if viewer.ItemID != "" {
+				hasChannelPlace = true
+			}
+		case "project":
+			if viewer.ItemID != "" {
+				hasProjectPlace = true
+			}
+		case "file":
+			if viewer.ItemID != "" {
+				hasFilePlace = true
 			}
 		}
 	}
 
 	channelReadersByRecipient := map[string]map[string]bool{}
-	hasChannelPlace := false
-	for _, viewer := range presenceViewers {
-		if viewer.Place == "channel" && viewer.ItemID != "" {
-			hasChannelPlace = true
-			break
-		}
-	}
+	projectReadersByRecipient := map[string]map[string]bool{}
+	fileReadersByRecipient := map[string]map[string]bool{}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -296,17 +327,59 @@ func (s *RealtimeService) broadcastPresence(spaceID string) {
 				channelReadersByRecipient[client.UserID] = allowed
 			}
 		}
+		if hasProjectPlace && s.database != nil {
+			if _, loaded := projectReadersByRecipient[client.UserID]; !loaded {
+				allowed := map[string]bool{}
+				if projects, err := s.database.SpaceProjects(ctx, client.UserID, spaceID); err == nil {
+					for _, project := range projects {
+						allowed[project.ID] = true
+					}
+				}
+				projectReadersByRecipient[client.UserID] = allowed
+			}
+		}
+		if hasFilePlace && s.database != nil {
+			if _, loaded := fileReadersByRecipient[client.UserID]; !loaded {
+				allowed := map[string]bool{}
+				if notes, err := s.database.AccessibleSpaceNotes(ctx, client.UserID, spaceID); err == nil {
+					for _, note := range notes {
+						allowed[note.ID] = true
+					}
+				}
+				if page, err := s.database.Artifacts(ctx, client.UserID, spaceID, db.ArtifactFilter{Limit: db.MaxArtifactPage}); err == nil && page != nil {
+					for _, artifact := range page.Artifacts {
+						allowed[artifact.ID] = true
+					}
+				}
+				fileReadersByRecipient[client.UserID] = allowed
+			}
+		}
 		filtered := make([]PresenceViewer, 0, len(presenceViewers))
 		for _, viewer := range presenceViewers {
 			v := viewer
 			if v.UserID != client.UserID {
-				if v.Place == "thread" && v.ItemID != "" {
-					if !threadReaders[v.ItemID][client.UserID] {
+				switch v.Place {
+				case "thread":
+					if v.ItemID != "" && !threadReaders[v.ItemID][client.UserID] {
 						v.Place, v.ItemID = "", ""
 					}
-				} else if v.Place == "channel" && v.ItemID != "" {
-					if !channelReadersByRecipient[client.UserID][v.ItemID] {
+				case "channel":
+					if v.ItemID != "" && !channelReadersByRecipient[client.UserID][v.ItemID] {
 						v.Place, v.ItemID = "", ""
+					}
+				case "project":
+					if v.ItemID != "" {
+						allowed := projectReadersByRecipient[client.UserID]
+						if !allowed[v.ItemID] && !allowed[presenceItemRoot(v.ItemID)] {
+							v.Place, v.ItemID = "", ""
+						}
+					}
+				case "file":
+					if v.ItemID != "" {
+						allowed := fileReadersByRecipient[client.UserID]
+						if !allowed[v.ItemID] && !allowed[presenceItemRoot(v.ItemID)] {
+							v.Place, v.ItemID = "", ""
+						}
 					}
 				}
 			}

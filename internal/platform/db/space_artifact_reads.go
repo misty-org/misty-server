@@ -16,12 +16,10 @@ func (db *Database) Artifacts(ctx context.Context, userID, spaceID string, filte
 	if limit < 1 || limit > MaxArtifactPage {
 		return nil, ErrLibraryInvalid
 	}
-	query := artifactSelect + ` WHERE a.space_id=$1 AND EXISTS(SELECT 1 FROM project_members pm
-		JOIN space_members sm ON sm.space_id=pm.space_id AND sm.user_id=pm.user_id
-		WHERE pm.project_id=a.project_id AND pm.user_id=$2)`
-	args := []any{spaceID, userID}
+	query := artifactSelect + ` WHERE a.space_id=$1`
+	args := []any{spaceID}
 	for _, tag := range []struct{ column, value string }{
-		{"a.agent_id", filter.AgentID}, {"a.thread_id", filter.ThreadID}, {"a.project_id", filter.ProjectID},
+		{"a.agent_id", filter.AgentID}, {"a.thread_id", filter.ThreadID},
 	} {
 		if tag.value == "" {
 			continue
@@ -141,7 +139,6 @@ func (db *Database) ArtifactContent(ctx context.Context, userID, spaceID, artifa
 
 type MessageArtifact struct {
 	ID             string `json:"id"`
-	ProjectID      string `json:"project_id"`
 	Name           string `json:"name"`
 	MIME           string `json:"mime"`
 	Size           int64  `json:"size"`
@@ -153,7 +150,7 @@ func messageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []s
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.project_id,a.name,a.mime,v.byte_size,a.current_version
+	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.name,a.mime,v.byte_size,a.current_version
 		FROM unnest($2::text[]) WITH ORDINALITY AS n(id,ord)
 		JOIN space_artifacts a ON a.id=n.id AND a.space_id=$1
 		JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version
@@ -164,7 +161,7 @@ func messageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []s
 	defer rows.Close()
 	for rows.Next() {
 		var item MessageArtifact
-		if err := rows.Scan(&item.ID, &item.ProjectID, &item.Name, &item.MIME, &item.Size, &item.CurrentVersion); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.MIME, &item.Size, &item.CurrentVersion); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
@@ -172,7 +169,7 @@ func messageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []s
 	return out, rows.Err()
 }
 
-func requireMessageArtifactsTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, ids []string) ([]MessageArtifact, error) {
+func requireMessageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []string) ([]MessageArtifact, error) {
 	for _, id := range ids {
 		if !ValidArtifactID(id) {
 			return nil, ErrSpaceInvalid
@@ -184,15 +181,6 @@ func requireMessageArtifactsTx(ctx context.Context, tx *sql.Tx, userID, spaceID 
 	}
 	if len(found) != len(ids) {
 		return nil, ErrSpaceInvalid
-	}
-	for _, item := range found {
-		sees, err := userSeesProjectTx(ctx, tx, spaceID, userID, item.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		if !sees {
-			return nil, ErrSpaceInvalid
-		}
 	}
 	return found, nil
 }

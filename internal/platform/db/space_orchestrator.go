@@ -13,8 +13,7 @@ import (
 )
 
 const (
-	defaultOrchestratorName         = "Core"
-	defaultOrchestratorInstructions = "You are Core, this Space's shared companion. Remember what teammates share, plan work clearly, delegate tasks to synced agent channels, and keep everyone in sync."
+	defaultOrchestratorInstructions = "You are main, this Space's shared agent. Remember what teammates share, plan work clearly, delegate tasks to synced agent channels, and keep everyone in sync."
 	defaultCoreAppearance           = `{"eyes":"sparkle","mouth":"smile","color":"blue","accessory":"headphones"}`
 )
 
@@ -31,6 +30,7 @@ type SpaceOrchestrator struct {
 	Appearance     json.RawMessage `json:"appearance"`
 	Skills         []string        `json:"skills"`
 	Enabled        bool            `json:"enabled"`
+	CanEdit        bool            `json:"can_edit"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`
 }
@@ -43,9 +43,19 @@ type SpaceOrchestratorPatch struct {
 	Appearance   *json.RawMessage `json:"appearance"`
 	Skills       *[]string        `json:"skills"`
 	Enabled      *bool            `json:"enabled"`
-	ChannelID    *string          `json:"conversation_id"`
-	AgentID      *string          `json:"agent_id"`
 	VoiceTurns   *int             `json:"voice_turns_per_day"`
+}
+
+func (patch SpaceOrchestratorPatch) changesDefinition() bool {
+	return patch.Name != nil || patch.Instructions != nil || patch.ContextText != nil || patch.Appearance != nil || patch.Skills != nil
+}
+
+func (patch SpaceOrchestratorPatch) changesSpaceSettings() bool {
+	return patch.VoiceID != nil || patch.VoiceTurns != nil || patch.Enabled != nil
+}
+
+func canEditMainAgentTx(ctx context.Context, tx *sql.Tx, access *memberAccess, spaceID, agentID, userID string) (bool, error) {
+	return canEditSpaceAgent(access), nil
 }
 
 const spaceOrchestratorColumns = `space_id,COALESCE(conversation_id,''),COALESCE(agent_id,''),name,instructions,context_text,COALESCE(voice_id,''),appearance,skills,enabled,created_at,updated_at,voice_key_sealed IS NOT NULL,voice_turns_per_day`
@@ -74,64 +84,52 @@ func scanSpaceOrchestrator(row interface{ Scan(...any) error }, out *SpaceOrches
 func (db *Database) GetOrInitSpaceOrchestrator(ctx context.Context, userID, spaceID string) (*SpaceOrchestrator, error) {
 	out := &SpaceOrchestrator{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
+		access, err := memberAccessTx(ctx, tx, spaceID, userID)
+		if err != nil {
 			return err
 		}
-		err := scanSpaceOrchestrator(
+		if err := ensureMainChannelTx(ctx, tx, spaceID); err != nil {
+			return err
+		}
+		if err := scanSpaceOrchestrator(
 			tx.QueryRowContext(ctx, `SELECT `+spaceOrchestratorColumns+` FROM space_orchestrators WHERE space_id=$1`, spaceID),
 			out,
-		)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		); err != nil {
 			return err
 		}
-		return initSpaceOrchestratorTx(ctx, tx, userID, spaceID, out)
+		out.CanEdit, err = canEditMainAgentTx(ctx, tx, access, spaceID, out.AgentID, userID)
+		return err
 	})
 	return out, err
 }
 
-func initSpaceOrchestratorTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, out *SpaceOrchestrator) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_orchestrators(
-			space_id,conversation_id,agent_id,name,instructions,enabled,voice_id
-		) VALUES($1,NULL,'',$2,$3,FALSE,'')
-		ON CONFLICT (space_id) DO NOTHING`,
-		spaceID, defaultOrchestratorName, defaultOrchestratorInstructions,
-	); err != nil {
-		return err
-	}
-
-	return scanSpaceOrchestrator(
-		tx.QueryRowContext(ctx, `SELECT `+spaceOrchestratorColumns+` FROM space_orchestrators WHERE space_id=$1`, spaceID),
-		out,
-	)
-}
-
 func (db *Database) UpdateSpaceOrchestrator(ctx context.Context, userID, spaceID string, patch SpaceOrchestratorPatch) (*SpaceOrchestrator, error) {
-	if patch.VoiceTurns != nil {
-		if *patch.VoiceTurns < 0 || *patch.VoiceTurns > 1000 {
-			return nil, ErrSpaceInvalid
-		}
-		if err := db.RequireSpacePermission(ctx, userID, spaceID, spaces.PermissionAdministrator); err != nil {
-			return nil, err
-		}
+	if patch.VoiceTurns != nil && (*patch.VoiceTurns < 0 || *patch.VoiceTurns > 1000) {
+		return nil, ErrSpaceInvalid
 	}
 	out := &SpaceOrchestrator{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
+		access, err := memberAccessTx(ctx, tx, spaceID, userID)
+		if err != nil {
 			return err
 		}
-		err := scanSpaceOrchestrator(
+		if err := ensureMainChannelTx(ctx, tx, spaceID); err != nil {
+			return err
+		}
+		if err := scanSpaceOrchestrator(
 			tx.QueryRowContext(ctx, `SELECT `+spaceOrchestratorColumns+` FROM space_orchestrators WHERE space_id=$1 FOR UPDATE`, spaceID),
 			out,
-		)
-		if errors.Is(err, sql.ErrNoRows) {
-			if err := initSpaceOrchestratorTx(ctx, tx, userID, spaceID, out); err != nil {
-				return err
-			}
-		} else if err != nil {
+		); err != nil {
 			return err
+		}
+		if out.CanEdit, err = canEditMainAgentTx(ctx, tx, access, spaceID, out.AgentID, userID); err != nil {
+			return err
+		}
+		if patch.changesDefinition() && !out.CanEdit {
+			return ErrSpaceForbidden
+		}
+		if patch.changesSpaceSettings() && !access.base.Has(spaces.PermissionAdministrator) {
+			return ErrSpaceForbidden
 		}
 
 		if patch.Name != nil {
@@ -181,12 +179,6 @@ func (db *Database) UpdateSpaceOrchestrator(ctx context.Context, userID, spaceID
 			out.Enabled = *patch.Enabled
 		}
 
-		if patch.ChannelID != nil && patch.AgentID != nil {
-			if err := bindOrchestratorChannelTx(ctx, tx, userID, spaceID, *patch.ChannelID, *patch.AgentID, out); err != nil {
-				return err
-			}
-		}
-
 		if patch.VoiceTurns != nil {
 			out.VoiceTurns = *patch.VoiceTurns
 		}
@@ -215,33 +207,6 @@ func (db *Database) UpdateSpaceOrchestrator(ctx context.Context, userID, spaceID
 		return err
 	})
 	return out, err
-}
-
-func bindOrchestratorChannelTx(ctx context.Context, tx *sql.Tx, userID, spaceID, channelID, agentID string, out *SpaceOrchestrator) error {
-	if out.ConversationID != "" && out.ConversationID != channelID {
-		var live bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_conversations
-			WHERE id=$1 AND space_id=$2 AND archived_at IS NULL)`, out.ConversationID, spaceID).Scan(&live); err != nil {
-			return err
-		}
-		if live {
-			return ErrSpaceConflict
-		}
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE space_conversations SET is_orchestrator=TRUE
-		WHERE id=$1 AND space_id=$2 AND agent_id=$3 AND kind='agent' AND audience='space' AND created_by_user_id=$4`,
-		channelID, spaceID, agentID, userID)
-	if err != nil {
-		return err
-	}
-	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
-		if err == nil {
-			err = ErrSpaceInvalid
-		}
-		return err
-	}
-	out.ConversationID, out.AgentID = channelID, agentID
-	return nil
 }
 
 func (db *Database) ArchiveSpaceConversation(ctx context.Context, userID, spaceID, conversationID string, archived bool) (*SpaceConversation, error) {

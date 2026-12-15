@@ -166,12 +166,8 @@ func (db *Database) UpdateSpaceChannelCategory(ctx context.Context, userID, spac
 		if err := lockChannelLayoutTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
-		current, err := loadSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID)
-		if err != nil {
+		if _, err := loadSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID); err != nil {
 			return err
-		}
-		if change.Name != nil && current.Default {
-			return ErrSpaceForbidden
 		}
 		if change.Name != nil {
 			if _, err := tx.ExecContext(ctx, `UPDATE space_channel_categories SET name=$1,updated_at=NOW() WHERE id=$2 AND space_id=$3`,
@@ -199,9 +195,11 @@ func (db *Database) UpdateSpaceChannelCategory(ctx context.Context, userID, spac
 				}
 			}
 		}
-		if out, err = loadSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID); err != nil {
+		loaded, err := loadSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID)
+		if err != nil {
 			return err
 		}
+		out = loaded
 		return recordChannelCategoryEventTx(ctx, tx, spaceID, userID, "channel_category.updated", categoryID)
 	})
 	return out, err

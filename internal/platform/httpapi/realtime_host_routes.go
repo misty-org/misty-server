@@ -218,6 +218,7 @@ func (s *RealtimeService) leavePresence(connectionID string) {
 	if found && left.LastHost {
 		off := false
 		_ = s.routeHost(hostRoute{Kind: hostRoutePresence, User: left.UserID, Device: left.DeviceID, Online: &off})
+
 	}
 }
 

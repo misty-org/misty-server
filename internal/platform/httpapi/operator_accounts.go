@@ -77,6 +77,7 @@ func RequireOperator(token string) func(http.Handler) http.Handler {
 }
 
 func (o *OperatorAccounts) Mount(r chi.Router) {
+	r.Get("/agent-runs/health", o.agentRunHealth)
 	r.Get("/accounts", o.list)
 	r.Post("/accounts", o.create)
 	r.Post("/accounts/proof", o.fromProof)

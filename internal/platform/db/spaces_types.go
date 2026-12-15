@@ -37,6 +37,7 @@ type Space struct {
 	SecurityDomainID string             `json:"security_domain_id"`
 	OwnerUserID      string             `json:"owner_user_id"`
 	Name             string             `json:"name"`
+	GeneralName      string             `json:"general_channel_name"`
 	Role             string             `json:"role"`
 	MemberCount      int                `json:"member_count"`
 	PendingCount     int                `json:"pending_count"`
@@ -49,6 +50,7 @@ type Space struct {
 }
 
 type SpaceMember struct {
+	PortraitSlot     *int               `json:"portrait_slot"`
 	SpaceID          string             `json:"space_id"`
 	UserID           string             `json:"user_id"`
 	Name             string             `json:"name"`
@@ -78,6 +80,8 @@ type SpaceInvitation struct {
 }
 
 type SpaceInvitationPreview struct {
+	MemberCount  int       `json:"member_count"`
+	ChannelCount int       `json:"channel_count"`
 	SpaceName    string    `json:"space_name"`
 	InviterName  string    `json:"inviter_name"`
 	InvitedEmail string    `json:"invited_email"`

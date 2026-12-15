@@ -51,9 +51,6 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 		if err := requireArtifactAgentTx(ctx, tx, in.SpaceID, in.AgentID); err != nil {
 			return err
 		}
-		if err := requireArtifactProjectTx(ctx, tx, in.UserID, in.SpaceID, in.ProjectID); err != nil {
-			return err
-		}
 		blob, held, discard, err := resolve(tx)
 		if err != nil {
 			return err
@@ -63,9 +60,9 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifacts(id,space_id,name,mime,path,current_version,last_version,revision,
-			agent_id,thread_id,project_id,created_by,updated_by)
-			VALUES($1,$2,$3,$4,$5,1,1,1,$6,$7,$8,$9,$9)`,
-			in.ID, in.SpaceID, name, mime, in.Path, in.AgentID, in.ThreadID, in.ProjectID, in.UserID); err != nil {
+			agent_id,thread_id,created_by,updated_by)
+			VALUES($1,$2,$3,$4,$5,1,1,1,$6,$7,$8,$8)`,
+			in.ID, in.SpaceID, name, mime, in.Path, in.AgentID, in.ThreadID, in.UserID); err != nil {
 			return err
 		}
 		if err := insertArtifactVersionTx(ctx, tx, in.SpaceID, in.ID, 1, blob, in.UserID, in.AgentID, in.ThreadID); err != nil {
@@ -287,7 +284,7 @@ func (db *Database) DeleteArtifact(ctx context.Context, userID, spaceID, artifac
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_artifacts WHERE id=$1`, artifactID); err != nil {
 			return err
 		}
-		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "artifact.deleted", artifactID, map[string]any{"id": artifactID, "project_id": artifact.ProjectID}); err != nil {
+		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "artifact.deleted", artifactID, map[string]any{"id": artifactID}); err != nil {
 			return err
 		}
 		return insertLibraryAuditTx(ctx, tx, spaceID, "", userID, "artifact.deleted", "artifact", artifactID, "success",

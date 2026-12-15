@@ -255,7 +255,7 @@ func (db *Database) OperatorSpaceByID(ctx context.Context, spaceID string) (*Ope
 	return out, err
 }
 
-func requireSpaceAgentRoomTx(ctx context.Context, tx *sql.Tx, spaceID, agentID, ownerID string) error {
+func requireSpaceAgentRoomTx(ctx context.Context, tx *sql.Tx, spaceID, agentID string) error {
 	level, err := spaceLevelTx(ctx, tx, spaceID)
 	if err != nil || level == nil || level.Limits.Agents == nil {
 		return err
@@ -263,8 +263,8 @@ func requireSpaceAgentRoomTx(ctx context.Context, tx *sql.Tx, spaceID, agentID, 
 	var agents int64
 	var already bool
 	if err := asServiceTx(ctx, tx, func() error {
-		return tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(bool_or(agent_id=$2 AND owner_user_id=$3),false) FROM space_agents WHERE space_id=$1`,
-			spaceID, agentID, ownerID).Scan(&agents, &already)
+		return tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(bool_or(agent_id=$2),false) FROM space_agents WHERE space_id=$1`,
+			spaceID, agentID).Scan(&agents, &already)
 	}); err != nil {
 		return err
 	}
@@ -274,7 +274,12 @@ func requireSpaceAgentRoomTx(ctx context.Context, tx *sql.Tx, spaceID, agentID, 
 	return nil
 }
 
-func requireSpaceMembersRoomTx(ctx context.Context, tx *sql.Tx, spaceID string, here int64) error {
+const maxSpaceMembers = 64
+
+func requireSpaceMembersRoomTx(ctx context.Context, tx *sql.Tx, spaceID string, here int64, ownerLimit *int64) error {
+	if here >= maxSpaceMembers || (ownerLimit != nil && here >= *ownerLimit) {
+		return ErrSpacePeopleLimit
+	}
 	level, err := spaceLevelTx(ctx, tx, spaceID)
 	if err != nil || level == nil || level.Limits.Members == nil {
 		return err

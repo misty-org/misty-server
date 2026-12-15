@@ -30,6 +30,8 @@ var allowedCORSRequestHeaders = []string{
 	"X-Misty-CSRF",
 	"X-Misty-Release-Channel",
 	"X-Misty-Library-Upload-Token",
+	"X-Misty-Filename",
+	"X-Misty-Mime",
 	"If-Match",
 	"X-Misty-Device",
 	"X-Misty-Device-Name",

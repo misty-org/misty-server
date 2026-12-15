@@ -151,8 +151,20 @@ func agentChunkWriteTx(ctx context.Context, tx *sql.Tx, userID, spaceID, convers
 	if channel.outsider {
 		return nil, ErrAgentProjectMember
 	}
-	if _, err := heldAgentLeaseTx(ctx, tx, threadID, userID, connectionID); err != nil {
+	if err := requireLegacyFolderTx(ctx, tx, channel, threadID); err != nil {
 		return nil, err
+	}
+	lease, err := heldAgentLeaseTx(ctx, tx, threadID, userID, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	if lease.stoppedBy.Valid {
+		return nil, ErrAgentRequestStale
+	}
+	if !lease.importing && !lease.moving {
+		if err = validateAgentRunTx(ctx, tx, channel, threadID, lease); err != nil {
+			return nil, err
+		}
 	}
 	return channel, nil
 }
@@ -366,4 +378,18 @@ func (db *Database) PutAgentFolder(ctx context.Context, userID, spaceID, convers
 		return 0, err
 	}
 	return in.Version, nil
+}
+
+func requireLegacyFolderTx(ctx context.Context, tx *sql.Tx, ch *agentChannel, thread string) error {
+	if personalChannel(ch.conversationID) {
+		return ErrSpaceForbidden
+	}
+	var bounded bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM space_agent_environments WHERE thread_id=$1)`, thread).Scan(&bounded); err != nil {
+		return err
+	}
+	if bounded {
+		return ErrSpaceForbidden
+	}
+	return nil
 }

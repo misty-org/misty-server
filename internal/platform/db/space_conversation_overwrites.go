@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 
 	"github.com/lib/pq"
 	"github.com/misty-org/misty-server/internal/spaces"
@@ -59,6 +60,15 @@ func insertConversationOverwritesTx(ctx context.Context, tx *sql.Tx, conversatio
 		}
 	}
 	return nil
+}
+
+func deniesEveryoneReading(everyoneRoleID string, overwrites []spaces.Overwrite) bool {
+	for _, overwrite := range overwrites {
+		if overwrite.RoleID == everyoneRoleID && slices.Contains(overwrite.Deny, PermissionMessagesRead) {
+			return true
+		}
+	}
+	return false
 }
 
 func requireSpaceRoleIDsTx(ctx context.Context, tx *sql.Tx, spaceID string, overwrites []spaces.Overwrite) error {
@@ -170,6 +180,11 @@ func (db *Database) SetSpaceConversationOverwrites(ctx context.Context, userID, 
 				err = ErrSpaceInvalid
 			}
 			return err
+		}
+		if main, err := mainChannelTx(ctx, tx, conversationID); err != nil {
+			return err
+		} else if main && deniesEveryoneReading(access.everyoneRoleID, normalized) {
+			return ErrSpaceForbidden
 		}
 		if err := requireSpaceRoleIDsTx(ctx, tx, spaceID, normalized); err != nil {
 			return err

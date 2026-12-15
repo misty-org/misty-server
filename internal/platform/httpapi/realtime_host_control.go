@@ -36,7 +36,7 @@ var (
 		"terminal.input": true, "terminal.resize": true, "terminal.close": true,
 		"folder.list": true, "folder.read": true, "turn.steer": true,
 	}
-	hostOps              = map[string]bool{
+	hostOps = map[string]bool{
 		"status.get": true, "host.subscribe": true, "runs.list": true,
 		"approval.answer": true, "turn.steer": true, "turn.stop": true,
 		"terminal.list": true, "terminal.open": true, "terminal.attach": true, "terminal.input": true,
@@ -195,6 +195,7 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	twoFactorVerified := fromDevice == target
 	if fromDevice != target && hostTwoFactorOps[frame.Op] && s.database != nil {
 		sf, found, sfErr := s.database.SecondFactor(ctx, client.UserID)
 		if sfErr != nil {
@@ -207,6 +208,7 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 			s.refuseHostRequest(client, frame.RequestID, "two_factor_required")
 			return
 		}
+		twoFactorVerified = true
 	}
 	found, err := s.hosts.target(ctx, client.UserID, target)
 	if err != nil {
@@ -221,6 +223,8 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 		s.hosts.forgetAsked(client.ConnectionID, frame.RequestID)
 		s.refuseHostRequest(client, frame.RequestID, "unknown_device")
 		return
+	case !found.RemoteControl && fromDevice != target:
+		reason = "off"
 	}
 	hostConnection := ""
 	if reason == "" {
@@ -238,6 +242,7 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 		"type": "host.request", "request_id": frame.RequestID, "from_device_id": fromDevice,
 		"from_session_id": client.SessionID, "from_jkt": client.jkt, "op": frame.Op,
 		"args": json.RawMessage(args), "proof": strings.TrimSpace(frame.Proof), "sent_at": time.Now().UTC().Format(time.RFC3339Nano),
+		"two_factor_verified": twoFactorVerified,
 	})
 	if err == nil {
 		err = s.routeHost(hostRoute{Kind: hostRouteAsk, To: hostConnection, From: client.ConnectionID, ID: frame.RequestID, Frame: forwarded})

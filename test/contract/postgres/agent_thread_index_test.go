@@ -19,6 +19,19 @@ func indexed(page SpaceAgentThreadPage, id string) *SpaceAgentThread {
 
 func TestTheSpaceThreadIndexListsOnlyWhatEachMemberReads(t *testing.T) {
 	f := newAgentThreadFixture(t)
+	channels, err := f.database.SpaceConversations(f.ctx, f.bob.ID, f.space.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mainChannel string
+	for _, ch := range channels {
+		if ch.IsOrchestrator {
+			mainChannel = ch.ID
+		}
+	}
+	if mainChannel == "" {
+		t.Fatal("missing Space orchestrator")
+	}
 	stranger := f.outsider(t)
 	single, _, err := f.database.CreateSpaceChannel(f.ctx, f.bob.ID, f.space.ID, NewSpaceChannel{
 		Title: "mine", Audience: ChannelAudienceSingle, AgentID: bobAgentID})
@@ -35,11 +48,14 @@ func TestTheSpaceThreadIndexListsOnlyWhatEachMemberReads(t *testing.T) {
 		t.Fatalf("someone outside the Space read its thread index: %v", err)
 	}
 	bobs, err := f.database.SpaceAgentThreads(f.ctx, f.bob.ID, f.space.ID, "", 0)
-	if err != nil || len(bobs.Threads) != 3 || bobs.Next != "" {
-		t.Fatalf("bob's index = %+v, %v; want the channel's two threads and his Single's main thread", bobs, err)
+	if err != nil || len(bobs.Threads) != 4 || bobs.Next != "" {
+		t.Fatalf("bob's index = %+v, %v; want the channel's two threads and his Single's main thread and the Space orchestrator", bobs, err)
 	}
 	var singleMain string
 	for _, thread := range bobs.Threads {
+		if thread.ConversationID == mainChannel && thread.Main && thread.AgentID != nil {
+			continue
+		}
 		if thread.ConversationID == single.ID {
 			singleMain = thread.ID
 		}
@@ -52,8 +68,8 @@ func TestTheSpaceThreadIndexListsOnlyWhatEachMemberReads(t *testing.T) {
 	}
 	for _, user := range []*User{f.alice, f.carol} {
 		page, err := f.database.SpaceAgentThreads(f.ctx, user.ID, f.space.ID, "", 0)
-		if err != nil || len(page.Threads) != 2 || indexed(page, singleMain) != nil {
-			t.Fatalf("%s's index = %+v, %v; want the shared channel's two threads and nobody's Single", user.Email, page, err)
+		if err != nil || len(page.Threads) != 3 || indexed(page, singleMain) != nil {
+			t.Fatalf("%s's index = %+v, %v; want the shared channel's two threads, the orchestrator and nobody's Single", user.Email, page, err)
 		}
 		if got := indexed(page, audit.ID); got == nil || got.Title == nil || *got.Title != title || got.Main {
 			t.Fatalf("%s's index shows the audit as %+v", user.Email, got)
@@ -64,6 +80,22 @@ func TestTheSpaceThreadIndexListsOnlyWhatEachMemberReads(t *testing.T) {
 func TestTheSpaceThreadIndexPagesByActivityAndKeepsPinsAndRunsOnTheFirstPage(t *testing.T) {
 	f := newAgentThreadFixture(t)
 	conns := fakeAgentConnections{"i.bob": f.bob.ID}
+	initial, err := f.database.SpaceAgentThreads(f.ctx, f.carol.ID, f.space.ID, "", 0)
+	if err != nil || len(initial.Threads) != 2 {
+		t.Fatalf("expected channel and orchestrator, %v", err)
+	}
+	var orchestrator string
+	for _, row := range initial.Threads {
+		if row.ConversationID != f.channel.ID && row.Main {
+			orchestrator = row.ID
+		}
+	}
+	if orchestrator == "" {
+		t.Fatal("missing orchestrator thread")
+	}
+	if _, err := f.database.Conn.ExecContext(f.ctx, `UPDATE space_agent_threads SET updated_at=now()-interval '2 days',created_at=now()-interval '2 days' WHERE id=$1`, orchestrator); err != nil {
+		t.Fatal(err)
+	}
 	ids := []string{f.main.ID}
 	for i := 0; i < 4; i++ {
 		thread, err := f.database.CreateAgentThread(f.ctx, f.alice.ID, f.space.ID, f.channel.ID, AgentThreadInput{})
@@ -89,7 +121,7 @@ func TestTheSpaceThreadIndexPagesByActivityAndKeepsPinsAndRunsOnTheFirstPage(t *
 		t.Fatalf("the second page = %+v, %v", second, err)
 	}
 	last, err := f.database.SpaceAgentThreads(f.ctx, f.carol.ID, f.space.ID, second.Next, 2)
-	if err != nil || len(last.Threads) != 1 || last.Threads[0].ID != oldest || last.Next != "" {
+	if err != nil || len(last.Threads) != 2 || last.Threads[0].ID != oldest || last.Threads[1].ID != orchestrator || last.Next != "" {
 		t.Fatalf("the last page = %+v, %v", last, err)
 	}
 	if _, err := f.database.SpaceAgentThreads(f.ctx, f.carol.ID, f.space.ID, "not a cursor", 2); !errors.Is(err, ErrSpaceInvalid) {
@@ -114,6 +146,13 @@ func TestTheSpaceThreadIndexPagesByActivityAndKeepsPinsAndRunsOnTheFirstPage(t *
 	carols, err := f.database.SpaceAgentThreads(f.ctx, f.carol.ID, f.space.ID, "", 1)
 	if err != nil || len(carols.Threads) != 3 || carols.Threads[0].ID != ids[4] {
 		t.Fatalf("carol's first page = %+v, %v; want the newest, then her pin and the running thread", carols, err)
+	}
+	if _, err := f.database.SetAgentThreadPinned(f.ctx, f.carol.ID, f.space.ID, f.channel.ID, ids[3], true, &order); err != nil {
+		t.Fatal(err)
+	}
+	boundary, err := f.database.SpaceAgentThreads(f.ctx, f.carol.ID, f.space.ID, "", 1)
+	if err != nil || indexed(boundary, ids[3]) == nil {
+		t.Fatalf("the pin at the cursor was omitted: %v", err)
 	}
 	if pinned := indexed(carols, ids[1]); pinned == nil || pinned.PinnedAt == nil {
 		t.Fatalf("carol's pin = %+v", pinned)
@@ -151,7 +190,16 @@ func TestOnlyTheRunsConnectionSetsItsStateAndTheTurnKeepsHowItEnded(t *testing.T
 	conns := fakeAgentConnections{"i.alice": f.alice.ID, "i.bob": f.bob.ID}
 	thread := f.main.ID
 	device := "dev_0b6f4f3e-8a35-4c55-9a62-5c8b7e2a1d90"
+	if _, err := f.database.HelloAccountDevice(f.ctx, f.bob.ID, "", AccountDevice{ID: device, Name: "Studio", Platform: "macos"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.database.SetDeviceRemoteControl(f.ctx, f.bob.ID, device, true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.database.EnterDevicePresence(f.ctx, f.bob.ID, device, "i.bob", PresenceHost); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.database.SetDeviceReadiness(f.ctx, "i.bob", f.bob.ID, []string{"claude"}); err != nil {
 		t.Fatal(err)
 	}
 	f.send(t, f.bob, thread, "bob-1", "i.bob", conns)
@@ -185,12 +233,18 @@ func TestOnlyTheRunsConnectionSetsItsStateAndTheTurnKeepsHowItEnded(t *testing.T
 	if told := count(t, f.database, `SELECT count(*) FROM space_events WHERE event_type='agent_thread.state' AND entity_id=$1`, thread); told != 1 {
 		t.Fatalf("the state was told %d times, want once", told)
 	}
-	for user, can := range map[*User]bool{f.bob: true, f.alice: true, f.carol: false} {
-		page, err := f.database.SpaceAgentThreads(f.ctx, user.ID, f.space.ID, "", 0)
-		got := indexed(page, thread)
-		if err != nil || got == nil || got.RunState == nil || *got.RunState != AgentRunApproval || got.CanApprove != can ||
-			got.LeaseDeviceID == nil || *got.LeaseDeviceID != device {
-			t.Fatalf("%s sees the waiting run as %+v, %v; want approval with can_approve %v", user.Email, got, err, can)
+	for _, state := range []string{AgentRunApproval, AgentRunInput} {
+		if _, err := f.database.SetAgentRunState(f.ctx, f.bob.ID, "i.bob", thread, state); err != nil {
+			t.Fatal(err)
+		}
+		// A realtime state hint on its own is not a saved, actionable request.
+		for user, can := range map[*User]bool{f.bob: false, f.alice: false, f.carol: false} {
+			page, err := f.database.SpaceAgentThreads(f.ctx, user.ID, f.space.ID, "", 0)
+			got := indexed(page, thread)
+			if err != nil || got == nil || got.RunState == nil || *got.RunState != state || got.CanApprove != can ||
+				got.LeaseDeviceID == nil || *got.LeaseDeviceID != device {
+				t.Fatalf("%s sees the waiting run as %+v, %v; want %s with can_approve %v", user.Email, got, err, state, can)
+			}
 		}
 	}
 	if _, err := f.database.SetAgentRunState(f.ctx, f.bob.ID, "i.bob", thread, AgentRunWorking); err != nil {

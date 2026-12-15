@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -75,7 +76,7 @@ func (db *Database) CreateSpaceCoreMemory(ctx context.Context, userID, spaceID, 
 		Title: title, Content: content, Category: category, CreatedByUserID: userID,
 	}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
+		if err := requireMainWriteTx(ctx, tx, userID, spaceID); err != nil {
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, `INSERT INTO space_core_memories(id,space_id,title,content,category,created_by_user_id)
@@ -91,17 +92,58 @@ func (db *Database) CreateSpaceCoreMemory(ctx context.Context, userID, spaceID, 
 	return out, err
 }
 
+func requireMainWriteTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) error {
+	if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
+		return err
+	}
+	if err := ensureMainChannelTx(ctx, tx, spaceID); err != nil {
+		return err
+	}
+	var channelID string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM space_conversations WHERE space_id=$1 AND is_orchestrator`, spaceID).Scan(&channelID); err != nil {
+		return err
+	}
+	channel, err := agentChannelTx(ctx, tx, userID, spaceID, channelID)
+	if err != nil {
+		return err
+	}
+	if !channel.canSend {
+		return ErrSpaceForbidden
+	}
+	return nil
+}
+
 func (db *Database) DeleteSpaceCoreMemory(ctx context.Context, userID, spaceID, memoryID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
-			return err
-		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM space_core_memories WHERE id=$1 AND space_id=$2`, memoryID, spaceID)
+		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
+		var creatorID string
+		err = tx.QueryRowContext(ctx, `SELECT created_by_user_id FROM space_core_memories WHERE id=$1 AND space_id=$2 FOR UPDATE`,
+			memoryID, spaceID).Scan(&creatorID)
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if creatorID != userID {
+			var agentID string
+			err = tx.QueryRowContext(ctx, `SELECT agent_id FROM space_orchestrators WHERE space_id=$1`, spaceID).Scan(&agentID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			canEdit, err := canEditMainAgentTx(ctx, tx, access, spaceID, agentID, userID)
+			if err != nil {
+				return err
+			}
+			if !canEdit {
+				return ErrSpaceForbidden
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM space_core_memories WHERE id=$1 AND space_id=$2`, memoryID, spaceID); err != nil {
+			return err
 		}
 		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "core.memory.deleted", memoryID, map[string]any{"memory_id": memoryID})
 		return err

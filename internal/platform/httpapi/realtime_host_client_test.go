@@ -1,10 +1,14 @@
 package api
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/misty-org/misty-server/internal/platform/db"
+)
 
 func TestTheAgentsHostConnectionHoldsLeasesButIsNoPresence(t *testing.T) {
 	s := NewRealtimeService(nil, "")
-	host := &RealtimeClient{UserID: "ana", Send: make(chan []byte, 4), Done: make(chan struct{}), host: true, eventPrefix: "host."}
+	host := &RealtimeClient{sessionClient: db.SessionClientHost, UserID: "ana", Send: make(chan []byte, 4), Done: make(chan struct{}), host: true, eventPrefix: "host."}
 	s.Register(host)
 	if !s.Live("ana", host.ConnectionID) {
 		t.Fatal("the host's connection must count for leases")
@@ -37,7 +41,7 @@ func TestTheAgentsHostConnectionHoldsLeasesButIsNoPresence(t *testing.T) {
 
 func TestTheAgentsHostConnectionHearsOnlyWhatIsForIt(t *testing.T) {
 	s := NewRealtimeService(nil, "")
-	host := &RealtimeClient{UserID: "ana", Send: make(chan []byte, 8), Done: make(chan struct{}), host: true, eventPrefix: "host."}
+	host := &RealtimeClient{sessionClient: db.SessionClientHost, UserID: "ana", Send: make(chan []byte, 8), Done: make(chan struct{}), host: true, eventPrefix: "host."}
 	s.Register(host)
 	defer s.Unregister(host)
 	s.SendToUsers([]string{"ana"}, []byte(`{"type":"voice","space_id":"s1"}`))

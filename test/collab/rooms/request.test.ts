@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { storedDoc, textIs } from "../harness/helpers.js";
+import { saved, storedDoc, textIs } from "../harness/helpers.js";
 import { connect, direct, VIAS, type MistyClient } from "../harness/sdk.js";
 import { suite } from "../harness/suite.js";
 import { call } from "../harness/world.js";
@@ -33,9 +33,11 @@ describe.each(VIAS)("one-shot reads and changes beside %s rooms", (via) => {
       expect(live.room.latest?.options).toMatchObject({ history: true });
       const roomId = live.room.latest?.room ?? "";
       expect((await storedDoc(roomId))?.getText("title").toString()).toBe("Q4 ");
-      live.doc.getText("title").insert(3, "plan");
-      live.doc.getMap("meta").set("owner", "ben");
-      live.doc.getArray("steps").push(["draft"]);
+      await saved(live, () => {
+        live.doc.getText("title").insert(3, "plan");
+        live.doc.getMap("meta").set("owner", "ben");
+        live.doc.getArray("steps").push(["draft"]);
+      });
       await textIs(live, "title", "Q4 plan");
       await misty.change(key, (doc) => doc.getText("title").insert(doc.getText("title").length, "!"));
       await textIs(live, "title", "Q4 plan!");

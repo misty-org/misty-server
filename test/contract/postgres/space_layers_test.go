@@ -111,6 +111,7 @@ func TestPrivateNoteOpensOnlyForItsCreator(t *testing.T) {
 func TestPrivateAgentCantBeMentionedBySomeoneElse(t *testing.T) {
 	f := newSpaceAgentFixture(t)
 	ctx := context.Background()
+	f.grantAgentManager(t)
 	if err := f.database.SetSpaceItemVisibility(ctx, f.bob.ID, f.space.ID, "agent", bobAgentID, VisibilityPrivate); err != nil {
 		t.Fatal(err)
 	}

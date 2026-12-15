@@ -106,7 +106,7 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 	case strings.HasPrefix(event.EventType, "agent_thread."):
 		return agentThreadEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case strings.HasPrefix(event.EventType, "artifact."):
-		return artifactEventVisibleTx(ctx, tx, userID, event, permissionCache)
+		return true, nil
 	case spaceWideEvent(event.EventType):
 		return true, nil
 	default:

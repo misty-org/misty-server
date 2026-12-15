@@ -7,12 +7,30 @@ import (
 )
 
 func (s *Server) mountAgentThreadRoutes(prefix string, threads *api.AgentThreadService) {
+	s.Router.MethodFunc(http.MethodGet, prefix+"/personal/agents", threads.PersonalAgents())
+	s.Router.MethodFunc(http.MethodPost, prefix+"/personal/agents", threads.PersonalAgents())
+	s.Router.MethodFunc(http.MethodPut, prefix+"/personal/agents/{agentID}", threads.PersonalAgents())
+	s.Router.MethodFunc(http.MethodPost, prefix+"/personal/agents/{agentID}/publish", threads.Publications())
+	s.Router.MethodFunc(http.MethodGet, prefix+"/personal/publications", threads.Publications())
+	s.Router.MethodFunc(http.MethodGet, prefix+"/personal/publications/{publicationID}", threads.Publications())
+	s.Router.MethodFunc(http.MethodGet, prefix+"/personal/agent-installations", threads.Installations())
+	installs := prefix + "/spaces/{spaceID}/agent-installations"
+	s.Router.MethodFunc(http.MethodGet, installs, threads.Installations())
+	s.Router.MethodFunc(http.MethodPost, installs, threads.Installations())
+	s.Router.MethodFunc(http.MethodPost, installs+"/{installationID}", threads.Installations())
 	base := prefix + "/spaces/{spaceID}/conversations/{conversationID}/agent-threads"
 	memory := prefix + "/spaces/{spaceID}/conversations/{conversationID}/memory"
 	s.Router.MethodFunc(http.MethodGet, memory, threads.ChannelMemory())
 	s.Router.MethodFunc(http.MethodPut, memory, threads.ChannelMemory())
 	s.Router.MethodFunc(http.MethodDelete, memory, threads.ChannelMemory())
 	thread := base + "/{threadID}"
+	channel := prefix + "/spaces/{spaceID}/conversations/{conversationID}"
+	s.Router.MethodFunc(http.MethodPost, prefix+"/spaces/{spaceID}/messages/{messageID}/agent-runs", threads.MentionAgent())
+	s.Router.MethodFunc(http.MethodGet, prefix+"/spaces/{spaceID}/agent-destinations", threads.AgentDestinations())
+	s.Router.MethodFunc(http.MethodPost, channel+"/messages/{messageID}/agent-runs", threads.MentionAgent())
+	s.Router.MethodFunc(http.MethodGet, channel+"/agent-destinations", threads.AgentDestinations())
+	s.Router.MethodFunc(http.MethodPost, thread+"/handoff", threads.HandoffAgent())
+	s.Router.MethodFunc(http.MethodGet, prefix+"/activity", threads.Activity())
 	s.Router.MethodFunc(http.MethodGet, prefix+"/spaces/{spaceID}/agent-threads", threads.SpaceThreads())
 	s.Router.MethodFunc(http.MethodGet, base, threads.Threads())
 	s.Router.MethodFunc(http.MethodPost, base, threads.Threads())
@@ -22,6 +40,10 @@ func (s *Server) mountAgentThreadRoutes(prefix string, threads *api.AgentThreadS
 	s.Router.MethodFunc(http.MethodDelete, thread+"/members/{userID}", threads.Member())
 	s.Router.MethodFunc(http.MethodGet, thread+"/messages", threads.Messages())
 	s.Router.MethodFunc(http.MethodPost, thread+"/messages", threads.Messages())
+	s.Router.MethodFunc(http.MethodPost, thread+"/comments", threads.Comments())
+	s.Router.MethodFunc(http.MethodGet, thread+"/environment", threads.Environment())
+	s.Router.MethodFunc(http.MethodPut, thread+"/environment", threads.Environment())
+	s.Router.MethodFunc(http.MethodPost, thread+"/environment/resolve", threads.ResolveEnvironment())
 	s.Router.MethodFunc(http.MethodPut, thread+"/messages/{messageID}/pin", threads.Pin())
 	s.Router.MethodFunc(http.MethodDelete, thread+"/messages/{messageID}/pin", threads.Pin())
 	s.Router.MethodFunc(http.MethodGet, thread+"/pins", threads.Pins())
@@ -50,4 +72,7 @@ func (s *Server) mountAgentThreadRoutes(prefix string, threads *api.AgentThreadS
 	s.Router.MethodFunc(http.MethodPut, thread+"/folder", threads.Folder())
 	s.Router.MethodFunc(http.MethodGet, thread+"/folder/versions", threads.FolderVersions())
 	s.Router.MethodFunc(http.MethodGet, thread+"/folder/versions/{version}", threads.FolderVersion())
+	s.Router.MethodFunc(http.MethodGet, thread+"/guest-links", threads.GuestLinks())
+	s.Router.MethodFunc(http.MethodPost, thread+"/guest-links", threads.GuestLinks())
+	s.Router.MethodFunc(http.MethodDelete, thread+"/guest-links/{linkID}", threads.GuestLinkItem())
 }

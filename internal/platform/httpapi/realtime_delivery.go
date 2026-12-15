@@ -19,7 +19,7 @@ func forHost(payload []byte) bool {
 	if json.Unmarshal(payload, &frame) != nil {
 		return false
 	}
-	return frame.Type == "agent_stop" || frame.Type == "event" || frame.Type == "device.refused" || strings.HasPrefix(frame.Type, "host.")
+	return frame.Type == "agent_stop" || frame.Type == "agent_answer" || frame.Type == "agent_steer" || frame.Type == "event" || frame.Type == "device.refused" || strings.HasPrefix(frame.Type, "host.")
 }
 
 func (s *RealtimeService) deliver(client *RealtimeClient, payload []byte) {
@@ -139,7 +139,7 @@ func wantsEvent(client *RealtimeClient, eventType string) bool {
 		return true
 	}
 	if client.host {
-		return eventType == "agent_thread.queue_next" || eventType == "agent_answer" || eventType == "agent_stop"
+		return eventType == "agent_thread.queue_next" || eventType == "agent_answer" || eventType == "agent_stop" || eventType == "agent_steer"
 	}
 	return false
 }

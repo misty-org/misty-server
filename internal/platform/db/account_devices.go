@@ -158,6 +158,11 @@ func (db *Database) SetDeviceRemoteControl(ctx context.Context, userID, deviceID
 		if err != nil {
 			return err
 		}
+		if !enabled {
+			if err = retireDeviceAgentLeasesTx(ctx, tx, userID, deviceID); err != nil {
+				return err
+			}
+		}
 		return syncTargetedQueueTx(ctx, tx, userID, deviceID, enabled)
 	})
 	return stored, err

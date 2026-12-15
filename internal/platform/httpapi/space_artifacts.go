@@ -145,7 +145,7 @@ func (s *SpaceArtifactService) ListArtifacts() http.HandlerFunc {
 		}
 		query := r.URL.Query()
 		filter := db.ArtifactFilter{AgentID: query.Get("agent_id"), ThreadID: query.Get("thread_id"),
-			ProjectID: query.Get("project_id"), Cursor: query.Get("cursor")}
+			Cursor: query.Get("cursor")}
 		if raw := query.Get("limit"); raw != "" {
 			limit, err := strconv.Atoi(raw)
 			if err != nil {
@@ -187,14 +187,13 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			ID        string `json:"id"`
-			Name      string `json:"name"`
-			MIME      string `json:"mime"`
-			Path      string `json:"path"`
-			UploadID  string `json:"upload_id"`
-			AgentID   string `json:"agent_id"`
-			ThreadID  string `json:"thread_id"`
-			ProjectID string `json:"project_id"`
+			ID       string `json:"id"`
+			Name     string `json:"name"`
+			MIME     string `json:"mime"`
+			Path     string `json:"path"`
+			UploadID string `json:"upload_id"`
+			AgentID  string `json:"agent_id"`
+			ThreadID string `json:"thread_id"`
 		}
 		if decodeJSONUpTo(w, r, &body, maxArtifactBodyBytes) != nil {
 			return
@@ -204,7 +203,7 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 		s.landArtifactUpload(r, userID, spaceID, uploadID)
 		result, err := s.database.CreateArtifact(r.Context(), db.ArtifactCreateInput{
 			UserID: userID, SpaceID: spaceID, ID: strings.TrimSpace(body.ID), Name: body.Name, MIME: body.MIME, Path: body.Path,
-			UploadID: uploadID, AgentID: body.AgentID, ThreadID: body.ThreadID, ProjectID: body.ProjectID,
+			UploadID: uploadID, AgentID: body.AgentID, ThreadID: body.ThreadID,
 		})
 		if err != nil {
 			writeArtifactError(w, err)
@@ -338,7 +337,8 @@ func (s *SpaceArtifactService) ArtifactContent() http.HandlerFunc {
 			return
 		}
 		defer body.Close()
-		w.Header().Set("Content-Type", artifact.MIME)
+		// Match presigned object storage. MIME metadata on an artifact is user supplied.
+		w.Header().Set("Content-Type", db.ArtifactBlobMIME)
 		w.Header().Set("Content-Length", strconv.FormatInt(content.Size, 10))
 		w.Header().Set("Content-Disposition", safeContentDisposition(artifact.Name))
 		w.Header().Set("X-Content-Type-Options", "nosniff")

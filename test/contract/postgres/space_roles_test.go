@@ -23,6 +23,20 @@ type rolesFixture struct {
 	rest     *User
 }
 
+func onlyChannelBesideMain(listed []SpaceConversation, id string) *SpaceConversation {
+	if len(listed) != 2 {
+		return nil
+	}
+	main, other := &listed[0], &listed[1]
+	if other.IsOrchestrator {
+		main, other = other, main
+	}
+	if !main.IsOrchestrator || other.IsOrchestrator || other.ID != id {
+		return nil
+	}
+	return other
+}
+
 func newRolesFixture(t *testing.T, prefix string) rolesFixture {
 	t.Helper()
 	database := openTestDatabase(t)
@@ -220,8 +234,8 @@ func TestPrivateChannelIsInvisibleToThoseWithoutRead(t *testing.T) {
 	}
 
 	listed, err := f.database.SpaceConversations(f.ctx, f.rest.ID, f.space.ID)
-	if err != nil || len(listed) != 0 {
-		t.Fatalf("SpaceConversations(rest) = %#v, %v, want none", listed, err)
+	if err != nil || len(listed) != 1 || !listed[0].IsOrchestrator || listed[0].ID == channel.ID {
+		t.Fatalf("non-reader should see only main, got %d channels, %v", len(listed), err)
 	}
 	if _, err := f.database.SpaceConversationMessages(f.ctx, f.rest.ID, f.space.ID, channel.ID, 0, 20); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("SpaceConversationMessages(rest) error = %v, want ErrSpaceNotFound", err)
@@ -297,7 +311,7 @@ func TestReadOnlyChannelAndModeratorDeletes(t *testing.T) {
 		t.Fatalf("the owner posting in a read-only channel error = %v", err)
 	}
 	listed, err := f.database.SpaceConversations(f.ctx, f.rest.ID, f.space.ID)
-	if err != nil || len(listed) != 1 || slices.Contains(listed[0].Permissions, spaces.PermissionMessagesWrite) {
+	if news := onlyChannelBesideMain(listed, channel.ID); err != nil || news == nil || slices.Contains(news.Permissions, spaces.PermissionMessagesWrite) {
 		t.Fatalf("SpaceConversations(rest) = %#v, %v, want the channel without write", listed, err)
 	}
 }

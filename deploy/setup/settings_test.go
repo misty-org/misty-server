@@ -109,8 +109,8 @@ func TestHostRootMustBeUnderTheMistyFolder(t *testing.T) {
 	}
 }
 
-func TestCoreKeysAreOptionalAndReachOnlyTheAPI(t *testing.T) {
-	all, err := gather(settingsHome(t, serverFiles))
+func TestSettingsAllowMissingCoreKeys(t *testing.T) {
+	_, err := gather(settingsHome(t, serverFiles))
 	if err != nil {
 		t.Fatal(err)
 	}

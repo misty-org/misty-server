@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/misty-org/misty-server/internal/platform/config"
 	"strings"
 	"unicode/utf8"
 
@@ -115,6 +116,19 @@ func agentReplyChainTx(ctx context.Context, tx *sql.Tx, messageID string) (int, 
 }
 
 func (db *Database) CreateAgentReply(ctx context.Context, userID, spaceID, conversationID string, input AgentReplyInput) (*SpaceMessage, error) {
+	if config.Getenv("MISTY_AGENT_MENTIONS") == "1" {
+		return nil, ErrSpaceForbidden
+	}
+	var out *SpaceMessage
+	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, err = persistAgentReplyTx(ctx, tx, userID, spaceID, conversationID, input)
+		return err
+	})
+	return out, err
+}
+
+func persistAgentReplyTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string, input AgentReplyInput) (*SpaceMessage, error) {
 	input.AgentID = strings.TrimSpace(input.AgentID)
 	input.ReplyToMessageID = strings.TrimSpace(input.ReplyToMessageID)
 	input.ClientNonce = strings.TrimSpace(input.ClientNonce)
@@ -137,7 +151,7 @@ func (db *Database) CreateAgentReply(ctx context.Context, userID, spaceID, conve
 	out := &SpaceMessage{ID: "msg_" + uuid.NewString(), ClientNonce: input.ClientNonce, SpaceID: spaceID, ConversationID: conversationID, SenderUserID: userID,
 		Content: input.Content, ArtifactIDs: []string{}, Artifacts: []MessageArtifact{}, Attachments: []MessageAttachment{}, Reactions: []SpaceMessageReaction{},
 		ReplyToMessageID: input.ReplyToMessageID}
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+	err := func() error {
 		if err := requireSpaceChannelWriteTx(ctx, tx, userID, spaceID, conversationID); err != nil {
 			return err
 		}
@@ -215,7 +229,7 @@ func (db *Database) CreateAgentReply(ctx context.Context, userID, spaceID, conve
 		markAgentSender(out)
 		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "message.created", out.ID, out)
 		return err
-	})
+	}()
 	if err != nil {
 		return nil, err
 	}

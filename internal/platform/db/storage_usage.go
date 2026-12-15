@@ -29,6 +29,14 @@ func accountStorageTx(ctx context.Context, tx *sql.Tx, user string) (StorageUsag
  SELECT b.space_id FROM space_boosts b JOIN space_members m ON m.space_id=b.space_id AND m.user_id=b.user_id
  GROUP BY b.space_id HAVING sum(b.boosts)>=$2)
  SELECT
+ COALESCE((SELECT sum(octet_length(body)) FROM global_messages WHERE sender_user_id=$1),0)+
+ COALESCE((SELECT sum(a.byte_size) FROM global_attachments a JOIN global_messages m ON m.id=a.message_id WHERE m.sender_user_id=$1),0)+
+ COALESCE((SELECT sum(octet_length(p.instructions)) FROM agent_publications p JOIN personal_agent_identities a ON a.id=p.source_id WHERE a.owner_id=$1),0)+
+ COALESCE((SELECT sum(octet_length(instructions)) FROM personal_agent_identities WHERE owner_id=$1),0)+
+ COALESCE((SELECT sum(octet_length(m.body)) FROM space_agent_messages m JOIN space_agent_threads t ON t.id=m.thread_id WHERE t.maker_user_id=$1 AND t.personal_agent_id IS NOT NULL),0)+
+ COALESCE((SELECT sum(octet_length(q.body)) FROM space_agent_queue q JOIN space_agent_threads t ON t.id=q.thread_id WHERE t.maker_user_id=$1 AND t.personal_agent_id IS NOT NULL),0)+
+ COALESCE((SELECT sum(COALESCE(octet_length(session_state),0)+COALESCE(octet_length(title),0)) FROM space_agent_threads WHERE maker_user_id=$1 AND personal_agent_id IS NOT NULL),0)+
+ COALESCE((SELECT sum(byte_size) FROM personal_artifact_versions WHERE owner_id=$1),0)+
  COALESCE((SELECT sum(logical_bytes) FROM space_storage_contributions WHERE user_id=$1 AND state IN ('active','recovery') AND space_id NOT IN (SELECT space_id FROM boosted)),0),
  COALESCE((SELECT sum(reserved_bytes) FROM space_upload_reservations WHERE user_id=$1 AND state='active' AND space_id NOT IN (SELECT space_id FROM boosted)),0),
  COALESCE((SELECT sum(octet_length(content::text)) FROM space_messages WHERE sender_user_id=$1 AND space_id NOT IN (SELECT space_id FROM boosted)),0)+

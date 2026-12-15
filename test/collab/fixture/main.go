@@ -207,7 +207,7 @@ func (f *fixture) file(ctx context.Context, body json.RawMessage) (any, error) {
 			return nil, err
 		}
 	}
-	written, err := f.database.CreateArtifact(ctx, db.ArtifactCreateInput{UserID: in.User, SpaceID: in.Space, ProjectID: in.Project,
+	written, err := f.database.CreateArtifact(ctx, db.ArtifactCreateInput{UserID: in.User, SpaceID: in.Space,
 		ID: "art_" + uuid.NewString(), Name: "notes.md", MIME: "text/markdown", UploadID: started.Upload.ID})
 	if err != nil {
 		return nil, err

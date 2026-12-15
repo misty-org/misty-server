@@ -38,6 +38,19 @@ func newSpaceRouteFixture(t *testing.T) *spaceRouteFixture {
 		t.Skip("requires a test database")
 	}
 	database := testkit.OpenDatabase(t)
+	if os.Getenv("MISTY_TEST_HOST_BIN") != "" {
+		dsn := testkit.DatabaseDSN(t, os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"))
+		conn, err := sql.Open("postgres", dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		var restricted bool
+		if err := conn.QueryRowContext(t.Context(), `SELECT NOT (rolsuper OR rolbypassrls) FROM pg_roles WHERE rolname=current_user`).Scan(&restricted); err != nil || !restricted {
+			t.Fatalf("host fixture requires a restricted application role: %v", err)
+		}
+		database = &db.Database{Conn: conn, DSN: dsn}
+	}
 	ctx := t.Context()
 	user := func(name string) string {
 		created, err := database.CreateUser(name+"@example.test", "password123")

@@ -23,17 +23,25 @@ type threadReaders struct {
 }
 
 type agentThreadFrame struct {
-	Type      string          `json:"type"`
-	ThreadID  string          `json:"thread_id"`
-	TurnNonce string          `json:"turn_nonce"`
-	Event     json.RawMessage `json:"event"`
-	RequestID string          `json:"request_id"`
-	Decision  json.RawMessage `json:"decision"`
+	Force        bool            `json:"force"`
+	MessageID    string          `json:"message_id"`
+	InvocationID string          `json:"invocation_id"`
+	DecisionID   string          `json:"decision_id"`
+	ClientNonce  string          `json:"client_nonce"`
+	Type         string          `json:"type"`
+	ThreadID     string          `json:"thread_id"`
+	TurnNonce    string          `json:"turn_nonce"`
+	Event        json.RawMessage `json:"event"`
+	RequestID    string          `json:"request_id"`
+	Decision     json.RawMessage `json:"decision"`
+	Text         string          `json:"text"`
 }
 
 type agentAnswerDecision struct {
-	Decision string `json:"decision"`
-	Note     string `json:"note,omitempty"`
+	Kind     string          `json:"kind,omitempty"`
+	Answer   json.RawMessage `json:"answer,omitempty"`
+	Decision string          `json:"decision,omitempty"`
+	Note     string          `json:"note,omitempty"`
 }
 
 var agentAnswerDecisions = map[string]bool{
@@ -88,7 +96,7 @@ func (s *RealtimeService) Live(userID, connectionID string) bool {
 	s.Mu.RLock()
 	defer s.Mu.RUnlock()
 	client := s.connections[connectionID]
-	return client != nil && client.UserID == userID
+	return client != nil && client.UserID == userID && (client.sessionClient == db.SessionClientDesktop || client.sessionClient == db.SessionClientHost)
 }
 
 func (s *RealtimeService) UserLive(userID string) bool {
@@ -211,9 +219,13 @@ func (s *RealtimeService) handleAgentThreadMessage(client *RealtimeClient, paylo
 	case "agent_turn_event":
 		s.relayAgentTurnEvent(client, frame)
 	case "agent_stop":
-		s.stopAgentTurn(client, frame.ThreadID)
+		s.stopAgentTurn(client, frame)
+	case "agent_steer":
+		s.steerAgentTurn(client, frame)
 	case "agent_answer":
 		s.answerAgentRequest(client, frame)
+	case "agent_answer_ack":
+		s.acknowledgeAgentAnswer(client, frame)
 	case "agent_turn_state":
 		s.setAgentTurnState(client, payload)
 	default:
@@ -232,7 +244,9 @@ func (s *RealtimeService) relayAgentTurnEvent(client *RealtimeClient, frame agen
 	if !holds || s.database == nil {
 		return
 	}
-	readers, err := s.readersOf(frame.ThreadID)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	readers, err := s.database.AgentRunReaders(ctx, client.UserID, client.ConnectionID, frame.ThreadID)
 	if err != nil {
 		return
 	}
@@ -256,28 +270,34 @@ func (s *RealtimeService) relayAgentTurnEvent(client *RealtimeClient, frame agen
 	for _, target := range targets {
 		s.deliver(target, out)
 	}
+	s.relayAgentFrame(db.AgentRelay{Kind: "stream", Thread: frame.ThreadID, Actor: client.UserID, Connection: client.ConnectionID, Body: out, Readers: readers})
 }
 
-func (s *RealtimeService) stopAgentTurn(client *RealtimeClient, threadID string) {
+func (s *RealtimeService) stopAgentTurn(client *RealtimeClient, frame agentThreadFrame) {
+	threadID := frame.ThreadID
+	if frame.MessageID == "" {
+		return
+	}
 	if threadID == "" || len(threadID) > 128 || s.database == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	connectionID, err := s.database.StopAgentTurn(ctx, client.UserID, threadID)
+	connectionID, prompt, err := s.database.ControlAgentRun(ctx, client.UserID, threadID, frame.MessageID, true)
 	if err != nil {
 		return
 	}
-	s.Mu.RLock()
-	holder := s.connections[connectionID]
-	s.Mu.RUnlock()
-	if holder == nil {
+	out, err := json.Marshal(map[string]any{"type": "agent_stop", "force": frame.Force, "thread_id": threadID, "message_id": prompt, "by_user_id": client.UserID})
+	if err != nil {
 		return
 	}
-	out, err := json.Marshal(map[string]any{"type": "agent_stop", "thread_id": threadID, "by_user_id": client.UserID})
-	if err == nil {
-		s.deliver(holder, out)
+	if holder := s.localConnection(connectionID); holder != nil {
+		if holder.UserID == client.UserID {
+			s.deliver(holder, out)
+		}
+		return
 	}
+	s.relayAgentFrame(db.AgentRelay{Kind: "stop", Actor: client.UserID, Thread: threadID, Message: prompt, Connection: connectionID, Body: out})
 }
 
 func parseAgentAnswer(frame agentThreadFrame) (agentAnswerDecision, bool) {
@@ -286,6 +306,20 @@ func parseAgentAnswer(frame agentThreadFrame) (agentAnswerDecision, bool) {
 		return decision, false
 	}
 	if len(frame.Decision) == 0 || len(frame.Decision) > agentTurnEventLimit || json.Unmarshal(frame.Decision, &decision) != nil {
+		return decision, false
+	}
+	if decision.Kind == "input" {
+		if decision.Decision != "" || decision.Note != "" || len(decision.Answer) == 0 {
+			return decision, false
+		}
+		var answers map[string]json.RawMessage
+		if json.Unmarshal(decision.Answer, &answers) != nil {
+			return decision, false
+		}
+		decision.Answer, _ = json.Marshal(answers)
+		return decision, true
+	}
+	if decision.Kind != "" || decision.Answer != nil {
 		return decision, false
 	}
 	if !agentAnswerDecisions[decision.Decision] || len([]rune(decision.Note)) > agentAnswerNoteLimit {
@@ -311,30 +345,67 @@ func (s *RealtimeService) answerAgentRequest(client *RealtimeClient, frame agent
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	connectionID, err := s.database.AnswerAgentRequest(ctx, client.UserID, frame.ThreadID)
-	if err != nil {
-		code := "not_running"
-		if errors.Is(err, db.ErrSpaceForbidden) {
-			code = "forbidden"
-		}
-		s.refuseAgentAnswer(client, frame, code)
-		return
-	}
-	targets := s.answerTargets(connectionID)
-	if len(targets) == 0 {
-		s.refuseAgentAnswer(client, frame, "not_running")
-		return
-	}
-	out, err := json.Marshal(map[string]any{
-		"type": "agent_answer", "thread_id": frame.ThreadID, "request_id": frame.RequestID,
-		"decision": decision, "by_user_id": client.UserID,
-	})
+	raw, err := json.Marshal(decision)
 	if err != nil {
 		s.refuseAgentAnswer(client, frame, "invalid")
 		return
 	}
+	a, err := s.database.DecideAgentRequest(ctx, client.UserID, frame.ThreadID, frame.InvocationID, frame.RequestID, frame.ClientNonce, raw)
+	if err != nil {
+		code := "not_running"
+		switch {
+		case errors.Is(err, db.ErrSpaceForbidden):
+			code = "forbidden"
+		case errors.Is(err, db.ErrAgentRequestStale):
+			code = "stale"
+		case errors.Is(err, db.ErrAgentAnswered):
+			code = "answered"
+		case errors.Is(err, db.ErrSpaceInvalid):
+			code = "invalid"
+		case errors.Is(err, db.ErrAgentOutcomeUnknown):
+			code = "unknown_outcome"
+		}
+		s.refuseAgentAnswer(client, frame, code)
+		return
+	}
+	s.agentAnswerStatus(a)
+	if db.AgentConnectionInstance(a.ConnectionID) == s.instanceID {
+		s.deliverAgentAnswer(ctx, a.ID)
+	}
+}
+
+func (s *RealtimeService) steerAgentTurn(client *RealtimeClient, frame agentThreadFrame) {
+	if frame.ThreadID == "" || len(frame.ThreadID) > 128 || s.database == nil {
+		return
+	}
+	text := frame.Text
+	if text == "" || len([]rune(text)) > agentAnswerNoteLimit {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if frame.MessageID == "" {
+		return
+	}
+	connectionID, prompt, err := s.database.ControlAgentRun(ctx, client.UserID, frame.ThreadID, frame.MessageID, false)
+	if err != nil {
+		return
+	}
+	targets := s.answerTargets(connectionID)
+	out, err := json.Marshal(map[string]any{
+		"type": "agent_steer", "thread_id": frame.ThreadID, "message_id": prompt, "text": text, "by_user_id": client.UserID,
+	})
+	if err != nil {
+		return
+	}
+	if len(targets) == 0 {
+		s.relayAgentFrame(db.AgentRelay{Kind: "steer", Actor: client.UserID, Thread: frame.ThreadID, Message: prompt, Connection: connectionID, Body: out})
+		return
+	}
 	for _, target := range targets {
-		s.deliver(target, out)
+		if target.UserID == client.UserID {
+			s.deliver(target, out)
+		}
 	}
 }
 
@@ -345,16 +416,7 @@ func (s *RealtimeService) answerTargets(connectionID string) []*RealtimeClient {
 	if holder == nil {
 		return nil
 	}
-	if !holder.host {
-		return []*RealtimeClient{holder}
-	}
-	targets := make([]*RealtimeClient, 0)
-	for target := range s.clientsByUser[holder.UserID] {
-		if !target.host {
-			targets = append(targets, target)
-		}
-	}
-	return targets
+	return []*RealtimeClient{holder}
 }
 
 func (s *RealtimeService) refuseAgentAnswer(client *RealtimeClient, frame agentThreadFrame, code string) {
@@ -362,7 +424,7 @@ func (s *RealtimeService) refuseAgentAnswer(client *RealtimeClient, frame agentT
 		return
 	}
 	out, err := json.Marshal(map[string]any{
-		"type": "agent_answer_refused", "thread_id": frame.ThreadID, "request_id": frame.RequestID, "code": code,
+		"type": "agent_answer_refused", "thread_id": frame.ThreadID, "request_id": frame.RequestID, "code": code, "invocation_id": frame.InvocationID, "client_nonce": frame.ClientNonce,
 	})
 	if err == nil {
 		s.deliver(client, out)

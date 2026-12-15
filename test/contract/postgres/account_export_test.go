@@ -10,7 +10,7 @@ import (
 
 func TestAccountPortableExportIncludesAuthoredDataAndNoSecrets(t *testing.T) {
 	fixture := newNoteFixture(t, "account-export")
-	createTestSpace(t, fixture.database, fixture.ctx, fixture.creator, "Creator Home")
+	home := createTestSpace(t, fixture.database, fixture.ctx, fixture.creator, "Creator Home")
 	if _, _, err := fixture.database.TestingCreateSpaceMessage(
 		fixture.ctx,
 		fixture.creator,
@@ -51,10 +51,14 @@ func TestAccountPortableExportIncludesAuthoredDataAndNoSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	agents := map[string]string{}
+	for _, agent := range export.Agents {
+		agents[agent.SpaceID] = agent.Name
+	}
 	if export.FormatVersion != 3 || len(export.Spaces) != 2 ||
 		len(export.Journal) != 1 || export.Journal[0].Kind != "note" || len(export.Messages) != 1 ||
 		len(export.Assets) != 1 || export.Assets[0].Kind != "message_attachment" ||
-		len(export.Agents) != 1 || export.Agents[0].Name != "Writer" || export.Agents[0].SpaceID != fixture.spaceID {
+		len(export.Agents) != 2 || agents[fixture.spaceID] != "Writer" || agents[home.ID] != "main" {
 		t.Fatalf("portable export = %#v", export)
 	}
 	raw, err := json.Marshal(export)

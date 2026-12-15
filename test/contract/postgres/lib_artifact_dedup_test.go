@@ -19,7 +19,7 @@ func (f artifactsFixture) libStart(t *testing.T, userID, content string) *Artifa
 }
 
 func (f artifactsFixture) inputFor(userID, name, uploadID string) ArtifactCreateInput {
-	return ArtifactCreateInput{UserID: userID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
+	return ArtifactCreateInput{UserID: userID, SpaceID: f.space.ID, ID: newArtifactID(),
 		Name: name, MIME: "text/markdown", UploadID: uploadID}
 }
 

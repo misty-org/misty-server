@@ -7,6 +7,7 @@ import (
 )
 
 func (s *Server) mountArtifactRoutes(prefix string, artifacts *api.SpaceArtifactService) {
+	artifacts.MountPersonalLibrary(s.Router, prefix)
 	base := prefix + "/spaces/{spaceID}/artifacts"
 	artifact := base + "/{artifactID}"
 	s.Router.MethodFunc(http.MethodGet, base, artifacts.ListArtifacts())

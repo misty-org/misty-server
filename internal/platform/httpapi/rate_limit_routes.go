@@ -34,6 +34,7 @@ var accountKeyedRoutes = map[string]bool{
 	"/spaces/{spaceID}/code-sessions/{id}/collaboration-ticket":   true,
 	"/spaces/{spaceID}/apps/{id}/rooms/{id}/collaboration-ticket": true,
 	"/spaces/{spaceID}/core/voice-token":                          true,
+	"/spaces/{spaceID}/dictation/token":                           true,
 }
 
 var costBearingRoutes = map[string]bool{
@@ -54,6 +55,10 @@ func NormalizeRateLimitPath(path string) string {
 		trimmed = trimmed[len("/v1"):]
 	}
 	parts := strings.Split(strings.Trim(trimmed, "/"), "/")
+	if parts[0] == "calls" && len(parts) == 4 && parts[2] == "agent" {
+		parts[1] = "{room}"
+		return "/" + strings.Join(parts, "/")
+	}
 	if parts[0] == "spaces" && len(parts) >= 2 {
 		parts[1] = "{spaceID}"
 		for index := 2; index < len(parts); index++ {
@@ -69,6 +74,9 @@ func NormalizeRateLimitPath(path string) string {
 	}
 	if parts[0] == "invites" && len(parts) == 2 {
 		return "/invites/{code}"
+	}
+	if parts[0] == "guest" && len(parts) == 3 && parts[1] == "threads" {
+		return "/guest/threads/{token}"
 	}
 	if parts[0] == "operator" && len(parts) >= 4 && parts[2] == "accounts" {
 		parts[3] = "{id}"

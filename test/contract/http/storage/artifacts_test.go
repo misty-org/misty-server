@@ -19,7 +19,7 @@ func TestAMemberSavesAnArtifactAndReadsItBack(t *testing.T) {
 		t.Fatalf("created %+v", created)
 	}
 	read := readArtifact(ana, space, created.ID)
-	if read.Name != "plan.md" || read.MIME != "text/plain" || read.Path != "" || read.ProjectID != spaceProject(t, ana, space) {
+	if read.Name != "plan.md" || read.MIME != "text/plain" || read.Path != "" {
 		t.Fatalf("read %+v", read)
 	}
 	raw := ana.Do(http.MethodGet, "/v1/spaces/"+space+"/artifacts/"+created.ID, nil).Want(http.StatusOK).Map()
@@ -52,7 +52,7 @@ func TestArtifactContentIsAlwaysADownloadUnderItsName(t *testing.T) {
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts", body).Want(http.StatusCreated).Decode(&created)
 	s.Artifacts.Presigner = nil
 	response := ana.Do(http.MethodGet, "/v1/spaces/"+space+"/artifacts/"+created.ID+"/content", nil).Want(http.StatusOK)
-	if got := response.Header().Get("Content-Type"); got != "text/html" {
+	if got := response.Header().Get("Content-Type"); got != "application/octet-stream" {
 		t.Fatalf("content type %q", got)
 	}
 	if got := response.Header().Get("Content-Disposition"); !strings.HasPrefix(got, "attachment") || !strings.Contains(got, "page.html") {

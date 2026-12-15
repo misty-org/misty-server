@@ -35,14 +35,13 @@ type AgentMessage struct {
 }
 
 type agentInProject struct {
-	ownerUserID string
-	allowWake   bool
+	allowWake bool
 }
 
-func projectAgentTx(ctx context.Context, tx *sql.Tx, projectID, agentID string) (agentInProject, error) {
+func projectAgentTx(ctx context.Context, tx *sql.Tx, projectID, agentID, actorID string) (agentInProject, error) {
 	var agent agentInProject
-	err := tx.QueryRowContext(ctx, `SELECT owner_user_id,allow_wake FROM space_agents WHERE project_id=$1 AND agent_id=$2`,
-		projectID, agentID).Scan(&agent.ownerUserID, &agent.allowWake)
+	err := tx.QueryRowContext(ctx, `SELECT allow_wake FROM space_agents WHERE project_id=$1 AND agent_id=$2 AND (visibility='public' OR private_viewer_id=$3)`,
+		projectID, agentID, actorID).Scan(&agent.allowWake)
 	if errors.Is(err, sql.ErrNoRows) {
 		return agent, ErrProjectNotFound
 	}
@@ -66,10 +65,10 @@ func (db *Database) SendAgentMessage(ctx context.Context, actorID, projectID, fr
 		if err != nil {
 			return err
 		}
-		if _, err := projectAgentTx(ctx, tx, projectID, fromAgent); err != nil {
+		if _, err := projectAgentTx(ctx, tx, projectID, fromAgent, actorID); err != nil {
 			return err
 		}
-		recipient, err := projectAgentTx(ctx, tx, projectID, toAgent)
+		recipient, err := projectAgentTx(ctx, tx, projectID, toAgent, actorID)
 		if err != nil {
 			return err
 		}
@@ -114,7 +113,7 @@ func (db *Database) SendAgentMessage(ctx context.Context, actorID, projectID, fr
 			return err
 		}
 		_, err = recordSpaceEventTx(ctx, tx, member.spaceID, actorID, "project.mail_wake", projectID,
-			map[string]any{"project_id": projectID, "to_agent_id": toAgent, "id": out.ID, "owner_user_id": recipient.ownerUserID})
+			map[string]any{"project_id": projectID, "to_agent_id": toAgent, "id": out.ID, "sender_user_id": actorID})
 		return err
 	})
 	return out, err
@@ -126,7 +125,7 @@ func (db *Database) AgentMailbox(ctx context.Context, actorID, projectID, agentI
 		if _, err := projectMemberTx(ctx, tx, projectID, actorID); err != nil {
 			return err
 		}
-		agent, err := projectAgentTx(ctx, tx, projectID, agentID)
+		agent, err := projectAgentTx(ctx, tx, projectID, agentID, actorID)
 		if err != nil {
 			return err
 		}
@@ -157,7 +156,7 @@ func (db *Database) MarkAgentMessageRead(ctx context.Context, actorID, projectID
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE project_agent_messages m SET read_at=COALESCE(read_at,now())
-			FROM space_agents a WHERE m.id=$1 AND m.project_id=$2 AND a.project_id=m.project_id AND a.agent_id=m.to_agent_id AND a.owner_user_id=$3`,
+			FROM space_agents a WHERE m.id=$1 AND m.project_id=$2 AND a.project_id=m.project_id AND a.agent_id=m.to_agent_id AND (a.visibility='public' OR a.private_viewer_id=$3)`,
 			messageID, projectID, actorID)
 		if err != nil {
 			return err
@@ -171,7 +170,14 @@ func (db *Database) MarkAgentMessageRead(ctx context.Context, actorID, projectID
 
 func (db *Database) SetAgentWake(ctx context.Context, actorID, spaceID, agentID string, allow bool) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE space_agents SET allow_wake=$4 WHERE space_id=$1 AND agent_id=$2 AND owner_user_id=$3`,
+		access, err := memberAccessTx(ctx, tx, spaceID, actorID)
+		if err != nil {
+			return err
+		}
+		if !canEditSpaceAgent(access) {
+			return ErrSpaceForbidden
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE space_agents SET allow_wake=$4 WHERE space_id=$1 AND agent_id=$2 AND (visibility='public' OR private_viewer_id=$3)`,
 			spaceID, agentID, actorID, allow)
 		if err != nil {
 			return err

@@ -19,17 +19,41 @@ func inviteBindsTo(invitedUser, invitedEmail, userID, userEmail string, emailCon
 }
 
 func (db *Database) RespondToSpaceInvite(ctx context.Context, userID, inviteID string, accept bool) (*Space, error) {
+	return db.respondToSpaceInvite(ctx, userID, inviteID, "", accept)
+}
+
+func (db *Database) respondToSpaceInvite(ctx context.Context, userID, inviteID, tokenHash string, accept bool) (*Space, error) {
 	var spaceID string
 	joinPending := false
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		// Invitation creation/replacement locks the Space before the invite row.
+		// Take locks in that order here too, then revalidate the locked row below.
+		if accept {
+			if err := lockAccountSpacesTx(ctx, tx, userID); err != nil {
+				return err
+			}
+			err := tx.QueryRowContext(ctx, `SELECT space_id FROM space_invitations WHERE id=$1`, inviteID).Scan(&spaceID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrSpaceInviteNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if err := lockSpacePeopleTx(ctx, tx, spaceID); err != nil {
+				return err
+			}
+		}
 		var expires time.Time
 		var invitedEmail, userEmail, invitedUser, invitedBy string
 		var emailConfirmed, approveJoins bool
 		if err := tx.QueryRowContext(ctx, `SELECT i.space_id,i.expires_at,i.invited_email,u.email,COALESCE(i.invited_user_id,''),
 			u.email_verified_at IS NOT NULL,s.approve_joins,i.invited_by_user_id
 			FROM space_invitations i JOIN users u ON u.id=$2 JOIN spaces s ON s.id=i.space_id
-			WHERE i.id=$1 AND i.revoked_at IS NULL AND i.consumed_at IS NULL
-			FOR UPDATE OF i`, inviteID, userID).Scan(&spaceID, &expires, &invitedEmail, &userEmail, &invitedUser,
+			WHERE i.id=$1 AND ($3='' OR i.token_hash=$3) AND i.revoked_at IS NULL AND i.consumed_at IS NULL
+      AND s.lifecycle_state='active' AND NOT EXISTS(SELECT FROM user_blocks b
+       WHERE (b.blocker_id=$2 AND b.blocked_id IN (i.invited_by_user_id,s.owner_user_id))
+          OR (b.blocked_id=$2 AND b.blocker_id IN (i.invited_by_user_id,s.owner_user_id)))
+			FOR UPDATE OF i`, inviteID, userID, tokenHash).Scan(&spaceID, &expires, &invitedEmail, &userEmail, &invitedUser,
 			&emailConfirmed, &approveJoins, &invitedBy); errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceInviteNotFound
 		} else if err != nil {
@@ -46,14 +70,11 @@ func (db *Database) RespondToSpaceInvite(ctx context.Context, userID, inviteID s
 			_, err := tx.ExecContext(ctx, `UPDATE space_invitations SET revoked_at=NOW() WHERE id=$1`, inviteID)
 			return err
 		}
-		if err := lockAccountSpacesTx(ctx, tx, userID); err != nil {
-			return err
-		}
 		if err := requireSpaceRoomTx(ctx, tx, userID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_invitations
-			SET invited_user_id=$1,consumed_at=NOW() WHERE id=$2`, userID, inviteID); err != nil {
+			SET invited_user_id=$1,consumed_at=NOW(),join_outcome=CASE WHEN $3 THEN 'pending' ELSE 'joined' END WHERE id=$2`, userID, inviteID, approveJoins); err != nil {
 			return err
 		}
 		if approveJoins {
@@ -94,13 +115,19 @@ func (db *Database) SpaceInvitationPreview(
 ) (*SpaceInvitationPreview, error) {
 	out := &SpaceInvitationPreview{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `SELECT s.name,u.username,i.invited_email,i.expires_at
+		return tx.QueryRowContext(ctx, `SELECT s.name,u.username,i.invited_email,i.expires_at,
+            (SELECT count(*) FROM space_members m WHERE m.space_id=i.space_id),
+            (SELECT count(*) FROM space_conversations c WHERE c.space_id=i.space_id AND c.audience='space'
+               AND c.visible_to_space AND c.archived_at IS NULL AND NOT c.is_orchestrator)
 			FROM space_invitations i
 			JOIN spaces s ON s.id=i.space_id
 			JOIN users u ON u.id=i.invited_by_user_id
 			WHERE i.token_hash=$1 AND i.revoked_at IS NULL AND i.consumed_at IS NULL
-			  AND i.expires_at>NOW()`, tokenHash).
-			Scan(&out.SpaceName, &out.InviterName, &out.InvitedEmail, &out.ExpiresAt)
+			  AND i.expires_at>NOW() AND s.lifecycle_state='active'
+      AND NOT EXISTS(SELECT FROM user_blocks b
+       WHERE (b.blocker_id=i.invited_user_id AND b.blocked_id IN (i.invited_by_user_id,s.owner_user_id))
+          OR (b.blocked_id=i.invited_user_id AND b.blocker_id IN (i.invited_by_user_id,s.owner_user_id)))`, tokenHash).
+			Scan(&out.SpaceName, &out.InviterName, &out.InvitedEmail, &out.ExpiresAt, &out.MemberCount, &out.ChannelCount)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSpaceInviteNotFound
@@ -125,7 +152,7 @@ func (db *Database) RespondToSpaceInviteToken(
 	if err != nil {
 		return nil, err
 	}
-	return db.RespondToSpaceInvite(ctx, userID, inviteID, accept)
+	return db.respondToSpaceInvite(ctx, userID, inviteID, tokenHash, accept)
 }
 
 func (db *Database) RemoveSpaceMember(ctx context.Context, ownerID, spaceID, memberID string) error {
@@ -134,9 +161,6 @@ func (db *Database) RemoveSpaceMember(ctx context.Context, ownerID, spaceID, mem
 			return err
 		}
 		if err := dropMemberPrivateChannelsTx(ctx, tx, spaceID, memberID, ownerID); err != nil {
-			return err
-		}
-		if err := removeMemberAgentsTx(ctx, tx, spaceID, ownerID, memberID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_conversation_members cm USING space_conversations c WHERE cm.conversation_id=c.id AND c.space_id=$1 AND cm.user_id=$2`, spaceID, memberID); err != nil {
@@ -173,9 +197,6 @@ func (db *Database) LeaveSpace(ctx context.Context, userID, spaceID string) erro
 			return ErrSpaceInvalid
 		}
 		if err := dropMemberPrivateChannelsTx(ctx, tx, spaceID, userID, userID); err != nil {
-			return err
-		}
-		if err := removeMemberAgentsTx(ctx, tx, spaceID, userID, userID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_conversation_members cm USING space_conversations c WHERE cm.conversation_id=c.id AND c.space_id=$1 AND cm.user_id=$2`, spaceID, userID); err != nil {

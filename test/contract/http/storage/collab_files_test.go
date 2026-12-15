@@ -78,7 +78,7 @@ func TestAPlainFileRoomOverAnArtifactOpensOnlyForWhoeverCanReadIt(t *testing.T) 
 	}
 }
 
-func TestAFileRoomIsTheProjectsAndNoRoomIsSealed(t *testing.T) {
+func TestAFileRoomIsTheSpacesAndNoRoomIsSealed(t *testing.T) {
 	s := apitest.Start(t)
 	service := startCollab(t, s)
 	server := httptest.NewServer(service.Router)
@@ -86,9 +86,7 @@ func TestAFileRoomIsTheProjectsAndNoRoomIsSealed(t *testing.T) {
 	ana, ben, eve := s.Person("ana"), s.Person("ben"), s.Person("eve")
 	space := ana.Space("Studio")
 	ana.Invite(space, ben)
-	ana.Invite(space, eve)
 	project := spaceProject(t, ana, space)
-	shareProject(t, ana, space, ben)
 	created := createArtifact(t, ana, space, "notes.md", []byte("first words"))
 	key := "file:" + created.ID
 
@@ -96,11 +94,11 @@ func TestAFileRoomIsTheProjectsAndNoRoomIsSealed(t *testing.T) {
 	opened := openRoom(t, member, map[string]any{"space": space, "key": key, "options": map[string]any{"file": created.ID}})
 	if roomOptions, _ := opened["options"].(map[string]any); opened["role"] != "edit" || roomOptions["file"] != created.ID ||
 		roomOptions["sealed"] != nil || roomOptions["project"] != nil {
-		t.Fatalf("a Project member opened %v", opened)
+		t.Fatalf("a Space member opened %v", opened)
 	}
 	closeRoom(member)
 
-	refusedFileRoom(t, server, eve, space, key, map[string]any{"file": created.ID}, wire.CloseNotFound)
+	refusedFileRoom(t, server, eve, space, key, map[string]any{"file": created.ID}, wire.CloseForbidden)
 	refusedFileRoom(t, server, ana, space, "sealed:"+created.ID,
 		map[string]any{"file": created.ID, "project": project, "sealed": true}, wire.CloseBadOpen)
 	if got := readArtifact(ana, space, created.ID); got.VersionCount != 1 {

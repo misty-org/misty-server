@@ -13,7 +13,6 @@ import (
 type artifactsFixture struct {
 	rolesFixture
 	stranger *User
-	project  string
 }
 
 func newArtifactsFixture(t *testing.T, prefix string) artifactsFixture {
@@ -23,21 +22,7 @@ func newArtifactsFixture(t *testing.T, prefix string) artifactsFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return artifactsFixture{rolesFixture: f, stranger: stranger, project: f.sharedProject(t)}
-}
-
-func (f rolesFixture) sharedProject(t *testing.T) string {
-	t.Helper()
-	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, projectNamed("Shared work"))
-	if err != nil {
-		t.Fatalf("CreateSpaceProject() error = %v", err)
-	}
-	for _, member := range []*User{f.crew, f.rest} {
-		if _, err := f.database.AddProjectMember(f.ctx, f.owner.ID, f.space.ID, project.ID, member.ID, ProjectRoleMember); err != nil {
-			t.Fatalf("AddProjectMember(%s) error = %v", member.Email, err)
-		}
-	}
-	return project.ID
+	return artifactsFixture{rolesFixture: f, stranger: stranger}
 }
 
 func artifactDigest(content string) string {
@@ -64,7 +49,7 @@ func (f artifactsFixture) landedUpload(t *testing.T, userID, content string) str
 func (f artifactsFixture) input(t *testing.T, userID, name, content string) ArtifactCreateInput {
 	t.Helper()
 	return ArtifactCreateInput{
-		UserID: userID, SpaceID: f.space.ID, ProjectID: f.project, ID: newArtifactID(),
+		UserID: userID, SpaceID: f.space.ID, ID: newArtifactID(),
 		Name: name, MIME: "text/markdown",
 		UploadID: f.landedUpload(t, userID, content),
 	}

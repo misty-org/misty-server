@@ -97,6 +97,8 @@ type LibraryFile struct {
 }
 
 type MessageAttachment struct {
+	MIMEType       string     `json:"mime_type,omitempty"`
+	SizeBytes      int64      `json:"size_bytes,omitempty"`
 	ID             string     `json:"id"`
 	SpaceID        string     `json:"space_id"`
 	MessageID      string     `json:"message_id,omitempty"`

@@ -68,6 +68,7 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"POST /auth/confirm-email":                               {Limit: 20, Window: time.Minute},
 			"POST /auth/confirm-email/sign-in":                       {Limit: 20, Window: time.Minute},
 			"POST /setup-keys/redeem":                                {Limit: 20, Window: time.Minute},
+			"GET /operator/v1/agent-runs/health":                     {Limit: 30, Window: time.Minute},
 			"GET /operator/v1/accounts":                              {Limit: 600, Window: time.Minute},
 			"POST /operator/v1/accounts":                             {Limit: 600, Window: time.Minute},
 			"GET /operator/v1/accounts/{id}":                         {Limit: 600, Window: time.Minute},
@@ -91,6 +92,11 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"POST /me/export":                                        {Limit: 3, Window: time.Hour},
 			"POST /me/deletion":                                      {Limit: 3, Window: time.Hour},
 			"POST /spaces/{spaceID}/core/voice-token":                {Limit: 12, Window: time.Minute},
+			"POST /spaces/{spaceID}/dictation/token":                 {Limit: 24, Window: time.Minute},
+			"GET /guest/threads/{token}":                             {Limit: 30, Window: time.Minute},
+			"POST /guest/threads/{token}":                            {Limit: 10, Window: time.Minute},
+			"POST /oauth/register":                                   {Limit: 10, Window: time.Minute},
+			"POST /oauth/token":                                      {Limit: 30, Window: time.Minute},
 			"POST /spaces/{spaceID}/invitations":                     {Limit: 10, Window: time.Minute},
 			"POST /spaces/{spaceID}/notes/{id}/collaboration-ticket": {Limit: collaborationTicketLimit, Window: time.Minute},
 			"POST /spaces/{spaceID}/apps/{id}/rooms/{id}/collaboration-ticket": {
@@ -107,6 +113,7 @@ func NewAPIRateLimiter() *APIRateLimiter {
 	}
 	addSignInRoutePolicies(limiter.RoutePolicies)
 	addAgentThreadRoutePolicies(limiter.RoutePolicies)
+	addGlobalChatPolicies(limiter.RoutePolicies)
 	return limiter
 }
 

@@ -110,6 +110,40 @@ func (s *SpacesService) SpaceVoiceToken() http.HandlerFunc {
 	}
 }
 
+func (s *SpacesService) SpaceDictationToken() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := authenticatedUser(w, r, s.database)
+		if !ok {
+			return
+		}
+		spaceID := chi.URLParam(r, "spaceID")
+		key, err := s.database.SpaceVoiceKey(r.Context(), userID, spaceID)
+		if errors.Is(err, db.ErrSpaceVoiceKeyMissing) {
+			writeJSON(w, http.StatusConflict, map[string]string{"code": "voice_key_missing", "message": "This Space has no ElevenLabs key yet."})
+			return
+		}
+		if err != nil {
+			writeSpaceError(w, err)
+			return
+		}
+		if err := s.database.CountSpaceVoiceUse(r.Context(), userID, spaceID, "realtime_scribe"); err != nil {
+			if errors.Is(err, db.ErrSpaceVoiceLimit) {
+				writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "voice_limit_reached", "message": "You've used today's voice turns in this Space."})
+				return
+			}
+			writeSpaceError(w, err)
+			return
+		}
+		token, err := mintVoiceToken(r.Context(), key, "realtime_scribe")
+		if err != nil {
+			writeVoiceUpstreamError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{"token": token, "seconds": voiceTokenSeconds})
+	}
+}
+
 func writeVoiceUpstreamError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errElevenLabsRefused) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "voice_key_refused", "message": "ElevenLabs refused this key."})

@@ -19,8 +19,9 @@ type onlineDevice struct {
 
 type DevicePeer struct {
 	db.AccountDevice
-	Online     bool `json:"online"`
-	HostOnline bool `json:"host_online"`
+	Online           bool     `json:"online"`
+	HostOnline       bool     `json:"host_online"`
+	ReadyHostEngines []string `json:"ready_host_engines,omitempty"`
 }
 
 func (s *RealtimeService) helloDevice(client *RealtimeClient, payload []byte) {
@@ -113,7 +114,7 @@ func (s *RealtimeService) DevicePeers(ctx context.Context, userID string) ([]Dev
 	peers := make([]DevicePeer, 0, len(devices))
 	for _, device := range devices {
 		state := online[device.ID]
-		peers = append(peers, DevicePeer{AccountDevice: device, Online: state.App || state.Host, HostOnline: state.Host})
+		peers = append(peers, DevicePeer{AccountDevice: device, Online: state.App || state.Host, HostOnline: state.Host, ReadyHostEngines: state.ReadyHostEngines})
 	}
 	return peers, nil
 }

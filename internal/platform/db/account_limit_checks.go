@@ -75,6 +75,29 @@ func lockAccountSpacesTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	return err
 }
 
+func lockSpacePeopleTx(ctx context.Context, tx *sql.Tx, spaceID string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "spaces:people:"+spaceID)
+	return err
+}
+
+// Active invitations reserve room at issuance. When accepting or approving,
+// recheck the actual people against today's owner and Space limits. Do not
+// count this person's reservation twice or evict anyone after a downgrade.
+func requireSpaceAdmissionTx(ctx context.Context, tx *sql.Tx, spaceID string) error {
+	var here int64
+	var ownerID string
+	if err := tx.QueryRowContext(ctx, `SELECT owner_user_id,
+	  (SELECT count(*) FROM space_members m WHERE m.space_id=s.id)
+	  FROM spaces s WHERE s.id=$1 AND s.lifecycle_state='active'`, spaceID).Scan(&ownerID, &here); err != nil {
+		return err
+	}
+	limits, _, err := accountControlsTx(ctx, tx, ownerID)
+	if err != nil {
+		return err
+	}
+	return requireSpaceMembersRoomTx(ctx, tx, spaceID, here, limits.SpaceMembers)
+}
+
 func requireSpaceSharingRoomTx(ctx context.Context, tx *sql.Tx, ownerID, spaceID string) error {
 	return asServiceTx(ctx, tx, func() error {
 		limits, _, err := accountControlsTx(ctx, tx, ownerID)
@@ -88,10 +111,7 @@ func requireSpaceSharingRoomTx(ctx context.Context, tx *sql.Tx, ownerID, spaceID
 		if err := tx.QueryRowContext(ctx, `SELECT `+people+` FROM spaces s WHERE s.id=$1`, spaceID).Scan(&here); err != nil {
 			return err
 		}
-		if limits.SpaceMembers != nil && here >= *limits.SpaceMembers {
-			return ErrSpacePeopleLimit
-		}
-		if err := requireSpaceMembersRoomTx(ctx, tx, spaceID, here); err != nil {
+		if err := requireSpaceMembersRoomTx(ctx, tx, spaceID, here, limits.SpaceMembers); err != nil {
 			return err
 		}
 		if limits.SharedSpaces == nil || here > 1 {

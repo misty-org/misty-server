@@ -26,6 +26,9 @@ func (db *Database) TakeAgentMoveLease(ctx context.Context, userID, spaceID, con
 		if err != nil {
 			return err
 		}
+		if err := requireLegacyFolderTx(ctx, tx, channel, threadID); err != nil {
+			return err
+		}
 		if !channel.canSend {
 			return channel.sendRefused()
 		}
@@ -72,6 +75,9 @@ func (db *Database) RecordAgentMove(ctx context.Context, userID, spaceID, conver
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
 		channel, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, true)
 		if err != nil {
+			return err
+		}
+		if err := requireLegacyFolderTx(ctx, tx, channel, threadID); err != nil {
 			return err
 		}
 		if !channel.canSend {

@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/misty-org/misty-server/internal/platform/db"
+	"github.com/misty-org/misty-server/internal/platform/push"
 )
 
 const (
@@ -31,8 +32,22 @@ func NewAgentThreadService(database *db.Database, realtime *RealtimeService, sto
 }
 
 func addAgentThreadRoutePolicies(policies map[string]RateLimitPolicy) {
+	for _, action := range []string{"review", "consent", "address"} {
+		policies["POST /calls/{room}/agent/"+action] = RateLimitPolicy{Limit: 30, Window: time.Minute}
+	}
+	for _, route := range []string{"POST /personal/agents", "PUT /personal/agents/{id}", "POST /personal/agents/{id}/publish", "POST /spaces/{spaceID}/agent-installations", "POST /spaces/{spaceID}/agent-installations/{id}"} {
+		policies[route] = RateLimitPolicy{Limit: 30, Window: time.Minute}
+	}
 	thread := "/spaces/{spaceID}/conversations/{id}/agent-threads/{id}"
+	policies["POST /spaces/{spaceID}/messages/{id}/agent-runs"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
+	policies["GET /spaces/{spaceID}/agent-destinations"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
+	policies["POST /spaces/{spaceID}/conversations/{id}/messages/{id}/agent-runs"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
+	policies["GET /spaces/{spaceID}/conversations/{id}/agent-destinations"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
+	policies["POST "+thread+"/handoff"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
 	policies["POST "+thread+"/messages"] = RateLimitPolicy{Limit: 60, Window: time.Minute}
+	policies["POST "+thread+"/environment/resolve"] = RateLimitPolicy{Limit: 60, Window: time.Minute}
+	policies["PUT "+thread+"/environment"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
+	policies["POST "+thread+"/comments"] = RateLimitPolicy{Limit: 60, Window: time.Minute}
 	policies["POST "+thread+"/turns"] = RateLimitPolicy{Limit: 60, Window: time.Minute}
 	policies["PATCH "+thread+"/turns/{id}"] = RateLimitPolicy{Limit: 240, Window: time.Minute}
 	policies["POST "+thread+"/lease"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
@@ -63,6 +78,8 @@ func writeAgentThreadError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &stale):
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "version_conflict", "version": stale.Version})
+	case errors.Is(err, db.ErrAgentRequestStale):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "stale_request"})
 	case errors.Is(err, db.ErrAgentNotRunner):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "not_runner"})
 	case errors.Is(err, db.ErrAgentTurnStored):
@@ -95,6 +112,8 @@ func writeAgentThreadError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "remote_control_off"})
 	case errors.Is(err, db.ErrChannelHostingOff):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "hosting_off"})
+	case errors.Is(err, db.ErrAgentEngineNotReady):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "engine_not_ready"})
 	case errors.Is(err, db.ErrAgentOtherDevice):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "other_device"})
 	case errors.Is(err, db.ErrAgentTargetAwake):
@@ -241,9 +260,11 @@ func (s *AgentThreadService) Messages() http.HandlerFunc {
 		}
 		var body struct {
 			agentBody
-			ClientNonce  string `json:"client_nonce"`
-			ConnectionID string `json:"connection_id"`
-			Target       string `json:"target_device_id"`
+			ClientNonce         string `json:"client_nonce"`
+			ConnectionID        string `json:"connection_id"`
+			HostOnly            bool   `json:"host_only"`
+			EnvironmentRevision int64  `json:"environment_revision"`
+			Target              string `json:"target_device_id"`
 		}
 		if err := decodeJSONUpTo(w, r, &body, agentMessageBodyLimit); err != nil {
 			return
@@ -252,7 +273,7 @@ func (s *AgentThreadService) Messages() http.HandlerFunc {
 			writeAgentThreadError(w, db.ErrSpaceInvalid)
 			return
 		}
-		send := db.AgentSend{Body: body.Body, ClientNonce: body.ClientNonce, ConnectionID: body.ConnectionID, Target: body.Target}
+		send := db.AgentSend{EnvironmentRevision: body.EnvironmentRevision, Body: body.Body, ClientNonce: body.ClientNonce, ConnectionID: body.ConnectionID, Target: body.Target, HostOnly: body.HostOnly}
 		if body.Target != "" {
 			if send.SenderDevice, ok = sessionDevice(w, r, s.database, at.userID); !ok {
 				return
@@ -305,6 +326,19 @@ func (s *AgentThreadService) Turns() http.HandlerFunc {
 		}
 		in := db.AgentTurn{Body: body.Body, TurnNonce: body.TurnNonce, ConnectionID: body.ConnectionID,
 			ReplyTo: body.ReplyTo, Done: body.Done, Outcome: body.Outcome, LimitedUntil: body.LimitedUntil}
+		fields := push.Fields{Space: at.spaceID, Channel: at.conversationID, Thread: at.threadID}
+		if !in.Done {
+			if notice, e := push.New(push.TurnWaiting, fields); e == nil {
+				in.WaitingNotice = notice
+			}
+		} else {
+			if notice, e := push.New(push.TurnFinished, fields); e == nil {
+				in.FinishedNotice = notice
+			}
+			if notice, e := push.New(push.TurnStopped, fields); e == nil {
+				in.StoppedNotice = notice
+			}
+		}
 		var turn *db.AgentThreadMessage
 		var released bool
 		var err error

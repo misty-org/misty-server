@@ -65,7 +65,7 @@ func (db *Database) RemoveAgentThread(ctx context.Context, userID, spaceID, conv
 		if err != nil {
 			return err
 		}
-		if thread.main {
+		if thread.main || mentionThread(threadID) {
 			return ErrAgentMainThread
 		}
 		if thread.makerID != userID && !channel.manage {
@@ -81,6 +81,15 @@ func (db *Database) RemoveAgentThread(ctx context.Context, userID, spaceID, conv
 		}
 		if chunkKeys, err = agentThreadChunkKeysTx(ctx, tx, threadID); err != nil {
 			return err
+		}
+		if leaseConnection != "" {
+			held, err := agentLeaseTx(ctx, tx, threadID)
+			if err != nil {
+				return err
+			}
+			if held != nil && held.userID != userID {
+				return ErrAgentThreadBusy
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_agent_threads WHERE id=$1`, threadID); err != nil {
 			return err

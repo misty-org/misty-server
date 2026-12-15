@@ -20,7 +20,7 @@ func (s *SocialService) CallConfig() http.HandlerFunc {
 		if _, ok := authenticatedUser(w, r, s.database); !ok {
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "max_people": maxVoicePeople, "url": s.liveKitURL})
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "agent_text": callAgentEnabled(), "max_people": maxVoicePeople, "url": s.liveKitURL})
 	}
 }
 
@@ -65,6 +65,15 @@ func (s *SocialService) CallToken() http.HandlerFunc {
 		}
 		if full {
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "room_full"})
+			return
+		}
+		grant, err = s.database.CallGrant(r.Context(), userID, room)
+		if err != nil {
+			writeSpaceError(w, err)
+			return
+		}
+		if !grant.Join {
+			writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
 			return
 		}
 		sources := callPublishSources(grant)

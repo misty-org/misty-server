@@ -16,7 +16,7 @@ type AccountExportAgent struct {
 
 func appendAccountAgentExport(ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport) error {
 	rows, err := tx.QueryContext(ctx, `SELECT m.agent_id,m.agent_name,m.space_id,s.name,m.added_at
-		FROM space_agents m JOIN spaces s ON s.id=m.space_id WHERE m.owner_user_id=$1 ORDER BY m.added_at`, userID)
+		FROM space_agents m JOIN spaces s ON s.id=m.space_id JOIN space_members sm ON sm.space_id=m.space_id AND sm.user_id=$1 WHERE m.owner_user_id=$1 AND (m.visibility='public' OR m.private_viewer_id=$1) ORDER BY m.added_at`, userID)
 	if err != nil {
 		return err
 	}

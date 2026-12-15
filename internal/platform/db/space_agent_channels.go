@@ -105,7 +105,7 @@ func fillAgentChannelTx(ctx context.Context, tx *sql.Tx, userID string, conversa
 	}
 	var projectID, projectName sql.NullString
 	var hidden, inProject, outsider bool
-	err := tx.QueryRowContext(ctx, `SELECT p.id,p.name,a.visibility<>'public' AND a.owner_user_id<>$3,a.project_id IS NOT NULL,
+	err := tx.QueryRowContext(ctx, `SELECT p.id,p.name,a.visibility<>'public' AND a.private_viewer_id IS DISTINCT FROM $3,a.project_id IS NOT NULL,
 		`+agentProjectOutsiderSQL("a.project_id", "$3")+`
 		FROM space_agents a LEFT JOIN space_projects p ON p.id=a.project_id AND p.archived_at IS NULL
 		WHERE a.space_id=$1 AND a.agent_id=$2`, conversation.SpaceID, *conversation.AgentID, userID).
@@ -132,12 +132,6 @@ func fillAgentChannelTx(ctx context.Context, tx *sql.Tx, userID string, conversa
 	return nil
 }
 
-func keepOthersSinglesTx(ctx context.Context, tx *sql.Tx, spaceID, exceptUserID, agentID string) ([]string, error) {
-	return idsTx(ctx, tx, `UPDATE space_conversations SET agent_id=NULL,agent_removed_at=now(),updated_at=now()
-		WHERE space_id=$1 AND agent_id=$2 AND audience='single' AND created_by_user_id IS NOT NULL AND created_by_user_id<>$3
-		RETURNING id`, spaceID, agentID, exceptUserID)
-}
-
 func announcePrivateChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID string, ids []string) error {
 	for _, id := range ids {
 		if err := recordPrivateConversationEventTx(ctx, tx, spaceID, actorID, "conversation.updated", id); err != nil {
@@ -145,17 +139,6 @@ func announcePrivateChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID
 		}
 	}
 	return nil
-}
-
-func deleteAgentChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, exceptUserID, agentID string) error {
-	kept, err := keepOthersSinglesTx(ctx, tx, spaceID, exceptUserID, agentID)
-	if err != nil {
-		return err
-	}
-	if err := announcePrivateChannelsTx(ctx, tx, spaceID, actorID, kept); err != nil {
-		return err
-	}
-	return deleteChannelsTx(ctx, tx, spaceID, actorID, `SELECT id FROM space_conversations WHERE space_id=$1 AND agent_id=$2 ORDER BY id`, agentID)
 }
 
 func deleteChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, query string, args ...any) error {

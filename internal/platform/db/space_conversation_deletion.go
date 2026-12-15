@@ -207,6 +207,12 @@ func (db *Database) DeleteOrClearSpaceConversation(ctx context.Context, userID, 
 		if !permissions.Has(PermissionMessagesRead) {
 			return ErrSpaceNotFound
 		}
+		if main, err := mainChannelTx(ctx, tx, conversationID); err != nil || main {
+			if err == nil {
+				err = ErrSpaceForbidden
+			}
+			return err
+		}
 		var audience string
 		var left bool
 		if err := tx.QueryRowContext(ctx, `SELECT audience,left_at IS NOT NULL

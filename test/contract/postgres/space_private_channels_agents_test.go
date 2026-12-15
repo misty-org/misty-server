@@ -26,11 +26,11 @@ func TestASingleOutlivesItsAgentBeingRemovedBySomeoneElse(t *testing.T) {
 	if _, err := f.database.CreateAgentThread(f.ctx, f.rest.ID, f.space.ID, other.ID, AgentThreadInput{Open: true, Title: agentThreadTitle("Prices")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.database.RemoveSpaceAgent(f.ctx, f.crew.ID, f.space.ID, threadAgentID); err != nil {
+	if err := f.database.RemoveSpaceAgent(f.ctx, f.owner.ID, f.space.ID, threadAgentID); err != nil {
 		t.Fatal(err)
 	}
-	if count(t, f.database, `SELECT count(*) FROM space_conversations WHERE id=$1`, own.ID) != 0 {
-		t.Fatal("the remover's own single channel stayed without its agent")
+	if count(t, f.database, `SELECT count(*) FROM space_conversations WHERE id=$1`, own.ID) != 1 {
+		t.Fatal("the maker lost their single channel history")
 	}
 	kept := listedChannel(t, f, f.rest.ID, other.ID)
 	if kept == nil || kept.AgentID != nil || kept.AgentUnavailable != AgentUnavailableRemoved {
@@ -103,7 +103,7 @@ func TestAChannelOutlivesItsMakersAccountRow(t *testing.T) {
 	}
 }
 
-func TestAnAgentsOwnerLeavingKeepsOthersSinglesAndTellsTheirMakers(t *testing.T) {
+func TestAnAgentCreatorLeavingKeepsTheDefinitionAndOtherMembersBindings(t *testing.T) {
 	for _, departure := range []string{"leaves", "is removed"} {
 		t.Run(departure, func(t *testing.T) {
 			f := newAgentFixture(t, "single-owner-"+map[string]string{"leaves": "left", "is removed": "removed"}[departure])
@@ -122,26 +122,20 @@ func TestAnAgentsOwnerLeavingKeepsOthersSinglesAndTellsTheirMakers(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if count(t, f.database, `SELECT count(*) FROM space_agents WHERE space_id=$1 AND agent_id=$2`, f.space.ID, threadAgentID) != 0 {
-				t.Fatal("the agent stayed after its owner left the Space")
+			if count(t, f.database, `SELECT count(*) FROM space_agents WHERE space_id=$1 AND agent_id=$2`, f.space.ID, threadAgentID) != 1 {
+				t.Fatal("the Space lost its definition")
 			}
-			if count(t, f.database, `SELECT count(*) FROM space_conversations WHERE id IN ($1,$2)`, own.ID, multi.ID) != 0 {
-				t.Fatal("the owner's single or the agent's multi channel outlived the agent")
+			if count(t, f.database, `SELECT count(*) FROM space_conversations WHERE id=$1`, own.ID) != 0 {
+				t.Fatal("the departed user's single remained")
 			}
-			kept := listedChannel(t, f, f.rest.ID, other.ID)
-			if kept == nil || kept.AgentID != nil || kept.AgentUnavailable != AgentUnavailableRemoved {
-				t.Fatalf("someone else's single channel after its agent's owner left = %#v", kept)
+			for _, id := range []string{other.ID, multi.ID} {
+				kept := listedChannel(t, f, f.rest.ID, id)
+				if kept == nil || kept.AgentID == nil || *kept.AgentID != threadAgentID {
+					t.Fatalf("binding after departure: %+v", kept)
+				}
 			}
-			heard := count(t, f.database, `SELECT count(*) FROM space_events WHERE event_type='conversation.updated' AND entity_id=$1
-				AND payload->>'viewer_user_id'=$2 AND payload->>'agent_unavailable'='removed'`, other.ID, f.rest.ID)
-			if heard != 1 {
-				t.Fatalf("the single's maker heard of the removal %d times", heard)
-			}
-			if count(t, f.database, `SELECT count(*) FROM space_events WHERE event_type='conversation.deleted' AND entity_id=$1`, multi.ID) != 1 {
-				t.Fatal("the Space wasn't told the agent's multi channel went")
-			}
-			if count(t, f.database, `SELECT count(*) FROM space_events WHERE event_type='agent.removed' AND entity_id=$1 AND space_id=$2`, threadAgentID, f.space.ID) != 1 {
-				t.Fatal("the Space wasn't told the agent went")
+			if count(t, f.database, `SELECT count(*) FROM space_events WHERE event_type='agent.removed' AND entity_id=$1 AND space_id=$2`, threadAgentID, f.space.ID) != 0 {
+				t.Fatal("announced removal on departure")
 			}
 		})
 	}

@@ -39,8 +39,8 @@ func (db *Database) CompleteLibraryUpload(ctx context.Context, userID, spaceID, 
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "library:blob:"+upload.SecurityDomainID+":"+verifiedSHA+fmt.Sprint(verifiedSize)); err != nil {
 			return err
 		}
-		blobID, objectKey := "", upload.ObjectKey
-		err := tx.QueryRowContext(ctx, `SELECT id,r2_object_key FROM library_blobs WHERE security_domain_id=$1 AND sha256=$2 AND byte_size=$3 AND lifecycle_state='ready' LIMIT 1`, upload.SecurityDomainID, verifiedSHA, verifiedSize).Scan(&blobID, &objectKey)
+		blobID, objectKey, blobMIME := "", upload.ObjectKey, detectedMIME
+		err := tx.QueryRowContext(ctx, `SELECT id,r2_object_key,COALESCE(server_detected_mime_type,'') FROM library_blobs WHERE security_domain_id=$1 AND sha256=$2 AND byte_size=$3 AND lifecycle_state='ready' LIMIT 1`, upload.SecurityDomainID, verifiedSHA, verifiedSize).Scan(&blobID, &objectKey, &blobMIME)
 		if errors.Is(err, sql.ErrNoRows) {
 			blobID = "blob_" + uuid.NewString()
 			scanStatus := "clean"
@@ -79,7 +79,7 @@ func (db *Database) CompleteLibraryUpload(ctx context.Context, userID, spaceID, 
 			}
 			result.NoteAsset, sourceID, sourceKind = asset, asset.ID, "note_asset"
 		} else {
-			attachment := &MessageAttachment{ID: "attachment_" + uuid.NewString(), SpaceID: spaceID, FileID: file.ID, UploadID: upload.ID, UploaderUserID: userID, DisplayName: upload.OriginalFilename, LifecycleState: "ready"}
+			attachment := &MessageAttachment{MIMEType: blobMIME, SizeBytes: verifiedSize, ID: "attachment_" + uuid.NewString(), SpaceID: spaceID, FileID: file.ID, UploadID: upload.ID, UploaderUserID: userID, DisplayName: upload.OriginalFilename, LifecycleState: "ready"}
 			if err := tx.QueryRowContext(ctx, `INSERT INTO space_message_attachments(id,space_id,file_id,upload_id,uploader_user_id,display_name) VALUES($1,$2,$3,$4,$5,$6) RETURNING created_at`, attachment.ID, spaceID, file.ID, upload.ID, userID, upload.OriginalFilename).Scan(&attachment.CreatedAt); err != nil {
 				return err
 			}

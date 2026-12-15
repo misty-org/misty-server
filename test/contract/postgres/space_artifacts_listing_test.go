@@ -70,7 +70,7 @@ func TestArtifactsFilterByTheThreadThatMadeThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	if first.Artifact.Name != "one.md" || first.Artifact.MIME != "text/markdown" || first.Artifact.ThreadID != "thread-1" ||
-		first.Artifact.ProjectID != f.project || first.Artifact.LastVersion != 1 {
+		first.Artifact.LastVersion != 1 {
 		t.Fatalf("created = %+v", first.Artifact)
 	}
 	if _, err := f.database.CreateArtifact(f.ctx, input("two.md", "thread-2")); err != nil {
@@ -118,9 +118,7 @@ func TestArtifactCreateIsIdempotentAndValidated(t *testing.T) {
 		"a bad type":         {ID: newArtifactID(), MIME: "not a type"},
 		"a long path":        {ID: newArtifactID(), Path: strings.Repeat("p", 4097)},
 		"an unknown agent":   {ID: newArtifactID(), AgentID: "no-such-agent"},
-		"an unknown project": {ID: newArtifactID(), ProjectID: "no-such-project"},
 		"a long thread":      {ID: newArtifactID(), ThreadID: strings.Repeat("t", 200)},
-		"no project at all":  {ID: newArtifactID(), ProjectID: "-"},
 	} {
 		bad.UserID, bad.SpaceID, bad.UploadID = f.crew.ID, f.space.ID, in.UploadID
 		switch bad.Name {
@@ -128,12 +126,6 @@ func TestArtifactCreateIsIdempotentAndValidated(t *testing.T) {
 			bad.Name = "fine.md"
 		case "-":
 			bad.Name = ""
-		}
-		switch bad.ProjectID {
-		case "":
-			bad.ProjectID = f.project
-		case "-":
-			bad.ProjectID = ""
 		}
 		if _, err := f.database.CreateArtifact(f.ctx, bad); !errors.Is(err, ErrLibraryInvalid) {
 			t.Fatalf("CreateArtifact with %s = %v", name, err)

@@ -37,6 +37,7 @@ func TestAgentChannelsAreTheSpacesAndReadLikeAnyChannel(t *testing.T) {
 	if _, err := f.database.SetSpaceMemberRoles(ctx, f.alice.ID, f.space.ID, carol.ID, []string{role.ID}); err != nil {
 		t.Fatal(err)
 	}
+	f.grantAgentManager(t)
 	if err := f.database.SetSpaceItemVisibility(ctx, f.bob.ID, f.space.ID, "agent", bobAgentID, VisibilityPrivate); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestAgentChannelsAreTheSpacesAndReadLikeAnyChannel(t *testing.T) {
 	if err := f.database.RemoveSpaceAgent(ctx, f.bob.ID, f.space.ID, bobAgentID); err != nil {
 		t.Fatal(err)
 	}
-	if seen := listed(f.alice.ID); seen != nil {
-		t.Fatalf("the agent's channel outlived it: %#v", seen)
+	if seen := listed(f.alice.ID); seen == nil || seen.AgentID != nil || seen.AgentUnavailable != AgentUnavailableRemoved {
+		t.Fatalf("agent removal should keep the channel readable: %#v", seen)
 	}
 }

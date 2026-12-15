@@ -158,7 +158,7 @@ describe("access rules", () => {
     expect(editor.doc.getText("content").toString()).toBe("visible");
   });
 
-  test("a file room over an artifact opens for the Project's members, who edit it as one document", async () => {
+  test("a file room over an artifact opens for the Space's members, who edit it as one document", async () => {
     const { ada, ben } = s.world.people;
     const file = await s.world.file();
     const key = s.key("file");
@@ -189,22 +189,6 @@ describe("access rules", () => {
     await closedWith(sealed, CLOSE_CODES.bad_open);
     expect(sealed.opens.items).toEqual([]);
     sealed.close();
-  });
-
-  test("someone outside the Project is refused a file room, and leaving the Project closes it", async () => {
-    const own = await world("File removal");
-    const { ada, ben } = own.people;
-    const file = await own.file();
-    const key = s.key("file-removal");
-    const writer = await s.open(ada, key, { space: own.space, token: (await own.token(ada)).token, options: { file } });
-    const reader = await s.open(ben, key, { space: own.space, token: (await own.token(ben)).token, options: { file } });
-    await Promise.all([writer.room.synced, reader.room.synced]);
-    await own.leaveProject(ben);
-    await closedWith(reader, CLOSE_CODES.access_changed);
-    await pause(300);
-    expect(writer.closes.items).toEqual([]);
-    const again = await s.open(ben, key, { space: own.space, token: (await own.token(ben)).token, options: { file } });
-    await closedWith(again, CLOSE_CODES.not_found);
   });
 
   test("removing a member closes their connections with access_changed and leaves everyone else", async () => {

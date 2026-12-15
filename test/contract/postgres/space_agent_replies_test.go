@@ -34,10 +34,16 @@ func TestAnAgentRepliesForTheMemberWhoseMentionAskedIt(t *testing.T) {
 		t.Fatalf("a reply run by a member outside the agent's Project = %v", err)
 	}
 	agents, err := f.database.SpaceAgents(f.ctx, f.crew.ID, f.space.ID)
-	if err != nil || len(agents) != 1 || agents[0].ProjectID == "" {
+	var project string
+	for _, a := range agents {
+		if a.AgentID == threadAgentID {
+			project = a.ProjectID
+		}
+	}
+	if err != nil || project == "" {
 		t.Fatalf("the crew's agent = %+v, %v", agents, err)
 	}
-	if _, err := f.database.AddProjectMember(f.ctx, f.crew.ID, f.space.ID, agents[0].ProjectID, f.rest.ID, ""); err != nil {
+	if _, err := f.database.AddProjectMember(f.ctx, f.crew.ID, f.space.ID, project, f.rest.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	answered, err := reply(f.rest.ID, asked.ID)
@@ -65,7 +71,7 @@ func TestAnAgentRepliesForTheMemberWhoseMentionAskedIt(t *testing.T) {
 		chained = next
 	}
 
-	if err := f.database.RemoveSpaceAgent(f.ctx, f.crew.ID, f.space.ID, threadAgentID); err != nil {
+	if err := f.database.RemoveSpaceAgent(f.ctx, f.owner.ID, f.space.ID, threadAgentID); err != nil {
 		t.Fatal(err)
 	}
 	messages, err := f.database.SpaceMessages(f.ctx, f.owner.ID, f.space.ID, 0, 50)

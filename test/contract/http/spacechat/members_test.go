@@ -173,3 +173,31 @@ func TestAMembersPictureIsServedOnlyInsideTheSpace(t *testing.T) {
 	refused(t, eve.Do(http.MethodGet, path, nil))
 	refused(t, ana.Do(http.MethodGet, "/v1/spaces/"+space+"/members/"+eve.ID+"/avatar", nil))
 }
+
+func TestSpacePortraitSlotsAreStableForMembers(t *testing.T) {
+	s := apitest.Start(t)
+	ana, ben, cat, dan := s.Person("ana"), s.Person("ben"), s.Person("cat"), s.Person("dan")
+	space := ana.Space("Harbor")
+	ana.Invite(space, ben)
+	ana.Invite(space, cat)
+	ben.Do(http.MethodPost, "/v1/spaces/"+space+"/leave", nil).Want(http.StatusNoContent)
+	ana.Invite(space, dan)
+	var out struct {
+		Members []struct {
+			UserID string `json:"user_id"`
+			Slot   *int   `json:"portrait_slot"`
+		} `json:"members"`
+	}
+	cat.Do(http.MethodGet, "/v1/spaces/"+space+"/members", nil).Want(http.StatusOK).Decode(&out)
+	want := map[string]int{ana.ID: 0, cat.ID: 2, dan.ID: 1}
+	for _, m := range out.Members {
+		slot, ok := want[m.UserID]
+		if !ok || m.Slot == nil || *m.Slot != slot {
+			t.Fatalf("unexpected portrait slot for %s", m.UserID)
+		}
+		delete(want, m.UserID)
+	}
+	if len(want) != 0 {
+		t.Fatal("missing members")
+	}
+}

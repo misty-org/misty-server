@@ -26,6 +26,7 @@ const (
 )
 
 type RealtimeClient struct {
+	sessionClient  string
 	UserID         string
 	SessionID      string
 	ConnectionID   string
@@ -60,38 +61,38 @@ type RealtimeClient struct {
 }
 
 type RealtimeService struct {
-	database      *db.Database
-	dsn           string
-	listener      *pq.Listener
-	Mu            sync.RWMutex
-	clients       map[*RealtimeClient]struct{}
-	clientsByUser map[string]map[*RealtimeClient]struct{}
-	Viewers       map[string]map[*RealtimeClient]struct{}
-	lastStatus    map[string]string
-	closed        chan struct{}
-	closeOnce     sync.Once
-	instanceID    string
-	instanceLock  *sql.Conn
-	connections   map[string]*RealtimeClient
-	threadReaders  map[string]threadReaders
-	readersMu      sync.Mutex
-	hosts          *hostControl
-	coreVoiceTurns map[string]*coreVoiceTurn
+	database        *db.Database
+	dsn             string
+	listener        *pq.Listener
+	Mu              sync.RWMutex
+	clients         map[*RealtimeClient]struct{}
+	clientsByUser   map[string]map[*RealtimeClient]struct{}
+	Viewers         map[string]map[*RealtimeClient]struct{}
+	lastStatus      map[string]string
+	closed          chan struct{}
+	closeOnce       sync.Once
+	instanceID      string
+	instanceLock    *sql.Conn
+	connections     map[string]*RealtimeClient
+	threadReaders   map[string]threadReaders
+	readersMu       sync.Mutex
+	hosts           *hostControl
+	coreVoiceTurns  map[string]*coreVoiceTurn
 	coreVoiceJoined map[string]bool
-	coreVoiceIdle map[string]*time.Timer
+	coreVoiceIdle   map[string]*time.Timer
 }
 
 func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
 	return &RealtimeService{
-		database:      database,
-		dsn:           dsn,
-		clients:       map[*RealtimeClient]struct{}{},
-		clientsByUser: map[string]map[*RealtimeClient]struct{}{},
-		Viewers:       map[string]map[*RealtimeClient]struct{}{},
-		lastStatus:    map[string]string{},
-		closed:        make(chan struct{}),
-		instanceID:    newRealtimeInstanceID(),
-		connections:   map[string]*RealtimeClient{},
+		database:       database,
+		dsn:            dsn,
+		clients:        map[*RealtimeClient]struct{}{},
+		clientsByUser:  map[string]map[*RealtimeClient]struct{}{},
+		Viewers:        map[string]map[*RealtimeClient]struct{}{},
+		lastStatus:     map[string]string{},
+		closed:         make(chan struct{}),
+		instanceID:     newRealtimeInstanceID(),
+		connections:    map[string]*RealtimeClient{},
 		threadReaders:  map[string]threadReaders{},
 		hosts:          newHostControl(database),
 		coreVoiceTurns: map[string]*coreVoiceTurn{},
@@ -119,6 +120,7 @@ func (s *RealtimeService) Start() error {
 		return err
 	}
 	go s.listen()
+	go s.retryAgentAnswers()
 	return nil
 }
 
@@ -183,15 +185,43 @@ func (s *RealtimeService) listen() {
 
 func (s *RealtimeService) broadcastControl(payload []byte) {
 	var control struct {
-		Type           string   `json:"type"`
-		Kind           string   `json:"kind"`
-		SessionID      string   `json:"session_id"`
-		SpaceID        string   `json:"space_id"`
-		UserIDs        []string `json:"user_ids"`
-		NoteID         string   `json:"note_id"`
-		KeepConnection bool     `json:"keep_connection"`
+		Destination    string          `json:"destination"`
+		RelayID        string          `json:"relay_id"`
+		Type           string          `json:"type"`
+		Kind           string          `json:"kind"`
+		SessionID      string          `json:"session_id"`
+		SpaceID        string          `json:"space_id"`
+		UserIDs        []string        `json:"user_ids"`
+		NoteID         string          `json:"note_id"`
+		KeepConnection bool            `json:"keep_connection"`
+		Event          json.RawMessage `json:"event"`
 	}
 	if json.Unmarshal(payload, &control) != nil {
+		return
+	}
+	if control.Kind == "agent_relay" {
+		if control.Destination == s.instanceID && control.RelayID != "" {
+			s.receiveAgentFrame(control.RelayID)
+		}
+		return
+	}
+	if control.Kind == "personal_agent_event" {
+		if len(control.UserIDs) != 1 || len(control.Event) == 0 {
+			return
+		}
+		payload, err := json.Marshal(map[string]any{"type": "event", "event": control.Event})
+		if err != nil {
+			return
+		}
+		s.Mu.RLock()
+		var targets []*RealtimeClient
+		for client := range s.clientsByUser[control.UserIDs[0]] {
+			targets = append(targets, client)
+		}
+		s.Mu.RUnlock()
+		for _, target := range targets {
+			s.deliver(target, payload)
+		}
 		return
 	}
 	if control.Kind == db.CollabSignalSessionEnded {

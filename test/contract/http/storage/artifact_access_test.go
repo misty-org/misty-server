@@ -61,7 +61,6 @@ func TestAMemberAddsVersionsButOnlyTheMakerRemovesThem(t *testing.T) {
 	ana, ben := s.Person("ana"), s.Person("ben")
 	space := ana.Space("Studio")
 	ana.Invite(space, ben)
-	shareProject(t, ana, space, ben)
 	created := createArtifact(t, ana, space, "brief.txt", []byte("ana wrote this"))
 	item := "/v1/spaces/" + space + "/artifacts/" + created.ID
 	saved := addVersion(t, ben, space, created.ID, []byte("ben improved it"))
@@ -101,9 +100,7 @@ func TestArtifactRequestsAreCheckedBeforeAnythingIsWritten(t *testing.T) {
 	ana.Do(http.MethodPost, base+"/uploads", "{not json").Want(http.StatusBadRequest)
 	ana.Do(http.MethodGet, base+"?limit=lots", nil).Want(http.StatusBadRequest)
 	landed := uploadArtifactContent(t, ana, space, []byte("checked first"))
-	ana.Do(http.MethodPost, base, map[string]any{"id": "not-an-id", "name": "a.txt", "upload_id": landed, "project_id": spaceProject(t, ana, space)}).Want(http.StatusBadRequest)
-	ana.Do(http.MethodPost, base, map[string]any{"id": newArtifactID(), "name": "a.txt", "mime": "text/plain", "upload_id": landed}).Want(http.StatusBadRequest)
-	ana.Do(http.MethodPost, base, map[string]any{"id": newArtifactID(), "name": "a.txt", "upload_id": landed}).Want(http.StatusBadRequest)
+	ana.Do(http.MethodPost, base, map[string]any{"id": "not-an-id", "name": "a.txt", "upload_id": landed}).Want(http.StatusBadRequest)
 	ana.Do(http.MethodPost, base, newArtifactBody(t, ana, space, "a.txt", "upload_"+uuid.NewString())).Want(http.StatusBadRequest)
 	ana.Do(http.MethodGet, base+"/"+newArtifactID(), nil).Want(http.StatusNotFound)
 	var page struct {
@@ -153,7 +150,7 @@ func TestAnArtifactIDBelongsToOneSpace(t *testing.T) {
 	created := createArtifact(t, ana, first, "one.txt", []byte("one"))
 	uploadID := uploadArtifactContent(t, ana, second, []byte("two"))
 	ana.Do(http.MethodPost, "/v1/spaces/"+second+"/artifacts",
-		map[string]any{"id": created.ID, "name": "two.txt", "upload_id": uploadID, "project_id": spaceProject(t, ana, second)}).
+		map[string]any{"id": created.ID, "name": "two.txt", "upload_id": uploadID}).
 		Want(http.StatusConflict)
 }
 
@@ -164,33 +161,4 @@ func createArtifactFrom(t *testing.T, p *apitest.Person, spaceID, uploadID strin
 		newArtifactBody(t, p, spaceID, "copy.txt", uploadID)).
 		Want(http.StatusCreated).Decode(&created)
 	return created
-}
-
-func TestAMemberOutsideTheProjectNeitherSeesNorWritesItsArtifacts(t *testing.T) {
-	s := apitest.Start(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
-	space := ana.Space("Studio")
-	ana.Invite(space, ben)
-	created := createArtifact(t, ana, space, "inside.txt", []byte("for the Project only"))
-	item := "/v1/spaces/" + space + "/artifacts/" + created.ID
-	ben.Do(http.MethodGet, item, nil).Want(http.StatusNotFound)
-	ben.Do(http.MethodGet, item+"/content", nil).Want(http.StatusNotFound)
-	ben.Do(http.MethodGet, item+"/versions", nil).Want(http.StatusNotFound)
-	ben.Do(http.MethodPatch, item, map[string]any{"name": "outside.txt"}).Want(http.StatusNotFound)
-	upload := uploadArtifactContent(t, ben, space, []byte("from outside"))
-	ben.Do(http.MethodPost, item+"/versions", map[string]any{"upload_id": upload, "version": 2}).Want(http.StatusNotFound)
-	var page struct {
-		Artifacts []artifact `json:"artifacts"`
-	}
-	ben.Do(http.MethodGet, "/v1/spaces/"+space+"/artifacts", nil).Want(http.StatusOK).Decode(&page)
-	if len(page.Artifacts) != 0 {
-		t.Fatalf("someone outside the Project lists %+v", page.Artifacts)
-	}
-	body := newArtifactBody(t, ana, space, "theirs.txt", upload)
-	if code := ben.Do(http.MethodPost, "/v1/spaces/"+space+"/artifacts", body).Code; code != http.StatusNotFound {
-		t.Fatalf("someone outside the Project made an artifact in it: %d", code)
-	}
-	if read := readArtifact(ana, space, created.ID); read.VersionCount != 1 {
-		t.Fatalf("refused writes changed the artifact: %+v", read)
-	}
 }

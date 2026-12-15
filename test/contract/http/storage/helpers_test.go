@@ -78,7 +78,6 @@ type artifact struct {
 	Name           string `json:"name"`
 	MIME           string `json:"mime"`
 	Path           string `json:"path"`
-	ProjectID      string `json:"project_id"`
 	Size           int64  `json:"size"`
 	CurrentVersion int64  `json:"current_version"`
 	LastVersion    int64  `json:"last_version"`
@@ -116,7 +115,7 @@ func shareProject(t *testing.T, p *apitest.Person, spaceID string, other *apites
 
 func newArtifactBody(t *testing.T, p *apitest.Person, spaceID, name, uploadID string) map[string]any {
 	t.Helper()
-	return map[string]any{"id": newArtifactID(), "name": name, "mime": "text/plain", "upload_id": uploadID, "project_id": spaceProject(t, p, spaceID)}
+	return map[string]any{"id": newArtifactID(), "name": name, "mime": "text/plain", "upload_id": uploadID}
 }
 
 func createArtifact(t *testing.T, p *apitest.Person, spaceID, name string, content []byte) artifact {

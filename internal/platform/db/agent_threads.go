@@ -51,24 +51,30 @@ type AgentConnections interface {
 }
 
 type AgentThread struct {
-	ID             string    `json:"id"`
-	SpaceID        string    `json:"space_id"`
-	ConversationID string    `json:"conversation_id"`
-	MakerUserID    string    `json:"maker_user_id"`
-	Main           bool      `json:"main"`
-	Open           bool      `json:"open"`
-	Imported       bool      `json:"imported"`
-	Importing      bool      `json:"importing"`
-	Title          *string   `json:"title"`
-	TitleBy        *string   `json:"title_by"`
-	SessionVersion int64     `json:"session_version"`
-	LastSeq        int64     `json:"last_seq"`
-	ReadSeq        int64     `json:"read_seq"`
-	LeaseUserID    *string   `json:"lease_user_id"`
-	Queued         int       `json:"queued"`
-	Members        []string  `json:"members"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID                  string    `json:"id"`
+	SpaceID             string    `json:"space_id"`
+	ConversationID      string    `json:"conversation_id"`
+	MakerUserID         string    `json:"maker_user_id"`
+	Main                bool      `json:"main"`
+	Open                bool      `json:"open"`
+	Imported            bool      `json:"imported"`
+	Importing           bool      `json:"importing"`
+	Title               *string   `json:"title"`
+	TitleBy             *string   `json:"title_by"`
+	SessionVersion      int64     `json:"session_version"`
+	LastSeq             int64     `json:"last_seq"`
+	ReadSeq             int64     `json:"read_seq"`
+	EnvironmentRevision int64     `json:"environment_revision"`
+	EnvironmentEnabled  bool      `json:"environment_enabled"`
+	RunMessageID        *string   `json:"run_message_id"`
+	ActiveTurnID        *string   `json:"active_turn_id"`
+	ActiveTurnSeq       *int64    `json:"active_turn_seq"`
+	RunSenderUserID     *string   `json:"run_sender_user_id"`
+	LeaseUserID         *string   `json:"lease_user_id"`
+	Queued              int       `json:"queued"`
+	Members             []string  `json:"members"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
 }
 
 type AgentThreadInput struct {
@@ -84,8 +90,8 @@ type AgentThreadPatch struct {
 }
 
 type agentChannel struct {
-	spaceID, conversationID, projectID string
-	canSend, manage, pins, outsider    bool
+	spaceID, conversationID, projectID          string
+	canSend, canComment, manage, pins, outsider bool
 }
 
 func (c *agentChannel) sendRefused() error {
@@ -156,6 +162,9 @@ func hiddenAsNotFound(err error) error {
 }
 
 func agentChannelTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (*agentChannel, error) {
+	if personalChannel(conversationID) {
+		return personalChannelTx(ctx, tx, userID, spaceID, conversationID)
+	}
 	permissions, kind, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
 	if err != nil {
 		return nil, err
@@ -165,7 +174,7 @@ func agentChannelTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversati
 	}
 	channel := &agentChannel{spaceID: spaceID, conversationID: conversationID}
 	var runnable bool
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(a.project_id,''),a.agent_id IS NOT NULL AND (a.visibility='public' OR a.owner_user_id=$3),
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(a.project_id,''),a.agent_id IS NOT NULL AND (a.visibility='public' OR COALESCE(a.private_viewer_id=$3,FALSE)),
 		COALESCE(`+agentProjectOutsiderSQL("a.project_id", "$3")+`,FALSE)
 		FROM space_conversations c LEFT JOIN space_agents a ON a.space_id=c.space_id AND a.agent_id=c.agent_id
 		WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID, userID).Scan(&channel.projectID, &runnable, &channel.outsider)
@@ -175,23 +184,30 @@ func agentChannelTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversati
 	if err != nil {
 		return nil, err
 	}
-	channel.canSend = runnable && !channel.outsider && permissions.Has(PermissionMessagesWrite)
+	channel.canComment = permissions.Has(PermissionMessagesWrite)
+	channel.canSend = runnable && !channel.outsider && channel.canComment
 	channel.manage = permissions.Has(PermissionChannelsManage)
 	channel.pins = permissions.Has(PermissionMessagesManage)
 	return channel, nil
 }
 
 func agentThreadAccessTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID, threadID string, lock bool) (*agentChannel, *agentThreadRow, error) {
-	channel, err := agentChannelTx(ctx, tx, userID, spaceID, conversationID)
+	var channel *agentChannel
+	var err error
+	if mentionThread(threadID) {
+		channel, err = mentionChannelTx(ctx, tx, userID, spaceID, conversationID, threadID)
+	} else {
+		channel, err = agentChannelTx(ctx, tx, userID, spaceID, conversationID)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	query := `SELECT id,maker_user_id,main,true,imported,imported AND import_done_at IS NULL FROM space_agent_threads WHERE id=$1 AND channel_id=$2`
+	query := `SELECT id,maker_user_id,main,true,imported,imported AND import_done_at IS NULL FROM space_agent_threads WHERE id=$1 AND channel_id=$2 AND space_id=$3`
 	if lock {
 		query += ` FOR UPDATE`
 	}
 	thread := &agentThreadRow{}
-	err = tx.QueryRowContext(ctx, query, threadID, conversationID).Scan(&thread.id, &thread.makerID, &thread.main, &thread.open,
+	err = tx.QueryRowContext(ctx, query, threadID, conversationID, spaceID).Scan(&thread.id, &thread.makerID, &thread.main, &thread.open,
 		&thread.imported, &thread.importing)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrSpaceNotFound
@@ -214,8 +230,9 @@ func agentThreadPlaceTx(ctx context.Context, tx *sql.Tx, threadID string) (strin
 func agentThreadReadersTx(ctx context.Context, tx *sql.Tx, threadID string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT sm.user_id FROM space_agent_threads t
 		JOIN space_members sm ON sm.space_id=t.space_id
-		WHERE t.id=$1 AND misty_can_read_space_conversation(t.channel_id, sm.user_id)
-		ORDER BY sm.user_id`, threadID)
+		WHERE t.id=$1 AND t.personal_agent_id IS NULL AND CASE WHEN t.general_space_ref IS NOT NULL THEN (`+readsGeneralSQL+`) ELSE misty_can_read_space_conversation(t.channel_id, sm.user_id) END
+        UNION ALL SELECT maker_user_id FROM space_agent_threads WHERE id=$1 AND personal_agent_id IS NOT NULL
+        ORDER BY 1`, threadID)
 	if err != nil {
 		return nil, err
 	}
@@ -242,15 +259,21 @@ func (db *Database) AgentThreadReaders(ctx context.Context, threadID string) ([]
 }
 
 func createMainAgentThreadTx(ctx context.Context, tx *sql.Tx, spaceID, conversationID, makerID string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO space_agent_threads(id,space_id,channel_id,maker_user_id,main,open)
-		VALUES($1,$2,$3,$4,TRUE,TRUE)`, "agent_thread_"+uuid.NewString(), spaceID, conversationID, makerID)
-	return err
+	id := "agent_thread_" + uuid.NewString()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_threads(id,space_id,channel_id,maker_user_id,main,open)
+        VALUES($1,$2,$3,$4,TRUE,TRUE)`, id, spaceID, conversationID, makerID); err != nil {
+		return err
+	}
+	return initializeAgentEnvironmentTx(ctx, tx, spaceID, conversationID, id)
 }
 
 func recordAgentThreadEventTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, actorID, eventType, threadID string, fields map[string]any) error {
 	payload := map[string]any{"conversation_id": channel.conversationID, "thread_id": threadID}
 	for key, value := range fields {
 		payload[key] = value
+	}
+	if personalChannel(channel.conversationID) {
+		return personalThreadEventTx(ctx, tx, channel, eventType, threadID, payload)
 	}
 	_, err := recordSpaceEventTx(ctx, tx, channel.spaceID, actorID, eventType, threadID, payload)
 	return err
@@ -270,11 +293,17 @@ func loadAgentThreadTx(ctx context.Context, tx *sql.Tx, userID, threadID string)
 	thread := AgentThread{Members: []string{}}
 	err := scanAgentThread(tx.QueryRowContext(ctx, `SELECT `+agentThreadColumns("t")+`,
 		COALESCE((SELECT read_seq FROM space_agent_thread_reads r WHERE r.thread_id=t.id AND r.user_id=$2),0),
-		(SELECT user_id FROM space_agent_leases l WHERE l.thread_id=t.id),
+		l.user_id,COALESCE(pa.revision,env.revision,0) AS environment_revision,COALESCE(env.enabled,pa.id IS NOT NULL) AS environment_enabled,l.message_id,l.turn_id,active.seq,m.sender_user_id,
 		(SELECT count(*) FROM space_agent_queue q WHERE q.thread_id=t.id),
 		t.imported, t.imported AND t.import_done_at IS NULL
-		FROM space_agent_threads t WHERE t.id=$1`, threadID, userID), &thread,
-		&thread.ReadSeq, &thread.LeaseUserID, &thread.Queued, &thread.Imported, &thread.Importing)
+		FROM space_agent_threads t
+ LEFT JOIN personal_agent_identities pa ON pa.id=t.personal_agent_id
+ LEFT JOIN space_agent_environments env ON env.thread_id=t.id
+ LEFT JOIN space_agent_leases l ON l.thread_id=t.id
+ LEFT JOIN space_agent_messages active ON active.id=l.turn_id
+ LEFT JOIN space_agent_messages m ON m.id=l.message_id
+ WHERE t.id=$1`, threadID, userID), &thread,
+		&thread.ReadSeq, &thread.LeaseUserID, &thread.EnvironmentRevision, &thread.EnvironmentEnabled, &thread.RunMessageID, &thread.ActiveTurnID, &thread.ActiveTurnSeq, &thread.RunSenderUserID, &thread.Queued, &thread.Imported, &thread.Importing)
 	thread.Open = true
 	return thread, err
 }
@@ -285,8 +314,8 @@ func (db *Database) AgentThreads(ctx context.Context, userID, spaceID, conversat
 		if _, err := agentChannelTx(ctx, tx, userID, spaceID, conversationID); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT t.id FROM space_agent_threads t WHERE t.channel_id=$1
-			ORDER BY t.main DESC, t.created_at, t.id`, conversationID)
+		rows, err := tx.QueryContext(ctx, `SELECT t.id FROM space_agent_threads t WHERE t.channel_id=$1 AND t.space_id=$2
+			ORDER BY t.main DESC, t.created_at, t.id`, conversationID, spaceID)
 		if err != nil {
 			return err
 		}
@@ -316,40 +345,51 @@ func (db *Database) AgentThreads(ctx context.Context, userID, spaceID, conversat
 
 func (db *Database) CreateAgentThread(ctx context.Context, userID, spaceID, conversationID string, in AgentThreadInput) (AgentThread, error) {
 	var out AgentThread
-	title, err := cleanAgentTitle(in.Title)
-	if err != nil {
-		return out, err
-	}
-	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
-		channel, err := agentChannelTx(ctx, tx, userID, spaceID, conversationID)
-		if err != nil {
-			return err
-		}
-		if !channel.canSend {
-			return channel.sendRefused()
-		}
-		var titleBy *string
-		if title != nil {
-			if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(*title))); err != nil {
-				return err
-			}
-			titleBy = &userID
-		}
-		id := "agent_thread_" + uuid.NewString()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_threads(id,space_id,channel_id,maker_user_id,open,title,title_by,imported)
-			VALUES($1,$2,$3,$4,TRUE,$5,$6,$7)`, id, spaceID, conversationID, userID, title, titleBy, in.Imported); err != nil {
-			return err
-		}
-		if err := syncAgentThreadStorageTx(ctx, tx, spaceID, id, userID); err != nil {
-			return err
-		}
-		if err := recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.created", id, nil); err != nil {
-			return err
-		}
-		out, err = loadAgentThreadTx(ctx, tx, userID, id)
-		return err
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		return db.createAgentThreadTx(ctx, tx, userID, spaceID, conversationID, in, &out)
 	})
 	return out, err
+}
+
+func (db *Database) createAgentThreadTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string, in AgentThreadInput, out *AgentThread) error {
+	if personalChannel(conversationID) {
+		return ErrSpaceForbidden
+	}
+	title, err := cleanAgentTitle(in.Title)
+	if err != nil {
+		return err
+	}
+
+	channel, err := agentChannelTx(ctx, tx, userID, spaceID, conversationID)
+	if err != nil {
+		return err
+	}
+	if !channel.canSend {
+		return channel.sendRefused()
+	}
+	var titleBy *string
+	if title != nil {
+		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(*title))); err != nil {
+			return err
+		}
+		titleBy = &userID
+	}
+	id := "agent_thread_" + uuid.NewString()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_threads(id,space_id,channel_id,maker_user_id,open,title,title_by,imported)
+			VALUES($1,$2,$3,$4,TRUE,$5,$6,$7)`, id, spaceID, conversationID, userID, title, titleBy, in.Imported); err != nil {
+		return err
+	}
+	if err := initializeAgentEnvironmentTx(ctx, tx, spaceID, conversationID, id); err != nil {
+		return err
+	}
+	if err := syncAgentThreadStorageTx(ctx, tx, spaceID, id, userID); err != nil {
+		return err
+	}
+	if err := recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.created", id, nil); err != nil {
+		return err
+	}
+	*out, err = loadAgentThreadTx(ctx, tx, userID, id)
+	return err
 }
 
 func (db *Database) UpdateAgentThread(ctx context.Context, userID, spaceID, conversationID, threadID string, patch AgentThreadPatch) (AgentThread, error) {
@@ -363,7 +403,7 @@ func (db *Database) UpdateAgentThread(ctx context.Context, userID, spaceID, conv
 		if err != nil {
 			return err
 		}
-		if thread.makerID != userID && !channel.manage {
+		if mentionThread(threadID) || (thread.makerID != userID && !channel.manage) {
 			return ErrSpaceForbidden
 		}
 		before, err := agentThreadReadersTx(ctx, tx, threadID)

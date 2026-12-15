@@ -56,7 +56,6 @@ type Artifact struct {
 	VersionCount   int64     `json:"version_count"`
 	AgentID        string    `json:"agent_id"`
 	ThreadID       string    `json:"thread_id"`
-	ProjectID      string    `json:"project_id"`
 	CreatedBy      string    `json:"created_by"`
 	UpdatedBy      string    `json:"updated_by"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -77,11 +76,10 @@ type ArtifactVersion struct {
 }
 
 type ArtifactFilter struct {
-	AgentID   string
-	ThreadID  string
-	ProjectID string
-	Cursor    string
-	Limit     int
+	AgentID  string
+	ThreadID string
+	Cursor   string
+	Limit    int
 }
 
 type ArtifactPage struct {
@@ -90,16 +88,15 @@ type ArtifactPage struct {
 }
 
 type ArtifactCreateInput struct {
-	UserID    string
-	SpaceID   string
-	ID        string
-	Name      string
-	MIME      string
-	Path      string
-	UploadID  string
-	AgentID   string
-	ThreadID  string
-	ProjectID string
+	UserID   string
+	SpaceID  string
+	ID       string
+	Name     string
+	MIME     string
+	Path     string
+	UploadID string
+	AgentID  string
+	ThreadID string
 }
 
 type ArtifactVersionInput struct {
@@ -121,14 +118,14 @@ type ArtifactWrite struct {
 
 const artifactSelect = `SELECT a.id,a.space_id,a.name,a.mime,a.path,v.byte_size,a.current_version,a.last_version,
 	(SELECT count(*) FROM space_artifact_versions c WHERE c.artifact_id=a.id),
-	a.agent_id,a.thread_id,a.project_id,a.created_by,a.updated_by,a.created_at,a.updated_at,
+	a.agent_id,a.thread_id,a.created_by,a.updated_by,a.created_at,a.updated_at,
 	a.revision,v.sha256,v.blob_key
 	FROM space_artifacts a JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version`
 
 func scanArtifact(row interface{ Scan(...any) error }) (Artifact, error) {
 	var out Artifact
 	err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.MIME, &out.Path, &out.Size, &out.CurrentVersion, &out.LastVersion, &out.VersionCount,
-		&out.AgentID, &out.ThreadID, &out.ProjectID, &out.CreatedBy, &out.UpdatedBy, &out.CreatedAt, &out.UpdatedAt,
+		&out.AgentID, &out.ThreadID, &out.CreatedBy, &out.UpdatedBy, &out.CreatedAt, &out.UpdatedAt,
 		&out.Revision, &out.SHA256, &out.BlobKey)
 	return out, err
 }
@@ -147,18 +144,6 @@ func artifactTx(ctx context.Context, tx *sql.Tx, userID, spaceID, artifactID str
 	}
 	if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 		return Artifact{}, err
-	}
-	var projectID string
-	if err := tx.QueryRowContext(ctx, `SELECT project_id FROM space_artifacts WHERE id=$1 AND space_id=$2`, artifactID, spaceID).Scan(&projectID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return Artifact{}, ErrArtifactNotFound
-		}
-		return Artifact{}, err
-	}
-	if hidden, err := projectHiddenTx(ctx, tx, nil, userID, projectID); err != nil {
-		return Artifact{}, err
-	} else if hidden {
-		return Artifact{}, ErrArtifactNotFound
 	}
 	if lock {
 		var found string
@@ -250,25 +235,6 @@ func requireArtifactAgentTx(ctx context.Context, tx *sql.Tx, spaceID, agentID st
 	return nil
 }
 
-func requireArtifactProjectTx(ctx context.Context, tx *sql.Tx, userID, spaceID, projectID string) error {
-	if projectID == "" || !validArtifactTag(projectID, maxArtifactTagBytes) {
-		return ErrLibraryInvalid
-	}
-	var found bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_projects WHERE space_id=$1 AND id=$2)`, spaceID, projectID).Scan(&found); err != nil {
-		return err
-	}
-	if !found {
-		return ErrLibraryInvalid
-	}
-	if hidden, err := projectHiddenTx(ctx, tx, nil, userID, projectID); err != nil {
-		return err
-	} else if hidden {
-		return ErrArtifactNotFound
-	}
-	return nil
-}
-
 func requireArtifactRemoveTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, artifact Artifact) error {
 	if artifact.CreatedBy == userID {
 		return requireArtifactWriteTx(ctx, tx, userID, spaceID)
@@ -341,7 +307,7 @@ func dropArtifactVersionsTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID
 }
 
 func recordArtifactChangedTx(ctx context.Context, tx *sql.Tx, spaceID, userID string, artifact Artifact) error {
-	_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "artifact.changed", artifact.ID, map[string]any{"artifact": artifact, "project_id": artifact.ProjectID})
+	_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "artifact.changed", artifact.ID, map[string]any{"artifact": artifact})
 	return err
 }
 

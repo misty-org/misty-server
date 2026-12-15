@@ -81,6 +81,14 @@ func (db *Database) DecideSpaceJoin(ctx context.Context, userID, spaceID, joiner
 		if err := requireSpaceModeratorTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
+		if approve {
+			if err := lockAccountSpacesTx(ctx, tx, joinerID); err != nil {
+				return err
+			}
+			if err := lockSpacePeopleTx(ctx, tx, spaceID); err != nil {
+				return err
+			}
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM space_join_requests WHERE space_id=$1 AND user_id=$2`, spaceID, joinerID)
 		if err != nil {
 			return err
@@ -90,6 +98,9 @@ func (db *Database) DecideSpaceJoin(ctx context.Context, userID, spaceID, joiner
 		}
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "member.request_decided", joinerID,
 			map[string]any{"user_id": joinerID, "approved": approve}); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE space_invitations SET join_outcome=CASE WHEN $3 THEN 'joined' ELSE 'denied' END WHERE space_id=$1 AND invited_user_id=$2 AND join_outcome='pending' AND revoked_at IS NULL`, spaceID, joinerID, approve); err != nil {
 			return err
 		}
 		if !approve {

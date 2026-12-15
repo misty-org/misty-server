@@ -35,7 +35,6 @@ type artifactTestArtifact struct {
 	VersionCount   int64  `json:"version_count"`
 	AgentID        string `json:"agent_id"`
 	ThreadID       string `json:"thread_id"`
-	ProjectID      string `json:"project_id"`
 	CreatedBy      string `json:"created_by"`
 	UpdatedBy      string `json:"updated_by"`
 }
@@ -53,16 +52,15 @@ type artifactTestPerson struct {
 }
 
 type artifactFixture struct {
-	t                         *testing.T
-	ctx                       context.Context
-	database                  *db.Database
-	store                     *MemoryLibraryObjectStore
-	artifacts                 *SpaceArtifactService
-	router                    *chi.Mux
-	spaceID, otherSpaceID     string
-	owner, member, outsider   artifactTestPerson
-	base, otherBase, agentID  string
-	projectID, otherProjectID string
+	t                        *testing.T
+	ctx                      context.Context
+	database                 *db.Database
+	store                    *MemoryLibraryObjectStore
+	artifacts                *SpaceArtifactService
+	router                   *chi.Mux
+	spaceID, otherSpaceID    string
+	owner, member, outsider  artifactTestPerson
+	base, otherBase, agentID string
 }
 
 type artifactPresigner struct{}
@@ -171,12 +169,6 @@ func newArtifactFixture(t *testing.T, label string) *artifactFixture {
 	if _, err := f.database.AddProjectMember(f.ctx, f.owner.id, space.ID, project.ID, f.member.id, ""); err != nil {
 		t.Fatal(err)
 	}
-	otherName := "Elsewhere"
-	otherProject, err := f.database.CreateSpaceProject(f.ctx, f.outsider.id, other.ID, db.SpaceProjectInput{Name: &otherName})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.projectID, f.otherProjectID = project.ID, otherProject.ID
 	return f
 }
 
@@ -261,10 +253,6 @@ func (f *artifactFixture) upload(from artifactTestPerson, base string, content [
 func (f *artifactFixture) create(from artifactTestPerson, base, name, content string, extra map[string]any) artifactTestArtifact {
 	f.t.Helper()
 	body := map[string]any{"id": "art_" + uuid.NewString(), "name": name, "upload_id": f.upload(from, base, []byte(content))}
-	body["project_id"] = f.projectID
-	if base == f.otherBase {
-		body["project_id"] = f.otherProjectID
-	}
 	for key, value := range extra {
 		body[key] = value
 	}
@@ -320,11 +308,11 @@ func TestArtifactUploadCreateAndRepeat(t *testing.T) {
 	content := []byte("# Findings\n")
 	uploadID := f.upload(f.owner, f.base, content)
 	body := map[string]any{"id": id, "name": "findings.md", "mime": "text/markdown", "path": "reports", "upload_id": uploadID,
-		"agent_id": f.agentID, "thread_id": "thread-1", "project_id": f.projectID}
+		"agent_id": f.agentID, "thread_id": "thread-1"}
 	made := artifactJSON[artifactTestArtifact](t, f.call(f.owner, http.MethodPost, f.base, body), http.StatusCreated)
 	if made.ID != id || made.SpaceID != f.spaceID || made.Name != "findings.md" || made.MIME != "text/markdown" || made.Path != "reports" ||
 		made.Size != int64(len(content)) || made.CurrentVersion != 1 || made.LastVersion != 1 || made.VersionCount != 1 ||
-		made.AgentID != f.agentID || made.ThreadID != "thread-1" || made.ProjectID != f.projectID ||
+		made.AgentID != f.agentID || made.ThreadID != "thread-1" ||
 		made.CreatedBy != f.owner.id || made.UpdatedBy != f.owner.id {
 		t.Fatalf("made = %+v", made)
 	}
@@ -336,7 +324,7 @@ func TestArtifactUploadCreateAndRepeat(t *testing.T) {
 	if got.ID != id || got.Name != "findings.md" {
 		t.Fatalf("GET = %+v", got)
 	}
-	elsewhere := map[string]any{"id": id, "name": "findings.md", "project_id": f.otherProjectID,
+	elsewhere := map[string]any{"id": id, "name": "findings.md",
 		"upload_id": f.upload(f.outsider, f.otherBase, content)}
 	if code := artifactCode(t, f.call(f.outsider, http.MethodPost, f.otherBase, elsewhere), http.StatusConflict); code != "id_taken" {
 		t.Fatalf("the same id in another Space = %q", code)
@@ -354,13 +342,12 @@ func TestArtifactUploadCreateAndRepeat(t *testing.T) {
 		t.Fatalf("listed by another thread = %+v", none.Artifacts)
 	}
 	for _, bad := range []map[string]any{
-		{"id": "not-an-artifact-id", "name": "findings.md", "upload_id": uploadID, "project_id": f.projectID},
-		{"id": "art_" + uuid.NewString(), "name": "findings.md", "project_id": f.projectID},
-		{"id": "art_" + uuid.NewString(), "name": "findings.md", "upload_id": uploadID},
-		{"id": "art_" + uuid.NewString(), "upload_id": uploadID, "project_id": f.projectID},
-		{"id": "art_" + uuid.NewString(), "name": "reports/findings.md", "upload_id": uploadID, "project_id": f.projectID},
-		{"id": "art_" + uuid.NewString(), "name": "findings.md", "mime": "markdown", "upload_id": uploadID, "project_id": f.projectID},
-		{"id": "art_" + uuid.NewString(), "meta": []byte("MSD1 findings.md"), "upload_id": uploadID, "project_id": f.projectID},
+		{"id": "not-an-artifact-id", "name": "findings.md", "upload_id": uploadID},
+		{"id": "art_" + uuid.NewString(), "name": "findings.md"},
+		{"id": "art_" + uuid.NewString(), "upload_id": uploadID},
+		{"id": "art_" + uuid.NewString(), "name": "reports/findings.md", "upload_id": uploadID},
+		{"id": "art_" + uuid.NewString(), "name": "findings.md", "mime": "markdown", "upload_id": uploadID},
+		{"id": "art_" + uuid.NewString(), "meta": []byte("MSD1 findings.md"), "upload_id": uploadID},
 	} {
 		if response := f.call(f.owner, http.MethodPost, f.base, bad); response.Code != http.StatusBadRequest {
 			t.Fatalf("create %v = %d %s", bad, response.Code, response.Body.String())

@@ -18,7 +18,7 @@ import (
 )
 
 var removedRoutePrefixes = []string{
-	"/mcp", "/internal/agent-runtime", "/ai", "/misty", "/integrations",
+	"/internal/agent-runtime", "/ai", "/misty", "/integrations",
 	"/agent-runs", "/agent-mentions", "/agent-requests", "/agent-conversations", "/agents", "/mika",
 	"/me/agent-", "/me/conversations", "/me/app-requests", "/me/memory",
 	"/stripe/webhook", "/billing", "/me/referral", "/internal/voice/live/settle", "/apps", "/me/apps",
@@ -44,16 +44,17 @@ var removedRouteParts = []string{
 	"/routine-agent", "/routine-wait", "/automation-rules",
 }
 
-var forbiddenRouteWord = regexp.MustCompile(`(?i)(^|[-_])(prompt|prompts|completion|completions|invocation|invocations|mcp|toolbox|tool-result|tool-results|tool-output|model-output)($|[-_])`)
+var forbiddenRouteWord = regexp.MustCompile(`(?i)(^|[-_])(prompt|prompts|completion|completions|invocation|invocations|toolbox|tool-result|tool-results|tool-output|model-output)($|[-_])`)
 
 var forbiddenRequestField = regexp.MustCompile(`^(systemprompt|prompt|prompts|toolresult|toolresults|tooloutput|toolcall|toolcalls|modeloutput|modelresponse|modelturn|completion|assistantmessage|assistanttext|runtimeevent|agentrunkey|runkey|apikey|apikeys|secretkey|secret|credential|credentials|connectedapps|memory|memories|enginememory|enginesignin)$`)
 
 var agentDefinitionFields = map[string]bool{
+	"owner_kind": true, "created_by_user_id": true, "created_by_name": true,
 	"space_id": true, "space_name": true, "project_id": true, "agent_id": true, "agent_name": true, "owner_user_id": true, "owner_name": true,
 	"added_at": true, "visibility": true, "name": true, "role": true, "description": true, "instructions": true,
 	"icon": true, "avatar": true, "engine_id": true, "engine_model": true, "reasoning_effort": true,
 	"origin": true, "revision": true, "updated_at": true, "updated_by_user_id": true, "can_edit": true,
-	"skills": true, "plugins": true, "mcp_servers": true, "connectors": true, "allow_wake": true, "project_member": true,
+	"skills": true, "plugins": true, "mcp_servers": true, "connectors": true, "allow_wake": true, "project_member": true, "main": true,
 }
 
 func routeProblem(path string) string {
@@ -90,7 +91,7 @@ func jsonFieldProblem(name string) bool {
 
 func TestNoAgentsChecksCatchWhatTheyClaimTo(t *testing.T) {
 	for _, path := range []string{
-		"/mcp", "/v1/mcp", "/internal/agent-runtime/runs/{runID}/events", "/api/ai/invocations", "/ai/status",
+		"/internal/agent-runtime/runs/{runID}/events", "/api/ai/invocations", "/ai/status",
 		"/misty/conversations", "/me/agent-grants", "/v1/me/memory/tree", "/integrations/apps",
 		"/agent-runs/{runID}", "/devices/{deviceID}/agent-runtime/deliveries/claim", "/devices/{deviceID}/embeddings/claim",
 		"/devices/{deviceID}/workflow-node-jobs/claim", "/spaces/{spaceID}/prompts", "/runs/{id}/tool-results",
@@ -166,7 +167,12 @@ func TestRouteGoldenHasNoRemovedRoutes(t *testing.T) {
 			t.Errorf("routes.golden has %s: %s", line, problem)
 		}
 		if !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/operator/v1/") && path != "/health" && path != "/metrics" &&
-			path != "/.well-known/misty-push-key" {
+			path != "/.well-known/misty-push-key" &&
+			path != "/.well-known/oauth-protected-resource" &&
+			path != "/.well-known/oauth-authorization-server" &&
+			!strings.HasPrefix(path, "/oauth/") &&
+			path != "/mcp" &&
+			path != "/spaces/{spaceID}/mcp" {
 			t.Errorf("routes.golden has a route outside /v1: %s", line)
 		}
 	}

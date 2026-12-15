@@ -50,7 +50,7 @@ func TestArtifactRoutesNeedADeviceAndMembership(t *testing.T) {
 		body           any
 	}{
 		{http.MethodPost, f.base + "/uploads", map[string]any{"sha256": artifactSHA([]byte("x")), "size": 1}},
-		{http.MethodPost, f.base, map[string]any{"id": "art_" + uuid.NewString(), "name": "x.md", "upload_id": "upload_x", "project_id": f.projectID}},
+		{http.MethodPost, f.base, map[string]any{"id": "art_" + uuid.NewString(), "name": "x.md", "upload_id": "upload_x"}},
 		{http.MethodPatch, item, map[string]any{"name": "renamed.md"}},
 		{http.MethodPost, item + "/versions", map[string]any{"upload_id": "upload_x", "version": 2}},
 		{http.MethodPost, item + "/versions/1/restore", nil},
@@ -117,7 +117,6 @@ func TestMessagesCarryArtifacts(t *testing.T) {
 	}](t, f.call(f.member, http.MethodPost, messages, map[string]any{"content": text, "artifact_ids": []string{second.ID, first.ID}}), http.StatusCreated).Message
 	var carried []struct {
 		ID             string `json:"id"`
-		ProjectID      string `json:"project_id"`
 		Name           string `json:"name"`
 		Size           int64  `json:"size"`
 		CurrentVersion int64  `json:"current_version"`
@@ -125,7 +124,7 @@ func TestMessagesCarryArtifacts(t *testing.T) {
 	if err := json.Unmarshal(sent["artifacts"], &carried); err != nil {
 		t.Fatalf("artifacts = %s: %v", sent["artifacts"], err)
 	}
-	if len(carried) != 2 || carried[0].ID != second.ID || carried[0].Name != "notes.md" || carried[0].ProjectID != f.projectID ||
+	if len(carried) != 2 || carried[0].ID != second.ID || carried[0].Name != "notes.md" ||
 		carried[0].Size != int64(len("notes")) || carried[0].CurrentVersion != 1 ||
 		carried[1].ID != first.ID || carried[1].Size != int64(len("chart, revised")) || carried[1].CurrentVersion != 2 {
 		t.Fatalf("carried = %+v", carried)

@@ -100,28 +100,51 @@ func addTestSpaceAgent(ctx context.Context, database *Database, userID, spaceID,
 	return database.PutSpaceAgent(ctx, userID, spaceID, agentID, def)
 }
 
+func (f spaceAgentFixture) grantAgentManager(t *testing.T) {
+	t.Helper()
+	name := "Agent managers"
+	perms := []string{PermissionChannelsManage}
+	role, err := f.database.CreateSpaceRole(context.Background(), f.alice.ID, f.space.ID, SpaceRoleInput{Name: &name, Permissions: &perms})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.database.SetSpaceMemberRoles(context.Background(), f.alice.ID, f.space.ID, f.bob.ID, []string{role.ID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func nonMainAgents(agents []SpaceAgent, err error) ([]SpaceAgent, error) {
+	var out []SpaceAgent
+	for _, a := range agents {
+		if !a.Main {
+			out = append(out, a)
+		}
+	}
+	return out, err
+}
+
 func TestSpacesKeepTheAgentsDefinedInThem(t *testing.T) {
 	f := newSpaceAgentFixture(t)
 	ctx := context.Background()
-	agents, err := f.database.SpaceAgents(ctx, f.alice.ID, f.space.ID)
+	agents, err := nonMainAgents(f.database.SpaceAgents(ctx, f.alice.ID, f.space.ID))
 	if err != nil || len(agents) != 1 {
 		t.Fatalf("Launch team's agents = %#v, %v", agents, err)
 	}
 	got := agents[0]
-	if got.AgentID != bobAgentID || got.AgentName != "Researcher" || got.OwnerUserID != f.bob.ID || got.OwnerName != f.bob.Username ||
+	if got.AgentID != bobAgentID || got.AgentName != "Researcher" || got.OwnerKind != "space" || got.OwnerUserID != "" || got.CreatedByUserID != f.bob.ID || got.CreatedByName != f.bob.Username ||
 		got.EngineID != "claude" || got.Instructions != "Check the sources." || got.Revision != 1 || string(got.Avatar) != "{}" {
 		t.Fatalf("defined agent = %#v", got)
 	}
 	if !got.CanEdit || got.ProjectID == "" {
 		t.Fatal("the Project's admin can't edit an agent in it")
 	}
-	renamed, err := f.database.PutSpaceAgent(ctx, f.bob.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{
+	renamed, err := f.database.PutSpaceAgent(ctx, f.alice.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{
 		Name: "Fact checker", EngineID: "codex", Avatar: []byte(`{"cloudVariant":"mint"}`), Revision: 1,
 	})
 	if err != nil || renamed.AgentName != "Fact checker" || renamed.EngineID != "codex" || renamed.Revision != 2 {
 		t.Fatalf("renamed = %#v, %v", renamed, err)
 	}
-	if _, err := f.database.PutSpaceAgent(ctx, f.bob.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{Name: "Stale", Revision: 1}); !errors.Is(err, ErrSpaceConflict) {
+	if _, err := f.database.PutSpaceAgent(ctx, f.alice.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{Name: "Stale", Revision: 1}); !errors.Is(err, ErrSpaceConflict) {
 		t.Fatalf("an edit from an old revision = %v", err)
 	}
 	if _, err := f.database.PutSpaceAgent(ctx, f.alice.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{Name: "Planner", Revision: 2}); err != nil {
@@ -130,10 +153,10 @@ func TestSpacesKeepTheAgentsDefinedInThem(t *testing.T) {
 	if _, err := addTestSpaceAgent(ctx, f.database, f.alice.ID, f.space.ID, "agent-alice", "Writer"); err != nil {
 		t.Fatal(err)
 	}
-	if agents, err = f.database.SpaceAgents(ctx, f.bob.ID, f.space.ID); err != nil || len(agents) != 2 {
+	if agents, err = nonMainAgents(f.database.SpaceAgents(ctx, f.bob.ID, f.space.ID)); err != nil || len(agents) != 2 {
 		t.Fatalf("after Alice's agent = %#v, %v", agents, err)
 	}
-	if mine, err := f.database.SpaceAgents(ctx, f.alice.ID, ""); err != nil || len(mine) < 2 {
+	if mine, err := nonMainAgents(f.database.SpaceAgents(ctx, f.alice.ID, "")); err != nil || len(mine) < 2 {
 		t.Fatalf("/me/space-agents = %#v, %v", mine, err)
 	}
 
@@ -157,12 +180,12 @@ func TestSpacesKeepTheAgentsDefinedInThem(t *testing.T) {
 	if _, err := addTestSpaceAgent(ctx, f.database, stranger.ID, f.space.ID, "agent-carol", "Writer"); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("defining an agent in a Space its maker isn't in = %v", err)
 	}
-	if _, err := f.database.SpaceAgents(ctx, stranger.ID, f.space.ID); err == nil {
+	if _, err := nonMainAgents(f.database.SpaceAgents(ctx, stranger.ID, f.space.ID)); err == nil {
 		t.Fatal("someone outside the Space listed its agents")
 	}
 }
 
-func TestOnlyAnAgentsMakerOrWhoeverManagesTheSpaceChangesIt(t *testing.T) {
+func TestOnlyWhoeverManagesTheSpaceAndBelongsToTheProjectChangesTheAgent(t *testing.T) {
 	f := newSpaceAgentFixture(t)
 	ctx := context.Background()
 	carol, err := f.database.CreateUser("carol-remove-agent@example.com", "password123")
@@ -170,7 +193,7 @@ func TestOnlyAnAgentsMakerOrWhoeverManagesTheSpaceChangesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	addTestSpaceMember(t, f.database, f.space.ID, carol.ID)
-	agents, err := f.database.SpaceAgents(ctx, carol.ID, f.space.ID)
+	agents, err := nonMainAgents(f.database.SpaceAgents(ctx, carol.ID, f.space.ID))
 	if err != nil || len(agents) != 1 || agents[0].AgentID != bobAgentID || agents[0].CanEdit {
 		t.Fatalf("a Space member's view of the Space's agents = %#v, %v", agents, err)
 	}
@@ -190,22 +213,25 @@ func TestOnlyAnAgentsMakerOrWhoeverManagesTheSpaceChangesIt(t *testing.T) {
 	if _, err := f.database.SetSpaceMemberRoles(ctx, f.alice.ID, f.space.ID, carol.ID, []string{role.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if agents, err := f.database.SpaceAgents(ctx, carol.ID, f.space.ID); err != nil || len(agents) != 1 || !agents[0].CanEdit {
+	if _, err := f.database.AddProjectMember(ctx, f.alice.ID, f.space.ID, projectID, carol.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if agents, err := nonMainAgents(f.database.SpaceAgents(ctx, carol.ID, f.space.ID)); err != nil || len(agents) != 1 || !agents[0].CanEdit {
 		t.Fatalf("an administrator's view = %#v, %v", agents, err)
 	}
-	if edited, err := f.database.PutSpaceAgent(ctx, carol.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{Name: "Moderated", Revision: 1}); err != nil || edited.OwnerUserID != f.bob.ID {
+	if edited, err := f.database.PutSpaceAgent(ctx, carol.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{Name: "Moderated", Revision: 1}); err != nil || edited.CreatedByUserID != f.bob.ID {
 		t.Fatalf("an administrator editing Bob's agent = %#v, %v", edited, err)
 	}
-	if edited, err := f.database.PutSpaceAgent(ctx, f.alice.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{Name: "Owner's edit", Revision: 2}); err != nil || edited.OwnerUserID != f.bob.ID {
+	if edited, err := f.database.PutSpaceAgent(ctx, f.alice.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{Name: "Owner's edit", Revision: 2}); err != nil || edited.CreatedByUserID != f.bob.ID {
 		t.Fatalf("the Space's owner editing Bob's agent = %#v, %v", edited, err)
 	}
-	if edited, err := f.database.PutSpaceAgent(ctx, f.bob.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{ProjectID: "space_project_elsewhere", Name: "Moved", Revision: 3}); err != nil || edited.ProjectID != projectID {
+	if edited, err := f.database.PutSpaceAgent(ctx, f.alice.ID, f.space.ID, bobAgentID, SpaceAgentDefinition{ProjectID: "space_project_elsewhere", Name: "Moved", Revision: 3}); err != nil || edited.ProjectID != projectID {
 		t.Fatalf("an edit naming another Project moved the agent = %#v, %v", edited, err)
 	}
 	if err := f.database.RemoveSpaceAgent(ctx, carol.ID, f.space.ID, bobAgentID); err != nil {
 		t.Fatalf("an administrator removing an agent = %v", err)
 	}
-	if agents, err := f.database.SpaceAgents(ctx, f.alice.ID, f.space.ID); err != nil || len(agents) != 0 {
+	if agents, err := nonMainAgents(f.database.SpaceAgents(ctx, f.alice.ID, f.space.ID)); err != nil || len(agents) != 0 {
 		t.Fatalf("agents after removal = %#v, %v", agents, err)
 	}
 }
@@ -223,6 +249,7 @@ func TestMentionsNameAgentsListedInTheSpace(t *testing.T) {
 	if _, _, err := f.database.TestingCreateSpaceMessage(ctx, f.alice.ID, f.space.ID, mention("agent-nobody-listed"), nil); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("mention of an unlisted agent = %v", err)
 	}
+	f.grantAgentManager(t)
 	if err := f.database.SetSpaceItemVisibility(ctx, f.bob.ID, f.space.ID, "agent", bobAgentID, VisibilityPrivate); err != nil {
 		t.Fatal(err)
 	}

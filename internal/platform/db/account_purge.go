@@ -6,6 +6,14 @@ import (
 )
 
 var accountPurgeTables = []struct{ Table, Column string }{
+	{"personal_library_grants", "recipient_id"},
+	{"library_copy_operations", "actor_id"},
+	{"personal_artifacts", "owner_id"},
+	{"global_chat_members", "user_id"},
+	{"friendships", "low_id"},
+	{"friendships", "high_id"},
+	{"global_reactions", "user_id"},
+	{"personal_agent_identities", "owner_id"},
 	{"sessions", "user_id"},
 	{"device_sign_in_requests", "approved_user_id"},
 	{"email_verification_tokens", "user_id"},
@@ -39,6 +47,7 @@ var accountPurgeTables = []struct{ Table, Column string }{
 }
 
 var accountPurgeKept = map[string]string{
+	"security_domains.owner_user_id":             "inactive domains accounting for retired or legally held blobs",
 	"licenses.user_id":                           "the identity the anonymized users row requires",
 	"account_deletion_requests.user_id":          "the record that the deletion ran",
 	"space_messages.sender_user_id":              "messages in Spaces other people still use",
@@ -61,6 +70,7 @@ var accountPurgeKept = map[string]string{
 	"library_legal_holds.created_by_user_id":     "holds on those Spaces",
 	"space_events.actor_user_id":                 "activity in those Spaces, kept seven days",
 	"space_library_audit_events.actor_user_id":   "the Library audit trail of those Spaces",
+	"global_messages.sender_user_id":             "shared message history",
 	"space_agents.owner_user_id":                 "the agent's name in those Spaces",
 	"space_integrations.created_by":              "integrations made in those Spaces",
 	"space_projects.created_by_user_id":          "projects in those Spaces",
@@ -92,14 +102,11 @@ func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
 		if err := dropMemberPrivateChannelsTx(ctx, tx, spaceID, userID, userID); err != nil {
 			return err
 		}
-		if err := removeMemberAgentsTx(ctx, tx, spaceID, userID, userID); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_members WHERE space_id=$1 AND user_id=$2`, spaceID, userID); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE space_agents SET updated_by_user_id=NULL WHERE updated_by_user_id=$1`, userID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE space_agents SET updated_by_user_id=NULLIF(updated_by_user_id,$1),owner_user_id=NULLIF(owner_user_id,$1) WHERE updated_by_user_id=$1 OR owner_user_id=$1`, userID); err != nil {
 		return err
 	}
 	for _, target := range accountPurgeTables {
@@ -107,5 +114,17 @@ func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
 			return err
 		}
 	}
-	return nil
+	// Personal items and links have been removed. Retire only unheld objects;
+	// the existing reconciliation job removes their bytes from object storage.
+	ids, err := idsTx(ctx, tx, `SELECT b.id FROM library_blobs b JOIN security_domains d ON d.id=b.security_domain_id
+ WHERE d.kind='personal' AND d.owner_user_id=$1 AND b.lifecycle_state='ready' ORDER BY b.id`, userID)
+	if err != nil {
+		return err
+	}
+	if _, err = retireLibraryBlobsIfUnusedTx(ctx, tx, ids); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE security_domains SET lifecycle_state='deleted',version=version+1,updated_at=now()
+ WHERE owner_user_id=$1 AND kind='personal'`, userID)
+	return err
 }

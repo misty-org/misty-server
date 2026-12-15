@@ -65,7 +65,7 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 			log.Printf("Realtime WebSocket upgrade failed: %v", err)
 			return
 		}
-		client := &RealtimeClient{UserID: userID, SessionID: sessionID, DeviceID: deviceID, jkt: ticket.JKT, conn: conn,
+		client := &RealtimeClient{sessionClient: sessionClient, UserID: userID, SessionID: sessionID, DeviceID: deviceID, jkt: ticket.JKT, conn: conn,
 			Send: make(chan []byte, 256), Done: make(chan struct{})}
 		client.presenceRole = db.PresenceApp
 		if sessionClient == db.SessionClientHost {
@@ -104,6 +104,9 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 			events = append(recent, events...)
 		}
 		replayMessage := map[string]any{"type": "replay", "events": events, "resync_required": resync, "connection_id": client.ConnectionID}
+		if client.host {
+			replayMessage["device_id"] = deviceID
+		}
 		if resync && newest > 0 {
 			replayMessage["newest_event_id"] = newest
 		}

@@ -227,31 +227,6 @@ func taskEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, event Sp
 	return visible, nil
 }
 
-func artifactEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, event SpaceEvent, cache map[string]bool) (bool, error) {
-	var payload struct {
-		ProjectID string `json:"project_id"`
-	}
-	if len(event.Payload) == 0 {
-		return false, nil
-	}
-	if err := json.Unmarshal(event.Payload, &payload); err != nil {
-		return false, err
-	}
-	if payload.ProjectID == "" {
-		return false, nil
-	}
-	key := event.SpaceID + "\x00project\x00" + payload.ProjectID
-	if visible, ok := cache[key]; ok {
-		return visible, nil
-	}
-	visible, err := userSeesProjectTx(ctx, tx, event.SpaceID, userID, payload.ProjectID)
-	if err != nil {
-		return false, err
-	}
-	cache[key] = visible
-	return visible, nil
-}
-
 func taskProjectsTx(ctx context.Context, tx *sql.Tx, taskIDs []string) (map[string]string, error) {
 	projects := map[string]string{}
 	if len(taskIDs) == 0 {

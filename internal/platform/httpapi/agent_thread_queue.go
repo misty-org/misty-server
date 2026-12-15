@@ -104,13 +104,20 @@ func (s *AgentThreadService) Claim() http.HandlerFunc {
 		}
 		var body struct {
 			agentBody
-			ConnectionID string `json:"connection_id"`
+			ConnectionID      string `json:"connection_id"`
+			EnvironmentSchema int    `json:"environment_schema"`
 		}
 		if err := decodeJSONUpTo(w, r, &body, agentMessageBodyLimit); err != nil {
 			return
 		}
+		var device string
+		if body.EnvironmentSchema != 0 {
+			if device, ok = sessionDevice(w, r, s.database, at.userID); !ok {
+				return
+			}
+		}
 		sent, err := s.database.ClaimAgentQueueEntry(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, chi.URLParam(r, "entryID"),
-			db.AgentClaim{Body: body.Body, ConnectionID: body.ConnectionID}, s.connections())
+			db.AgentClaim{EnvironmentSchema: body.EnvironmentSchema, DeviceID: device, Body: body.Body, ConnectionID: body.ConnectionID}, s.connections())
 		s.writeSent(w, at.threadID, body.ConnectionID, sent, err)
 	}
 }

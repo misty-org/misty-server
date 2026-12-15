@@ -46,6 +46,20 @@ func (db *Database) InviteUsernameToSpaceWithToken(
 	return db.inviteToSpace(ctx, ownerID, spaceID, "", username, tokenHash)
 }
 
+func lockSpaceInvitationsTx(ctx context.Context, tx *sql.Tx, spaceID string) (string, error) {
+	var spaceOwnerID string
+	if err := tx.QueryRowContext(ctx, `SELECT owner_user_id FROM spaces WHERE id=$1`, spaceID).Scan(&spaceOwnerID); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "spaces:owner:"+spaceOwnerID); err != nil {
+		return "", err
+	}
+	if err := lockSpacePeopleTx(ctx, tx, spaceID); err != nil {
+		return "", err
+	}
+	return spaceOwnerID, nil
+}
+
 func (db *Database) inviteToSpace(
 	ctx context.Context,
 	ownerID, spaceID, email, username, tokenHash string,
@@ -64,14 +78,8 @@ func (db *Database) inviteToSpace(
 		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, ownerID, PermissionSpaceInvite); err != nil {
 			return err
 		}
-		var spaceOwnerID string
-		if err := tx.QueryRowContext(ctx, `SELECT owner_user_id FROM spaces WHERE id=$1`, spaceID).Scan(&spaceOwnerID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "spaces:owner:"+spaceOwnerID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "spaces:people:"+spaceID); err != nil {
+		spaceOwnerID, err := lockSpaceInvitationsTx(ctx, tx, spaceID)
+		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_invitations SET revoked_at=COALESCE(revoked_at,NOW())
@@ -98,7 +106,7 @@ func (db *Database) inviteToSpace(
 				return ErrSpaceInvalid
 			}
 		}
-		err := tx.QueryRowContext(ctx, `SELECT id,username,email FROM users WHERE lower(email)=$1`, email).
+		err = tx.QueryRowContext(ctx, `SELECT id,username,email FROM users WHERE lower(email)=$1`, email).
 			Scan(&out.InvitedUserID, &out.InvitedUserName, &out.InvitedEmail)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -251,7 +259,27 @@ func (db *Database) RefreshSpaceInvitation(
 		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, ownerID, PermissionSpaceInvite); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx, `UPDATE space_invitations i
+		spaceOwnerID, err := lockSpaceInvitationsTx(ctx, tx, spaceID)
+		if err != nil {
+			return err
+		}
+		// Resending an active invitation rotates its token in place. An expired
+		// one no longer reserves a place and must qualify for a new reservation.
+		var expired bool
+		err = tx.QueryRowContext(ctx, `SELECT expires_at<=NOW() FROM space_invitations
+			WHERE id=$1 AND space_id=$2 AND revoked_at IS NULL AND consumed_at IS NULL FOR UPDATE`, inviteID, spaceID).Scan(&expired)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrSpaceInviteNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if expired {
+			if err := requireSpaceSharingRoomTx(ctx, tx, spaceOwnerID, spaceID); err != nil {
+				return err
+			}
+		}
+		err = tx.QueryRowContext(ctx, `UPDATE space_invitations i
 			SET token_hash=$1,expires_at=$2,last_sent_at=NULL
 			FROM spaces s,users inviter
 			WHERE i.id=$3 AND i.space_id=$4 AND i.space_id=s.id

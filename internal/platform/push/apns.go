@@ -23,7 +23,7 @@ const (
 	appleTokenReuse     = 20 * time.Minute
 	activityStale       = 15 * time.Minute
 	activityDismissal   = 15 * time.Minute
-	ActivityAttributes  = "MistyTurnAttributes"
+	ActivityAttributes  = "MistyTurnActivityAttributes"
 )
 
 type APNs struct {
@@ -117,7 +117,17 @@ func BuildAppleRequest(bundleID, kind string, notice Notice, now time.Time) (App
 		}
 		aps["timestamp"] = now.Unix()
 		aps["event"] = event
-		aps["content-state"] = map[string]any{"code": notice.Code, "doing": notice.Doing, "at": notice.At}
+		// Keep the ActivityKit Codable names in Shared/MistyWidgetModels.swift.
+		phase := "working"
+		switch notice.Code {
+		case TurnWaiting:
+			phase = "waiting"
+		case TurnFinished:
+			phase = "finished"
+		case TurnStopped:
+			phase = "stopped"
+		}
+		aps["content-state"] = map[string]any{"code": notice.Code, "state": phase, "doing": notice.Doing, "at": notice.At, "startedAt": notice.At}
 		if event == "end" {
 			aps["dismissal-date"] = now.Add(activityDismissal).Unix()
 		} else {
@@ -125,7 +135,15 @@ func BuildAppleRequest(bundleID, kind string, notice Notice, now time.Time) (App
 		}
 		if event == "start" {
 			aps["attributes-type"] = ActivityAttributes
-			aps["attributes"] = map[string]any{"agent": notice.Agent, "title": notice.Title, "route": notice.Route, "thread": notice.Thread}
+			agent, title := notice.Agent, notice.Title
+			if agent == "" {
+				agent = "Agent"
+			}
+			if title == "" {
+				title = "Agent thread"
+			}
+			aps["attributes"] = map[string]any{"agent": agent, "title": title, "route": notice.Route, "thread": title,
+				"threadId": notice.Thread, "spaceId": notice.Space, "channelId": notice.Channel, "mark": string([]rune(agent)[0])}
 			aps["input-push-token"] = 1
 		}
 		if event == "start" || notice.Code == TurnWaiting {

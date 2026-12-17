@@ -2,11 +2,13 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -48,45 +50,6 @@ type AgentConnections interface {
 	Live(userID, connectionID string) bool
 	UserLive(userID string) bool
 	Holder(connectionID string) (local bool, live bool)
-}
-
-type AgentThread struct {
-	ID                  string    `json:"id"`
-	SpaceID             string    `json:"space_id"`
-	ConversationID      string    `json:"conversation_id"`
-	MakerUserID         string    `json:"maker_user_id"`
-	Main                bool      `json:"main"`
-	Open                bool      `json:"open"`
-	Imported            bool      `json:"imported"`
-	Importing           bool      `json:"importing"`
-	Title               *string   `json:"title"`
-	TitleBy             *string   `json:"title_by"`
-	SessionVersion      int64     `json:"session_version"`
-	LastSeq             int64     `json:"last_seq"`
-	ReadSeq             int64     `json:"read_seq"`
-	EnvironmentRevision int64     `json:"environment_revision"`
-	EnvironmentEnabled  bool      `json:"environment_enabled"`
-	RunMessageID        *string   `json:"run_message_id"`
-	ActiveTurnID        *string   `json:"active_turn_id"`
-	ActiveTurnSeq       *int64    `json:"active_turn_seq"`
-	RunSenderUserID     *string   `json:"run_sender_user_id"`
-	LeaseUserID         *string   `json:"lease_user_id"`
-	Queued              int       `json:"queued"`
-	Members             []string  `json:"members"`
-	CreatedAt           time.Time `json:"created_at"`
-	UpdatedAt           time.Time `json:"updated_at"`
-}
-
-type AgentThreadInput struct {
-	Open     bool
-	Imported bool
-	Members  []string
-	Title    *string
-}
-
-type AgentThreadPatch struct {
-	Open  *bool
-	Title *string
 }
 
 type agentChannel struct {
@@ -295,7 +258,7 @@ func loadAgentThreadTx(ctx context.Context, tx *sql.Tx, userID, threadID string)
 		COALESCE((SELECT read_seq FROM space_agent_thread_reads r WHERE r.thread_id=t.id AND r.user_id=$2),0),
 		l.user_id,COALESCE(pa.revision,env.revision,0) AS environment_revision,COALESCE(env.enabled,pa.id IS NOT NULL) AS environment_enabled,l.message_id,l.turn_id,active.seq,m.sender_user_id,
 		(SELECT count(*) FROM space_agent_queue q WHERE q.thread_id=t.id),
-		t.imported, t.imported AND t.import_done_at IS NULL
+		t.imported, t.imported AND t.import_done_at IS NULL, CASE WHEN t.maker_user_id=$2 THEN t.promoted_project_id END
 		FROM space_agent_threads t
  LEFT JOIN personal_agent_identities pa ON pa.id=t.personal_agent_id
  LEFT JOIN space_agent_environments env ON env.thread_id=t.id
@@ -303,7 +266,7 @@ func loadAgentThreadTx(ctx context.Context, tx *sql.Tx, userID, threadID string)
  LEFT JOIN space_agent_messages active ON active.id=l.turn_id
  LEFT JOIN space_agent_messages m ON m.id=l.message_id
  WHERE t.id=$1`, threadID, userID), &thread,
-		&thread.ReadSeq, &thread.LeaseUserID, &thread.EnvironmentRevision, &thread.EnvironmentEnabled, &thread.RunMessageID, &thread.ActiveTurnID, &thread.ActiveTurnSeq, &thread.RunSenderUserID, &thread.Queued, &thread.Imported, &thread.Importing)
+		&thread.ReadSeq, &thread.LeaseUserID, &thread.EnvironmentRevision, &thread.EnvironmentEnabled, &thread.RunMessageID, &thread.ActiveTurnID, &thread.ActiveTurnSeq, &thread.RunSenderUserID, &thread.Queued, &thread.Imported, &thread.Importing, &thread.PromotedProjectID)
 	thread.Open = true
 	return thread, err
 }
@@ -351,9 +314,31 @@ func (db *Database) CreateAgentThread(ctx context.Context, userID, spaceID, conv
 	return out, err
 }
 
+func cleanIdempotencyKey(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) > 200 || (raw != "" && trimmed == "") {
+		return "", ErrSpaceInvalid
+	}
+	return trimmed, nil
+}
+
+func agentThreadCreateFingerprint(open, imported bool, title *string, members []string) string {
+	normalizedMembers := members
+	if normalizedMembers == nil {
+		normalizedMembers = []string{}
+	}
+	payload, _ := json.Marshal([]any{open, imported, title, normalizedMembers})
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
+
 func (db *Database) createAgentThreadTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string, in AgentThreadInput, out *AgentThread) error {
 	if personalChannel(conversationID) {
 		return ErrSpaceForbidden
+	}
+	idempotencyKey, err := cleanIdempotencyKey(in.IdempotencyKey)
+	if err != nil {
+		return err
 	}
 	title, err := cleanAgentTitle(in.Title)
 	if err != nil {
@@ -366,6 +351,29 @@ func (db *Database) createAgentThreadTx(ctx context.Context, tx *sql.Tx, userID,
 	}
 	if !channel.canSend {
 		return channel.sendRefused()
+	}
+	fingerprint := ""
+	if idempotencyKey != "" {
+		fingerprint = agentThreadCreateFingerprint(in.Open, in.Imported, title, in.Members)
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`,
+			"agent_threads:create:"+userID+":"+spaceID+":"+conversationID+":"+idempotencyKey); err != nil {
+			return err
+		}
+		var storedFingerprint, existingThreadID string
+		err := tx.QueryRowContext(ctx,
+			`SELECT request_fingerprint,thread_id FROM agent_thread_creation_requests
+			 WHERE user_id=$1 AND space_id=$2 AND channel_id=$3 AND idempotency_key=$4`,
+			userID, spaceID, conversationID, idempotencyKey).Scan(&storedFingerprint, &existingThreadID)
+		if err == nil {
+			if storedFingerprint != fingerprint {
+				return ErrSpaceConflict
+			}
+			*out, err = loadAgentThreadTx(ctx, tx, userID, existingThreadID)
+			return err
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 	}
 	var titleBy *string
 	if title != nil {
@@ -387,6 +395,14 @@ func (db *Database) createAgentThreadTx(ctx context.Context, tx *sql.Tx, userID,
 	}
 	if err := recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.created", id, nil); err != nil {
 		return err
+	}
+	if idempotencyKey != "" {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO agent_thread_creation_requests(user_id,space_id,channel_id,idempotency_key,request_fingerprint,thread_id)
+			 VALUES($1,$2,$3,$4,$5,$6)`,
+			userID, spaceID, conversationID, idempotencyKey, fingerprint, id); err != nil {
+			return err
+		}
 	}
 	*out, err = loadAgentThreadTx(ctx, tx, userID, id)
 	return err

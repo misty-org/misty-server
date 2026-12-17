@@ -92,6 +92,12 @@ func (db *Database) RetargetAgentQueueEntry(ctx context.Context, userID, spaceID
 		if !channel.canSend {
 			return channel.sendRefused()
 		}
+		if entry.workflowTimed {
+			return ErrSpaceForbidden
+		}
+		if entry.activeEdit != "" {
+			return ErrAgentThreadBusy
+		}
 		if entry.HostOnly {
 			// A host-only prompt must never become an untargeted Desktop
 			// prompt. Even the current machine needs remote-control consent.
@@ -133,7 +139,7 @@ func (db *Database) RetargetAgentQueueEntry(ctx context.Context, userID, spaceID
 				return ErrRemoteControlOff
 			}
 		}
-		if out, err = db.scanAgentQueueEntry(tx.QueryRowContext(ctx, `UPDATE space_agent_queue SET target_device_id=$2::text,target_user_id=$3,target_refused=NULL,target_pinned=($2 IS NOT NULL)
+		if out, err = db.scanAgentQueueEntry(tx.QueryRowContext(ctx, `UPDATE space_agent_queue SET target_device_id=$2::text,target_user_id=$3,target_refused=NULL,local_steer_prompt_id=NULL,target_pinned=($2 IS NOT NULL)
 			WHERE id=$1 RETURNING `+agentQueueColumns, entryID, picked, pickedUser)); err != nil {
 			return err
 		}

@@ -166,6 +166,13 @@ func TestRouteGoldenHasNoRemovedRoutes(t *testing.T) {
 		if problem := routeProblem(path); problem != "" {
 			t.Errorf("routes.golden has %s: %s", line, problem)
 		}
+		// Only the guest page shell and OAuth discovery documents use these
+		// unversioned GETs. Session creation and guest data stay under /v1.
+		switch line {
+		case "GET /guest", "GET /.well-known/oauth-protected-resource/mcp",
+			"GET /.well-known/oauth-protected-resource/spaces/{spaceID}/mcp":
+			continue
+		}
 		if !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/operator/v1/") && path != "/health" && path != "/metrics" &&
 			path != "/.well-known/misty-push-key" &&
 			path != "/.well-known/oauth-protected-resource" &&

@@ -18,14 +18,18 @@ const (
 
 type OAuthAccessClaims struct {
 	jwt.RegisteredClaims
-	ClientID string `json:"client_id"`
-	Scope    string `json:"scope"`
-	SpaceID  string `json:"space_id,omitempty"`
-	Resource string `json:"resource,omitempty"`
-	Kind     string `json:"token_use"`
+	ConnectionID string `json:"connection_id,omitempty"`
+	ClientID     string `json:"client_id"`
+	Scope        string `json:"scope"`
+	SpaceID      string `json:"space_id,omitempty"`
+	Resource     string `json:"resource,omitempty"`
+	Kind         string `json:"token_use"`
 }
 
 func (s *SessionSigner) MintOAuthAccess(userID, clientID, scope, spaceID, resource string, expires time.Time) (string, error) {
+	return s.MintConnectedOAuthAccess(userID, clientID, scope, spaceID, resource, "", expires)
+}
+func (s *SessionSigner) MintConnectedOAuthAccess(userID, clientID, scope, spaceID, resource, connectionID string, expires time.Time) (string, error) {
 	if userID == "" || clientID == "" || !expires.After(time.Now()) {
 		return "", errors.New("invalid oauth token claims")
 	}
@@ -42,7 +46,7 @@ func (s *SessionSigner) MintOAuthAccess(userID, clientID, scope, spaceID, resour
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			ID:        id,
 		},
-		ClientID: clientID,
+		ClientID: clientID, ConnectionID: connectionID,
 		Scope:    strings.TrimSpace(scope),
 		SpaceID:  strings.TrimSpace(spaceID),
 		Resource: strings.TrimSpace(resource),

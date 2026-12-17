@@ -5,17 +5,16 @@ import {
   requestTransport,
   streamTransport,
   webSocketTransport,
-  type FileStore,
   type MistyClient,
   type RoomClient,
   type RoomWireOptions,
   type TokenSource,
   type Transport,
-} from "../../../../misty-sdk/packages/sdk/src/index.js";
+} from "../../../../misty/packages/sdk/src/index.js";
 import type { Person } from "./global_setup.js";
 import { Recorder } from "./wait.js";
 
-export * from "../../../../misty-sdk/packages/sdk/src/index.js";
+export * from "../../../../misty/packages/sdk/src/index.js";
 
 export type Via = "websocket" | "stream";
 
@@ -123,14 +122,12 @@ export async function direct(options: {
   space: string;
   token: TokenLike;
   person: Person;
-  files?: FileStore;
 }): Promise<MistyClient & Watched> {
   const watched = transportFor(options.via, options.url, options.token);
   const misty = await connect({
     transport: watched.transport,
     space: options.space,
     identity: { user_id: options.person.id, name: options.person.username, tone: null },
-    ...(options.files ? { files: options.files } : {}),
   });
   return Object.assign(misty, watched);
 }

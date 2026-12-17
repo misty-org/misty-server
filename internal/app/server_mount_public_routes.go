@@ -70,6 +70,8 @@ func (s *Server) mountPublicFeatureRoutes(prefix string, deps *mountDeps) {
 	}
 	s.mountAgentMailRoutes(prefix, api.NewAgentMailService(s.Database))
 	s.Router.Post(prefix+"/webhooks/{webhookID}", api.InboundWebhook(s.Database))
+	s.Router.Get("/guest", api.GuestBrowserPage)
+	s.Router.Post(prefix+"/guest/session", api.GuestBrowserSession(s.Database))
 	s.Router.MethodFunc(http.MethodGet, prefix+"/guest/threads/{token}", api.PublicGuestThread(s.Database))
 	s.Router.MethodFunc(http.MethodPost, prefix+"/guest/threads/{token}", api.PublicGuestThread(s.Database))
 }

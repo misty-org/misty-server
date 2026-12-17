@@ -115,19 +115,22 @@ func grantAgentImportLeaseTx(ctx context.Context, tx *sql.Tx, channel *agentChan
 func announceAgentQueueNextTx(ctx context.Context, tx *sql.Tx, channel *agentChannel, actorID, threadID string) error {
 	var entryID, senderID string
 	var target, targetUser sql.NullString
-	var hostOnly bool
-	err := tx.QueryRowContext(ctx, `SELECT id,sender_user_id,target_device_id,target_user_id,host_only FROM space_agent_queue WHERE thread_id=$1 ORDER BY position LIMIT 1`, threadID).
-		Scan(&entryID, &senderID, &target, &targetUser, &hostOnly)
+	var hostOnly, editing, timed bool
+	err := tx.QueryRowContext(ctx, `SELECT id,sender_user_id,target_device_id,target_user_id,host_only,COALESCE(edit_hold_until>clock_timestamp(),false),workflow_timed FROM space_agent_queue WHERE thread_id=$1 ORDER BY position LIMIT 1`, threadID).
+		Scan(&entryID, &senderID, &target, &targetUser, &hostOnly, &editing, &timed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if targetUser.Valid && targetUser.String != senderID {
+	if editing || (targetUser.Valid && targetUser.String != senderID) {
 		return nil
 	}
 	fields := map[string]any{"host_only": hostOnly, "entry_id": entryID, "sender_user_id": senderID, "target_device_id": nil, "target_user_id": nil}
+	if timed {
+		fields["workflow_timeouts"] = true
+	}
 	if target.Valid {
 		fields["target_device_id"] = target.String
 	}

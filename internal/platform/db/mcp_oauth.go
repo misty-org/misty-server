@@ -42,6 +42,7 @@ type OAuthClientCreateInput struct {
 }
 
 type OAuthAuthCode struct {
+	ConnectionID        string
 	ClientID            string
 	UserID              string
 	SpaceID             string
@@ -54,12 +55,13 @@ type OAuthAuthCode struct {
 }
 
 type OAuthRefreshToken struct {
-	ClientID  string
-	UserID    string
-	SpaceID   string
-	Scope     string
-	Resource  string
-	ExpiresAt time.Time
+	ConnectionID string
+	ClientID     string
+	UserID       string
+	SpaceID      string
+	Scope        string
+	Resource     string
+	ExpiresAt    time.Time
 }
 
 func hashOAuthValue(raw string) string {
@@ -179,13 +181,20 @@ func (db *Database) CreateOAuthAuthCode(ctx context.Context, in OAuthAuthCode) (
 		in.ExpiresAt = time.Now().Add(5 * time.Minute)
 	}
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO oauth_auth_codes(
-				code_hash,client_id,user_id,space_id,redirect_uri,scope,code_challenge,code_challenge_method,resource,expires_at
-			) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			hashOAuthValue(rawCode), in.ClientID, in.UserID, in.SpaceID,
-			in.RedirectURI, in.Scope, in.CodeChallenge, in.CodeChallengeMethod, in.Resource, in.ExpiresAt,
-		)
-		return err
+		if in.ConnectionID == "" {
+			if err := requireActiveAccountTx(ctx, tx, in.UserID); err != nil {
+				return err
+			}
+			if _, err := requireSpaceMemberTx(ctx, tx, in.SpaceID, in.UserID); err != nil {
+				return err
+			}
+			in.ConnectionID = uuid.NewString()
+			if _, err := tx.ExecContext(ctx, `INSERT INTO oauth_connections(id,status,client_id,user_id,space_id,redirect_uri,resource,scope,expires_at)
+     VALUES ($1,'active',$2,$3,$4,$5,$6,$7,$8)`, in.ConnectionID, in.ClientID, in.UserID, in.SpaceID, in.RedirectURI, in.Resource, in.Scope, in.ExpiresAt); err != nil {
+				return err
+			}
+		}
+		return insertOAuthAuthCode(ctx, tx, in, rawCode)
 	})
 	if err != nil {
 		return "", err
@@ -193,16 +202,26 @@ func (db *Database) CreateOAuthAuthCode(ctx context.Context, in OAuthAuthCode) (
 	return rawCode, nil
 }
 
-func (db *Database) ConsumeOAuthAuthCode(ctx context.Context, rawCode, clientID, redirectURI, codeVerifier string) (*OAuthAuthCode, error) {
+func insertOAuthAuthCode(ctx context.Context, tx *sql.Tx, in OAuthAuthCode, rawCode string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO oauth_auth_codes(
+				code_hash,client_id,user_id,space_id,redirect_uri,scope,code_challenge,code_challenge_method,resource,expires_at,connection_id
+			) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''))`,
+		hashOAuthValue(rawCode), in.ClientID, in.UserID, in.SpaceID,
+		in.RedirectURI, in.Scope, in.CodeChallenge, in.CodeChallengeMethod, in.Resource, in.ExpiresAt, in.ConnectionID,
+	)
+	return err
+}
+
+func (db *Database) ConsumeOAuthAuthCode(ctx context.Context, rawCode, clientID, redirectURI, codeVerifier, requestedResource string) (*OAuthAuthCode, error) {
 	if strings.TrimSpace(rawCode) == "" || strings.TrimSpace(clientID) == "" {
 		return nil, ErrOAuthInvalidGrant
 	}
 	var out OAuthAuthCode
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		var consumedAt *time.Time
-		err := tx.QueryRowContext(ctx, `SELECT client_id,user_id,space_id,redirect_uri,scope,code_challenge,code_challenge_method,resource,expires_at,consumed_at
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(connection_id,''),client_id,user_id,space_id,redirect_uri,scope,code_challenge,code_challenge_method,resource,expires_at,consumed_at
 			FROM oauth_auth_codes WHERE code_hash=$1 FOR UPDATE`, hashOAuthValue(rawCode)).Scan(
-			&out.ClientID, &out.UserID, &out.SpaceID, &out.RedirectURI, &out.Scope,
+			&out.ConnectionID, &out.ClientID, &out.UserID, &out.SpaceID, &out.RedirectURI, &out.Scope,
 			&out.CodeChallenge, &out.CodeChallengeMethod, &out.Resource, &out.ExpiresAt, &consumedAt,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -214,7 +233,7 @@ func (db *Database) ConsumeOAuthAuthCode(ctx context.Context, rawCode, clientID,
 		if consumedAt != nil || time.Now().After(out.ExpiresAt) {
 			return ErrOAuthInvalidGrant
 		}
-		if out.ClientID != clientID || (redirectURI != "" && out.RedirectURI != redirectURI) {
+		if out.ClientID != clientID || out.RedirectURI != redirectURI || (requestedResource != "" && requestedResource != out.Resource) {
 			return ErrOAuthInvalidGrant
 		}
 		if out.CodeChallengeMethod != "S256" || !security.VerifyPKCES256(codeVerifier, out.CodeChallenge) {
@@ -238,10 +257,13 @@ func (db *Database) CreateOAuthRefreshToken(ctx context.Context, in OAuthRefresh
 		in.ExpiresAt = time.Now().Add(30 * 24 * time.Hour)
 	}
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
+		if err := extendMCPConnection(ctx, tx, in.ConnectionID, in.ExpiresAt); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO oauth_refresh_tokens(
-				token_hash,client_id,user_id,space_id,scope,resource,expires_at
-			) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-			hashOAuthValue(rawToken), in.ClientID, in.UserID, in.SpaceID, in.Scope, in.Resource, in.ExpiresAt,
+				token_hash,client_id,user_id,space_id,scope,resource,expires_at,connection_id
+   ) VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''))`,
+			hashOAuthValue(rawToken), in.ClientID, in.UserID, in.SpaceID, in.Scope, in.Resource, in.ExpiresAt, in.ConnectionID,
 		)
 		return err
 	})
@@ -251,7 +273,7 @@ func (db *Database) CreateOAuthRefreshToken(ctx context.Context, in OAuthRefresh
 	return rawToken, nil
 }
 
-func (db *Database) RotateOAuthRefreshToken(ctx context.Context, rawToken, clientID string) (*OAuthRefreshToken, string, error) {
+func (db *Database) RotateOAuthRefreshToken(ctx context.Context, rawToken, clientID, requestedResource string) (*OAuthRefreshToken, string, error) {
 	if strings.TrimSpace(rawToken) == "" || strings.TrimSpace(clientID) == "" {
 		return nil, "", ErrOAuthInvalidGrant
 	}
@@ -262,9 +284,9 @@ func (db *Database) RotateOAuthRefreshToken(ctx context.Context, rawToken, clien
 	var out OAuthRefreshToken
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
 		var revokedAt *time.Time
-		err := tx.QueryRowContext(ctx, `SELECT client_id,user_id,space_id,scope,resource,expires_at,revoked_at
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(connection_id,''),client_id,user_id,space_id,scope,resource,expires_at,revoked_at
 			FROM oauth_refresh_tokens WHERE token_hash=$1 FOR UPDATE`, hashOAuthValue(rawToken)).Scan(
-			&out.ClientID, &out.UserID, &out.SpaceID, &out.Scope, &out.Resource, &out.ExpiresAt, &revokedAt,
+			&out.ConnectionID, &out.ClientID, &out.UserID, &out.SpaceID, &out.Scope, &out.Resource, &out.ExpiresAt, &revokedAt,
 		)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrOAuthInvalidGrant
@@ -272,17 +294,20 @@ func (db *Database) RotateOAuthRefreshToken(ctx context.Context, rawToken, clien
 		if err != nil {
 			return err
 		}
-		if revokedAt != nil || time.Now().After(out.ExpiresAt) || out.ClientID != clientID {
+		if revokedAt != nil || time.Now().After(out.ExpiresAt) || out.ClientID != clientID || (requestedResource != "" && requestedResource != out.Resource) {
 			return ErrOAuthInvalidGrant
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE oauth_refresh_tokens SET revoked_at=now() WHERE token_hash=$1`, hashOAuthValue(rawToken)); err != nil {
 			return err
 		}
 		nextExpires := time.Now().Add(30 * 24 * time.Hour)
+		if err := extendMCPConnection(ctx, tx, out.ConnectionID, nextExpires); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO oauth_refresh_tokens(
-				token_hash,client_id,user_id,space_id,scope,resource,expires_at
-			) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-			hashOAuthValue(nextRaw), out.ClientID, out.UserID, out.SpaceID, out.Scope, out.Resource, nextExpires,
+				token_hash,client_id,user_id,space_id,scope,resource,expires_at,connection_id
+   ) VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''))`,
+			hashOAuthValue(nextRaw), out.ClientID, out.UserID, out.SpaceID, out.Scope, out.Resource, nextExpires, out.ConnectionID,
 		)
 		return err
 	})

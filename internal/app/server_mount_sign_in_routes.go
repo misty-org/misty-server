@@ -41,4 +41,6 @@ func (s *Server) mountSpaceIntegrationRoutes(prefix string, spaces *api.SpacesSe
 	s.Router.Patch(prefix+"/spaces/{spaceID}/integrations/{integrationID}", spaces.UpdateSpaceIntegration())
 	s.Router.Delete(prefix+"/spaces/{spaceID}/integrations/{integrationID}", spaces.RemoveSpaceIntegration())
 	s.Router.Post(prefix+"/spaces/{spaceID}/integrations/{integrationID}/token", s.liveSession(spaces.ReplaceSpaceIntegrationToken()))
+	s.Router.Get(prefix+"/spaces/{spaceID}/extension-bundle", spaces.GetSpaceExtensionBundle())
+	s.Router.Put(prefix+"/spaces/{spaceID}/extension-bundle", s.liveSession(spaces.PutSpaceExtensionBundle()))
 }

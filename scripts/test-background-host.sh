@@ -8,7 +8,9 @@ cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
 name="misty-background-test-$$"
 cleanup(){
-  docker stop "$name" >/dev/null 2>&1 || true
+  if [ -s "$tmp/postgres.cid" ]; then
+    docker stop "$(cat "$tmp/postgres.cid")" >/dev/null 2>&1 || true
+  fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -47,9 +49,14 @@ PY
 test -x "$MISTY_TEST_HOST_BIN"
 export MISTY_TEST_HOST_BIN
 export PGUSER=misty PGDATABASE=misty_test PGHOST=127.0.0.1
+pull=missing
+if [ "${MISTY_QA_PAIRED:-}" = 1 ]; then
+  pull=never
+  export PGDATABASE="misty_paired_$(openssl rand -hex 8)_test"
+fi
 PGPASSWORD="$(openssl rand -hex 24)"
 export PGPASSWORD
-docker run --rm -d --name "$name" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data:rw,size=900m \
+docker run --pull="$pull" --rm -d --cidfile "$tmp/postgres.cid" --name "$name" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data:rw,size=900m \
   -e POSTGRES_USER="$PGUSER" -e POSTGRES_PASSWORD="$PGPASSWORD" -e POSTGRES_DB="$PGDATABASE" \
   pgvector/pgvector:pg16 -c fsync=off >/dev/null
 PGPORT="$(docker port "$name" 5432/tcp | cut -d: -f2)"
@@ -63,6 +70,10 @@ export TEST_DB_HOST="$PGHOST" TEST_DB_PORT="$PGPORT" TEST_DB_USER="$PGUSER" TEST
 DB_PASSWORD="$(openssl rand -hex 22)"
 export DB_USER=misty_app DB_PASSWORD
 DB_MIGRATION_USER="$PGUSER" DB_MIGRATION_PASSWORD="$PGPASSWORD" go run ./cmd/misty-dev-setup grant-app-role
+if [ "${MISTY_QA_PAIRED:-}" = 1 ]; then
+  go test -p 1 -count=1 -timeout 90s -v -run '^TestPairedHerdrThroughPostgres$' ./internal/platform/httpapi
+  exit
+fi
 if [ "${MISTY_QA_WEB:-}" = 1 ]; then
   export MISTY_CHECKOUT="$(cd "$MISTY_CHECKOUT" && pwd)"
   go test -p 1 -count=1 -timeout 4m -v -run '^TestBrowserHostContract$' ./internal/platform/httpapi

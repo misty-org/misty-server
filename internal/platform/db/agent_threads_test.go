@@ -96,3 +96,29 @@ func TestThreadMembersStartWithTheMaker(t *testing.T) {
 		t.Fatalf("too many members = %v", err)
 	}
 }
+
+func TestAgentIdempotencyKeysAndFingerprints(t *testing.T) {
+	if got, err := cleanIdempotencyKey(""); err != nil || got != "" {
+		t.Fatalf("empty key = %q, %v", got, err)
+	}
+	if got, err := cleanIdempotencyKey("  native_bind_abc  "); err != nil || got != "native_bind_abc" {
+		t.Fatalf("trimmed key = %q, %v", got, err)
+	}
+	for _, bad := range []string{"   ", strings.Repeat("k", 201)} {
+		if _, err := cleanIdempotencyKey(bad); !errors.Is(err, ErrSpaceInvalid) {
+			t.Errorf("cleanIdempotencyKey(%q) = %v, want ErrSpaceInvalid", bad, err)
+		}
+	}
+	a := agentThreadCreateFingerprint(false, false, nil, nil)
+	b := agentThreadCreateFingerprint(false, false, nil, []string{})
+	if a != b {
+		t.Fatalf("nil and empty members should share fingerprint: %s != %s", a, b)
+	}
+	title := "Notes"
+	if a == agentThreadCreateFingerprint(false, false, &title, nil) {
+		t.Fatalf("different titles must produce different fingerprints")
+	}
+	if a == agentThreadCreateFingerprint(true, false, nil, nil) {
+		t.Fatalf("different open flags must produce different fingerprints")
+	}
+}

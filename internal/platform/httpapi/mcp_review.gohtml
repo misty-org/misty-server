@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Connect an agent to Misty</title>
+  <style nonce="{{.Nonce}}">
+    /* Standalone consent document. No external assets or desktop session. */
+    :root {
+      color-scheme: dark;
+      --misty-theme-bg: #0f0f11;
+      --misty-theme-border-strong: #2a2a30;
+      --misty-theme-text: #e6e6e9;
+      --misty-theme-text-muted: #8a8a93;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --misty-theme-bg: #fbfbfc;
+        --misty-theme-border-strong: #cdcdd4;
+        --misty-theme-text: #26262a;
+        --misty-theme-text-muted: #6b6b74;
+      }
+    }
+    body {
+      background: var(--misty-theme-bg);
+      color: var(--misty-theme-text);
+      font: 16px/1.5 system-ui, sans-serif;
+      margin: 12vh auto;
+      max-width: 27rem;
+      padding: 0 24px;
+    }
+    h1 { font-size: 22px; line-height: 28px; }
+    bdi { overflow-wrap: anywhere; }
+    code { display: block; user-select: all; font-size: clamp(18px, 5vw, 26px); margin: 18px 0; }
+    a, button {
+      display: inline-block;
+      border: 1px solid var(--misty-theme-border-strong);
+      border-radius: 9px;
+      font: 500 15px/22px system-ui, sans-serif;
+      padding: 6px 14px;
+      color: inherit;
+      cursor: pointer;
+      text-decoration: none;
+      background: transparent;
+    }
+    a { color: var(--misty-theme-bg); background: var(--misty-theme-text); }
+    button:disabled { color: var(--misty-theme-text-muted); cursor: default; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Connect an agent to Misty</h1>
+    <p><bdi>{{.Name}}</bdi> wants to connect through <bdi dir="ltr">{{.Origin}}</bdi>. Only continue if you started this request.</p>
+    <p>In Settings → Sessions → Connected agents, choose Connect agent. Enter this code within 10 minutes.</p>
+    <code>{{.Code}}</code>
+    <a href="misty://connect-agent">Open Misty</a>
+    <p>After reviewing access in Misty, come back here to finish.</p>
+    <button id="finish">Return to agent</button>
+    <p role="status" id="status"></p>
+  </main>
+  <script nonce="{{.Nonce}}">
+    const button = document.getElementById("finish");
+    const message = document.getElementById("status");
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        const res = await fetch("/oauth/finish", {
+          method: "POST",
+          credentials: "omit",
+          redirect: "error",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ finish: {{.Finish}} })
+        });
+        if (res.status === 409) {
+          message.textContent = "Review the request in Misty first.";
+          button.disabled = false;
+          return;
+        }
+        if (!res.ok) {
+          message.textContent = "This request is no longer available. Start again from your agent.";
+          return;
+        }
+        const { redirect_uri } = await res.json();
+        const target = new URL(redirect_uri);
+        const loopback = target.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(target.hostname);
+        if (target.protocol !== "https:" && !loopback) throw Error();
+        location.replace(target.href);
+      } catch {
+        message.textContent = "Could not finish. Check your connection and try again.";
+        button.disabled = false;
+      }
+    };
+  </script>
+</body>
+</html>

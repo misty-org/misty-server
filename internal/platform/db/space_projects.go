@@ -253,51 +253,60 @@ func (db *Database) CreateSpaceProject(ctx context.Context, userID, spaceID stri
 	}
 	var out *SpaceProject
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
-			return err
-		}
-		if !canCreateProjects(access) {
-			return ErrSpaceForbidden
-		}
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "space-projects:"+spaceID); err != nil {
-			return err
-		}
-		var count int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_projects WHERE space_id=$1`, spaceID).Scan(&count); err != nil {
-			return err
-		}
-		if count >= maxSpaceProjects {
-			return ErrSpaceLimit
-		}
-		key := wanted
-		if key == "" {
-			if key, err = freeProjectKeyTx(ctx, tx, spaceID, projectKeyFrom(name)); err != nil {
-				return err
-			}
-		}
-		id := "space_project_" + uuid.NewString()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_projects(id,space_id,name,key,description,repository_url,repository_default_branch,position,created_by_user_id)
-			VALUES($1,$2,$3,$4,$5,$6,$7,(SELECT COALESCE(max(position)+1,0) FROM space_projects WHERE space_id=$2),$8)`,
-			id, spaceID, name, key, description, repoURL, repoBranch, userID); err != nil {
-			if isUniqueViolation(err) {
-				return ErrSpaceConflict
-			}
-			return err
-		}
-		if err := startProjectTx(ctx, tx, spaceID, id, userID); err != nil {
-			return err
-		}
-		if out, err = spaceProjectTx(ctx, tx, access, userID, spaceID, id); err != nil {
-			return err
-		}
-		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "project.created", id, map[string]any{"project_id": id, "revision": out.Revision})
+		var err error
+		out, err = createProjectTx(ctx, tx, userID, spaceID, name, wanted, description, repoURL, repoBranch)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+// Caller owns the transaction so a private thread link and a new project can
+// commit together with the same limits, role checks, events and defaults.
+func createProjectTx(ctx context.Context, tx *sql.Tx, userID, spaceID, name, wanted, description, repoURL, repoBranch string) (*SpaceProject, error) {
+	var out *SpaceProject
+	access, err := memberAccessTx(ctx, tx, spaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !canCreateProjects(access) {
+		return nil, ErrSpaceForbidden
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "space-projects:"+spaceID); err != nil {
+		return nil, err
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_projects WHERE space_id=$1`, spaceID).Scan(&count); err != nil {
+		return nil, err
+	}
+	if count >= maxSpaceProjects {
+		return nil, ErrSpaceLimit
+	}
+	key := wanted
+	if key == "" {
+		if key, err = freeProjectKeyTx(ctx, tx, spaceID, projectKeyFrom(name)); err != nil {
+			return nil, err
+		}
+	}
+	id := "space_project_" + uuid.NewString()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_projects(id,space_id,name,key,description,repository_url,repository_default_branch,position,created_by_user_id)
+			VALUES($1,$2,$3,$4,$5,$6,$7,(SELECT COALESCE(max(position)+1,0) FROM space_projects WHERE space_id=$2),$8)`,
+		id, spaceID, name, key, description, repoURL, repoBranch, userID); err != nil {
+		if isUniqueViolation(err) {
+			return nil, ErrSpaceConflict
+		}
+		return nil, err
+	}
+	if err := startProjectTx(ctx, tx, spaceID, id, userID); err != nil {
+		return nil, err
+	}
+	if out, err = spaceProjectTx(ctx, tx, access, userID, spaceID, id); err != nil {
+		return nil, err
+	}
+	_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "project.created", id, map[string]any{"project_id": id, "revision": out.Revision})
+	return out, err
 }
 
 func (db *Database) UpdateSpaceProject(ctx context.Context, userID, spaceID, projectID string, input SpaceProjectInput) (*SpaceProject, error) {

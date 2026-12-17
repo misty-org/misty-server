@@ -110,6 +110,13 @@ func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
 		return err
 	}
 	for _, target := range accountPurgeTables {
+		if target.Table == "personal_library_grants" {
+			// Include expired recipient rows hidden from ordinary service reads.
+			if err := retireLibraryGrantsTx(ctx, tx, userID, nil); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+target.Table+` WHERE `+target.Column+`=$1`, userID); err != nil {
 			return err
 		}

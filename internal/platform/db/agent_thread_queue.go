@@ -11,23 +11,29 @@ import (
 )
 
 type AgentQueueEntry struct {
-	scope        string
-	Pinned       bool            `json:"target_pinned,omitempty"`
-	HostOnly     bool            `json:"host_only,omitempty"`
-	ID           string          `json:"id"`
-	ThreadID     string          `json:"thread_id"`
-	SenderUserID string          `json:"sender_user_id"`
-	Position     int64           `json:"position"`
-	Body         json.RawMessage `json:"body"`
-	ClientNonce  string          `json:"client_nonce"`
-	CreatedAt    time.Time       `json:"created_at"`
-	EditedAt     *time.Time      `json:"edited_at"`
-	Target       *string         `json:"target_device_id"`
-	TargetUserID *string         `json:"target_user_id,omitempty"`
-	Refused      *string         `json:"refused"`
+	localSteerPrompt *string
+	scope            string
+	activeEdit       string
+	workflowTimed    bool
+	Revision         string          `json:"revision"`
+	Pinned           bool            `json:"target_pinned,omitempty"`
+	HostOnly         bool            `json:"host_only,omitempty"`
+	ID               string          `json:"id"`
+	ThreadID         string          `json:"thread_id"`
+	SenderUserID     string          `json:"sender_user_id"`
+	Position         int64           `json:"position"`
+	Body             json.RawMessage `json:"body"`
+	ClientNonce      string          `json:"client_nonce"`
+	CreatedAt        time.Time       `json:"created_at"`
+	EditedAt         *time.Time      `json:"edited_at"`
+	Target           *string         `json:"target_device_id"`
+	TargetUserID     *string         `json:"target_user_id,omitempty"`
+	Refused          *string         `json:"refused"`
 }
 
 type AgentClaim struct {
+	WorkflowTimeouts  bool
+	ExpectedRevision  string
 	EnvironmentSchema int
 	DeviceID          string
 	Body              json.RawMessage
@@ -40,16 +46,17 @@ type AgentPin struct {
 	PinnedAt time.Time          `json:"pinned_at"`
 }
 
-const agentQueueColumns = `id,thread_id,sender_user_id,position,body,client_nonce,created_at,edited_at,target_device_id,target_user_id,target_refused,target_pinned,host_only,environment_scope`
+const agentQueueColumns = `id,thread_id,sender_user_id,position,body,client_nonce,created_at,edited_at,target_device_id,target_user_id,target_refused,target_pinned,host_only,environment_scope,CASE WHEN edit_hold_until>clock_timestamp() THEN edit_hold_id::text ELSE '' END,workflow_timed`
 
 func (db *Database) scanAgentQueueEntry(row interface{ Scan(...any) error }) (*AgentQueueEntry, error) {
 	entry := &AgentQueueEntry{}
 	var stored []byte
 	if err := row.Scan(&entry.ID, &entry.ThreadID, &entry.SenderUserID, &entry.Position, &stored,
-		&entry.ClientNonce, &entry.CreatedAt, &entry.EditedAt, &entry.Target, &entry.TargetUserID, &entry.Refused, &entry.Pinned, &entry.HostOnly, &entry.scope); err != nil {
+		&entry.ClientNonce, &entry.CreatedAt, &entry.EditedAt, &entry.Target, &entry.TargetUserID, &entry.Refused, &entry.Pinned, &entry.HostOnly, &entry.scope, &entry.activeEdit, &entry.workflowTimed); err != nil {
 		return entry, err
 	}
 	var err error
+	entry.Revision = entry.revision(stored)
 	entry.Body, err = db.openAtRest("space_agent_queue", "body", entry.ID, stored)
 	return entry, err
 }
@@ -74,9 +81,10 @@ func (db *Database) insertAgentQueueEntryTx(ctx context.Context, tx *sql.Tx, cha
 	if err != nil {
 		return err
 	}
-	if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_queue(id,thread_id,space_id,sender_user_id,body,client_nonce,target_device_id,target_user_id,target_pinned,host_only,environment_scope)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING position,created_at`, entry.ID, threadID, channel.spaceID, entry.SenderUserID,
-		stored, entry.ClientNonce, entry.Target, entry.TargetUserID, entry.Pinned, entry.HostOnly, scope).Scan(&entry.Position, &entry.CreatedAt); err != nil {
+	entry.Revision = entry.revision(stored)
+	if err := tx.QueryRowContext(ctx, `INSERT INTO space_agent_queue(id,thread_id,space_id,sender_user_id,body,client_nonce,target_device_id,target_user_id,target_pinned,host_only,environment_scope,workflow_timed,local_steer_prompt_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING position,created_at`, entry.ID, threadID, channel.spaceID, entry.SenderUserID,
+		stored, entry.ClientNonce, entry.Target, entry.TargetUserID, entry.Pinned, entry.HostOnly, scope, entry.workflowTimed, entry.localSteerPrompt).Scan(&entry.Position, &entry.CreatedAt); err != nil {
 		return err
 	}
 	if err := syncAgentThreadStorageTx(ctx, tx, channel.spaceID, threadID, entry.SenderUserID); err != nil {
@@ -124,6 +132,10 @@ func (db *Database) ownAgentQueueEntryTx(ctx context.Context, tx *sql.Tx, thread
 }
 
 func (db *Database) EditAgentQueueEntry(ctx context.Context, userID, spaceID, conversationID, threadID, entryID string, body json.RawMessage) (*AgentQueueEntry, error) {
+	return db.EditAgentQueueEntryWithHold(ctx, userID, spaceID, conversationID, threadID, entryID, body, AgentQueueEdit{})
+}
+
+func (db *Database) EditAgentQueueEntryWithHold(ctx context.Context, userID, spaceID, conversationID, threadID, entryID string, body json.RawMessage, edit AgentQueueEdit) (*AgentQueueEntry, error) {
 	if mentionThread(threadID) {
 		return nil, ErrSpaceForbidden
 	}
@@ -131,6 +143,9 @@ func (db *Database) EditAgentQueueEntry(ctx context.Context, userID, spaceID, co
 	body, err := cleanAgentBody(body, MaxAgentMessageBytes)
 	if err != nil {
 		return nil, err
+	}
+	if _, timed := workflowBodyTimeout(body); timed {
+		return nil, ErrSpaceInvalid
 	}
 	stored, err := db.sealAtRest("space_agent_queue", "body", entryID, body)
 	if err != nil {
@@ -145,17 +160,30 @@ func (db *Database) EditAgentQueueEntry(ctx context.Context, userID, spaceID, co
 		if err != nil {
 			return err
 		}
+		if !channel.canSend {
+			return channel.sendRefused()
+		}
+		if entry.workflowTimed {
+			return ErrSpaceForbidden
+		}
+		if err := edit.check(entry); err != nil {
+			return err
+		}
 		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, int64(len(body)-len(entry.Body))); err != nil {
 			return err
 		}
-		if out, err = db.scanAgentQueueEntry(tx.QueryRowContext(ctx, `UPDATE space_agent_queue SET body=$2,edited_at=now()
+		if out, err = db.scanAgentQueueEntry(tx.QueryRowContext(ctx, `UPDATE space_agent_queue SET body=$2,edited_at=now(),edit_hold_id=NULL,edit_hold_until=NULL
 			WHERE id=$1 RETURNING `+agentQueueColumns, entryID, stored)); err != nil {
 			return err
 		}
 		if err := syncAgentThreadStorageTx(ctx, tx, spaceID, threadID, userID); err != nil {
 			return err
 		}
-		return recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.queue_changed", threadID, nil)
+		if err := recordAgentThreadEventTx(ctx, tx, channel, userID, "agent_thread.queue_changed", threadID, nil); err != nil {
+			return err
+		}
+		// Also wake a head saved by an older client between expiry and cleanup.
+		return wakeEditedQueueTx(ctx, tx, channel, userID, threadID, entryID)
 	})
 	return out, err
 }
@@ -166,8 +194,12 @@ func (db *Database) WithdrawAgentQueueEntry(ctx context.Context, userID, spaceID
 		if err != nil {
 			return err
 		}
-		if _, err := db.ownAgentQueueEntryTx(ctx, tx, threadID, entryID, userID); err != nil {
+		entry, err := db.ownAgentQueueEntryTx(ctx, tx, threadID, entryID, userID)
+		if err != nil {
 			return err
+		}
+		if entry.activeEdit != "" {
+			return ErrAgentThreadBusy
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_agent_queue WHERE id=$1`, entryID); err != nil {
 			return err
@@ -194,6 +226,9 @@ func (db *Database) ClaimAgentQueueEntry(ctx context.Context, userID, spaceID, c
 		if claimed, err = cleanAgentBody(in.Body, MaxAgentMessageBytes); err != nil {
 			return out, err
 		}
+		if _, timed := workflowBodyTimeout(claimed); timed {
+			return out, ErrSpaceInvalid
+		}
 	}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		channel, thread, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, true)
@@ -209,6 +244,29 @@ func (db *Database) ClaimAgentQueueEntry(ctx context.Context, userID, spaceID, c
 		entry, err := db.ownAgentQueueEntryTx(ctx, tx, threadID, entryID, userID)
 		if err != nil {
 			return err
+		}
+		if entry.activeEdit != "" {
+			return ErrAgentThreadBusy
+		}
+		if in.ExpectedRevision != "" && in.ExpectedRevision != entry.Revision {
+			return ErrAgentRequestStale
+		}
+		timeout, timed := workflowBodyTimeout(entry.Body)
+		if timed != entry.workflowTimed || (timed && (!timeout.valid() || !validTimedClaim(entry, in, userID))) {
+			return ErrAgentRequestStale
+		}
+		if timed {
+			if err := privateTimedThreadTx(ctx, tx, channel, thread, userID); err != nil {
+				return err
+			}
+		}
+		// A pre-revision desktop may have read this prompt before the edit.
+		// Never send an old cached body once the author changed the queue.
+		if !entry.HostOnly && in.ExpectedRevision == "" && entry.EditedAt != nil && claimed != nil {
+			if !sameQueueBody(entry.Body, claimed) {
+				return ErrAgentRequestStale
+			}
+			claimed = nil
 		}
 		lease, err := liveAgentLeaseTx(ctx, tx, channel, threadID, conns)
 		if err != nil {
@@ -231,14 +289,16 @@ func (db *Database) ClaimAgentQueueEntry(ctx context.Context, userID, spaceID, c
 		if !env.CanRun {
 			return ErrAgentRequestStale
 		}
-		if env.Revision != 0 {
+		if env.Revision != 0 || timed {
 			if in.EnvironmentSchema != 1 || !entry.HostOnly || entry.Target == nil || in.DeviceID == "" || *entry.Target != in.DeviceID || entry.scope == "" {
 				return ErrAgentRequestStale
 			}
 			if err = requireAgentHostTx(ctx, tx, in.ConnectionID, userID, in.DeviceID); err != nil {
 				return err
 			}
-			out.EnvironmentSchema = 1
+			if env.Revision != 0 {
+				out.EnvironmentSchema = 1
+			}
 		}
 		if entry.HostOnly {
 			var eligible bool

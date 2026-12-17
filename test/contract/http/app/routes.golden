@@ -30,6 +30,7 @@ DELETE /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/
 DELETE /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/reactions/{emoji}
 DELETE /v1/spaces/{spaceID}/core/memories/{memoryID}
 DELETE /v1/spaces/{spaceID}/core/voice-key
+DELETE /v1/spaces/{spaceID}/event-triggers/{webhookID}
 DELETE /v1/spaces/{spaceID}/integrations/{integrationID}
 DELETE /v1/spaces/{spaceID}/invitations/{inviteID}
 DELETE /v1/spaces/{spaceID}/members/{userID}
@@ -52,10 +53,16 @@ DELETE /v1/spaces/{spaceID}/webhooks/{webhookID}
 GET /.well-known/misty-push-key
 GET /.well-known/oauth-authorization-server
 GET /.well-known/oauth-protected-resource
+GET /.well-known/oauth-protected-resource/mcp
+GET /.well-known/oauth-protected-resource/spaces/{spaceID}/mcp
+GET /guest
 GET /health
 GET /mcp
 GET /metrics
 GET /oauth/authorize
+GET /oauth/providers
+GET /oauth/providers/{provider}/callback
+GET /oauth/providers/{provider}/start
 GET /operator/v1/accounts
 GET /operator/v1/accounts/{id}
 GET /operator/v1/accounts/{id}/usage
@@ -89,12 +96,14 @@ GET /v1/me/banner
 GET /v1/me/devices
 GET /v1/me/events
 GET /v1/me/invite-code
+GET /v1/me/mcp/connections
 GET /v1/me/notices
 GET /v1/me/sessions
 GET /v1/me/settings
 GET /v1/me/space-agents
 GET /v1/me/space-people
 GET /v1/me/status
+GET /v1/oauth/providers
 GET /v1/people/{userID}/avatar
 GET /v1/people/{userID}/banner
 GET /v1/people/{userID}/shared-spaces
@@ -143,6 +152,8 @@ GET /v1/spaces/{spaceID}/conversations/{conversationID}/pins
 GET /v1/spaces/{spaceID}/core
 GET /v1/spaces/{spaceID}/core/memories
 GET /v1/spaces/{spaceID}/core/messages
+GET /v1/spaces/{spaceID}/event-triggers
+GET /v1/spaces/{spaceID}/extension-bundle
 GET /v1/spaces/{spaceID}/guest-links/settings
 GET /v1/spaces/{spaceID}/integrations
 GET /v1/spaces/{spaceID}/invitations
@@ -167,6 +178,7 @@ GET /v1/spaces/{spaceID}/projects
 GET /v1/spaces/{spaceID}/projects/{projectID}/members
 GET /v1/spaces/{spaceID}/roles
 GET /v1/spaces/{spaceID}/schedules
+GET /v1/spaces/{spaceID}/schedules/{scheduleID}/runs
 GET /v1/spaces/{spaceID}/security
 GET /v1/spaces/{spaceID}/task-feed
 GET /v1/spaces/{spaceID}/task-labels
@@ -178,6 +190,7 @@ GET /v1/spaces/{spaceID}/webhooks
 GET /v1/spaces/{spaceID}/workflows/runs
 GET /v1/statuses
 PATCH /operator/v1/accounts/{id}
+PATCH /v1/library/grants/{grantID}
 PATCH /v1/spaces/{spaceID}
 PATCH /v1/spaces/{spaceID}/artifacts/{artifactID}
 PATCH /v1/spaces/{spaceID}/categories/{categoryID}
@@ -187,6 +200,7 @@ PATCH /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadI
 PATCH /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/queue/{entryID}
 PATCH /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/turns/{messageID}
 PATCH /v1/spaces/{spaceID}/core
+PATCH /v1/spaces/{spaceID}/event-triggers/{webhookID}
 PATCH /v1/spaces/{spaceID}/integrations/{integrationID}
 PATCH /v1/spaces/{spaceID}/item-state
 PATCH /v1/spaces/{spaceID}/notes/{noteID}
@@ -203,6 +217,9 @@ PATCH /v1/spaces/{spaceID}/tasks/{taskID}
 PATCH /v1/spaces/{spaceID}/webhooks/{webhookID}
 POST /mcp
 POST /oauth/authorize
+POST /oauth/finish
+POST /oauth/providers/{provider}/exchange
+POST /oauth/providers/{provider}/refresh
 POST /oauth/register
 POST /oauth/token
 POST /operator/v1/accounts
@@ -236,15 +253,19 @@ POST /v1/dms/{chatID}/agents
 POST /v1/dms/{chatID}/members
 POST /v1/dms/{chatID}/messages
 POST /v1/friends
+POST /v1/guest/session
 POST /v1/guest/threads/{token}
 POST /v1/library/copies
 POST /v1/library/copies/review
 POST /v1/library/personal/{id}/grants
+POST /v1/library/personal/{id}/grants/expiring
 POST /v1/login
 POST /v1/logout
 POST /v1/me/account-proof
 POST /v1/me/deletion
 POST /v1/me/export
+POST /v1/me/mcp/review
+POST /v1/me/mcp/revoke
 POST /v1/me/notices/{noticeID}/seen
 POST /v1/me/second-factor
 POST /v1/me/second-factor/backup-codes
@@ -266,6 +287,7 @@ POST /v1/spaces
 POST /v1/spaces/invitations/{inviteID}/{action}
 POST /v1/spaces/{spaceID}/agent-installations
 POST /v1/spaces/{spaceID}/agent-installations/{installationID}
+POST /v1/spaces/{spaceID}/agent-threads/promote
 POST /v1/spaces/{spaceID}/artifacts
 POST /v1/spaces/{spaceID}/artifacts/uploads
 POST /v1/spaces/{spaceID}/artifacts/uploads/{uploadID}/complete
@@ -286,7 +308,10 @@ POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/lease
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/messages
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/moves
+POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/project
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/queue/{entryID}/claim
+POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/queue/{entryID}/edit-hold
+POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/queue/{entryID}/steer
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/read
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/release
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/agent-threads/{threadID}/turns
@@ -301,6 +326,7 @@ POST /v1/spaces/{spaceID}/core/messages
 POST /v1/spaces/{spaceID}/core/replies
 POST /v1/spaces/{spaceID}/core/voice-token
 POST /v1/spaces/{spaceID}/dictation/token
+POST /v1/spaces/{spaceID}/event-triggers
 POST /v1/spaces/{spaceID}/integrations
 POST /v1/spaces/{spaceID}/integrations/{integrationID}/token
 POST /v1/spaces/{spaceID}/invitations
@@ -323,6 +349,7 @@ POST /v1/spaces/{spaceID}/read
 POST /v1/spaces/{spaceID}/roles
 POST /v1/spaces/{spaceID}/schedules
 POST /v1/spaces/{spaceID}/schedules/{scheduleID}/run
+POST /v1/spaces/{spaceID}/schedules/{scheduleID}/runs/{attemptID}/cancel
 POST /v1/spaces/{spaceID}/task-labels
 POST /v1/spaces/{spaceID}/tasks
 POST /v1/spaces/{spaceID}/tasks/{taskID}/attachments
@@ -335,6 +362,7 @@ POST /v1/spaces/{spaceID}/transfer
 POST /v1/spaces/{spaceID}/webhooks
 POST /v1/spaces/{spaceID}/workflows/runs
 POST /v1/spaces/{spaceID}/workflows/runs/{runID}/approve
+POST /v1/spaces/{spaceID}/workflows/runs/{runID}/cancel
 POST /v1/webhooks/{webhookID}
 PUT /operator/v1/spaces/{spaceID}/boosts/{id}
 PUT /v1/blocks/{userID}
@@ -375,6 +403,7 @@ PUT /v1/spaces/{spaceID}/conversations/{conversationID}/overwrites
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/place
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/repository
 PUT /v1/spaces/{spaceID}/core/voice-key
+PUT /v1/spaces/{spaceID}/extension-bundle
 PUT /v1/spaces/{spaceID}/guest-links/settings
 PUT /v1/spaces/{spaceID}/items/{kind}/{itemID}/visibility
 PUT /v1/spaces/{spaceID}/members/{userID}/roles

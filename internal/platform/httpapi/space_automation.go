@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -16,6 +18,8 @@ const maxWebhookBodyBytes = 1 << 20 // 1 MiB
 
 func writeAutomationError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, db.ErrScheduleAttemptNotRunning):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "schedule_attempt_not_running", "message": "This attempt is no longer running."})
 	case errors.Is(err, db.ErrScheduleChanged):
 		writeJSON(w, http.StatusPreconditionFailed, map[string]string{"code": "schedule_changed", "message": "This schedule changed. Review the latest version and try again."})
 	case errors.Is(err, db.ErrScheduleInvalid):
@@ -119,6 +123,111 @@ func (s *SpacesService) SpaceScheduleItem() http.HandlerFunc {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 	}
+}
+
+var scheduleAttemptID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+
+// Leave legacy requests unchanged. A cursor is only valid with a fixed
+// page size. Exact lookups cannot also supply a cursor or another selector.
+func scheduleHistoryQuery(w http.ResponseWriter, r *http.Request, version string) (before, attempt string, ok bool) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	valid := err == nil
+	for key, values := range q {
+		switch key {
+		case "before", "attempt":
+			valid = valid && len(values) == 1 && scheduleAttemptID.MatchString(values[0])
+		case "limit":
+			valid = valid && len(values) == 1 && values[0] == "100"
+		default:
+			valid = false
+		}
+	}
+	if !valid || !(q.Has("limit") && !q.Has("attempt") || q.Has("attempt") && len(q) == 1) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_schedule_history_query"})
+		return "", "", false
+	}
+	if version == "" {
+		writeJSON(w, http.StatusPreconditionRequired, map[string]string{"code": "schedule_version_required"})
+		return "", "", false
+	}
+	return q.Get("before"), q.Get("attempt"), true
+}
+
+func (s *SpacesService) SpaceScheduleHistory() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := authenticatedUser(w, r, s.database)
+		if !ok {
+			return
+		}
+		version, ok := scheduleIfMatch(w, r)
+		if !ok {
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		if r.URL.RawQuery != "" {
+			before, attempt, ok := scheduleHistoryQuery(w, r, version)
+			if !ok {
+				return
+			}
+			page, err := s.database.SpaceScheduleHistoryPage(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "scheduleID"), version, before, attempt)
+			if err != nil {
+				writeAutomationError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, page)
+			return
+		}
+		runs, err := s.database.SpaceScheduleHistory(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "scheduleID"), version)
+		if err != nil {
+			writeAutomationError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+	}
+}
+
+func (s *SpacesService) SpaceScheduleCancelRun() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		userID, ok := authenticatedUser(w, r, s.database)
+		if !ok {
+			return
+		}
+		version, ok := scheduleCancelVersion(w, r)
+		if !ok {
+			return
+		}
+		attempt, err := s.database.CancelSpaceScheduleAttempt(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "scheduleID"), chi.URLParam(r, "attemptID"), version)
+		if err != nil {
+			writeAutomationError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, attempt)
+	}
+}
+
+// This new action always requires the exact configuration the person reviewed.
+// Ownership and attempt identity never come from a request body.
+func scheduleCancelVersion(w http.ResponseWriter, r *http.Request) (string, bool) {
+	version, ok := scheduleIfMatch(w, r)
+	if !ok {
+		return "", false
+	}
+	if version == "" {
+		writeJSON(w, http.StatusPreconditionRequired, map[string]string{"code": "schedule_version_required"})
+		return "", false
+	}
+	if r.ContentLength != 0 {
+		var input *struct{}
+		if decodeJSONUpTo(w, r, &input, 1024) != nil {
+			return "", false
+		}
+		if input == nil {
+			rejectInvalidJSON(w)
+			return "", false
+		}
+	}
+	return version, true
 }
 
 func (s *SpacesService) SpaceScheduleRunNow() http.HandlerFunc {
@@ -273,17 +382,18 @@ func (s *SpacesService) SpaceWorkflowRuns() http.HandlerFunc {
 		spaceID := chi.URLParam(r, "spaceID")
 		switch r.Method {
 		case http.MethodGet:
-			runs, err := s.database.ListSpaceWorkflowRuns(r.Context(), userID, spaceID)
+			page, err := s.database.SpaceWorkflowHistoryForThread(r.Context(), userID, spaceID, r.URL.Query().Get("before"), r.URL.Query().Get("thread_id"))
 			if err != nil {
 				writeAutomationError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+			writeJSON(w, http.StatusOK, page)
 		case http.MethodPost:
 			var in db.SpaceWorkflowRunInput
 			if decodeJSON(w, r, &in) != nil {
 				return
 			}
+			in.IdempotencyKey = r.Header.Get("Idempotency-Key")
 			run, err := s.database.StartSpaceWorkflowRun(r.Context(), userID, spaceID, in)
 			if err != nil {
 				writeAutomationError(w, err)
@@ -305,6 +415,7 @@ func (s *SpacesService) SpaceWorkflowRunApprove() http.HandlerFunc {
 		var body struct {
 			Approved *bool  `json:"approved"`
 			StepID   string `json:"step_id"`
+			ThreadID string `json:"thread_id,omitempty"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
@@ -313,7 +424,22 @@ func (s *SpacesService) SpaceWorkflowRunApprove() http.HandlerFunc {
 			writeAutomationError(w, db.ErrSpaceInvalid)
 			return
 		}
-		run, err := s.database.RespondSpaceWorkflowApproval(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "runID"), *body.Approved, body.StepID)
+		run, err := s.database.RespondSpaceWorkflowStep(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "runID"), *body.Approved, body.StepID, body.ThreadID)
+		if err != nil {
+			writeAutomationError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, run)
+	}
+}
+
+func (s *SpacesService) SpaceWorkflowRunCancel() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := authenticatedUser(w, r, s.database)
+		if !ok {
+			return
+		}
+		run, err := s.database.CancelSpaceWorkflowRun(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "runID"))
 		if err != nil {
 			writeAutomationError(w, err)
 			return

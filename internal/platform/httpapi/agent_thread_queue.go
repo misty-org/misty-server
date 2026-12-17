@@ -42,13 +42,31 @@ func (s *AgentThreadService) QueueEntry() http.HandlerFunc {
 		}
 		var body struct {
 			agentBody
-			Target  json.RawMessage `json:"target_device_id"`
-			Refused string          `json:"refused"`
+			db.AgentQueueEdit
+			Order   *db.AgentQueueOrder `json:"order"`
+			Target  json.RawMessage     `json:"target_device_id"`
+			Refused string              `json:"refused"`
 		}
 		if err := decodeJSONUpTo(w, r, &body, agentMessageBodyLimit); err != nil {
 			return
 		}
-		entry, err := s.changeQueueEntry(w, r, at, entryID, body.Body, body.Target, body.Refused)
+		if body.AgentQueueEdit != (db.AgentQueueEdit{}) && len(body.Body) == 0 {
+			writeAgentThreadError(w, db.ErrSpaceInvalid)
+			return
+		}
+		if body.Order != nil {
+			if len(body.Body) != 0 || len(body.Target) != 0 || body.Refused != "" {
+				writeAgentThreadError(w, db.ErrSpaceInvalid)
+				return
+			}
+			if err := s.database.ReorderAgentQueueEntry(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, entryID, *body.Order); err != nil {
+				writeAgentThreadError(w, err)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		entry, err := s.changeQueueEntry(w, r, at, entryID, body.Body, body.Target, body.Refused, body.AgentQueueEdit)
 		if err == errQueueAnswered {
 			return
 		}
@@ -63,7 +81,7 @@ func (s *AgentThreadService) QueueEntry() http.HandlerFunc {
 var errQueueAnswered = errors.New("the request was already answered")
 
 func (s *AgentThreadService) changeQueueEntry(w http.ResponseWriter, r *http.Request, at agentThreadPlace, entryID string,
-	body, target json.RawMessage, refused string) (*db.AgentQueueEntry, error) {
+	body, target json.RawMessage, refused string, edit db.AgentQueueEdit) (*db.AgentQueueEntry, error) {
 	kinds := 0
 	for _, given := range []bool{len(body) > 0, len(target) > 0, refused != ""} {
 		if given {
@@ -74,7 +92,7 @@ func (s *AgentThreadService) changeQueueEntry(w http.ResponseWriter, r *http.Req
 		return nil, db.ErrSpaceInvalid
 	}
 	if len(body) > 0 {
-		return s.database.EditAgentQueueEntry(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, entryID, body)
+		return s.database.EditAgentQueueEntryWithHold(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, entryID, body, edit)
 	}
 	device, ok := sessionDevice(w, r, s.database, at.userID)
 	if !ok {
@@ -96,6 +114,28 @@ func (s *AgentThreadService) changeQueueEntry(w http.ResponseWriter, r *http.Req
 		device, picked, s.connections())
 }
 
+func (s *AgentThreadService) QueueEditHold() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		at, ok := s.place(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			db.AgentQueueEdit
+			Action string `json:"action"`
+		}
+		if err := decodeJSONUpTo(w, r, &body, 1024); err != nil {
+			return
+		}
+		status, err := s.database.AgentQueueEditHold(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, chi.URLParam(r, "entryID"), body.Action, body.AgentQueueEdit)
+		if err != nil {
+			writeAgentThreadError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": status})
+	}
+}
+
 func (s *AgentThreadService) Claim() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		at, ok := s.place(w, r)
@@ -105,7 +145,9 @@ func (s *AgentThreadService) Claim() http.HandlerFunc {
 		var body struct {
 			agentBody
 			ConnectionID      string `json:"connection_id"`
+			WorkflowTimeouts  bool   `json:"workflow_timeouts"`
 			EnvironmentSchema int    `json:"environment_schema"`
+			ExpectedRevision  string `json:"expected_revision"`
 		}
 		if err := decodeJSONUpTo(w, r, &body, agentMessageBodyLimit); err != nil {
 			return
@@ -117,7 +159,8 @@ func (s *AgentThreadService) Claim() http.HandlerFunc {
 			}
 		}
 		sent, err := s.database.ClaimAgentQueueEntry(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, chi.URLParam(r, "entryID"),
-			db.AgentClaim{EnvironmentSchema: body.EnvironmentSchema, DeviceID: device, Body: body.Body, ConnectionID: body.ConnectionID}, s.connections())
+			db.AgentClaim{ExpectedRevision: body.ExpectedRevision, EnvironmentSchema: body.EnvironmentSchema, WorkflowTimeouts: body.WorkflowTimeouts,
+				DeviceID: device, Body: body.Body, ConnectionID: body.ConnectionID}, s.connections())
 		s.writeSent(w, at.threadID, body.ConnectionID, sent, err)
 	}
 }
@@ -170,5 +213,30 @@ func (s *AgentThreadService) Pin() http.HandlerFunc {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// TakeQueuedSteering only hands the owned head back to the desktop already
+// running the initiating prompt. It never broadcasts steering to another host.
+func (s *AgentThreadService) TakeQueuedSteering() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		at, ok := s.place(w, r)
+		if !ok {
+			return
+		}
+		var body db.AgentQueueSteer
+		if err := decodeJSONUpTo(w, r, &body, 2048); err != nil {
+			return
+		}
+		device, ok := sessionDevice(w, r, s.database, at.userID)
+		if !ok {
+			return
+		}
+		saved, err := s.database.TakeQueuedSteering(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, chi.URLParam(r, "entryID"), currentSessionHash(r), device, body, s.connections())
+		if err != nil {
+			writeAgentThreadError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, saved)
 	}
 }

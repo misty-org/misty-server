@@ -53,47 +53,68 @@ type SpaceScheduleInput struct {
 }
 
 type SpaceWebhook struct {
-	ID              string     `json:"id"`
-	SpaceID         string     `json:"space_id"`
-	ConversationID  string     `json:"channel_id"`
-	Name            string     `json:"name"`
-	Secret          string     `json:"signing_key,omitempty"`
-	EventTypes      []string   `json:"event_types"`
-	BranchFilter    string     `json:"branch_filter,omitempty"`
-	PromptTemplate  string     `json:"prompt_template"`
-	Enabled         bool       `json:"enabled"`
-	LastTriggeredAt *time.Time `json:"last_triggered_at,omitempty"`
-	CreatedBy       string     `json:"created_by"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	Target          string          `json:"target_device_id,omitempty"`
+	Filters         []WebhookFilter `json:"filters,omitempty"`
+	ConfigVersion   string          `json:"config_version,omitempty"`
+	ID              string          `json:"id"`
+	SpaceID         string          `json:"space_id"`
+	ConversationID  string          `json:"channel_id"`
+	Name            string          `json:"name"`
+	Secret          string          `json:"signing_key,omitempty"`
+	EventTypes      []string        `json:"event_types"`
+	BranchFilter    string          `json:"branch_filter,omitempty"`
+	PromptTemplate  string          `json:"prompt_template"`
+	Enabled         bool            `json:"enabled"`
+	LastTriggeredAt *time.Time      `json:"last_triggered_at,omitempty"`
+	CreatedBy       string          `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
 }
 
 type SpaceWebhookInput struct {
-	ID             string   `json:"id,omitempty"`
-	ConversationID string   `json:"channel_id"`
-	Name           string   `json:"name"`
-	Secret         string   `json:"signing_key,omitempty"`
-	EventTypes     []string `json:"event_types"`
-	BranchFilter   string   `json:"branch_filter,omitempty"`
-	PromptTemplate string   `json:"prompt_template"`
-	Enabled        bool     `json:"enabled"`
+	Target         string          `json:"target_device_id,omitempty"`
+	Filters        []WebhookFilter `json:"filters,omitempty"`
+	Rotate         bool            `json:"rotate_key,omitempty"`
+	IfVersion      string          `json:"-"`
+	ID             string          `json:"id,omitempty"`
+	ConversationID string          `json:"channel_id"`
+	Name           string          `json:"name"`
+	Secret         string          `json:"signing_key,omitempty"`
+	EventTypes     []string        `json:"event_types"`
+	BranchFilter   string          `json:"branch_filter,omitempty"`
+	PromptTemplate string          `json:"prompt_template"`
+	Enabled        bool            `json:"enabled"`
+}
+
+// WorkflowOutputField is a reference into the owner's verified local replies.
+// Empty names produce an array. Named outputs form a flat string record.
+type WorkflowOutputField struct {
+	Branch int    `json:"branch"`
+	Name   string `json:"name,omitempty"`
 }
 
 type WorkflowStep struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Prompt      string     `json:"message,omitempty"`
-	NeedsReview bool       `json:"needs_review,omitempty"`
-	Status      string     `json:"status"`
-	StartedAt   *time.Time `json:"started_at,omitempty"`
-	FinishedAt  *time.Time `json:"finished_at,omitempty"`
-	Error       string     `json:"error,omitempty"`
+	TimeoutMS    WorkflowTimeoutMS     `json:"timeout_ms,omitempty"`
+	OutputFields []WorkflowOutputField `json:"output_fields,omitempty"`
+	ID           string                `json:"id"`
+	Branch       int                   `json:"branch,omitempty"`
+	ThreadID     string                `json:"thread_id,omitempty"`
+	QueueNonce   string                `json:"queue_nonce,omitempty"`
+	OutputJoin   []string              `json:"output_join,omitempty"`
+	Name         string                `json:"name"`
+	Prompt       string                `json:"message,omitempty"`
+	NeedsReview  bool                  `json:"needs_review,omitempty"`
+	Status       string                `json:"status"`
+	StartedAt    *time.Time            `json:"started_at,omitempty"`
+	FinishedAt   *time.Time            `json:"finished_at,omitempty"`
+	Error        string                `json:"error,omitempty"`
 }
 
 type WorkflowApproval struct {
-	StepID  string `json:"step_id"`
-	Title   string `json:"title"`
-	Details string `json:"details,omitempty"`
+	StepID   string `json:"step_id"`
+	ThreadID string `json:"thread_id,omitempty"`
+	Title    string `json:"title"`
+	Details  string `json:"details,omitempty"`
 }
 
 type SpaceWorkflowRun struct {
@@ -113,6 +134,7 @@ type SpaceWorkflowRun struct {
 }
 
 type SpaceWorkflowRunInput struct {
+	IdempotencyKey string         `json:"-"`
 	Target         string         `json:"target_device_id,omitempty"`
 	ConversationID string         `json:"channel_id"`
 	WorkflowID     string         `json:"workflow_id"`

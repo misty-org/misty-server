@@ -26,7 +26,16 @@ func (s *AgentThreadService) SpaceThreads() http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_cursor"})
 			return
 		}
-		page, err := s.database.SpaceAgentThreads(r.Context(), at.userID, at.spaceID, r.URL.Query().Get("before"), limit)
+		var archived *bool
+		if raw, found := r.URL.Query()["archived"]; found {
+			if len(raw) != 1 || (raw[0] != "true" && raw[0] != "false") {
+				writeAgentThreadError(w, db.ErrSpaceInvalid)
+				return
+			}
+			filter := raw[0] == "true"
+			archived = &filter
+		}
+		page, err := s.database.SpaceAgentThreadsByArchive(r.Context(), at.userID, at.spaceID, r.URL.Query().Get("before"), limit, archived)
 		if err != nil {
 			writeAgentThreadError(w, err)
 			return

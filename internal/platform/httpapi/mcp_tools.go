@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -83,8 +84,8 @@ func mcpToolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "post_message",
-			"description": "Post a message into an agent thread.",
-			"inputSchema": map[string]any{"type": "object", "required": []string{"conversation_id", "thread_id", "text"}, "properties": map[string]any{"space_id": map[string]any{"type": "string"}, "conversation_id": map[string]any{"type": "string"}, "thread_id": map[string]any{"type": "string"}, "text": map[string]any{"type": "string"}}},
+			"description": "Leave an attributed comment in an agent thread without starting a run. Reuse request_id only to retry the same comment.",
+			"inputSchema": map[string]any{"type": "object", "required": []string{"conversation_id", "thread_id", "text"}, "properties": map[string]any{"space_id": map[string]any{"type": "string"}, "conversation_id": map[string]any{"type": "string"}, "thread_id": map[string]any{"type": "string"}, "request_id": map[string]any{"type": "string"}, "text": map[string]any{"type": "string"}}},
 		},
 		{
 			"name":        "list_tasks",
@@ -120,7 +121,14 @@ func (s *MCPOAuthService) dispatchMCPMethod(ctx context.Context, claims *securit
 	case "notifications/initialized", "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{"tools": mcpToolDefinitions()}, nil
+		tools := slices.DeleteFunc(mcpToolDefinitions(), func(tool map[string]any) bool {
+			scope := "mcp:read"
+			if tool["name"] == "post_message" || tool["name"] == "create_task" {
+				scope = "mcp:write"
+			}
+			return !hasMCPScope(claims.Scope, scope)
+		})
+		return map[string]any{"tools": tools}, nil
 	case "tools/call":
 		var call struct {
 			Name      string         `json:"name"`
@@ -171,7 +179,7 @@ func (s *MCPOAuthService) resolveSpaceID(claims *security.OAuthAccessClaims, def
 	if spaceID == "" {
 		spaceID = defaultSpaceID
 	}
-	if claims.SpaceID != "" && spaceID != "" && claims.SpaceID != spaceID {
+	if (defaultSpaceID != "" && spaceID != defaultSpaceID) || (claims.SpaceID != "" && claims.SpaceID != spaceID) {
 		return "", errors.New("space_id outside token scope")
 	}
 	if spaceID == "" {
@@ -229,14 +237,11 @@ func (s *MCPOAuthService) executeMCPTool(ctx context.Context, claims *security.O
 		if text == "" {
 			return nil, errors.New("text is required")
 		}
-		body, _ := json.Marshal(map[string]any{"text": text, "via_mcp_client": claims.ClientID})
-		var conns db.AgentConnections
-		if s.realtime != nil {
-			conns = s.realtime
+		message, err := s.database.PostMCPThreadComment(ctx, userID, spaceID, argString(args, "conversation_id"), argString(args, "thread_id"), claims.ClientID, argString(args, "request_id"), text)
+		if err != nil {
+			return nil, err
 		}
-		return s.database.SendAgentThreadMessage(ctx, userID, spaceID, argString(args, "conversation_id"), argString(args, "thread_id"), db.AgentSend{
-			Body: body,
-		}, conns)
+		return db.AgentSent{Message: message}, nil
 	case "list_tasks":
 		if !hasMCPScope(claims.Scope, "mcp:read") {
 			return nil, errors.New("missing mcp:read scope")
@@ -281,7 +286,15 @@ func (s *MCPOAuthService) executeMCPTool(ctx context.Context, claims *security.O
 		if noteID == "" {
 			return nil, errors.New("note_id is required")
 		}
-		return s.database.SpaceNoteByID(ctx, userID, noteID)
+		spaceID, err := s.resolveSpaceID(claims, defaultSpaceID, args)
+		if err != nil {
+			return nil, err
+		}
+		note, err := s.database.SpaceNoteByID(ctx, userID, noteID)
+		if err != nil || note == nil || note.SpaceID != spaceID {
+			return nil, errors.New("note unavailable in this Space")
+		}
+		return note, nil
 	case "list_artifacts":
 		if !hasMCPScope(claims.Scope, "mcp:read") {
 			return nil, errors.New("missing mcp:read scope")

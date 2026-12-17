@@ -39,10 +39,11 @@ type SpaceGuestLink struct {
 }
 
 type SpaceGuestLinkCreateInput struct {
-	Label     string
-	Scope     string
-	ExpiresAt *time.Time
-	MaxUses   *int
+	BrowserView bool
+	Label       string
+	Scope       string
+	ExpiresAt   *time.Time
+	MaxUses     *int
 }
 
 type GuestThreadView struct {
@@ -72,11 +73,20 @@ func (db *Database) SpaceGuestLinksEnabled(ctx context.Context, userID, spaceID 
 }
 
 func (db *Database) SetSpaceGuestLinksEnabled(ctx context.Context, userID, spaceID string, enabled bool) error {
-	if err := db.RequireSpacePermission(ctx, userID, spaceID, spaces.PermissionAdministrator); err != nil {
-		return err
-	}
-	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE spaces SET guest_links_enabled=$2 WHERE id=$1`, spaceID, enabled)
+	return db.serviceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, spaces.PermissionAdministrator); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE spaces SET guest_links_enabled=$2 WHERE id=$1 AND NOT is_personal`, spaceID, enabled)
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			return ErrSpaceForbidden
+		}
+		if !enabled {
+			_, err = tx.ExecContext(ctx, `UPDATE space_guest_links SET revoked_at=now() WHERE space_id=$1 AND browser_view AND revoked_at IS NULL`, spaceID)
+		}
 		return err
 	})
 }
@@ -130,6 +140,12 @@ func (db *Database) CreateSpaceGuestLink(
 	if err != nil {
 		return nil, "", err
 	}
+	if in.BrowserView {
+		if in.ExpiresAt == nil || !in.ExpiresAt.After(time.Now()) || time.Until(*in.ExpiresAt) > 365*24*time.Hour {
+			return nil, "", ErrSpaceInvalid
+		}
+		rawToken = "view_" + rawToken
+	}
 	link := &SpaceGuestLink{
 		ID:             "guest_" + uuid.NewString(),
 		SpaceID:        spaceID,
@@ -142,21 +158,25 @@ func (db *Database) CreateSpaceGuestLink(
 		CreatedBy:      userID,
 	}
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
-		if err := guestThreadAudienceTx(ctx, tx, userID, spaceID, conversationID, threadID); err != nil {
+		if in.BrowserView {
+			if err := browserGuestAudienceTx(ctx, tx, userID, spaceID, conversationID, threadID); err != nil {
+				return err
+			}
+		} else if err := guestThreadAudienceTx(ctx, tx, userID, spaceID, conversationID, threadID); err != nil {
 			return err
 		}
 		var enabled bool
-		if err := tx.QueryRowContext(ctx, `SELECT guest_links_enabled FROM spaces WHERE id=$1`, spaceID).Scan(&enabled); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT guest_links_enabled FROM spaces WHERE id=$1 FOR SHARE`, spaceID).Scan(&enabled); err != nil {
 			return err
 		}
 		if !enabled {
 			return ErrGuestLinksDisabled
 		}
 		return tx.QueryRowContext(ctx, `INSERT INTO space_guest_links(
-				id,space_id,conversation_id,thread_id,token_hash,label,scope,expires_at,max_uses,created_by
-			) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING created_at`,
+				id,space_id,conversation_id,thread_id,token_hash,label,scope,expires_at,max_uses,created_by,browser_view
+   ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING created_at`,
 			link.ID, spaceID, conversationID, threadID, hashGuestToken(rawToken),
-			link.Label, link.Scope, link.ExpiresAt, link.MaxUses, userID,
+			link.Label, link.Scope, link.ExpiresAt, link.MaxUses, userID, in.BrowserView,
 		).Scan(&link.CreatedAt)
 	})
 	if err != nil {
@@ -165,16 +185,20 @@ func (db *Database) CreateSpaceGuestLink(
 	return link, rawToken, nil
 }
 
-func (db *Database) ListSpaceGuestLinks(ctx context.Context, userID, spaceID, conversationID, threadID string) ([]SpaceGuestLink, error) {
+func (db *Database) ListSpaceGuestLinks(ctx context.Context, userID, spaceID, conversationID, threadID string, browserView bool) ([]SpaceGuestLink, error) {
 	links := []SpaceGuestLink{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		if _, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false); err != nil {
+		if browserView {
+			if err := browserGuestAudienceTx(ctx, tx, userID, spaceID, conversationID, threadID); err != nil {
+				return err
+			}
+		} else if _, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false); err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id,space_id,conversation_id,thread_id,label,scope,expires_at,max_uses,use_count,revoked_at,created_by,created_at
 			FROM space_guest_links
-			WHERE space_id=$1 AND conversation_id=$2 AND thread_id=$3
-			ORDER BY created_at DESC LIMIT 100`, spaceID, conversationID, threadID)
+			WHERE space_id=$1 AND conversation_id=$2 AND thread_id=$3 AND browser_view=$4
+   ORDER BY (revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now())) DESC,created_at DESC LIMIT 100`, spaceID, conversationID, threadID, browserView)
 		if err != nil {
 			return err
 		}
@@ -197,6 +221,20 @@ func (db *Database) RevokeSpaceGuestLink(ctx context.Context, userID, spaceID, c
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if _, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false); err != nil {
 			return err
+		}
+		var browser bool
+		var creator string
+		err := tx.QueryRowContext(ctx, `SELECT browser_view,created_by FROM space_guest_links WHERE id=$1 AND space_id=$2 AND conversation_id=$3 AND thread_id=$4`, linkID, spaceID, conversationID, threadID).Scan(&browser, &creator)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrGuestLinkNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if browser && creator != userID {
+			if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, spaces.PermissionAdministrator); err != nil {
+				return err
+			}
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE space_guest_links SET revoked_at=COALESCE(revoked_at, now())
 			WHERE id=$1 AND space_id=$2 AND conversation_id=$3 AND thread_id=$4`,
@@ -237,7 +275,7 @@ func (db *Database) ResolveGuestThreadLink(ctx context.Context, rawToken string,
 			FROM space_guest_links l
 			JOIN spaces s ON s.id=l.space_id
 			JOIN space_agent_threads t ON t.id=l.thread_id
-			WHERE l.token_hash=$1
+			WHERE l.token_hash=$1 AND NOT l.browser_view
 			FOR UPDATE OF l`, hashGuestToken(rawToken)).Scan(
 			&view.LinkID, &view.SpaceID, &view.ConversationID, &view.ThreadID, &view.Scope,
 			&expiresAt, &maxUses, &useCount, &revokedAt, &enabled, &view.Title, &createdBy,
@@ -272,6 +310,9 @@ func (db *Database) ResolveGuestThreadLink(ctx context.Context, rawToken string,
 		for rows.Next() {
 			msg, err := db.scanAgentMessage(rows)
 			if err != nil {
+				return err
+			}
+			if err := hideGuestFiles(msg); err != nil {
 				return err
 			}
 			view.Messages = append(view.Messages, *msg)
@@ -315,7 +356,7 @@ func (db *Database) PostGuestThreadComment(ctx context.Context, rawToken, guestN
 				l.expires_at,l.max_uses,l.use_count,l.revoked_at,s.guest_links_enabled
 			FROM space_guest_links l
 			JOIN spaces s ON s.id=l.space_id
-			WHERE l.token_hash=$1
+			WHERE l.token_hash=$1 AND NOT l.browser_view
 			FOR UPDATE OF l`, hashGuestToken(rawToken)).Scan(
 			&linkID, &spaceID, &conversationID, &threadID, &scope, &createdBy,
 			&expiresAt, &maxUses, &useCount, &revokedAt, &enabled,

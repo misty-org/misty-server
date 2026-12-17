@@ -63,6 +63,7 @@ type SpaceAgentThread struct {
 	PinnedAt            *time.Time `json:"pinned_at"`
 	PinOrder            *string    `json:"pin_order"`
 	SettledAt           *time.Time `json:"settled_at"`
+	ArchivedAt          *time.Time `json:"archived_at"`
 	SnoozedUntil        *time.Time `json:"snoozed_until"`
 	GroupName           *string    `json:"group_name"`
 	CreatedAt           time.Time  `json:"created_at"`
@@ -70,8 +71,9 @@ type SpaceAgentThread struct {
 }
 
 type SpaceAgentThreadPage struct {
-	Threads []SpaceAgentThread `json:"threads"`
-	Next    string             `json:"next,omitempty"`
+	ArchiveSupported bool               `json:"archive_supported"`
+	Threads          []SpaceAgentThread `json:"threads"`
+	Next             string             `json:"next,omitempty"`
 }
 
 type AgentThreadPin struct {
@@ -124,7 +126,7 @@ const spaceAgentThreadIndexSQL = `WITH readable AS (
 	                COALESCE(t.last_outcome_at, t.created_at)) AS last_activity_at,
 	       (SELECT count(*) FROM space_agent_queue q WHERE q.thread_id=t.id) AS queued,
 	       (SELECT count(*) FROM space_agent_queue q WHERE q.thread_id=t.id AND q.sender_user_id=$1) AS my_queued,
-	       rd.pinned_at, rd.pin_order, rd.settled_at, rd.snoozed_until, rd.group_name, t.created_at, t.updated_at,
+	       rd.pinned_at, rd.pin_order, rd.settled_at, rd.archived_at, rd.snoozed_until, rd.group_name, t.created_at, t.updated_at,
  t.title_by, t.session_version, t.imported, t.imported AND t.import_done_at IS NULL AS importing,
  LEAST(t.last_seq, active.seq - 1) AS completed_seq
 	  FROM space_agent_threads t
@@ -136,7 +138,7 @@ const spaceAgentThreadIndexSQL = `WITH readable AS (
       LEFT JOIN space_agent_messages active ON active.id=l.turn_id
 	  LEFT JOIN LATERAL (SELECT mm.created_at FROM space_agent_messages mm WHERE mm.thread_id=t.id
 	                      ORDER BY mm.seq DESC LIMIT 1) newest ON TRUE
-	 WHERE t.space_id=$2
+	 WHERE t.space_id=$2 AND ($6::boolean IS NULL OR (rd.archived_at IS NOT NULL)=$6)
 ), page AS (
 	SELECT * FROM idx
 	 WHERE $3::timestamptz IS NULL OR (last_activity_at, id) < ($3::timestamptz, $4::text)
@@ -144,7 +146,7 @@ const spaceAgentThreadIndexSQL = `WITH readable AS (
 	 LIMIT $5
 ), extra AS (
 	SELECT * FROM idx
-	 WHERE $3::timestamptz IS NULL AND (pinned_at IS NOT NULL OR lease_user_id IS NOT NULL)
+	 WHERE $3::timestamptz IS NULL AND $6 IS NOT TRUE AND (pinned_at IS NOT NULL OR lease_user_id IS NOT NULL)
 	   AND id NOT IN (SELECT id FROM page ORDER BY last_activity_at DESC, id DESC LIMIT ($5 - 1))
 )
 SELECT TRUE, * FROM page
@@ -153,7 +155,13 @@ SELECT FALSE, * FROM extra
 ORDER BY 1 DESC, last_activity_at DESC, id DESC`
 
 func (db *Database) SpaceAgentThreads(ctx context.Context, userID, spaceID, cursor string, limit int) (SpaceAgentThreadPage, error) {
-	page := SpaceAgentThreadPage{Threads: []SpaceAgentThread{}}
+	return db.SpaceAgentThreadsByArchive(ctx, userID, spaceID, cursor, limit, nil)
+}
+
+// A nil filter keeps older clients and live job monitors on the full index.
+// Filtering happens before pagination so archived pins cannot crowd out other rows.
+func (db *Database) SpaceAgentThreadsByArchive(ctx context.Context, userID, spaceID, cursor string, limit int, archived *bool) (SpaceAgentThreadPage, error) {
+	page := SpaceAgentThreadPage{Threads: []SpaceAgentThread{}, ArchiveSupported: true}
 	after, err := parseSpaceAgentThreadCursor(cursor)
 	if err != nil {
 		return page, err
@@ -177,7 +185,7 @@ func (db *Database) SpaceAgentThreads(ctx context.Context, userID, spaceID, curs
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, spaceAgentThreadIndexSQL, userID, spaceID, afterAt, afterID, limit+1)
+		rows, err := tx.QueryContext(ctx, spaceAgentThreadIndexSQL, userID, spaceID, afterAt, afterID, limit+1, archived)
 		if err != nil {
 			return err
 		}
@@ -189,7 +197,7 @@ func (db *Database) SpaceAgentThreads(ctx context.Context, userID, spaceID, curs
 				&thread.Open, &thread.MakerUserID, &thread.LastSeq, &thread.ReadSeq, &thread.LeaseUserID, &thread.LeaseDeviceID,
 				&thread.EnvironmentRevision, &thread.EnvironmentEnabled, &thread.RunMessageID, &thread.ActiveTurnID, &thread.ActiveTurnSeq, &thread.RunSenderUserID, &thread.RunState, &thread.RunStateSince, &thread.LastOutcome, &thread.LastOutcomeAt,
 				&thread.LastOutcomeBy, &thread.LimitedUntil, &thread.LastActivityAt, &thread.Queued, &thread.MyQueued, &thread.PinnedAt, &thread.PinOrder,
-				&thread.SettledAt, &thread.SnoozedUntil, &thread.GroupName,
+				&thread.SettledAt, &thread.ArchivedAt, &thread.SnoozedUntil, &thread.GroupName,
 				&thread.CreatedAt, &thread.UpdatedAt, &thread.TitleBy, &thread.SessionVersion, &thread.Imported, &thread.Importing, &thread.CompletedSeq); err != nil {
 				rows.Close()
 				return err
@@ -399,14 +407,17 @@ func storeAgentTurnOutcomeTx(ctx context.Context, tx *sql.Tx, channel *agentChan
 }
 
 type AgentThreadLifecyclePatch struct {
-	Settled      *bool
-	SnoozedUntil *time.Time
-	ClearSnooze  bool
-	GroupName    *string
-	ClearGroup   bool
+	ExpectedLastSeq *int64
+	Archived        *bool
+	Settled         *bool
+	SnoozedUntil    *time.Time
+	ClearSnooze     bool
+	GroupName       *string
+	ClearGroup      bool
 }
 
 type AgentThreadLifecycle struct {
+	ArchivedAt   *time.Time `json:"archived_at"`
 	SettledAt    *time.Time `json:"settled_at"`
 	SnoozedUntil *time.Time `json:"snoozed_until"`
 	GroupName    *string    `json:"group_name"`
@@ -414,16 +425,64 @@ type AgentThreadLifecycle struct {
 
 func (db *Database) SetAgentThreadLifecycle(ctx context.Context, userID, spaceID, conversationID, threadID string, patch AgentThreadLifecyclePatch) (AgentThreadLifecycle, error) {
 	var out AgentThreadLifecycle
+	guarded := patch.ExpectedLastSeq != nil
+	if guarded && !patch.validTriage() {
+		return out, ErrSpaceInvalid
+	}
+	if patch.Archived != nil && (patch.Settled != nil || patch.GroupName != nil || patch.ClearGroup || patch.SnoozedUntil != nil || patch.ClearSnooze) {
+		return out, ErrSpaceInvalid
+	}
 	if patch.GroupName != nil && len(strings.TrimSpace(*patch.GroupName)) > 64 {
 		return out, ErrSpaceInvalid
 	}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		if _, _, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, false); err != nil {
+		archive := patch.Archived != nil && *patch.Archived
+		_, thread, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, archive || guarded)
+		if err != nil {
 			return err
+		}
+		if guarded {
+			if err := guardAgentItemTx(ctx, tx, userID, thread, *patch.ExpectedLastSeq); err != nil {
+				return err
+			}
+		}
+		if patch.Archived != nil {
+			// A reader must also be able to recover the thread from this
+			// Space's agent index. Personal and mentions have other scopes.
+			var shared bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT FROM space_conversations c JOIN spaces s ON s.id=c.space_id
+				WHERE c.id=$1 AND c.space_id=$2 AND c.kind='agent'
+				AND NOT s.is_personal AND misty_can_read_space_conversation(c.id, $3)
+			)`, conversationID, spaceID, userID).Scan(&shared); err != nil {
+				return err
+			}
+			if !shared {
+				return ErrSpaceNotFound
+			}
+		}
+		// T3 blocks archiving active threads. Serialize with new work, never end a
+		// lease or discard a queued turn. Restoration is always safe.
+		if archive {
+			var busy bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_agent_leases WHERE thread_id=$1)
+				OR EXISTS(SELECT 1 FROM space_agent_queue WHERE thread_id=$1)`, threadID).Scan(&busy); err != nil {
+				return err
+			}
+			if busy || thread.importing {
+				return ErrAgentThreadBusy
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_agent_thread_reads (thread_id, user_id, read_seq)
 			VALUES ($1, $2, 0) ON CONFLICT (thread_id, user_id) DO NOTHING`, threadID, userID); err != nil {
 			return err
+		}
+		if patch.Archived != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE space_agent_thread_reads
+				SET archived_at=CASE WHEN $3 THEN COALESCE(archived_at, now()) ELSE NULL END
+				WHERE thread_id=$1 AND user_id=$2`, threadID, userID, archive); err != nil {
+				return err
+			}
 		}
 		if patch.Settled != nil {
 			if *patch.Settled {
@@ -459,8 +518,8 @@ func (db *Database) SetAgentThreadLifecycle(ctx context.Context, userID, spaceID
 				return err
 			}
 		}
-		return tx.QueryRowContext(ctx, `SELECT settled_at, snoozed_until, group_name FROM space_agent_thread_reads WHERE thread_id=$1 AND user_id=$2`, threadID, userID).
-			Scan(&out.SettledAt, &out.SnoozedUntil, &out.GroupName)
+		return tx.QueryRowContext(ctx, `SELECT archived_at, settled_at, snoozed_until, group_name FROM space_agent_thread_reads WHERE thread_id=$1 AND user_id=$2`, threadID, userID).
+			Scan(&out.ArchivedAt, &out.SettledAt, &out.SnoozedUntil, &out.GroupName)
 	})
 	return out, err
 }

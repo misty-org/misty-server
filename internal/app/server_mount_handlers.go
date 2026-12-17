@@ -53,15 +53,29 @@ func (s *Server) MountHandlers() error {
 func (s *Server) mountMCPOAuthRoutes() {
 	mcpOAuth := api.NewMCPOAuthService(s.Database, s.Realtime)
 	s.Router.Get("/.well-known/oauth-protected-resource", mcpOAuth.ProtectedResourceMetadata())
+	s.Router.Get("/.well-known/oauth-protected-resource/mcp", mcpOAuth.ProtectedResourceMetadata())
+	s.Router.Get("/.well-known/oauth-protected-resource/spaces/{spaceID}/mcp", mcpOAuth.ProtectedResourceMetadata())
 	s.Router.Get("/.well-known/oauth-authorization-server", mcpOAuth.AuthorizationServerMetadata())
 	s.Router.Post("/oauth/register", mcpOAuth.RegisterClient())
 	s.Router.MethodFunc(http.MethodGet, "/oauth/authorize", mcpOAuth.Authorize())
-	s.Router.MethodFunc(http.MethodPost, "/oauth/authorize", mcpOAuth.Authorize())
+	s.Router.MethodFunc(http.MethodPost, "/oauth/authorize", s.liveSession(mcpOAuth.Authorize()))
+	s.Router.Post("/oauth/finish", mcpOAuth.FinishReview)
+	s.Router.Post("/v1/me/mcp/review", s.liveSession(mcpOAuth.Review))
+	s.Router.Get("/v1/me/mcp/connections", s.liveSession(mcpOAuth.Connections))
+	s.Router.Post("/v1/me/mcp/revoke", s.liveSession(mcpOAuth.Connections))
 	s.Router.Post("/oauth/token", mcpOAuth.Token())
 	s.Router.MethodFunc(http.MethodGet, "/mcp", mcpOAuth.MCPStreamableHTTP())
 	s.Router.MethodFunc(http.MethodPost, "/mcp", mcpOAuth.MCPStreamableHTTP())
 	s.Router.MethodFunc(http.MethodGet, "/spaces/{spaceID}/mcp", mcpOAuth.MCPStreamableHTTP())
 	s.Router.MethodFunc(http.MethodPost, "/spaces/{spaceID}/mcp", mcpOAuth.MCPStreamableHTTP())
+
+	oauthBroker := api.NewOAuthBrokerService(s.Database)
+	s.Router.Get("/oauth/providers", oauthBroker.ListProviders())
+	s.Router.Get("/v1/oauth/providers", oauthBroker.ListProviders())
+	s.Router.Get("/oauth/providers/{provider}/start", oauthBroker.Start())
+	s.Router.Get("/oauth/providers/{provider}/callback", oauthBroker.Callback())
+	s.Router.Post("/oauth/providers/{provider}/exchange", s.liveSession(oauthBroker.Exchange()))
+	s.Router.Post("/oauth/providers/{provider}/refresh", s.liveSession(oauthBroker.Refresh()))
 }
 
 func (s *Server) mountRequestMiddleware() error {

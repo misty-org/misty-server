@@ -52,6 +52,7 @@ func addAgentThreadRoutePolicies(policies map[string]RateLimitPolicy) {
 	policies["PATCH "+thread+"/turns/{id}"] = RateLimitPolicy{Limit: 240, Window: time.Minute}
 	policies["POST "+thread+"/lease"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
 	policies["POST "+thread+"/moves"] = RateLimitPolicy{Limit: 30, Window: time.Minute}
+	policies["POST "+thread+"/project"] = RateLimitPolicy{Limit: 10, Window: time.Minute}
 	policies["POST "+thread+"/read"] = RateLimitPolicy{Limit: 120, Window: time.Minute}
 	policies["PUT "+thread+"/pinned"] = RateLimitPolicy{Limit: 120, Window: time.Minute}
 	policies["DELETE "+thread+"/pinned"] = RateLimitPolicy{Limit: 120, Window: time.Minute}
@@ -169,7 +170,13 @@ func (s *AgentThreadService) Threads() http.HandlerFunc {
 		if err := decodeJSONUpTo(w, r, &body, agentThreadBodyLimit); err != nil {
 			return
 		}
-		in := db.AgentThreadInput{Open: body.Open, Imported: body.Imported, Members: body.Members, Title: body.Title}
+		in := db.AgentThreadInput{
+			Open:           body.Open,
+			Imported:       body.Imported,
+			Members:        body.Members,
+			Title:          body.Title,
+			IdempotencyKey: r.Header.Get("Idempotency-Key"),
+		}
 		thread, err := s.database.CreateAgentThread(r.Context(), at.userID, at.spaceID, at.conversationID, in)
 		if err != nil {
 			writeAgentThreadError(w, err)
@@ -426,20 +433,24 @@ func (s *AgentThreadService) Lifecycle() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			Settled      *bool   `json:"settled"`
-			SnoozedUntil *string `json:"snoozed_until"`
-			ClearSnooze  bool    `json:"clear_snooze"`
-			GroupName    *string `json:"group_name"`
-			ClearGroup   bool    `json:"clear_group"`
+			Settled         *bool   `json:"settled"`
+			Archived        *bool   `json:"archived"`
+			SnoozedUntil    *string `json:"snoozed_until"`
+			ClearSnooze     bool    `json:"clear_snooze"`
+			GroupName       *string `json:"group_name"`
+			ClearGroup      bool    `json:"clear_group"`
+			ExpectedLastSeq *int64  `json:"expected_last_seq"`
 		}
 		if err := decodeJSONUpTo(w, r, &body, 4096); err != nil {
 			return
 		}
 		patch := db.AgentThreadLifecyclePatch{
-			Settled:     body.Settled,
-			ClearSnooze: body.ClearSnooze,
-			GroupName:   body.GroupName,
-			ClearGroup:  body.ClearGroup,
+			Archived:        body.Archived,
+			Settled:         body.Settled,
+			ClearSnooze:     body.ClearSnooze,
+			GroupName:       body.GroupName,
+			ClearGroup:      body.ClearGroup,
+			ExpectedLastSeq: body.ExpectedLastSeq,
 		}
 		if body.SnoozedUntil != nil {
 			if *body.SnoozedUntil == "" {

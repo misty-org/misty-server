@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Shared thread in Misty</title>
+  <style nonce="{{.Nonce}}">
+    /* Standalone guest document. No external assets or desktop session. */
+    :root {
+      color-scheme: dark;
+      --misty-theme-bg: #0f0f11;
+      --misty-theme-border-strong: #2a2a30;
+      --misty-theme-text: #e6e6e9;
+      --misty-theme-text-muted: #8a8a93;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --misty-theme-bg: #fbfbfc;
+        --misty-theme-border-strong: #cdcdd4;
+        --misty-theme-text: #26262a;
+        --misty-theme-text-muted: #6b6b74;
+      }
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: auto;
+      padding: 0 20px 36px;
+      max-width: 48rem;
+      color: var(--misty-theme-text);
+      background: var(--misty-theme-bg);
+      font: 15px/1.5 system-ui, sans-serif;
+      overflow-wrap: anywhere;
+    }
+    header, nav, article > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    header { padding: 18px 0; border-bottom: 1px solid var(--misty-theme-border-strong); }
+    header strong { font-size: 17px; }
+    nav { margin-left: auto; }
+    h1 { font-size: 22px; line-height: 28px; margin: 16px 0 6px; }
+    #intro { max-width: 25rem; margin: 10vh auto 0; }
+    #entry, #comment { display: grid; gap: 10px; margin-top: 20px; }
+    #entry button, #comment button { justify-self: start; }
+    button, input, textarea {
+      font: inherit;
+      color: inherit;
+      background: transparent;
+      border: 1px solid var(--misty-theme-border-strong);
+      border-radius: 9px;
+      padding: 6px 12px;
+      min-height: 36px;
+      min-width: 0;
+    }
+    textarea { resize: vertical; }
+    button { cursor: pointer; font-weight: 500; }
+    button:hover { border-color: currentColor; }
+    button[type="submit"] { color: var(--misty-theme-bg); background: var(--misty-theme-text); }
+    button:disabled { cursor: default; opacity: .55; }
+    header span, time, small, #detail, #intro p, #empty { color: var(--misty-theme-text-muted); }
+    #detail { margin: 0 0 18px; }
+    article { padding: 18px 0; border-bottom: 1px solid var(--misty-theme-border-strong); }
+    article p { white-space: pre-wrap; margin: 6px 0 0; }
+    #attached { display: grid; gap: 8px; }
+    #attached:empty { display: none; }
+    #attached > div { display: flex; gap: 8px; align-items: start; }
+    details { flex: 1; min-width: 0; padding: 6px 0; }
+    summary { cursor: pointer; }
+    pre { max-height: 12rem; overflow: auto; white-space: pre-wrap; font-size: 13px; }
+    time, small { font-size: 13px; }
+    #status:empty { margin: 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Misty</strong><span>Guest access</span>
+    <nav hidden id="actions" aria-label="Session">
+      <button id="refresh">Refresh</button>
+      <button id="leave">Leave</button>
+    </nav>
+  </header>
+  <main>
+    <section id="intro">
+      <h1 id="heading">Open shared thread</h1>
+      <p id="hint">Enter a display name to join as a guest. Opening the thread uses one visit. Leaving or reloading ends your session.</p>
+      <form id="entry" hidden autocomplete="off">
+        <label for="name">Display name</label>
+        <input id="name" required maxlength="80" autocomplete="off">
+        <button type="submit">Open thread</button>
+      </form>
+      <noscript>JavaScript is required to open this thread.</noscript>
+    </section>
+    <section id="thread" hidden>
+      <h1 id="title" dir="auto"></h1>
+      <p id="detail"></p>
+      <button id="earlier" hidden>Load earlier messages</button>
+      <div id="timeline"></div>
+      <p id="empty" hidden>No visible messages on this page.</p>
+      <form id="comment" hidden autocomplete="off">
+        <label for="text">Add a comment</label>
+        <textarea id="text" required rows="3" maxlength="16000" aria-describedby="explain"></textarea>
+        <small id="explain">Your name and comment will be visible to members and guests. Comments never start an agent run.</small>
+        <input id="files" type="file" hidden multiple accept=".txt,.md,.csv,.json">
+        <div id="attached" aria-label="Attached files" role="group"></div>
+        <button id="choose" type="button" aria-describedby="file-rule">Attach text files</button>
+        <small id="file-rule">Up to 4 UTF-8 TXT, Markdown, CSV or JSON files, 16 KiB total. Only thread members receive the files. They can quote the text in shared messages. Check each preview and remove sensitive content before posting.</small>
+        <button type="submit">Post comment</button>
+      </form>
+    </section>
+    <p role="status" id="status"></p>
+  </main>
+  <script nonce="{{.Nonce}}">
+    (() => {
+      "use strict";
+      const el = id => document.getElementById(id);
+      // Adapted from T3 GuestPage.takeGuestEntry. Keep secrets in memory only.
+      function takeGuestEntry() {
+        let credential = "";
+        try {
+          credential = decodeURIComponent(window.location.hash.slice(1)).trim();
+        } catch {}
+        window.history.replaceState(null, "", window.location.pathname);
+        return /^view_[A-Za-z0-9_-]{43}$/.test(credential) ? credential : "";
+      }
+      let token = takeGuestEntry();
+      let session = "", before = 0, busy = false, checking = false, ended = false;
+      let pending, expiryTimer, checkTimer, reading = false, files = [];
+      const say = value => { el("status").textContent = value; };
+      const request = (action, data) => fetch("/v1/guest/session", {
+        method: "POST", credentials: "omit", cache: "no-store",
+        referrerPolicy: "no-referrer", redirect: "error", mode: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, ...data }),
+        keepalive: action === "leave",
+        signal: AbortSignal.timeout(12000)
+      });
+      function close(title, hint, leave = false) {
+        if (ended) return;
+        ended = true;
+        if (leave && session) request("leave", { session }).catch(() => {});
+        token = session = "";
+        pending = undefined;
+        files = [];
+        el("files").value = "";
+        el("attached").replaceChildren();
+        clearTimeout(expiryTimer);
+        clearInterval(checkTimer);
+        el("title").textContent = el("detail").textContent = "";
+        el("name").value = el("text").value = "";
+        el("timeline").replaceChildren();
+        el("thread").hidden = el("entry").hidden = el("actions").hidden = true;
+        el("intro").hidden = false;
+        el("heading").textContent = title;
+        el("hint").textContent = hint;
+        say("");
+      }
+      const leave = () => close("You left the thread", "Use your invitation to return if it has visits remaining.", true);
+      const revoked = () => close("Access has ended", "This link may have expired, been revoked or reached its visit limit.");
+      const invalid = response => [401, 403, 404, 410].includes(response.status);
+      async function check() {
+        if (ended || !session || checking || document.hidden) return;
+        checking = true;
+        try {
+          const response = await request("check", { session });
+          if (invalid(response)) return revoked();
+          if (!response.ok) throw new Error();
+          if (!ended && el("thread").hidden) {
+            el("thread").hidden = false;
+            say("");
+          }
+        } catch {
+          if (ended) return;
+          el("thread").hidden = true;
+          say("Unable to confirm access. Reconnecting…");
+        } finally { checking = false; }
+      }
+      function element(tag, value) {
+        const node = document.createElement(tag);
+        node.textContent = value;
+        return node;
+      }
+      // Adapted from T3 Code GuestPage.GuestComposer (3230a8a3, MIT).
+      // Stage a whole batch atomically. Guest file text stays inert, even in previews.
+      function preview() {
+        const list = el("attached");
+        list.replaceChildren();
+        for (const file of files) {
+          const row = document.createElement("div");
+          const details = document.createElement("details");
+          details.open = true;
+          details.append(element("summary", file.name + " (" + new TextEncoder().encode(file.text).length + " bytes)"), element("pre", file.text));
+          const remove = element("button", "Remove");
+          remove.type = "button";
+          remove.setAttribute("aria-label", "Remove " + file.name);
+          remove.onclick = () => {
+            if (busy || reading || ended) return;
+            files = files.filter(item => item !== file);
+            pending = undefined;
+            preview();
+            say("");
+            el("choose").focus();
+          };
+          row.append(details, remove);
+          list.append(row);
+        }
+      }
+      async function attach(added) {
+        if (ended || !session || busy || reading || !added.length || el("comment").hidden || el("thread").hidden) return;
+        if (added.length + files.length > 4) return say("Attach up to 4 files.");
+        const names = new Set(files.map(file => file.name.toLowerCase()));
+        let total = files.reduce((sum, file) => sum + new TextEncoder().encode(file.text).length, 0);
+        for (const file of added) {
+          if (file.name.length > 120 || !/^[a-z0-9_][a-z0-9 ._()-]*\.(txt|md|csv|json)$/i.test(file.name) || file.name.includes(".."))
+            return say("Choose TXT, Markdown, CSV or JSON with a short, simple file name.");
+          if (names.has(file.name.toLowerCase())) return say("Each file needs a different name.");
+          names.add(file.name.toLowerCase());
+          total += file.size;
+          if (!file.size || total > 16384) return say("Choose non-empty text files up to 16 KiB total.");
+        }
+        reading = true;
+        try {
+          const batch = [];
+          for (const file of added) {
+            const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+            if (ended || !session || el("comment").hidden || el("thread").hidden) return;
+            if (!text.trim() || /[\p{Cf}\uFFFD]/u.test(text) || /\p{Cc}/u.test(text.replace(/[\r\n\t]/g, "")))
+              return say("Choose non-empty UTF-8 text without hidden controls.");
+            if (/(?:^|[^\w])(?:sk-(?:proj-)?|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AKIA|ASIA)[a-z0-9_-]{12,}|(?:^|[^\w])(?:bearer|basic)\s+[\w.+/=-]{8,}|(?:password|passwd|client[_-]?secret|api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|authorization|session[_-]?cookie)["']?\s*[:=]\s*\S+|-----BEGIN[\w\s]*PRIVATE\sKEY-----|[a-z][a-z0-9+.-]*:\/\/[^/\s@]+:[^/\s@]+@|eyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]{12,}/i.test(file.name + "\n" + text))
+              return say("This file may contain credentials. Remove sensitive content and try again.");
+            batch.push({ name: file.name, text });
+          }
+          files = files.concat(batch);
+          pending = undefined;
+          preview();
+          say("Review the attached text before posting.");
+        } catch {
+          if (!ended) say("Choose readable UTF-8 text files.");
+        } finally { reading = false; }
+      }
+      function show(data, older) {
+        const list = el("timeline");
+        const batch = document.createDocumentFragment();
+        for (const message of data.messages || []) {
+          const article = document.createElement("article");
+          const head = document.createElement("div");
+          const time = element("time", new Date(message.created_at).toLocaleString());
+          time.dateTime = message.created_at;
+          head.append(element("bdi", message.author), time);
+          const text = element("p", message.text);
+          text.dir = "auto";
+          article.append(head, text);
+          if (message.truncated) article.append(element("small", "Long message shortened"));
+          batch.append(article);
+        }
+        if (older) list.prepend(batch);
+        else list.replaceChildren(batch);
+        before = data.before || 0;
+        el("earlier").hidden = !before;
+        el("empty").hidden = list.childElementCount > 0;
+        el("title").textContent = data.title || "Shared thread";
+        const writable = data.scope === "comment";
+        el("comment").hidden = !writable;
+        el("detail").textContent = (writable ? "Comments enabled" : "Read only") +
+          " · Session ends " + new Date(data.expires_at).toLocaleTimeString();
+        el("intro").hidden = true;
+        el("thread").hidden = el("actions").hidden = false;
+      }
+      async function load(action, payload = {}) {
+        if (busy || ended || reading || (action !== "open" && !session)) return;
+        busy = true;
+        const controls = document.querySelectorAll("button:not(#leave), input, textarea");
+        controls.forEach(control => { control.disabled = true; });
+        say(action === "comment" ? "Posting…" : "Loading…");
+        try {
+          const response = await request(action, session ? { session, ...payload } : payload);
+          if (ended) return;
+          if (invalid(response)) return revoked();
+          if (response.status === 400) return say("Check the length and characters, then try again.");
+          if (response.status === 413) return say("Shorten this comment or remove a file.");
+          if (response.status === 429) return say("Too many requests. Try again in a minute.");
+          if (!response.ok) throw new Error();
+          const data = await response.json();
+          if (ended) return;
+          if (action === "open") {
+            token = "";
+            session = data.session;
+            el("name").value = "";
+            const now = Date.parse(response.headers.get("date")) || Date.now();
+            expiryTimer = setTimeout(revoked, Math.max(0, Date.parse(data.expires_at) - now));
+            checkTimer = setInterval(check, 15000);
+          }
+          show(data, !!payload.before);
+          if (action === "comment") {
+            pending = undefined;
+            files = [];
+            preview();
+            el("text").value = "";
+          }
+          say(action === "comment" ? "Comment posted." : "");
+        } catch {
+          if (!ended) say("Couldn’t confirm the request. Check your connection and try again.");
+        } finally {
+          controls.forEach(control => { control.disabled = false; });
+          busy = false;
+        }
+      }
+      if (!token) return close("Invitation required", "Open the complete link from the person who shared this thread.");
+      el("entry").hidden = false;
+      el("entry").onsubmit = event => {
+        event.preventDefault();
+        const name = el("name").value.trim();
+        if (!name) return say("Enter your display name.");
+        load("open", { token, name });
+      };
+      el("comment").onsubmit = event => {
+        event.preventDefault();
+        if (reading) return say("Wait for the file previews.");
+        const text = el("text").value.trim();
+        if (!text) return say("Enter a comment.");
+        if (new TextEncoder().encode(text).length > 16000) return say("Shorten this comment before posting.");
+        if (pending?.text !== text) pending = { text, request_id: crypto.randomUUID(), ...(files.length ? { files } : {}) };
+        load("comment", pending);
+      };
+      el("choose").onclick = () => el("files").click();
+      el("files").onchange = event => {
+        const chosen = Array.from(event.target.files || []);
+        event.target.value = "";
+        attach(chosen);
+      };
+      el("comment").ondragover = event => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      };
+      el("comment").ondrop = event => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        attach(Array.from(event.dataTransfer.files));
+      };
+      el("text").onpaste = event => {
+        if (!event.clipboardData.files.length || event.clipboardData.getData("text/plain")) return;
+        event.preventDefault();
+        attach(Array.from(event.clipboardData.files));
+      };
+      el("refresh").onclick = () => load("page");
+      el("earlier").onclick = () => load("page", { before });
+      el("leave").onclick = leave;
+      window.addEventListener("pagehide", leave);
+      window.addEventListener("focus", check);
+      document.addEventListener("visibilitychange", check);
+    })();
+  </script>
+</body>
+</html>

@@ -12,3 +12,81 @@ any later version (see LICENSE), with this additional term under section 7(b):
 
 This term is a requirement to preserve reasonable author attributions, as section 7(b) allows.
 It adds no other restriction, and it does not limit any right the license grants.
+
+Guest browser invitation flow, webhook filters, template evaluation and workflow thread routing adapted from T3 Code (https://github.com/pingdotgg/t3code, 3230a8a3).
+Guest text attachment handling adapts apps/server/src/guest/guestAttachments.ts,
+apps/server/src/orchestration-v2/GuestShareDecider.ts and apps/web/src/components/guest/GuestPage.tsx.
+
+MIT License
+
+Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Parallel workflow results
+The per-branch turn identifiers adapt the thread and turn association in
+T3 Code WorkflowAgentThreads.ts (3230a8a3, https://github.com/pingdotgg/t3code).
+Copyright (c) 2026 T3 Tools Inc. See the MIT license above.
+
+Queue edit holds adapt journal-domain-edit-leases.ts and queued-message-edit-leases.ts
+from Orca (https://github.com/stablyai/orca, 298e0587).
+
+MIT License
+
+Copyright (c) 2026 Lovecast Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Workflow result projections adapt T3 Code apps/server/src/workflows/Workflows.test.ts
+at 3230a8a3. Copyright (c) 2026 T3 Tools Inc. MIT license above.
+
+Reviewed local queue steering adapts T3 Code 3230a8a3
+apps/server/src/orchestration-v2/Orchestrator.ts
+and its control-read tests.
+Copyright (c) 2026 T3 Tools Inc. MIT license above.
+
+Per-reader item status and snooze adapt Orca 298e0587
+src/main/runtime/rpc/methods/bots-items-owner-methods.ts.
+Copyright (c) 2026 Lovecast Inc. MIT license above.
+
+Named Library grant expiry adapts Orca 298e0587 artifact metadata and share
+retention in src/shared/artifacts/artifacts.ts and src/main/artifacts/
+(artifact-share-record-retention.ts and artifact-share-record-store.ts).
+Copyright (c) 2026 Lovecast Inc. MIT license above.
+
+Personal thread promotion adapts T3 Code 3230a8a3
+apps/server/src/{project/ThreadWorkspaceService.ts,orchestration-v2/runtimeLayer.test.ts}
+and packages/contracts/src/{project,rpc,orchestrationV2}.ts.
+Copyright (c) 2026 T3 Tools Inc. MIT license above.

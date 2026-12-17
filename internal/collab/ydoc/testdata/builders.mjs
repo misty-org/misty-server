@@ -1,4 +1,4 @@
-import * as Y from '../../../../../misty-sdk/node_modules/yjs/dist/yjs.mjs'
+import * as Y from '../../../../../misty/node_modules/yjs/dist/yjs.mjs'
 import { createHash } from 'node:crypto'
 
 export const b64 = (bytes) => Buffer.from(bytes).toString('base64')

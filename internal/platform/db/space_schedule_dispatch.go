@@ -32,7 +32,19 @@ func visibleAutomationsTx[T any](ctx context.Context, tx *sql.Tx, userID, spaceI
 }
 
 func (db *Database) enqueueAutomationTx(ctx context.Context, tx *sql.Tx, actor, space, channel, thread, prompt, target string) error {
-	body, err := json.Marshal(map[string]any{"v": 1, "text": prompt})
+	return db.enqueueIdentifiedAutomationTx(ctx, tx, actor, space, channel, thread, prompt, target, "auto_"+uuid.NewString())
+}
+
+func (db *Database) enqueueIdentifiedAutomationTx(ctx context.Context, tx *sql.Tx, actor, space, channel, thread, prompt, target, nonce string) error {
+	return db.enqueueWorkflowPromptTx(ctx, tx, actor, space, channel, thread, prompt, target, nonce, 0)
+}
+
+func (db *Database) enqueueWorkflowPromptTx(ctx context.Context, tx *sql.Tx, actor, space, channel, thread, prompt, target, nonce string, timeout WorkflowTimeoutMS) error {
+	payload := map[string]any{"v": 1, "text": prompt}
+	if timeout != 0 {
+		payload["workflow_timeout_ms"] = timeout
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
@@ -40,28 +52,18 @@ func (db *Database) enqueueAutomationTx(ctx context.Context, tx *sql.Tx, actor, 
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM space_agent_environments WHERE thread_id=$1 AND automatic),0)`, thread).Scan(&revision); err != nil {
 		return err
 	}
-	return db.sendAgentThreadMessageTx(ctx, tx, actor, space, channel, thread, AgentSend{EnvironmentRevision: revision, Body: body, ClientNonce: "auto_" + uuid.NewString(), Target: target, HostOnly: target != ""}, nil, &AgentSent{})
+	return db.sendAgentThreadMessageTx(ctx, tx, actor, space, channel, thread, AgentSend{EnvironmentRevision: revision, Body: body, ClientNonce: nonce, Target: target, HostOnly: target != "", workflowTimeout: timeout}, nil, &AgentSent{})
 }
 
-func (db *Database) dispatchAutomationTx(ctx context.Context, tx *sql.Tx, actor, space, channel, title, prompt, target string) (string, error) {
+func (db *Database) dispatchAutomationTx(ctx context.Context, tx *sql.Tx, actor, space, channel, title, prompt, target, nonce string) (string, error) {
 	var thread AgentThread
 	if err := db.createAgentThreadTx(ctx, tx, actor, space, channel, AgentThreadInput{Title: &title}, &thread); err != nil {
 		return "", err
 	}
-	if err := db.enqueueAutomationTx(ctx, tx, actor, space, channel, thread.ID, prompt, target); err != nil {
+	if err := db.enqueueIdentifiedAutomationTx(ctx, tx, actor, space, channel, thread.ID, prompt, target, nonce); err != nil {
 		return "", err
 	}
 	return thread.ID, nil
-}
-
-func (db *Database) dispatchAutomationPrompt(ctx context.Context, actor, space, channel, title, prompt string) (string, error) {
-	var thread string
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		thread, err = db.dispatchAutomationTx(ctx, tx, actor, space, channel, title, prompt, "")
-		return err
-	})
-	return thread, err
 }
 
 // Claim, queue, and advance the clock in one transaction. A failed dispatch
@@ -98,10 +100,11 @@ func (db *Database) runSchedule(ctx context.Context, actor, space, id string, du
 		}
 		// Existing schedules from before device selection must not silently fall
 		// back to an unpinned desktop execution. The owner can edit and resume.
+		attemptID := "auto_" + uuid.NewString()
 		if config.Target == "" {
 			sendErr = ErrSpaceInvalid
 		} else {
-			thread, sendErr = db.dispatchAutomationTx(ctx, tx, config.CreatedBy, config.SpaceID, config.ConversationID, config.Name, config.Prompt, config.Target)
+			thread, sendErr = db.dispatchAutomationTx(ctx, tx, config.CreatedBy, config.SpaceID, config.ConversationID, config.Name, config.Prompt, config.Target, attemptID)
 		}
 		status, message := "ok", ""
 		if sendErr != nil {
@@ -109,6 +112,10 @@ func (db *Database) runSchedule(ctx context.Context, actor, space, id string, du
 				return err
 			}
 			status, message = "error", "Couldn’t queue this run. Check channel access and the selected device."
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO space_schedule_attempts(id,schedule_id,channel_id,thread_id,automatic,queued)
+            VALUES($1,$2,$3,NULLIF($4,''),$5,$6)`, attemptID, config.ID, config.ConversationID, thread, automatic, sendErr == nil); err != nil {
+			return err
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE space_schedules SET last_status=$2,last_error=$3,last_run_at=now(),updated_at=now() WHERE id=$1`, config.ID, status, message)
 		return err

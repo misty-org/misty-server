@@ -3,9 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -113,6 +111,9 @@ func (db *Database) UpsertSpaceSchedule(ctx context.Context, userID, spaceID str
 				schedule_expr=EXCLUDED.schedule_expr,
 				enabled=EXCLUDED.enabled,
 				next_run_at=EXCLUDED.next_run_at,target_device_id=EXCLUDED.target_device_id,
+				last_run_at=CASE WHEN space_schedules.conversation_id IS DISTINCT FROM EXCLUDED.conversation_id THEN NULL ELSE space_schedules.last_run_at END,
+				last_status=CASE WHEN space_schedules.conversation_id IS DISTINCT FROM EXCLUDED.conversation_id THEN '' ELSE space_schedules.last_status END,
+				last_error=CASE WHEN space_schedules.conversation_id IS DISTINCT FROM EXCLUDED.conversation_id THEN '' ELSE space_schedules.last_error END,
 				updated_at=now()
 			WHERE space_schedules.space_id=$2 AND space_schedules.created_by=$9
 			RETURNING id,space_id,conversation_id,name,prompt,schedule_expr,enabled,
@@ -173,7 +174,7 @@ func (db *Database) ListSpaceWebhooks(ctx context.Context, userID, spaceID strin
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id,space_id,conversation_id,name,event_types,branch_filter,
 			prompt_template,enabled,last_triggered_at,created_by,created_at,updated_at
-			FROM space_webhooks WHERE space_id=$1 AND created_by=$2 ORDER BY created_at DESC`, spaceID, userID)
+			FROM space_webhooks WHERE space_id=$1 AND created_by=$2 AND target_device_id IS NULL ORDER BY created_at DESC`, spaceID, userID)
 		if err != nil {
 			return err
 		}
@@ -206,6 +207,9 @@ func (db *Database) ListSpaceWebhooks(ctx context.Context, userID, spaceID strin
 }
 
 func (db *Database) UpsertSpaceWebhook(ctx context.Context, userID, spaceID string, in SpaceWebhookInput) (SpaceWebhook, error) {
+	if in.Target != "" || in.Filters != nil || in.Rotate || in.IfVersion != "" {
+		return SpaceWebhook{}, ErrSpaceInvalid
+	}
 	name := strings.TrimSpace(in.Name)
 	template := strings.TrimSpace(in.PromptTemplate)
 	if name == "" || template == "" || strings.TrimSpace(in.ConversationID) == "" {
@@ -256,7 +260,7 @@ func (db *Database) UpsertSpaceWebhook(ctx context.Context, userID, spaceID stri
 					prompt_template=EXCLUDED.prompt_template,
 					enabled=EXCLUDED.enabled,
 					updated_at=now()
-				WHERE space_webhooks.space_id=$2 AND space_webhooks.created_by=$10
+				WHERE space_webhooks.space_id=$2 AND space_webhooks.created_by=$10 AND space_webhooks.target_device_id IS NULL
 				RETURNING id,space_id,conversation_id,name,event_types,branch_filter,prompt_template,enabled,last_triggered_at,created_by,created_at,updated_at`,
 				id, spaceID, in.ConversationID, name, sealed, pq.Array(events), strings.TrimSpace(in.BranchFilter), template, in.Enabled, userID).
 				Scan(&out.ID, &out.SpaceID, &out.ConversationID, &out.Name, &outEvents, &out.BranchFilter,
@@ -264,7 +268,7 @@ func (db *Database) UpsertSpaceWebhook(ctx context.Context, userID, spaceID stri
 		} else {
 			err = tx.QueryRowContext(ctx, `UPDATE space_webhooks SET
 					conversation_id=$3, name=$4, event_types=$5, branch_filter=$6, prompt_template=$7, enabled=$8, updated_at=now()
-				WHERE id=$1 AND space_id=$2 AND created_by=$9
+				WHERE id=$1 AND space_id=$2 AND created_by=$9 AND target_device_id IS NULL
 				RETURNING id,space_id,conversation_id,name,event_types,branch_filter,prompt_template,enabled,last_triggered_at,created_by,created_at,updated_at`,
 				id, spaceID, in.ConversationID, name, pq.Array(events), strings.TrimSpace(in.BranchFilter), template, in.Enabled, userID).
 				Scan(&out.ID, &out.SpaceID, &out.ConversationID, &out.Name, &outEvents, &out.BranchFilter,
@@ -294,7 +298,7 @@ func (db *Database) DeleteSpaceWebhook(ctx context.Context, userID, spaceID, web
 		if _, err := spaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM space_webhooks WHERE id=$1 AND space_id=$2 AND created_by=$3`, webhookID, spaceID, userID)
+		res, err := tx.ExecContext(ctx, `DELETE FROM space_webhooks WHERE id=$1 AND space_id=$2 AND created_by=$3 AND target_device_id IS NULL`, webhookID, spaceID, userID)
 		if err != nil {
 			return err
 		}
@@ -305,91 +309,95 @@ func (db *Database) DeleteSpaceWebhook(ctx context.Context, userID, spaceID, web
 	})
 }
 
-func (db *Database) TriggerSpaceWebhook(ctx context.Context, webhookID, eventType, branch, signature string, rawBody []byte) (string, bool, error) {
-	var spaceID, convID, name, branchFilter, promptTemplate, createdBy string
-	var sealed []byte
-	var events pq.StringArray
-	var enabled bool
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT space_id,conversation_id,name,secret_sealed,event_types,branch_filter,prompt_template,enabled,created_by
-			FROM space_webhooks WHERE id=$1`, webhookID).
-			Scan(&spaceID, &convID, &name, &sealed, &events, &branchFilter, &promptTemplate, &enabled, &createdBy)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrWebhookNotFound
-		}
-		return err
-	})
-	if err != nil {
-		return "", false, err
-	}
-	if !enabled {
-		return "", false, ErrWebhookDisabled
-	}
-	plainSecret, err := db.openAtRest("space_webhooks", "secret_sealed", webhookID, sealed)
-	if err != nil {
-		return "", false, err
-	}
-	if !VerifyWebhookSignature(string(plainSecret), rawBody, signature) {
-		return "", false, ErrWebhookSignature
-	}
-	if !WebhookMatchesFilters([]string(events), branchFilter, eventType, branch) {
-		return "", false, nil
-	}
-	prompt := RenderWebhookPrompt(promptTemplate, eventType, rawBody)
-	threadID, err := db.dispatchAutomationPrompt(ctx, createdBy, spaceID, convID, fmt.Sprintf("%s (%s)", name, eventType), prompt)
-	if err != nil {
-		return "", false, err
-	}
-	_ = db.serviceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE space_webhooks SET last_triggered_at=now(),updated_at=now() WHERE id=$1`, webhookID)
-		return err
-	})
-	return threadID, true, nil
+func (db *Database) ListSpaceWorkflowRuns(ctx context.Context, userID, spaceID string) ([]SpaceWorkflowRun, error) {
+	page, err := db.SpaceWorkflowHistory(ctx, userID, spaceID, "")
+	return page.Runs, err
 }
 
-func (db *Database) ListSpaceWorkflowRuns(ctx context.Context, userID, spaceID string) ([]SpaceWorkflowRun, error) {
-	out := []SpaceWorkflowRun{}
+type WorkflowHistory struct {
+	Runs   []SpaceWorkflowRun `json:"runs"`
+	Before string             `json:"before,omitempty"`
+}
+
+// A user may have lost access to channels with newer runs. Apply visibility
+// before cutting a page, and never expose hidden IDs in the cursor.
+func (db *Database) SpaceWorkflowHistory(ctx context.Context, userID, spaceID, before string) (WorkflowHistory, error) {
+	return db.SpaceWorkflowHistoryForThread(ctx, userID, spaceID, before, "")
+}
+
+func (db *Database) SpaceWorkflowHistoryForThread(ctx context.Context, userID, spaceID, before, threadID string) (WorkflowHistory, error) {
+	const pageSize = 50
+	page := WorkflowHistory{Runs: []SpaceWorkflowRun{}}
+	if len(before) > 128 || len(threadID) > 128 {
+		return WorkflowHistory{}, ErrSpaceInvalid
+	}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if _, err := spaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,space_id,conversation_id,workflow_id,workflow_name,status,
-			COALESCE(thread_id,''),steps_json,pending_approval_json,created_by,started_at,finished_at,target_device_id
-			FROM space_workflow_runs WHERE space_id=$1 AND created_by=$2 ORDER BY started_at DESC LIMIT 50`, spaceID, userID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var r SpaceWorkflowRun
-			var stepsRaw []byte
-			var approvalRaw []byte
-			var finished sql.NullTime
-			if err := rows.Scan(&r.ID, &r.SpaceID, &r.ConversationID, &r.WorkflowID, &r.WorkflowName, &r.Status,
-				&r.ThreadID, &stepsRaw, &approvalRaw, &r.CreatedBy, &r.StartedAt, &finished, &r.Target); err != nil {
+		for {
+			batch, err := workflowBatchTx(ctx, tx, userID, spaceID, before, pageSize+1)
+			if err != nil {
 				return err
 			}
-			_ = json.Unmarshal(stepsRaw, &r.Steps)
-			if r.Steps == nil {
-				r.Steps = []WorkflowStep{}
+			exhausted := len(batch) <= pageSize
+			if !exhausted {
+				before = batch[len(batch)-1].ID
 			}
-			if len(approvalRaw) > 0 {
-				var ap WorkflowApproval
-				if json.Unmarshal(approvalRaw, &ap) == nil && ap.StepID != "" {
-					r.PendingApproval = &ap
+			visible, err := visibleAutomationsTx(ctx, tx, userID, spaceID, batch, func(row SpaceWorkflowRun) string { return row.ConversationID })
+			if err != nil {
+				return err
+			}
+			if threadID != "" {
+				matched := make([]SpaceWorkflowRun, 0, len(visible))
+				for _, row := range visible {
+					if row.ThreadID == threadID {
+						matched = append(matched, row)
+						continue
+					}
+					for _, step := range row.Steps {
+						if step.ThreadID == threadID {
+							matched = append(matched, row)
+							break
+						}
+					}
 				}
+				visible = matched
 			}
-			if finished.Valid {
-				t := finished.Time.UTC()
-				r.FinishedAt = &t
+			page.Runs = append(page.Runs, visible...)
+			if len(page.Runs) > pageSize {
+				page.Runs = page.Runs[:pageSize]
+				page.Before = page.Runs[pageSize-1].ID
+				return nil
 			}
-			out = append(out, r)
+			if exhausted {
+				return nil
+			}
 		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		out, err = visibleAutomationsTx(ctx, tx, userID, spaceID, out, func(row SpaceWorkflowRun) string { return row.ConversationID })
-		return err
 	})
-	return out, err
+	if err != nil {
+		return WorkflowHistory{}, err
+	}
+	return page, nil
+}
+
+func workflowBatchTx(ctx context.Context, tx *sql.Tx, userID, spaceID, before string, limit int) ([]SpaceWorkflowRun, error) {
+	rows, err := tx.QueryContext(ctx, workflowRunSelect+`
+    WHERE space_id=$1 AND created_by=$2 AND ($3='' OR (started_at,id)<(
+      SELECT started_at,id FROM space_workflow_runs WHERE space_id=$1 AND created_by=$2 AND id=$3
+    ))
+    ORDER BY started_at DESC,id DESC LIMIT $4`, spaceID, userID, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]SpaceWorkflowRun, 0, limit)
+	for rows.Next() {
+		r, err := scanWorkflowRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

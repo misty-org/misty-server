@@ -31,6 +31,7 @@ type AgentThreadMessage struct {
 
 type AgentSend struct {
 	mention             bool
+	workflowTimeout     WorkflowTimeoutMS
 	Voice               *VoiceAddress
 	EnvironmentRevision int64
 	HostOnly            bool
@@ -192,6 +193,10 @@ func (db *Database) sendAgentThreadMessageTx(ctx context.Context, tx *sql.Tx, us
 	if err != nil {
 		return err
 	}
+	timeout, timed := workflowBodyTimeout(body)
+	if timed != (in.workflowTimeout != 0) || (timed && (!in.HostOnly || timeout != in.workflowTimeout || !timeout.valid())) {
+		return ErrSpaceInvalid
+	}
 
 	channel, thread, err := agentThreadAccessTx(ctx, tx, userID, spaceID, conversationID, threadID, true)
 	if err != nil {
@@ -202,6 +207,11 @@ func (db *Database) sendAgentThreadMessageTx(ctx context.Context, tx *sql.Tx, us
 	}
 	if thread.importing {
 		return ErrAgentImporting
+	}
+	if timed {
+		if err := privateTimedThreadTx(ctx, tx, channel, thread, userID); err != nil {
+			return err
+		}
 	}
 	// An explicit host target is distinct from the Desktop connection on
 	// the same machine. Require remote-control consent for both.
@@ -263,7 +273,14 @@ func (db *Database) sendAgentThreadMessageTx(ctx context.Context, tx *sql.Tx, us
 		out.SessionScope = scope
 		return grantAgentLeaseTx(ctx, tx, channel, threadID, userID, in.ConnectionID, message.ID, scope, env.Engine, in.HostOnly)
 	}
-	entry := &AgentQueueEntry{SenderUserID: userID, Body: body, ClientNonce: nonce, Target: target, TargetUserID: targetUser, Pinned: in.Target != "", HostOnly: in.HostOnly}
+	entry := &AgentQueueEntry{SenderUserID: userID, Body: body, ClientNonce: nonce, Target: target, TargetUserID: targetUser, Pinned: in.Target != "", HostOnly: in.HostOnly, workflowTimed: timed}
+	// A target on the sending desktop normalizes to nil. Preserve proof that
+	// the same local connection owned the active reply when the pin was set.
+	if entry.Pinned && target == nil && !in.HostOnly && ValidDeviceID(senderDevice) &&
+		lease != nil && !lease.host && lease.userID == userID && lease.device.String == senderDevice &&
+		in.ConnectionID != "" && in.ConnectionID == lease.connectionID && lease.messageID != "" {
+		entry.localSteerPrompt = &lease.messageID
+	}
 	if err := db.insertAgentQueueEntryTx(ctx, tx, channel, threadID, entry); err != nil {
 		return err
 	}

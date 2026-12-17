@@ -68,3 +68,36 @@ func TestAgentThreadCommentHasNoExecutionSideEffects(t *testing.T) {
 		t.Fatalf("incorrect history: %d, %v", len(history), err)
 	}
 }
+
+func TestMCPAgentCommentDoesNotRun(t *testing.T) {
+	f := newAgentThreadFixture(t)
+	d, ctx, space, channel, thread := f.database, f.ctx, f.space.ID, f.channel.ID, f.main.ID
+	comment := func(user, client, nonce, text string) (*AgentThreadMessage, error) {
+		return d.PostMCPThreadComment(ctx, user, space, channel, thread, client, nonce, text)
+	}
+	const text = "@Scout please review"
+	if _, err := comment(f.outsider(t).ID, "client-a", "1", text); !errors.Is(err, ErrSpaceForbidden) {
+		t.Fatalf("outsider: %v", err)
+	}
+	first, err := comment(f.alice.ID, "client-a", "1", text)
+	if err != nil || first.Kind != "comment" || first.RunnerUserID != nil || !strings.Contains(string(first.Body), `"via_mcp_client":"client-a"`) {
+		t.Fatalf("comment: %v", err)
+	}
+	retry, err := comment(f.alice.ID, "client-a", "1", text)
+	if err != nil || retry.ID != first.ID {
+		t.Fatalf("duplicate: %v", err)
+	}
+	if _, err := comment(f.alice.ID, "client-a", "1", "different"); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("changed text: %v", err)
+	}
+	other, err := comment(f.alice.ID, "client-b", "1", text)
+	if err != nil || other.ID == first.ID {
+		t.Fatalf("application isolation: %v", err)
+	}
+	if _, err := comment(f.alice.ID, "client-a", "", text); err != nil {
+		t.Fatal(err)
+	}
+	if count(t, d, "SELECT count(*) FROM space_agent_leases WHERE thread_id=$1", thread) != 0 || count(t, d, "SELECT count(*) FROM space_agent_queue WHERE thread_id=$1", thread) != 0 {
+		t.Fatal("comment started agent work")
+	}
+}

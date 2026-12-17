@@ -1,4 +1,4 @@
-import * as Y from '../../../../../misty-sdk/node_modules/yjs/dist/yjs.mjs'
+import * as Y from '../../../../../misty/node_modules/yjs/dist/yjs.mjs'
 import { createHash } from 'node:crypto'
 import { writeFileSync, readdirSync, unlinkSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'

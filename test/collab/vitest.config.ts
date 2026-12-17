@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const sdkModules = path.resolve(here, "../../../misty-sdk/node_modules");
+// Use the SDK's Yjs instance so room documents can cross the test boundary.
+const sdkModules = path.resolve(here, "../../../misty/node_modules");
 
 export default defineConfig({
   resolve: {

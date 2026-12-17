@@ -71,30 +71,9 @@ func (s *SpaceArtifactService) MountPersonalLibrary(router chi.Router, prefix st
 	})
 	mount("POST", "/copies/review", s.copyLibrary(false))
 	mount("POST", "/copies", s.copyLibrary(true))
-	mount("POST", "/personal/{id}/grants", func(w http.ResponseWriter, r *http.Request, actor string) (any, error) {
-		if config.Getenv("MISTY_LIBRARY_LINKS") != "1" {
-			return nil, db.ErrLibraryNotFound
-		}
-		var in struct {
-			Recipient string `json:"recipient_id"`
-			Username  string `json:"username"`
-			Version   int64  `json:"pinned_version"`
-		}
-		if decodeStrictJSONWithLimit(w, r, &in, maxArtifactBodyBytes) != nil {
-			return nil, db.ErrLibraryInvalid
-		}
-		if in.Username != "" {
-			if in.Recipient != "" || len(in.Username) > 128 {
-				return nil, db.ErrLibraryInvalid
-			}
-			user, err := s.database.LibraryRecipient(r.Context(), actor, in.Username)
-			if err != nil {
-				return nil, err
-			}
-			in.Recipient = user
-		}
-		return s.database.CreateLibraryGrant(r.Context(), actor, chi.URLParam(r, "id"), in.Recipient, in.Version)
-	})
+	mount("POST", "/personal/{id}/grants", s.issueLibraryGrant(false))
+	mount("POST", "/personal/{id}/grants/expiring", s.issueLibraryGrant(true))
+	mount("PATCH", "/grants/{grantID}", s.changeLibraryExpiry)
 	mount("GET", "/personal/{id}/grants", func(_ http.ResponseWriter, r *http.Request, actor string) (any, error) {
 		return s.database.LibraryGrants(r.Context(), actor, chi.URLParam(r, "id"))
 	})

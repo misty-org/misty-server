@@ -65,15 +65,17 @@ func (s *AgentThreadService) GuestLinks() http.HandlerFunc {
 			return
 		}
 		if r.Method == http.MethodGet {
-			links, err := s.database.ListSpaceGuestLinks(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID)
+			links, err := s.database.ListSpaceGuestLinks(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, r.URL.Query().Get("browser_view") == "1")
 			if err != nil {
 				writeGuestLinkError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"links": links})
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, map[string]any{"links": links, "browser_view": r.URL.Query().Get("browser_view") == "1"})
 			return
 		}
 		var body struct {
+			BrowserView   bool   `json:"browser_view"`
 			Label         string `json:"label"`
 			Scope         string `json:"scope"`
 			ExpiresInSecs *int64 `json:"expires_in_seconds"`
@@ -91,7 +93,7 @@ func (s *AgentThreadService) GuestLinks() http.HandlerFunc {
 			t := time.Now().Add(time.Duration(*body.ExpiresInSecs) * time.Second)
 			expiresAt = &t
 		}
-		link, rawToken, err := s.database.CreateSpaceGuestLink(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, db.SpaceGuestLinkCreateInput{
+		link, rawToken, err := s.database.CreateSpaceGuestLink(r.Context(), at.userID, at.spaceID, at.conversationID, at.threadID, db.SpaceGuestLinkCreateInput{BrowserView: body.BrowserView,
 			Label:     body.Label,
 			Scope:     body.Scope,
 			ExpiresAt: expiresAt,
@@ -101,6 +103,7 @@ func (s *AgentThreadService) GuestLinks() http.HandlerFunc {
 			writeGuestLinkError(w, err)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusCreated, map[string]any{"link": link, "token": rawToken})
 	}
 }

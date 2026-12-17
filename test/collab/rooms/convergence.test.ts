@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { seeded, type ConvergencePeer, type EditGenerator } from "../../../../misty-sdk/packages/sdk/src/convergence.fixture.js";
-import { richTextEdits } from "../../../../misty-sdk/packages/sdk/src/text/tiptap_edits.fixture.js";
+import { seeded, type ConvergencePeer, type EditGenerator } from "../../../../misty/packages/sdk/src/convergence.fixture.js";
+import { richTextEdits } from "../../../../misty/packages/sdk/src/text/tiptap_edits.fixture.js";
 import type { Person } from "../harness/global_setup.js";
 import type { Client } from "../harness/sdk.js";
 import { suite } from "../harness/suite.js";

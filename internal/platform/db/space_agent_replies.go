@@ -30,9 +30,27 @@ type AgentReplyInput struct {
 }
 
 func markAgentSender(out *SpaceMessage) {
+	ownerName := out.SenderName
 	out.SenderKind = "agent"
-	out.SenderName = out.Agent.Name
-	out.Sender = SpaceMessageSender{Kind: "agent", AgentID: out.Agent.AgentID, RunByUserID: out.SenderUserID, DisplayName: out.Agent.Name}
+	if out.Agent != nil {
+		out.SenderAgentID = out.Agent.AgentID
+		out.SenderName = out.Agent.Name
+		out.Sender = SpaceMessageSender{
+			Kind:        "agent",
+			AgentID:     out.Agent.AgentID,
+			RunByUserID: out.SenderUserID,
+			RunByName:   ownerName,
+			DisplayName: out.Agent.Name,
+		}
+		return
+	}
+	out.Sender = SpaceMessageSender{
+		Kind:        "agent",
+		AgentID:     out.SenderAgentID,
+		RunByUserID: out.SenderUserID,
+		RunByName:   ownerName,
+		DisplayName: out.SenderName,
+	}
 }
 
 func validAgentReplyContent(content []MessageSpan) bool {
@@ -71,7 +89,26 @@ func requireAgentMentionTx(ctx context.Context, tx *sql.Tx, userID, spaceID, age
 	return nil
 }
 
+func requireAgentOwnerTx(ctx context.Context, tx *sql.Tx, userID, spaceID, agentID string) error {
+	var owner string
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(owner_user_id,'') FROM space_agents WHERE space_id=$1 AND agent_id=$2`,
+		spaceID, agentID).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrSpaceInvalid
+	}
+	if err != nil {
+		return err
+	}
+	if owner == "" || owner != userID {
+		return ErrSpaceForbidden
+	}
+	return nil
+}
+
 func agentAuthorTx(ctx context.Context, tx *sql.Tx, userID, spaceID, agentID string) (*MessageAgentAuthor, error) {
+	if err := requireAgentOwnerTx(ctx, tx, userID, spaceID, agentID); err != nil {
+		return nil, err
+	}
 	if err := requireAgentMentionTx(ctx, tx, userID, spaceID, agentID); err != nil {
 		return nil, err
 	}
@@ -82,8 +119,8 @@ func agentAuthorTx(ctx context.Context, tx *sql.Tx, userID, spaceID, agentID str
 	}
 	author := &MessageAgentAuthor{AgentID: agentID, Steps: []string{}}
 	var avatar []byte
-	err := tx.QueryRowContext(ctx, `SELECT agent_name,icon,avatar FROM space_agents WHERE space_id=$1 AND agent_id=$2`,
-		spaceID, agentID).Scan(&author.Name, &author.Icon, &avatar)
+	err := tx.QueryRowContext(ctx, `SELECT agent_name,icon,avatar FROM space_agents WHERE space_id=$1 AND agent_id=$2 AND owner_user_id=$3`,
+		spaceID, agentID, userID).Scan(&author.Name, &author.Icon, &avatar)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSpaceInvalid
 	}
@@ -213,9 +250,9 @@ func persistAgentReplyTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conve
 		}
 		raw, _ := json.Marshal(input.Content)
 		authorRaw, _ := json.Marshal(author)
-		if err := tx.QueryRowContext(ctx, `INSERT INTO space_messages(id,space_id,conversation_id,sender_user_id,content,artifact_ids,reply_to_message_id,thread_root_id,expires_at,client_nonce,agent_author)
-			VALUES($1,$2,NULLIF($3,''),$4,$5,'{}',$6,NULLIF($7,''),NULL,NULLIF($8,''),$9) RETURNING seq,created_at`,
-			out.ID, spaceID, conversationID, userID, raw, input.ReplyToMessageID, threadRootID, input.ClientNonce, authorRaw).Scan(&out.Seq, &out.CreatedAt); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO space_messages(id,space_id,conversation_id,sender_user_id,sender_kind,sender_agent_id,content,artifact_ids,reply_to_message_id,thread_root_id,expires_at,client_nonce,agent_author)
+			VALUES($1,$2,NULLIF($3,''),$4,'agent',$5,$6,'{}',$7,NULLIF($8,''),NULL,NULLIF($9,''),$10) RETURNING seq,created_at`,
+			out.ID, spaceID, conversationID, userID, author.AgentID, raw, input.ReplyToMessageID, threadRootID, input.ClientNonce, authorRaw).Scan(&out.Seq, &out.CreatedAt); err != nil {
 			return err
 		}
 		if conversationID != "" {
@@ -223,7 +260,7 @@ func persistAgentReplyTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conve
 				return err
 			}
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT avatar_version,avatar_decoration FROM users WHERE id=$1`, userID).Scan(&out.SenderAvatarVersion, &out.SenderAvatarDecoration); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT username,avatar_version,avatar_decoration FROM users WHERE id=$1`, userID).Scan(&out.SenderName, &out.SenderAvatarVersion, &out.SenderAvatarDecoration); err != nil {
 			return err
 		}
 		markAgentSender(out)

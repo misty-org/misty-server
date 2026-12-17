@@ -110,6 +110,7 @@ type SpaceMessage struct {
 	SenderAvatarVersion    int64                  `json:"sender_avatar_version,omitempty"`
 	SenderAvatarDecoration avatars.Decoration     `json:"sender_avatar_decoration"`
 	SenderKind             string                 `json:"sender_kind"`
+	SenderAgentID          string                 `json:"sender_agent_id,omitempty"`
 	Sender                 SpaceMessageSender     `json:"sender"`
 	Content                []MessageSpan          `json:"content"`
 	ArtifactIDs            []string               `json:"-"`
@@ -138,6 +139,7 @@ type SpaceMessageSender struct {
 	Kind             string             `json:"kind"`
 	AgentID          string             `json:"agent_id,omitempty"`
 	RunByUserID      string             `json:"run_by_user_id,omitempty"`
+	RunByName        string             `json:"run_by_name,omitempty"`
 	UserID           string             `json:"user_id,omitempty"`
 	DisplayName      string             `json:"display_name"`
 	AvatarVersion    int64              `json:"avatar_version,omitempty"`

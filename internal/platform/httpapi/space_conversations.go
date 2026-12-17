@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/platform/db"
@@ -179,13 +180,16 @@ func (s *SpacesService) ConversationMessages() http.HandlerFunc {
 			ThreadRootID     string           `json:"thread_root_id"`
 			ClientNonce      string           `json:"client_nonce"`
 			InputModality    string           `json:"input_modality"`
+			SenderAgentID    string           `json:"sender_agent_id"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
 		var message *db.SpaceMessage
 		var err error
-		if body.ThreadRootID != "" {
+		if strings.TrimSpace(body.SenderAgentID) != "" {
+			message, _, err = s.database.CreateBadgedAgentMessage(r.Context(), userID, spaceID, conversationID, body.SenderAgentID, body.Content, body.ArtifactIDs, body.AttachmentIDs, body.ReplyToMessageID, body.ThreadRootID, body.ClientNonce)
+		} else if body.ThreadRootID != "" {
 			message, _, err = s.database.CreateSpaceThreadReplyWithClientNonce(r.Context(), userID, spaceID, conversationID, body.Content, body.ArtifactIDs, body.AttachmentIDs, body.ThreadRootID, body.ClientNonce)
 		} else {
 			message, _, err = s.database.CreateSpaceConversationMessageWithReferencesAndClientNonce(r.Context(), userID, spaceID, conversationID, body.Content, body.ArtifactIDs, body.AttachmentIDs, body.ReplyToMessageID, body.ClientNonce)

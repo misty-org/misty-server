@@ -239,7 +239,7 @@ func (db *Database) MentionAgent(ctx context.Context, user, space, channel, anch
 			}
 			res, err = tx.ExecContext(ctx, `INSERT INTO space_agent_environments(thread_id,agent_id,agent_revision,revision,enabled,audience_digest,reviewed_by)
  SELECT $1,agent_id,revision,1,true,$2,$3 FROM space_agents
- WHERE space_id=$4 AND agent_id=$5 AND visibility='public' AND engine_id='claude'`, out.ThreadID, agentDigest(readers), user, space, in.AgentID)
+ WHERE space_id=$4 AND agent_id=$5 AND owner_user_id=$3 AND engine_id IN ('claude','codex','gemini','grok','agy')`, out.ThreadID, agentDigest(readers), user, space, in.AgentID)
 			if err != nil {
 				return err
 			}

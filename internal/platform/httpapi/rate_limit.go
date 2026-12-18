@@ -95,9 +95,16 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"POST /spaces/{spaceID}/dictation/token":                 {Limit: 24, Window: time.Minute},
 			"POST /webhooks/{webhookID}":                             {Limit: 60, Window: time.Minute},
 			"GET /guest":                                             {Limit: 30, Window: time.Minute},
+			"GET /public/p/{slug}":                                   {Limit: 60, Window: time.Minute},
 			"POST /guest/session":                                    {Limit: 40, Window: time.Minute},
 			"GET /guest/threads/{token}":                             {Limit: 30, Window: time.Minute},
 			"POST /guest/threads/{token}":                            {Limit: 10, Window: time.Minute},
+			"POST /spaces/{spaceID}/artifacts/{artifactID}/publications": {
+				Limit: 20, Window: time.Minute,
+			},
+			"DELETE /spaces/{spaceID}/artifacts/{artifactID}/publications/{slug}": {
+				Limit: 30, Window: time.Minute,
+			},
 			"GET /oauth/authorize":                                   {Limit: 20, Window: time.Minute},
 			"POST /oauth/finish":                                     {Limit: 30, Window: time.Minute},
 			"POST /me/mcp/review":                                    {Limit: 20, Window: time.Minute},

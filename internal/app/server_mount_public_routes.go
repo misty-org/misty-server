@@ -67,6 +67,7 @@ func (s *Server) mountPublicFeatureRoutes(prefix string, deps *mountDeps) {
 	}
 	if s.Artifacts != nil {
 		s.mountArtifactRoutes(prefix, s.Artifacts)
+		s.Router.Get("/public/p/{slug}", s.Artifacts.ServePublicArtifact())
 	}
 	s.mountAgentMailRoutes(prefix, api.NewAgentMailService(s.Database))
 	s.Router.Post(prefix+"/webhooks/{webhookID}", api.InboundWebhook(s.Database))

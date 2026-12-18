@@ -14,6 +14,7 @@ DELETE /v1/me/sessions/{sessionID}
 DELETE /v1/spaces/{spaceID}
 DELETE /v1/spaces/{spaceID}/agents/{agentID}
 DELETE /v1/spaces/{spaceID}/artifacts/{artifactID}
+DELETE /v1/spaces/{spaceID}/artifacts/{artifactID}/publications/{slug}
 DELETE /v1/spaces/{spaceID}/artifacts/{artifactID}/versions/{version}
 DELETE /v1/spaces/{spaceID}/avatar
 DELETE /v1/spaces/{spaceID}/categories/{categoryID}
@@ -68,6 +69,7 @@ GET /operator/v1/accounts/{id}
 GET /operator/v1/accounts/{id}/usage
 GET /operator/v1/agent-runs/health
 GET /operator/v1/spaces/{spaceID}
+GET /public/p/{slug}
 GET /spaces/{spaceID}/mcp
 GET /v1/activity
 GET /v1/auth/device/lookup
@@ -128,6 +130,7 @@ GET /v1/spaces/{spaceID}/agents
 GET /v1/spaces/{spaceID}/artifacts
 GET /v1/spaces/{spaceID}/artifacts/{artifactID}
 GET /v1/spaces/{spaceID}/artifacts/{artifactID}/content
+GET /v1/spaces/{spaceID}/artifacts/{artifactID}/publications
 GET /v1/spaces/{spaceID}/artifacts/{artifactID}/versions
 GET /v1/spaces/{spaceID}/attachments/{attachmentID}/download
 GET /v1/spaces/{spaceID}/avatar
@@ -291,6 +294,7 @@ POST /v1/spaces/{spaceID}/agent-threads/promote
 POST /v1/spaces/{spaceID}/artifacts
 POST /v1/spaces/{spaceID}/artifacts/uploads
 POST /v1/spaces/{spaceID}/artifacts/uploads/{uploadID}/complete
+POST /v1/spaces/{spaceID}/artifacts/{artifactID}/publications
 POST /v1/spaces/{spaceID}/artifacts/{artifactID}/versions
 POST /v1/spaces/{spaceID}/artifacts/{artifactID}/versions/clear
 POST /v1/spaces/{spaceID}/artifacts/{artifactID}/versions/{version}/restore

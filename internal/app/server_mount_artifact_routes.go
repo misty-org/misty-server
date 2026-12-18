@@ -23,4 +23,7 @@ func (s *Server) mountArtifactRoutes(prefix string, artifacts *api.SpaceArtifact
 	s.Router.MethodFunc(http.MethodPost, artifact+"/versions/clear", artifacts.ClearArtifactVersions())
 	s.Router.MethodFunc(http.MethodPost, artifact+"/versions/{version}/restore", artifacts.RestoreArtifactVersion())
 	s.Router.MethodFunc(http.MethodDelete, artifact+"/versions/{version}", artifacts.DeleteArtifactVersion())
+	s.Router.MethodFunc(http.MethodGet, artifact+"/publications", artifacts.ListPublishedArtifacts())
+	s.Router.MethodFunc(http.MethodPost, artifact+"/publications", artifacts.PublishArtifact())
+	s.Router.MethodFunc(http.MethodDelete, artifact+"/publications/{slug}", artifacts.RevokePublishedArtifact())
 }

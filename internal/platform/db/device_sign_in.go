@@ -26,6 +26,7 @@ var (
 
 type DeviceSignIn struct {
 	Name           string
+	Client         string
 	JKT            string
 	State          string
 	ApprovedUserID string
@@ -42,6 +43,13 @@ const (
 )
 
 func (db *Database) CreateDeviceSignIn(ctx context.Context, idHash, name, jkt string) (string, time.Time, error) {
+	return db.CreateDeviceSignInForClient(ctx, idHash, name, jkt, SessionClientCLI)
+}
+
+func (db *Database) CreateDeviceSignInForClient(ctx context.Context, idHash, name, jkt, client string) (string, time.Time, error) {
+	if client == "" {
+		client = SessionClientCLI
+	}
 	for attempt := 0; attempt < 8; attempt++ {
 		code, err := accounts.NewUserCode()
 		if err != nil {
@@ -55,10 +63,10 @@ func (db *Database) CreateDeviceSignIn(ctx context.Context, idHash, name, jkt st
 				WHERE state='pending' AND code_prefix=$1 AND expires_at<=now()`, prefix); err != nil {
 				return err
 			}
-			err := tx.QueryRowContext(ctx, `INSERT INTO device_sign_in_requests(id_hash,name,code_prefix,code_hash,expires_at,dpop_jkt)
-				VALUES($1,$2,$3,$4,now()+make_interval(secs => $5),$6)
+			err := tx.QueryRowContext(ctx, `INSERT INTO device_sign_in_requests(id_hash,name,client,code_prefix,code_hash,expires_at,dpop_jkt)
+				VALUES($1,$2,$3,$4,$5,now()+make_interval(secs => $6),$7)
 				ON CONFLICT (code_prefix) WHERE state='pending' DO NOTHING
-				RETURNING expires_at`, idHash, name, prefix, accounts.HashUserCode(code),
+				RETURNING expires_at`, idHash, name, client, prefix, accounts.HashUserCode(code),
 				accounts.DeviceSignInTTL.Seconds(), jkt).Scan(&expiresAt)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
@@ -81,10 +89,10 @@ func (db *Database) DeviceSignInByID(ctx context.Context, idHash string) (Device
 	found := false
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		var approved sql.NullString
-		err := tx.QueryRowContext(ctx, `SELECT name,
+		err := tx.QueryRowContext(ctx, `SELECT name,client,
 			CASE WHEN state IN ('pending','approved') AND expires_at<=now() THEN 'expired' ELSE state END,
 			approved_user_id,created_at,expires_at,dpop_jkt
-			FROM device_sign_in_requests WHERE id_hash=$1`, idHash).Scan(&out.Name, &out.State, &approved, &out.CreatedAt, &out.ExpiresAt, &out.JKT)
+			FROM device_sign_in_requests WHERE id_hash=$1`, idHash).Scan(&out.Name, &out.Client, &out.State, &approved, &out.CreatedAt, &out.ExpiresAt, &out.JKT)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

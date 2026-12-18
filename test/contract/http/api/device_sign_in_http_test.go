@@ -294,3 +294,73 @@ func TestIntegrationTokenExchangesForAnIntegrationAccessToken(t *testing.T) {
 		t.Fatalf("an unknown token exchanged: %d", bad.StatusCode)
 	}
 }
+
+func TestDeviceSignInMobileClient(t *testing.T) {
+	fixture := newBoundFixture(t)
+	server := deviceSignInServer(fixture.database)
+	defer server.Close()
+	device := testkit.NewProofKey()
+
+	badClient := postJSON(t, server.URL+"/v1/auth/device", "", `{"name":"iPhone","client":"bogus"}`, device)
+	badClient.Body.Close()
+	if badClient.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bogus client = %d, want 400", badClient.StatusCode)
+	}
+
+	resp := postJSON(t, server.URL+"/v1/auth/device", "", `{"name":"iPhone 16","client":"mobile"}`, device)
+	var started struct {
+		ID       string `json:"id"`
+		UserCode string `json:"user_code"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&started); err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /auth/device mobile = %d, %v", resp.StatusCode, err)
+	}
+	resp.Body.Close()
+
+	events := waitForDevice(t, server, started.ID, device)
+	approved := postJSON(t, server.URL+"/v1/auth/device/approve", fixture.access, `{"user_code":"`+started.UserCode+`"}`, fixture.key)
+	approved.Body.Close()
+	if approved.StatusCode != http.StatusNoContent {
+		t.Fatalf("approve = %d", approved.StatusCode)
+	}
+	var event deviceEvent
+	select {
+	case event = <-events:
+	case <-time.After(15 * time.Second):
+		t.Fatal("mobile device never received approval")
+	}
+	if event.name != "approved" {
+		t.Fatalf("event = %#v", event)
+	}
+	sessionID, _ := event.data["session_id"].(string)
+
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/v1/me/sessions", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "DPoP "+fixture.access)
+	req.Header.Set("DPoP", fixture.key.ProofFor(http.MethodGet, req.URL.String(), fixture.access))
+	listed, err := http.DefaultClient.Do(req)
+	if err != nil || listed.StatusCode != http.StatusOK {
+		t.Fatalf("sessions = %v, %v", listed, err)
+	}
+	defer listed.Body.Close()
+	var sessions struct {
+		Sessions []struct {
+			ID     string `json:"id"`
+			Client string `json:"client"`
+		} `json:"sessions"`
+	}
+	if err := json.NewDecoder(listed.Body).Decode(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	foundPhone := false
+	for _, s := range sessions.Sessions {
+		if s.ID == sessionID && s.Client == db.SessionClientPhone {
+			foundPhone = true
+		}
+	}
+	if !foundPhone {
+		t.Fatalf("expected session %s with client=%q in %+v", sessionID, db.SessionClientPhone, sessions.Sessions)
+	}
+}

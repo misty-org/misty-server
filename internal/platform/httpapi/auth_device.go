@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -19,13 +20,24 @@ const deviceSignInKeepalive = 25 * time.Second
 func StartDeviceSignIn(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Name string `json:"name"`
+			Name   string `json:"name"`
+			Client string `json:"client"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
 		name, ok := accounts.NormalizeDeviceName(body.Name)
 		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
+			return
+		}
+		sessionClient := db.SessionClientCLI
+		switch strings.ToLower(strings.TrimSpace(body.Client)) {
+		case "", "cli":
+			sessionClient = db.SessionClientCLI
+		case "mobile":
+			sessionClient = db.SessionClientPhone
+		default:
 			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
 			return
 		}
@@ -38,7 +50,7 @@ func StartDeviceSignIn(database *db.Database) http.HandlerFunc {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "internal_error"})
 			return
 		}
-		code, _, err := database.CreateDeviceSignIn(r.Context(), accounts.HashDeviceSignInID(id), name, proof.JKT)
+		code, _, err := database.CreateDeviceSignInForClient(r.Context(), accounts.HashDeviceSignInID(id), name, proof.JKT, sessionClient)
 		if err != nil {
 			log.Printf("device sign-in: %v", err)
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "unavailable"})
@@ -238,8 +250,12 @@ func deliverDeviceSession(r *http.Request, database *db.Database, idHash string,
 	if platform == "web" {
 		platform = ""
 	}
+	sessionClient := request.Client
+	if sessionClient == "" {
+		sessionClient = db.SessionClientCLI
+	}
 	session := db.NewSession{SessionHash: security.HashToken(sid), RefreshHash: security.HashToken(refresh),
-		UserID: request.ApprovedUserID, JKT: request.JKT, Client: db.SessionClientCLI, Platform: platform,
+		UserID: request.ApprovedUserID, JKT: request.JKT, Client: sessionClient, Platform: platform,
 		AppVersion: sessionAppVersionFor(r), Expires: absolute}
 	outcome, err := database.CompleteDeviceSignIn(r.Context(), idHash, session, signInAlerts())
 	if err != nil {

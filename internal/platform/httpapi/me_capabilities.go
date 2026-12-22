@@ -10,9 +10,6 @@ const ServerIDHeader = "X-Misty-Server-Id"
 
 var defaultServerCapabilities = []string{
 	"owner_sync",
-	"encrypted_personal_vault",
-	"device_keys",
-	"recovery_bundle",
 	"owner_runs",
 	"owner_bots",
 }

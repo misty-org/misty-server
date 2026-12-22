@@ -3,7 +3,6 @@ DELETE /v1/me/agent-sessions/{sessionID}
 DELETE /v1/me/avatar
 DELETE /v1/me/banner
 DELETE /v1/me/devices/{deviceID}
-DELETE /v1/me/encrypted-blobs
 DELETE /v1/me/memory/{memoryID}
 DELETE /v1/me/second-factor
 DELETE /v1/me/sessions/current/push
@@ -62,15 +61,11 @@ GET /v1/me/bots/{botID}/delegations
 GET /v1/me/bots/{botID}/mentions
 GET /v1/me/bots/{botID}/schedules
 GET /v1/me/capabilities
-GET /v1/me/device-keys
 GET /v1/me/devices
-GET /v1/me/encrypted-blobs
-GET /v1/me/encrypted-blobs/{blobID}
 GET /v1/me/events
 GET /v1/me/invite-code
 GET /v1/me/memory
 GET /v1/me/notices
-GET /v1/me/recovery-bundle
 GET /v1/me/runs/{runID}/events
 GET /v1/me/sessions
 GET /v1/me/settings
@@ -180,7 +175,6 @@ POST /v1/me/account-proof
 POST /v1/me/bots/{botID}/mentions/{mentionID}/publish
 POST /v1/me/bots/{botID}/schedules/{scheduleID}/claim
 POST /v1/me/deletion
-POST /v1/me/devices/{deviceID}/revoke
 POST /v1/me/export
 POST /v1/me/memory
 POST /v1/me/notices/{noticeID}/seen
@@ -250,11 +244,8 @@ PUT /v1/me/banner
 PUT /v1/me/bots
 PUT /v1/me/bots/{botID}/delegations
 PUT /v1/me/bots/{botID}/schedules
-PUT /v1/me/device-keys
 PUT /v1/me/devices/{deviceID}/main
-PUT /v1/me/encrypted-blobs
 PUT /v1/me/password
-PUT /v1/me/recovery-bundle
 PUT /v1/me/sessions/current/push
 PUT /v1/me/sessions/current/push/activities/{threadID}
 PUT /v1/me/sessions/current/push/filter

@@ -124,13 +124,6 @@ func (db *Database) RemoveAccountDevice(ctx context.Context, userID, deviceID st
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE account_device_keys
-			SET revoked_at = COALESCE(revoked_at, now())
-			WHERE user_id = $1 AND device_id = $2
-		`, userID, deviceID); err != nil {
-			return err
-		}
 		removed.SignedOut, err = signOutAccountSessionTx(ctx, tx, userID, removed.SessionID)
 		return err
 	})

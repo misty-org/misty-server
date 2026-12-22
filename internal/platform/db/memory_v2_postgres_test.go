@@ -1,11 +1,6 @@
 package db_test
 
 import (
-	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -13,38 +8,6 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/test/testkit"
 )
-
-func encryptMemoryFixture(t *testing.T, plaintext string) ([]byte, cipher.AEAD) {
-	t.Helper()
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		t.Fatal(err)
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		t.Fatal(err)
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		t.Fatal(err)
-	}
-	return gcm.Seal(nonce, nonce, []byte(plaintext), nil), gcm
-}
-
-func enrollMemoryDevice(t *testing.T, d *db.Database, userID, deviceID string) {
-	t.Helper()
-	if _, err := d.UpsertAccountDeviceKey(t.Context(), userID, db.PutDeviceKeyInput{
-		DeviceID:       deviceID,
-		PublicKeyJWK:   json.RawMessage(`{"kty":"EC","crv":"P-256","x":"aaa","y":"bbb"}`),
-		KeyFingerprint: "fp_" + deviceID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestMemoryV2T25PrivateOwnerIsolationAndLifecycle(t *testing.T) {
 	d := testkit.OpenDatabase(t)
@@ -62,65 +25,36 @@ func TestMemoryV2T25PrivateOwnerIsolationAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	const devAlex = "dev_alex_m25"
-	const devSam = "dev_sam_m25"
-	enrollMemoryDevice(t, d, alex.ID, devAlex)
-	enrollMemoryDevice(t, d, sam.ID, devSam)
-
-	const secretText = "PRIVATE_MARKER_7712: prefer concise diffs"
-	ct, gcm := encryptMemoryFixture(t, secretText)
-	blob, err := d.PutEncryptedPersonalBlob(ctx, alex.ID, devAlex, db.PutEncryptedBlobInput{
-		ID:              "blob_mem_25",
-		Kind:            "memory",
-		ObjectID:        "omem_25",
-		AADMetadata:     json.RawMessage(`{"visibility":"private"}`),
-		Ciphertext:      ct,
-		WrappedKeysJSON: json.RawMessage(`{"dev_alex_m25":"wk1"}`),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	item, created, err := d.CreateOwnerMemoryItem(ctx, alex.ID, devAlex, db.CreateOwnerMemoryItemInput{
+	const text = "Prefer concise diffs"
+	item, created, err := d.CreateOwnerMemoryItem(ctx, alex.ID, db.CreateOwnerMemoryItemInput{
 		ID:        "omem_25",
-		BlobID:    blob.ID,
+		Title:     "Review style",
+		Body:      text,
 		SourceRef: "chat:local:turn-1",
 	})
 	if err != nil || !created || item.Visibility != "private" || item.ServerID != "srv_mem_s1" {
 		t.Fatalf("CreateOwnerMemoryItem = (%+v, %v, %v)", item, created, err)
 	}
 
-	// Owner recalls active private memory and decrypts.
-	listed, err := d.ListOwnerMemoryItems(ctx, alex.ID, devAlex, db.ListOwnerMemoryFilter{})
-	if err != nil || len(listed) != 1 || listed[0].ID != "omem_25" {
+	// Owner recalls active private memory as plain text.
+	listed, err := d.ListOwnerMemoryItems(ctx, alex.ID, db.ListOwnerMemoryFilter{})
+	if err != nil || len(listed) != 1 || listed[0].ID != "omem_25" || listed[0].Body != text {
 		t.Fatalf("Alex ListOwnerMemoryItems = (%+v, %v)", listed, err)
 	}
-	readBlob, err := d.GetEncryptedPersonalBlob(ctx, alex.ID, devAlex, listed[0].BlobID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain, err := gcm.Open(nil, readBlob.Ciphertext[:gcm.NonceSize()], readBlob.Ciphertext[gcm.NonceSize():], nil)
-	if err != nil || string(plain) != secretText {
-		t.Fatalf("decrypted = (%q, %v)", string(plain), err)
-	}
-	if bytes.Contains(readBlob.Ciphertext, []byte("PRIVATE_MARKER_7712")) {
-		t.Fatal("plaintext leaked into ciphertext")
-	}
-
 	// Sam gets nothing and cannot fetch Alex's item.
-	samList, err := d.ListOwnerMemoryItems(ctx, sam.ID, devSam, db.ListOwnerMemoryFilter{})
+	samList, err := d.ListOwnerMemoryItems(ctx, sam.ID, db.ListOwnerMemoryFilter{})
 	if err != nil || len(samList) != 0 {
 		t.Fatalf("Sam ListOwnerMemoryItems = (%d, %v), want 0", len(samList), err)
 	}
-	if _, err := d.GetOwnerMemoryItem(ctx, sam.ID, devSam, "omem_25"); !errors.Is(err, db.ErrVaultNotFound) {
-		t.Fatalf("Sam GetOwnerMemoryItem err = %v, want ErrVaultNotFound", err)
+	if _, err := d.GetOwnerMemoryItem(ctx, sam.ID, "omem_25"); !errors.Is(err, db.ErrMemoryNotFound) {
+		t.Fatalf("Sam GetOwnerMemoryItem err = %v, want ErrMemoryNotFound", err)
 	}
 
 	// Server S2 gets nothing for Alex.
 	if err := d.SetServerIDForTesting(ctx, "srv_mem_s2"); err != nil {
 		t.Fatal(err)
 	}
-	s2List, err := d.ListOwnerMemoryItems(ctx, alex.ID, devAlex, db.ListOwnerMemoryFilter{})
+	s2List, err := d.ListOwnerMemoryItems(ctx, alex.ID, db.ListOwnerMemoryFilter{})
 	if err != nil || len(s2List) != 0 {
 		t.Fatalf("S2 ListOwnerMemoryItems = (%d, %v), want 0", len(s2List), err)
 	}
@@ -130,26 +64,26 @@ func TestMemoryV2T25PrivateOwnerIsolationAndLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	past := time.Now().UTC().Add(-time.Minute)
-	if _, err := d.UpdateOwnerMemoryItem(ctx, alex.ID, devAlex, "omem_25", db.UpdateOwnerMemoryItemInput{
+	if _, err := d.UpdateOwnerMemoryItem(ctx, alex.ID, "omem_25", db.UpdateOwnerMemoryItemInput{
 		ExpiresAt:        &past,
 		ExpectedRevision: 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	activeAfterExpiry, err := d.ListOwnerMemoryItems(ctx, alex.ID, devAlex, db.ListOwnerMemoryFilter{})
+	activeAfterExpiry, err := d.ListOwnerMemoryItems(ctx, alex.ID, db.ListOwnerMemoryFilter{})
 	if err != nil || len(activeAfterExpiry) != 0 {
 		t.Fatalf("expired item should be excluded by default, got %d", len(activeAfterExpiry))
 	}
-	if _, err := d.UpdateOwnerMemoryItem(ctx, alex.ID, devAlex, "omem_25", db.UpdateOwnerMemoryItemInput{
+	if _, err := d.UpdateOwnerMemoryItem(ctx, alex.ID, "omem_25", db.UpdateOwnerMemoryItemInput{
 		ClearExpiresAt:   true,
 		ExpectedRevision: 2,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.DeleteOwnerMemoryItem(ctx, alex.ID, devAlex, "omem_25"); err != nil {
+	if _, err := d.DeleteOwnerMemoryItem(ctx, alex.ID, "omem_25"); err != nil {
 		t.Fatal(err)
 	}
-	activeAfterDelete, err := d.ListOwnerMemoryItems(ctx, alex.ID, devAlex, db.ListOwnerMemoryFilter{})
+	activeAfterDelete, err := d.ListOwnerMemoryItems(ctx, alex.ID, db.ListOwnerMemoryFilter{})
 	if err != nil || len(activeAfterDelete) != 0 {
 		t.Fatalf("deleted item should be excluded by default, got %d", len(activeAfterDelete))
 	}
@@ -267,37 +201,25 @@ func TestMemoryV2T28ImportIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const devAlex = "dev_alex_m28"
-	enrollMemoryDevice(t, d, alex.ID, devAlex)
-
-	ct, _ := encryptMemoryFixture(t, "# Workspace notes\n\nImported once.")
-	blob, err := d.PutEncryptedPersonalBlob(ctx, alex.ID, devAlex, db.PutEncryptedBlobInput{
-		ID:              "blob_import_28",
-		Kind:            "memory",
-		ObjectID:        "import_ws1_notes",
-		Ciphertext:      ct,
-		WrappedKeysJSON: json.RawMessage(`{"dev_alex_m28":"wk"}`),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	// Duplicate source_ref import creates exactly 1 record.
-	first, created1, err := d.CreateOwnerMemoryItem(ctx, alex.ID, devAlex, db.CreateOwnerMemoryItemInput{
-		BlobID:    blob.ID,
+	first, created1, err := d.CreateOwnerMemoryItem(ctx, alex.ID, db.CreateOwnerMemoryItemInput{
+		Title:     "notes.md",
+		Body:      "# Workspace notes\n\nImported once.",
 		SourceRef: "workspace:ws1:.misty/memory/notes.md",
 	})
 	if err != nil || !created1 {
 		t.Fatalf("first import = (%+v, %v, %v)", first, created1, err)
 	}
-	second, created2, err := d.CreateOwnerMemoryItem(ctx, alex.ID, devAlex, db.CreateOwnerMemoryItemInput{
-		BlobID:    blob.ID,
+	second, created2, err := d.CreateOwnerMemoryItem(ctx, alex.ID, db.CreateOwnerMemoryItemInput{
+		Title:     "notes.md",
+		Body:      "# Workspace notes\n\nImported once.",
 		SourceRef: "workspace:ws1:.misty/memory/notes.md",
 	})
 	if err != nil || created2 || second.ID != first.ID {
 		t.Fatalf("duplicate import = (%+v, %v, %v), want existing %s", second, created2, err, first.ID)
 	}
-	items, err := d.ListOwnerMemoryItems(ctx, alex.ID, devAlex, db.ListOwnerMemoryFilter{})
+	items, err := d.ListOwnerMemoryItems(ctx, alex.ID, db.ListOwnerMemoryFilter{})
 	if err != nil || len(items) != 1 {
 		t.Fatalf("expected 1 deduplicated item, got %d (%v)", len(items), err)
 	}

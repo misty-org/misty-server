@@ -2,20 +2,8 @@ package app
 
 import api "github.com/misty-org/misty-server/internal/platform/httpapi"
 
-func (s *Server) mountOwnerSyncAndVaultRoutes(prefix string) {
+func (s *Server) mountOwnerRoutes(prefix string) {
 	s.Router.Get(prefix+"/me/capabilities", api.GetCapabilities(s.Database))
-
-	s.Router.Get(prefix+"/me/device-keys", api.ListDeviceKeys(s.Database))
-	s.Router.Put(prefix+"/me/device-keys", api.PutDeviceKey(s.Database))
-	s.Router.Post(prefix+"/me/devices/{deviceID}/revoke", api.RevokeDevice(s.Database, s.Realtime))
-
-	s.Router.Get(prefix+"/me/recovery-bundle", api.GetRecoveryBundle(s.Database))
-	s.Router.Put(prefix+"/me/recovery-bundle", api.PutRecoveryBundle(s.Database))
-
-	s.Router.Get(prefix+"/me/encrypted-blobs", api.ListEncryptedBlobs(s.Database))
-	s.Router.Put(prefix+"/me/encrypted-blobs", api.PutEncryptedBlob(s.Database))
-	s.Router.Delete(prefix+"/me/encrypted-blobs", api.DeleteEncryptedBlob(s.Database))
-	s.Router.Get(prefix+"/me/encrypted-blobs/{blobID}", api.GetEncryptedBlob(s.Database))
 
 	s.Router.Get(prefix+"/me/memory", api.ListOwnerMemory(s.Database))
 	s.Router.Post(prefix+"/me/memory", api.CreateOwnerMemory(s.Database))

@@ -10,11 +10,21 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	maxOwnerMemoryTitle = 200
+	maxOwnerMemoryBody  = 64 << 10
+)
+
+func validOwnerMemoryText(title, body string) bool {
+	return title != "" && body != "" && len(title) <= maxOwnerMemoryTitle && len(body) <= maxOwnerMemoryBody
+}
+
 type OwnerMemoryItem struct {
 	ID           string     `json:"id"`
 	ServerID     string     `json:"server_id"`
 	OwnerUserID  string     `json:"owner_user_id"`
-	BlobID       string     `json:"blob_id"`
+	Title        string     `json:"title"`
+	Body         string     `json:"body"`
 	Visibility   string     `json:"visibility"`
 	SourceRef    string     `json:"source_ref"`
 	Revision     int64      `json:"revision"`
@@ -27,13 +37,15 @@ type OwnerMemoryItem struct {
 
 type CreateOwnerMemoryItemInput struct {
 	ID        string
-	BlobID    string
+	Title     string
+	Body      string
 	SourceRef string
 	ExpiresAt *time.Time
 }
 
 type UpdateOwnerMemoryItemInput struct {
-	BlobID           *string
+	Title            *string
+	Body             *string
 	SupersededBy     *string
 	ExpiresAt        *time.Time
 	ClearExpiresAt   bool
@@ -55,7 +67,7 @@ func scanOwnerMemoryItem(scanner interface{ Scan(...any) error }) (*OwnerMemoryI
 		deletedAt    sql.NullTime
 	)
 	if err := scanner.Scan(
-		&item.ID, &item.ServerID, &item.OwnerUserID, &item.BlobID, &item.Visibility,
+		&item.ID, &item.ServerID, &item.OwnerUserID, &item.Title, &item.Body, &item.Visibility,
 		&item.SourceRef, &item.Revision, &supersededBy, &expiresAt, &deletedAt,
 		&item.CreatedAt, &item.UpdatedAt,
 	); err != nil {
@@ -76,31 +88,16 @@ func scanOwnerMemoryItem(scanner interface{ Scan(...any) error }) (*OwnerMemoryI
 	return &item, nil
 }
 
-func requireOwnerMemoryBlobTx(ctx context.Context, tx *sql.Tx, userID, serverID, blobID string) error {
-	var exists int
-	err := tx.QueryRowContext(ctx, `
-		SELECT 1 FROM encrypted_personal_blobs
-		WHERE id = $1 AND owner_user_id = $2 AND server_id = $3 AND kind = 'memory' AND deleted_at IS NULL
-	`, blobID, userID, serverID).Scan(&exists)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrVaultNotFound
-	}
-	return err
-}
-
-func (db *Database) ListOwnerMemoryItems(ctx context.Context, userID, deviceID string, filter ListOwnerMemoryFilter) ([]OwnerMemoryItem, error) {
+func (db *Database) ListOwnerMemoryItems(ctx context.Context, userID string, filter ListOwnerMemoryFilter) ([]OwnerMemoryItem, error) {
 	out := []OwnerMemoryItem{}
 	sourceRef := strings.TrimSpace(filter.SourceRef)
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		if err := requireActiveDeviceKeyTx(ctx, tx, userID, deviceID); err != nil {
-			return err
-		}
 		serverID, err := getOrInitServerIDTx(ctx, tx)
 		if err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, server_id, owner_user_id, blob_id, visibility, source_ref,
+			SELECT id, server_id, owner_user_id, title, body, visibility, source_ref,
 			       revision, superseded_by, expires_at, deleted_at, created_at, updated_at
 			FROM owner_memory_items
 			WHERE owner_user_id = $1
@@ -127,29 +124,26 @@ func (db *Database) ListOwnerMemoryItems(ctx context.Context, userID, deviceID s
 	return out, err
 }
 
-func (db *Database) GetOwnerMemoryItem(ctx context.Context, userID, deviceID, memoryID string) (*OwnerMemoryItem, error) {
+func (db *Database) GetOwnerMemoryItem(ctx context.Context, userID, memoryID string) (*OwnerMemoryItem, error) {
 	memoryID = strings.TrimSpace(memoryID)
 	if memoryID == "" {
-		return nil, ErrVaultInvalid
+		return nil, ErrMemoryInvalid
 	}
 	var out *OwnerMemoryItem
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		if err := requireActiveDeviceKeyTx(ctx, tx, userID, deviceID); err != nil {
-			return err
-		}
 		serverID, err := getOrInitServerIDTx(ctx, tx)
 		if err != nil {
 			return err
 		}
 		row := tx.QueryRowContext(ctx, `
-			SELECT id, server_id, owner_user_id, blob_id, visibility, source_ref,
+			SELECT id, server_id, owner_user_id, title, body, visibility, source_ref,
 			       revision, superseded_by, expires_at, deleted_at, created_at, updated_at
 			FROM owner_memory_items
 			WHERE id = $1 AND owner_user_id = $2 AND server_id = $3 AND deleted_at IS NULL
 		`, memoryID, userID, serverID)
 		item, err := scanOwnerMemoryItem(row)
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrVaultNotFound
+			return ErrMemoryNotFound
 		}
 		if err != nil {
 			return err
@@ -160,12 +154,13 @@ func (db *Database) GetOwnerMemoryItem(ctx context.Context, userID, deviceID, me
 	return out, err
 }
 
-func (db *Database) CreateOwnerMemoryItem(ctx context.Context, userID, deviceID string, in CreateOwnerMemoryItemInput) (*OwnerMemoryItem, bool, error) {
-	blobID := strings.TrimSpace(in.BlobID)
+func (db *Database) CreateOwnerMemoryItem(ctx context.Context, userID string, in CreateOwnerMemoryItemInput) (*OwnerMemoryItem, bool, error) {
+	title := strings.TrimSpace(in.Title)
+	body := strings.TrimSpace(in.Body)
 	sourceRef := strings.TrimSpace(in.SourceRef)
 	id := strings.TrimSpace(in.ID)
-	if blobID == "" || len(blobID) > 128 || len(id) > 128 || len(sourceRef) > 512 {
-		return nil, false, ErrVaultInvalid
+	if !validOwnerMemoryText(title, body) || len(id) > 128 || len(sourceRef) > 512 {
+		return nil, false, ErrMemoryInvalid
 	}
 	if id == "" {
 		id = "omem_" + uuid.NewString()
@@ -176,19 +171,13 @@ func (db *Database) CreateOwnerMemoryItem(ctx context.Context, userID, deviceID 
 		created bool
 	)
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		if err := requireActiveDeviceKeyTx(ctx, tx, userID, deviceID); err != nil {
-			return err
-		}
 		serverID, err := getOrInitServerIDTx(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if err := requireOwnerMemoryBlobTx(ctx, tx, userID, serverID, blobID); err != nil {
-			return err
-		}
 		if sourceRef != "" {
 			existingRow := tx.QueryRowContext(ctx, `
-				SELECT id, server_id, owner_user_id, blob_id, visibility, source_ref,
+				SELECT id, server_id, owner_user_id, title, body, visibility, source_ref,
 				       revision, superseded_by, expires_at, deleted_at, created_at, updated_at
 				FROM owner_memory_items
 				WHERE owner_user_id = $1
@@ -216,17 +205,17 @@ func (db *Database) CreateOwnerMemoryItem(ctx context.Context, userID, deviceID 
 		}
 		row := tx.QueryRowContext(ctx, `
 			INSERT INTO owner_memory_items (
-				id, server_id, owner_user_id, blob_id, visibility, source_ref, revision, expires_at
+				id, server_id, owner_user_id, title, body, visibility, source_ref, revision, expires_at
 			)
-			VALUES ($1, $2, $3, $4, 'private', $5, 1, $6)
+			VALUES ($1, $2, $3, $4, $5, 'private', $6, 1, $7)
 			ON CONFLICT (id) DO NOTHING
-			RETURNING id, server_id, owner_user_id, blob_id, visibility, source_ref,
+			RETURNING id, server_id, owner_user_id, title, body, visibility, source_ref,
 			          revision, superseded_by, expires_at, deleted_at, created_at, updated_at
-		`, id, serverID, userID, blobID, sourceRef, expiresArg)
+		`, id, serverID, userID, title, body, sourceRef, expiresArg)
 		item, scanErr := scanOwnerMemoryItem(row)
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			cur, curErr := scanOwnerMemoryItem(tx.QueryRowContext(ctx, `
-				SELECT id, server_id, owner_user_id, blob_id, visibility, source_ref,
+				SELECT id, server_id, owner_user_id, title, body, visibility, source_ref,
 				       revision, superseded_by, expires_at, deleted_at, created_at, updated_at
 				FROM owner_memory_items WHERE id = $1
 			`, id))
@@ -234,10 +223,10 @@ func (db *Database) CreateOwnerMemoryItem(ctx context.Context, userID, deviceID 
 				return curErr
 			}
 			if cur.OwnerUserID != userID || cur.ServerID != serverID {
-				return ErrVaultForbidden
+				return ErrMemoryConflict
 			}
 			out = cur
-			return ErrVaultConflict
+			return ErrMemoryConflict
 		}
 		if scanErr != nil {
 			return scanErr
@@ -249,47 +238,43 @@ func (db *Database) CreateOwnerMemoryItem(ctx context.Context, userID, deviceID 
 	return out, created, err
 }
 
-func (db *Database) UpdateOwnerMemoryItem(ctx context.Context, userID, deviceID, memoryID string, in UpdateOwnerMemoryItemInput) (*OwnerMemoryItem, error) {
+func (db *Database) UpdateOwnerMemoryItem(ctx context.Context, userID, memoryID string, in UpdateOwnerMemoryItemInput) (*OwnerMemoryItem, error) {
 	memoryID = strings.TrimSpace(memoryID)
 	if memoryID == "" || in.ExpectedRevision < 0 {
-		return nil, ErrVaultInvalid
+		return nil, ErrMemoryInvalid
 	}
 	var out *OwnerMemoryItem
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		if err := requireActiveDeviceKeyTx(ctx, tx, userID, deviceID); err != nil {
-			return err
-		}
 		serverID, err := getOrInitServerIDTx(ctx, tx)
 		if err != nil {
 			return err
 		}
 		cur, err := scanOwnerMemoryItem(tx.QueryRowContext(ctx, `
-			SELECT id, server_id, owner_user_id, blob_id, visibility, source_ref,
+			SELECT id, server_id, owner_user_id, title, body, visibility, source_ref,
 			       revision, superseded_by, expires_at, deleted_at, created_at, updated_at
 			FROM owner_memory_items
 			WHERE id = $1 AND owner_user_id = $2 AND server_id = $3 AND deleted_at IS NULL
 		`, memoryID, userID, serverID))
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrVaultNotFound
+			return ErrMemoryNotFound
 		}
 		if err != nil {
 			return err
 		}
 		if in.ExpectedRevision > 0 && cur.Revision != in.ExpectedRevision {
 			out = cur
-			return ErrVaultConflict
+			return ErrMemoryConflict
 		}
 
-		nextBlobID := cur.BlobID
-		if in.BlobID != nil {
-			trimmed := strings.TrimSpace(*in.BlobID)
-			if trimmed == "" || len(trimmed) > 128 {
-				return ErrVaultInvalid
-			}
-			if err := requireOwnerMemoryBlobTx(ctx, tx, userID, serverID, trimmed); err != nil {
-				return err
-			}
-			nextBlobID = trimmed
+		nextTitle, nextBody := cur.Title, cur.Body
+		if in.Title != nil {
+			nextTitle = strings.TrimSpace(*in.Title)
+		}
+		if in.Body != nil {
+			nextBody = strings.TrimSpace(*in.Body)
+		}
+		if !validOwnerMemoryText(nextTitle, nextBody) {
+			return ErrMemoryInvalid
 		}
 
 		var nextSuperseded any
@@ -302,7 +287,7 @@ func (db *Database) UpdateOwnerMemoryItem(ctx context.Context, userID, deviceID,
 				nextSuperseded = nil
 			} else {
 				if len(trimmed) > 128 {
-					return ErrVaultInvalid
+					return ErrMemoryInvalid
 				}
 				nextSuperseded = trimmed
 			}
@@ -320,19 +305,20 @@ func (db *Database) UpdateOwnerMemoryItem(ctx context.Context, userID, deviceID,
 
 		row := tx.QueryRowContext(ctx, `
 			UPDATE owner_memory_items
-			SET blob_id = $4,
-				superseded_by = $5,
-				expires_at = $6,
+			SET title = $4,
+				body = $5,
+				superseded_by = $6,
+				expires_at = $7,
 				revision = revision + 1,
 				updated_at = now()
-			WHERE id = $1 AND owner_user_id = $2 AND server_id = $3 AND deleted_at IS NULL AND revision = $7
-			RETURNING id, server_id, owner_user_id, blob_id, visibility, source_ref,
+			WHERE id = $1 AND owner_user_id = $2 AND server_id = $3 AND deleted_at IS NULL AND revision = $8
+			RETURNING id, server_id, owner_user_id, title, body, visibility, source_ref,
 			          revision, superseded_by, expires_at, deleted_at, created_at, updated_at
-		`, memoryID, userID, serverID, nextBlobID, nextSuperseded, nextExpires, cur.Revision)
+		`, memoryID, userID, serverID, nextTitle, nextBody, nextSuperseded, nextExpires, cur.Revision)
 		updated, scanErr := scanOwnerMemoryItem(row)
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			out = cur
-			return ErrVaultConflict
+			return ErrMemoryConflict
 		}
 		if scanErr != nil {
 			return scanErr
@@ -343,16 +329,13 @@ func (db *Database) UpdateOwnerMemoryItem(ctx context.Context, userID, deviceID,
 	return out, err
 }
 
-func (db *Database) DeleteOwnerMemoryItem(ctx context.Context, userID, deviceID, memoryID string) (*OwnerMemoryItem, error) {
+func (db *Database) DeleteOwnerMemoryItem(ctx context.Context, userID, memoryID string) (*OwnerMemoryItem, error) {
 	memoryID = strings.TrimSpace(memoryID)
 	if memoryID == "" {
-		return nil, ErrVaultInvalid
+		return nil, ErrMemoryInvalid
 	}
 	var out *OwnerMemoryItem
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		if err := requireActiveDeviceKeyTx(ctx, tx, userID, deviceID); err != nil {
-			return err
-		}
 		serverID, err := getOrInitServerIDTx(ctx, tx)
 		if err != nil {
 			return err
@@ -361,12 +344,12 @@ func (db *Database) DeleteOwnerMemoryItem(ctx context.Context, userID, deviceID,
 			UPDATE owner_memory_items
 			SET deleted_at = now(), revision = revision + 1, updated_at = now()
 			WHERE id = $1 AND owner_user_id = $2 AND server_id = $3 AND deleted_at IS NULL
-			RETURNING id, server_id, owner_user_id, blob_id, visibility, source_ref,
+			RETURNING id, server_id, owner_user_id, title, body, visibility, source_ref,
 			          revision, superseded_by, expires_at, deleted_at, created_at, updated_at
 		`, memoryID, userID, serverID)
 		item, err := scanOwnerMemoryItem(row)
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrVaultNotFound
+			return ErrMemoryNotFound
 		}
 		if err != nil {
 			return err

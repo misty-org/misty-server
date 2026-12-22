@@ -22,8 +22,6 @@ func newMemoryV2TestRouter(t *testing.T, database *db.Database) http.Handler {
 		t.Fatal(err)
 	}
 
-	r.Put("/v1/me/device-keys", PutDeviceKey(database))
-	r.Put("/v1/me/encrypted-blobs", PutEncryptedBlob(database))
 	r.Get("/v1/me/memory", ListOwnerMemory(database))
 	r.Post("/v1/me/memory", CreateOwnerMemory(database))
 	r.Patch("/v1/me/memory/{memoryID}", UpdateOwnerMemory(database))
@@ -58,50 +56,23 @@ func TestMemoryV2HTTPRoutesT25ThroughT28(t *testing.T) {
 	samSess := mintBoundSession(t, database, sam.ID)
 	router := newMemoryV2TestRouter(t, database)
 
-	const devAlex = "dev_alex_http_m"
-	const devSam = "dev_sam_http_m"
-	for _, pair := range []struct {
-		sess testkit.BoundSession
-		dev  string
-	}{{alexSess, devAlex}, {samSess, devSam}} {
-		rec := doOwnerJSON(t, router, pair.sess, "", http.MethodPut, "/v1/me/device-keys", map[string]any{
-			"device_id":       pair.dev,
-			"public_key_jwk":  map[string]string{"kty": "EC", "crv": "P-256"},
-			"key_fingerprint": "fp_" + pair.dev,
-		})
-		if rec.Code != http.StatusOK {
-			t.Fatalf("PUT /v1/me/device-keys = %d (%s)", rec.Code, rec.Body.String())
-		}
-	}
-
-	// Upload private memory encrypted blob for Alex.
-	rec := doOwnerJSON(t, router, alexSess, devAlex, http.MethodPut, "/v1/me/encrypted-blobs", map[string]any{
-		"id":                "blob_http_m1",
-		"kind":              "memory",
-		"object_id":         "omem_http_1",
-		"expected_revision": 0,
-		"ciphertext":        base64.StdEncoding.EncodeToString([]byte("ciphertext-payload")),
-		"wrapped_keys_json": map[string]string{devAlex: "wk1"},
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT /v1/me/encrypted-blobs = %d (%s)", rec.Code, rec.Body.String())
-	}
-
 	// T25 + T28: Create private memory + idempotent duplicate source_ref import.
-	rec = doOwnerJSON(t, router, alexSess, devAlex, http.MethodPost, "/v1/me/memory", map[string]any{
-		"blob_id":    "blob_http_m1",
+	rec := doOwnerJSON(t, router, alexSess, "", http.MethodPost, "/v1/me/memory", map[string]any{
+		"title":      "Notes",
+		"body":       "Prefer concise diffs",
 		"source_ref": "workspace:ws1:notes.md",
 	})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("POST /v1/me/memory = %d (%s), want 201", rec.Code, rec.Body.String())
 	}
 	var created db.OwnerMemoryItem
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Body != "Prefer concise diffs" {
 		t.Fatal(err)
 	}
 
-	rec = doOwnerJSON(t, router, alexSess, devAlex, http.MethodPost, "/v1/me/memory", map[string]any{
-		"blob_id":    "blob_http_m1",
+	rec = doOwnerJSON(t, router, alexSess, "", http.MethodPost, "/v1/me/memory", map[string]any{
+		"title":      "Notes",
+		"body":       "Prefer concise diffs",
 		"source_ref": "workspace:ws1:notes.md",
 	})
 	if rec.Code != http.StatusOK {
@@ -113,7 +84,7 @@ func TestMemoryV2HTTPRoutesT25ThroughT28(t *testing.T) {
 	}
 
 	// Sam sees 0 private memory items.
-	rec = doOwnerJSON(t, router, samSess, devSam, http.MethodGet, "/v1/me/memory", nil)
+	rec = doOwnerJSON(t, router, samSess, "", http.MethodGet, "/v1/me/memory", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("Sam GET /v1/me/memory = %d", rec.Code)
 	}
@@ -125,7 +96,7 @@ func TestMemoryV2HTTPRoutesT25ThroughT28(t *testing.T) {
 	}
 
 	// Soft-delete Alex's private memory item.
-	rec = doOwnerJSON(t, router, alexSess, devAlex, http.MethodDelete, "/v1/me/memory/"+created.ID, nil)
+	rec = doOwnerJSON(t, router, alexSess, "", http.MethodDelete, "/v1/me/memory/"+created.ID, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("DELETE /v1/me/memory/{id} = %d (%s)", rec.Code, rec.Body.String())
 	}

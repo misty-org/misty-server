@@ -20,15 +20,6 @@ func newOwnerSyncTestRouter(database *db.Database) http.Handler {
 	r := chi.NewRouter()
 	r.Use(accounts.SessionMiddleware)
 	r.Get("/v1/me/capabilities", GetCapabilities(database))
-	r.Get("/v1/me/device-keys", ListDeviceKeys(database))
-	r.Put("/v1/me/device-keys", PutDeviceKey(database))
-	r.Post("/v1/me/devices/{deviceID}/revoke", RevokeDevice(database, nil))
-	r.Get("/v1/me/recovery-bundle", GetRecoveryBundle(database))
-	r.Put("/v1/me/recovery-bundle", PutRecoveryBundle(database))
-	r.Get("/v1/me/encrypted-blobs", ListEncryptedBlobs(database))
-	r.Put("/v1/me/encrypted-blobs", PutEncryptedBlob(database))
-	r.Delete("/v1/me/encrypted-blobs", DeleteEncryptedBlob(database))
-	r.Get("/v1/me/encrypted-blobs/{blobID}", GetEncryptedBlob(database))
 	r.Get("/v1/me/workspaces", ListOwnerWorkspaces(database))
 	r.Put("/v1/me/workspaces", PutOwnerWorkspace(database))
 	r.Get("/v1/me/agent-sessions", ListOwnerAgentSessions(database))
@@ -102,7 +93,7 @@ func doOwnerJSON(t *testing.T, h http.Handler, sess testkit.BoundSession, device
 	return rec
 }
 
-func TestOwnerSyncAndVaultHTTPRoutes(t *testing.T) {
+func TestOwnerSyncHTTPRoutes(t *testing.T) {
 	database := testkit.OpenDatabase(t)
 	user, err := database.CreateUserWithUsername("http_owner", "http_owner@example.com", "password123")
 	if err != nil {
@@ -128,63 +119,9 @@ func TestOwnerSyncAndVaultHTTPRoutes(t *testing.T) {
 		t.Fatalf("unexpected capabilities body: %s", rec.Body.String())
 	}
 
-	// 2. Device key enrollment, recovery bundle, encrypted blob upload & revocation.
 	const devA = "dev_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-	rec = doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/device-keys", map[string]any{
-		"device_id":       devA,
-		"public_key_jwk":  map[string]string{"kty": "EC", "crv": "P-256"},
-		"key_fingerprint": "fp_a",
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT /v1/me/device-keys = %d (%s)", rec.Code, rec.Body.String())
-	}
 
-	rec = doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/recovery-bundle", map[string]any{
-		"version":                1,
-		"wrapped_key_ciphertext": base64.StdEncoding.EncodeToString([]byte("wrapped-recovery")),
-		"kdf_params":             map[string]any{"alg": "argon2id"},
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT /v1/me/recovery-bundle = %d (%s)", rec.Code, rec.Body.String())
-	}
-
-	rec = doOwnerJSON(t, router, cookie, devA, http.MethodPut, "/v1/me/encrypted-blobs", map[string]any{
-		"id":                "blob_1",
-		"kind":              "memory",
-		"object_id":         "mem_1",
-		"expected_revision": 0,
-		"aad_metadata":      map[string]string{"v": "1"},
-		"ciphertext":        base64.StdEncoding.EncodeToString([]byte("encrypted-bytes")),
-		"wrapped_keys_json": map[string]string{devA: "wk1"},
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT /v1/me/encrypted-blobs = %d (%s)", rec.Code, rec.Body.String())
-	}
-
-	// Stale revision conflict -> 409.
-	rec = doOwnerJSON(t, router, cookie, devA, http.MethodPut, "/v1/me/encrypted-blobs", map[string]any{
-		"id":                "blob_1",
-		"kind":              "memory",
-		"object_id":         "mem_1",
-		"expected_revision": 0,
-		"ciphertext":        base64.StdEncoding.EncodeToString([]byte("encrypted-bytes-2")),
-		"wrapped_keys_json": map[string]string{devA: "wk2"},
-	})
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("stale PUT /v1/me/encrypted-blobs = %d, want 409", rec.Code)
-	}
-
-	// Revoke device -> immediate 403 on blob read.
-	rec = doOwnerJSON(t, router, cookie, "", http.MethodPost, "/v1/me/devices/"+devA+"/revoke", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST /v1/me/devices/{id}/revoke = %d (%s)", rec.Code, rec.Body.String())
-	}
-	rec = doOwnerJSON(t, router, cookie, devA, http.MethodGet, "/v1/me/encrypted-blobs/blob_1", nil)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("GET revoked blob = %d, want 403", rec.Code)
-	}
-
-	// 3. Workspaces, sessions, idempotent runs, ordered run events, bots, delegations.
+	// 2. Workspaces, sessions, idempotent runs, ordered run events, bots, delegations.
 	rec = doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/workspaces", map[string]any{
 		"id": "ws_1", "device_id": devA, "name": "Orbit", "expected_revision": 0,
 	})

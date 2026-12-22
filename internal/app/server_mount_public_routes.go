@@ -58,7 +58,7 @@ func (s *Server) mountPublicProfileRoutes(prefix string, deps *mountDeps) {
 	s.Router.Put(prefix+"/me/settings", api.UpdateSettings(s.Database))
 	s.Router.Get(prefix+"/me/work-sync", api.GetWorkSync(s.Database))
 	s.Router.Put(prefix+"/me/work-sync", api.PutWorkSync(s.Database))
-	s.mountOwnerSyncAndVaultRoutes(prefix)
+	s.mountOwnerRoutes(prefix)
 	s.Router.Put(prefix+"/me/username", api.UpdateUsername(s.Database))
 	s.Router.Get(prefix+"/me/space-people", api.SpacePeople(s.Database))
 }

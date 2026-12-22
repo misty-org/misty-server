@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { seeded, type ConvergencePeer, type EditGenerator } from "../../../../misty/packages/sdk/src/convergence.fixture.js";
-import { richTextEdits } from "../../../../misty/packages/sdk/src/text/tiptap_edits.fixture.js";
+import { seeded, type ConvergencePeer, type EditGenerator } from "../../../../misty/packages/runtime/src/convergence.fixture.js";
+import { richTextEdits } from "../../../../misty/packages/runtime/src/text/tiptap_edits.fixture.js";
 import type { Person } from "../harness/global_setup.js";
-import type { Client } from "../harness/sdk.js";
+import type { Client } from "../harness/runtime.js";
 import { suite } from "../harness/suite.js";
 import { onDoc, until } from "../harness/wait.js";
 
@@ -15,7 +15,7 @@ interface Member {
 }
 
 describe("file rooms converge through the server", () => {
-  const s = suite("websocket", "Converge");
+  const s = suite("Converge");
 
   const member = (person: Person, index: number, file: string, key: string): Member => {
     const doc = new Y.Doc();

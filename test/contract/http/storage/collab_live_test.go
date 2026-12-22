@@ -1,8 +1,6 @@
 package storage
 
 import (
-	"bufio"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -114,101 +112,6 @@ func TestAWebSocketWithoutAValidTokenIsClosed(t *testing.T) {
 		}
 		if closed.Code != wire.CloseUnauthorized && closed.Code != wire.CloseForbidden {
 			t.Fatalf("%s closed with %d", name, closed.Code)
-		}
-	}
-}
-
-func TestAMemberEditsARoomOverAnEventStream(t *testing.T) {
-	s := apitest.Start(t)
-	service := startCollab(t, s)
-	server := httptest.NewServer(service.Router)
-	defer server.Close()
-	ana, eve := s.Person("ana"), s.Person("eve")
-	space := ana.Space("Studio")
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	open, _ := json.Marshal(map[string]any{"v": 1, "space": space, "key": "board:stream", "token": "dropped"})
-	request, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/collab/stream", strings.NewReader(string(open)))
-	request.Header.Set("Authorization", "Bearer "+accessToken(t, ana))
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" {
-		t.Fatalf("stream = %d %v", response.StatusCode, response.Header)
-	}
-	scanner := bufio.NewScanner(response.Body)
-	lines := func() (string, bool) {
-		if !scanner.Scan() {
-			return "", false
-		}
-		return scanner.Text(), true
-	}
-	var conn string
-	for conn == "" {
-		event, data := readEvent(t, lines)
-		if event == "opened" {
-			var opened struct {
-				Conn string `json:"conn"`
-			}
-			_ = json.Unmarshal([]byte(data), &opened)
-			conn = opened.Conn
-		}
-	}
-	frame := "/v1/collab/stream/" + conn
-	update := wire.UpdateFrame(textUpdate(t, "content", "streamed in")).Data
-	for _, check := range []struct {
-		name, path, token, kind string
-		want                    int
-	}{
-		{"an unknown stream", "/v1/collab/stream/cn_none", accessToken(t, ana), "application/octet-stream", http.StatusNotFound},
-		{"no token", frame, "", "application/octet-stream", http.StatusUnauthorized},
-		{"someone else", frame, accessToken(t, eve), "application/octet-stream", http.StatusForbidden},
-		{"plain text", frame, accessToken(t, ana), "text/plain", http.StatusUnsupportedMediaType},
-		{"the update", frame, accessToken(t, ana), "application/octet-stream", http.StatusNoContent},
-		{"a JSON frame", frame, accessToken(t, ana), "application/json", http.StatusNoContent},
-	} {
-		body := update
-		if check.kind == "application/json" {
-			body = []byte(`{"type":"ping"}`)
-		}
-		if got := collabCall(service, http.MethodPost, check.path, check.token, check.kind, body); got.Code != check.want {
-			t.Errorf("%s = %d %s, want %d", check.name, got.Code, got.Body.String(), check.want)
-		}
-	}
-	eventually(t, "the streamed edit to be readable", func() bool {
-		read := collabCall(service, http.MethodGet, roomPath(space, "board:stream")+"?as=json", accessToken(t, ana), "", nil)
-		return read.Code == http.StatusOK && strings.Contains(read.Body.String(), "streamed in")
-	})
-	cancel()
-}
-
-func TestAnEventStreamNeedsATokenAndAnOpening(t *testing.T) {
-	s := apitest.Start(t)
-	service := startCollab(t, s)
-	server := httptest.NewServer(service.Router)
-	defer server.Close()
-	ana := s.Person("ana")
-	for name, check := range map[string]struct {
-		token, body string
-		want        int
-	}{
-		"no token":        {"", `{}`, http.StatusUnauthorized},
-		"not JSON":        {accessToken(t, ana), `{`, http.StatusBadRequest},
-		"too big to open": {accessToken(t, ana), `{"pad":"` + strings.Repeat("x", 70*1024) + `"}`, http.StatusBadRequest},
-	} {
-		request, _ := http.NewRequest(http.MethodPost, server.URL+"/v1/collab/stream", strings.NewReader(check.body))
-		if check.token != "" {
-			request.Header.Set("Authorization", "Bearer "+check.token)
-		}
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = response.Body.Close()
-		if response.StatusCode != check.want {
-			t.Errorf("%s = %d, want %d", name, response.StatusCode, check.want)
 		}
 	}
 }

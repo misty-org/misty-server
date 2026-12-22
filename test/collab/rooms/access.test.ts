@@ -1,13 +1,13 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { closedWith, textIs } from "../harness/helpers.js";
-import { CLOSE_CODES, VIAS, type Client, type RoomWireOptions } from "../harness/sdk.js";
+import { CLOSE_CODES, type Client, type RoomWireOptions } from "../harness/runtime.js";
 import { suite } from "../harness/suite.js";
 import { pause, until } from "../harness/wait.js";
 import { call, database, world } from "../harness/world.js";
 
-describe.each(VIAS)("admission over %s", (via) => {
-  const s = suite(via, "Access");
+describe("admission", () => {
+  const s = suite("Access");
 
   test("connections that aren't admitted receive nothing from the room", async () => {
     const { ada, eve } = s.world.people;
@@ -47,7 +47,7 @@ describe.each(VIAS)("admission over %s", (via) => {
 });
 
 describe("access rules", () => {
-  const s = suite("websocket", "Access rules");
+  const s = suite("Access rules");
 
   test("a room opened again with other options is refused with options_conflict, and options left out take the room's", async () => {
     const { ada, ben } = s.world.people;
@@ -165,7 +165,7 @@ describe("access rules", () => {
 });
 
 describe("admission over a raw WebSocket", () => {
-  const s = suite("websocket", "Raw");
+  const s = suite("Raw");
 
   const raw = async (key: string, frames: (socket: WebSocket) => void) => {
     const { token } = await s.world.token(s.world.people.ada);

@@ -5,7 +5,7 @@ import { onDoc, pause, until } from "../harness/wait.js";
 const MIB = 1024 * 1024;
 
 describe("document size", () => {
-  const s = suite("websocket", "Sizes");
+  const s = suite("Sizes");
 
   test("a room growing past the warning size and then past 8 MiB says too_large_warning once, then too_large once", async () => {
     const { ada, ben } = s.world.people;

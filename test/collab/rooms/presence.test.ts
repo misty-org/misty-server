@@ -1,12 +1,11 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { presence, sees, states, textIs } from "../harness/helpers.js";
-import { VIAS } from "../harness/sdk.js";
 import { suite } from "../harness/suite.js";
 import { onDoc, pause, until } from "../harness/wait.js";
 
-describe.each(VIAS)("connections and presence over %s", (via) => {
-  const s = suite(via, "Presence");
+describe("connections and presence", () => {
+  const s = suite("Presence");
 
   test("a person who comes back with a fresh token shows up once, with no ghost of the old connection", async () => {
     const { ada, ben } = s.world.people;
@@ -73,7 +72,7 @@ describe.each(VIAS)("connections and presence over %s", (via) => {
 });
 
 describe("presence identity", () => {
-  const s = suite("websocket", "Identity");
+  const s = suite("Identity");
 
   test("two people edit one room and each carries the identity the server gave them", async () => {
     const { ada, ben } = s.world.people;

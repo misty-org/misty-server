@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { presence, states } from "../harness/helpers.js";
-import { joinAsAgent, type Client } from "../harness/sdk.js";
+import { joinAsAgent, type Client } from "../harness/runtime.js";
 import { suite } from "../harness/suite.js";
 import { onDoc, pause, until } from "../harness/wait.js";
 
@@ -58,7 +58,7 @@ function sectionMap(doc: Y.Doc): Record<string, { text: string; owner: string | 
 }
 
 describe("T21: Docs — two independent agents and a human edit the same Release document", () => {
-  const s = suite("websocket", "T21Docs");
+  const s = suite("T21Docs");
 
   test("Alex's agent, Sam's agent, and Jo edit distinct sections concurrently; canceling Alex's agent leaves Sam's agent and Jo unaffected", async () => {
     const { ada: alex, ben: sam, cyd: jo } = s.world.people;
@@ -250,7 +250,7 @@ describe("T21: Docs — two independent agents and a human edit the same Release
 });
 
 describe("T22: Slides, Canvas, Whiteboard, and Sheets — concurrent edits, attribution, reconnect, and undo", () => {
-  const s = suite("websocket", "T22Apps");
+  const s = suite("T22Apps");
 
   test("Slides: concurrent edits, per-actor attribution, reconnect convergence, and scoped agent undo", async () => {
     const { ada: alex, ben: sam, cyd: jo } = s.world.people;

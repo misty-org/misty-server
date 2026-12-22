@@ -17,8 +17,6 @@ import (
 
 func (t *CollabTransports) Mount(router chi.Router) {
 	router.Get("/v1/collab", t.Socket())
-	router.Post("/v1/collab/stream", t.Stream())
-	router.Post("/v1/collab/stream/{conn}", t.StreamFrame())
 	router.Get("/v1/collab/rooms/{spaceID}/{key}", t.ReadRoom())
 	router.Post("/v1/collab/rooms/{spaceID}/{key}", t.ChangeRoom())
 	router.Options("/v1/collab/*", t.Preflight())
@@ -156,6 +154,21 @@ func (t *CollabTransports) ChangeRoom() http.HandlerFunc {
 			writeCollabError(w, r, err)
 			return
 		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func collabCORS(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, DPoP")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	w.Header().Set("Access-Control-Expose-Headers", "Location, DPoP-Nonce, WWW-Authenticate")
+}
+
+func (t *CollabTransports) Preflight() http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		collabCORS(w)
+		w.Header().Set("Access-Control-Max-Age", "600")
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

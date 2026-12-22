@@ -37,19 +37,19 @@ func sampleCounter(t *testing.T, m *Registry, name string) float64 {
 	return 0
 }
 
-func TestSamplingSharesQueriesAndDoesNotRefreshFailedAge(t *testing.T) {
+func TestAFailedSampleKeepsTheLastValueAndItsAge(t *testing.T) {
 	m := New()
 	reads, failing := 0, false
-	m.WatchGauges(map[string]string{"test_a": "a", "test_b": "b"}, func(context.Context) (map[string]float64, error) {
+	m.WatchGauge("test_depth", "Test depth.", func(context.Context) (float64, error) {
 		reads++
 		if failing {
-			return nil, errors.New("database unavailable")
+			return 0, errors.New("database unavailable")
 		}
-		return map[string]float64{"test_a": 3, "test_b": 5}, nil
+		return 5, nil
 	})
 	m.sampleOnce(context.Background())
-	if reads != 1 || sampleValue(t, m, "test_a") != 3 || sampleValue(t, m, "test_b") != 5 {
-		t.Fatal("group not sampled once")
+	if reads != 1 || sampleValue(t, m, "test_depth") != 5 {
+		t.Fatal("gauge not sampled once")
 	}
 	m.lastSample = time.Now().Add(-time.Hour)
 	failing = true
@@ -57,7 +57,7 @@ func TestSamplingSharesQueriesAndDoesNotRefreshFailedAge(t *testing.T) {
 	if sampleValue(t, m, "misty_metrics_sample_age_seconds") < 3600 {
 		t.Fatal("failed sample marked fresh")
 	}
-	if sampleValue(t, m, "test_b") != 5 {
+	if sampleValue(t, m, "test_depth") != 5 {
 		t.Fatal("failure erased last successful sample")
 	}
 	if failures := sampleCounter(t, m, "misty_metrics_sample_failures_total"); failures != 1 {

@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import type { Client } from "./sdk.js";
+import type { Client } from "./runtime.js";
 import { onAwareness, onDoc, until } from "./wait.js";
 import { database } from "./world.js";
 

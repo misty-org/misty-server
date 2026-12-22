@@ -1,11 +1,6 @@
 package api
 
-import (
-	"encoding/json"
-	"strings"
-)
-
-func mustRawJSON(value any) json.RawMessage { raw, _ := json.Marshal(value); return raw }
+import "strings"
 
 func textExcerpt(value string) string {
 	value = strings.Join(strings.Fields(strings.TrimSpace(value)), " ")

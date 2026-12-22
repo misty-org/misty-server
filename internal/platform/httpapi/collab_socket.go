@@ -223,6 +223,5 @@ func collabSocketWriter(ws *websocket.Conn, conn *collabSocket, done chan struct
 }
 
 type CollabTransports struct {
-	Rooms   *collab.Rooms
-	streams sync.Map
+	Rooms *collab.Rooms
 }

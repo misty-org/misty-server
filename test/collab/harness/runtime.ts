@@ -1,24 +1,18 @@
 import * as Y from "yjs";
 import {
-  connect,
   openRoomClient,
   requestTransport,
-  streamTransport,
   webSocketTransport,
-  type MistyClient,
-  type RoomClient,
-  type RoomWireOptions,
   type TokenSource,
   type Transport,
-} from "../../../../misty/packages/sdk/src/index.js";
+} from "../../../../misty/packages/runtime/src/index.js";
+import type { RoomWireOptions } from "../../../../misty/packages/runtime/src/protocol.js";
+import type { RoomClient } from "../../../../misty/packages/runtime/src/room_client.js";
 import type { Person } from "./global_setup.js";
 import { Recorder } from "./wait.js";
 
-export * from "../../../../misty/packages/sdk/src/index.js";
-
-export type Via = "websocket" | "stream";
-
-export const VIAS: Via[] = ["websocket", "stream"];
+export * from "../../../../misty/packages/runtime/src/index.js";
+export type { RoomWireOptions };
 
 export type TokenLike = string | TokenSource;
 
@@ -36,9 +30,9 @@ export interface Watched {
   frames: Recorder<string>;
 }
 
-export function transportFor(via: Via, url: string, token: TokenLike): Watched {
+export function transportFor(url: string, token: TokenLike): Watched {
   const source = sourceOf(token);
-  const live = via === "websocket" ? webSocketTransport({ url, token: source }) : streamTransport({ url, token: source });
+  const live = webSocketTransport({ url, token: source });
   const closes = new Recorder<Closes>();
   const opens = new Recorder<string>();
   const frames = new Recorder<string>();
@@ -80,7 +74,6 @@ export interface Client {
 }
 
 export interface ClientOptions {
-  via: Via;
   url: string;
   space: string;
   key: string;
@@ -91,7 +84,7 @@ export interface ClientOptions {
 }
 
 export function client(options: ClientOptions): Client {
-  const watched = transportFor(options.via, options.url, options.token);
+  const watched = transportFor(options.url, options.token);
   const room = openRoomClient({
     transport: watched.transport,
     space: options.space,
@@ -116,18 +109,30 @@ export function client(options: ClientOptions): Client {
   };
 }
 
-export async function direct(options: {
-  via: Via;
-  url: string;
-  space: string;
-  token: TokenLike;
-  person: Person;
-}): Promise<MistyClient & Watched> {
-  const watched = transportFor(options.via, options.url, options.token);
-  const misty = await connect({
-    transport: watched.transport,
-    space: options.space,
-    identity: { user_id: options.person.id, name: options.person.username, tone: null },
-  });
-  return Object.assign(misty, watched);
+export interface Direct {
+  read(key: string): Promise<Y.Doc | null>;
+  readJson(key: string): Promise<Record<string, unknown> | null>;
+  change(key: string, edit: (doc: Y.Doc) => void, options?: RoomWireOptions): Promise<void>;
+}
+
+/** One-shot reads and changes over HTTP, without joining the room. */
+export function direct({ url, space, token }: { url: string; space: string; token: TokenLike }): Direct {
+  const requests = requestTransport({ url, token: sourceOf(token) });
+  const read = async (key: string) => {
+    const update = (await requests.read({ space, key, as: "update" })) as Uint8Array | null;
+    if (!update) return null;
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, update);
+    return doc;
+  };
+  return {
+    read,
+    readJson: async (key) => (await requests.read({ space, key, as: "json" })) as Record<string, unknown> | null,
+    async change(key, edit, options) {
+      const doc = (await read(key)) ?? new Y.Doc();
+      const before = Y.encodeStateVector(doc);
+      edit(doc);
+      await requests.write({ space, key, update: Y.encodeStateAsUpdate(doc, before), ...(options ? { options } : {}) });
+    },
+  };
 }

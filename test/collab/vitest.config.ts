@@ -3,15 +3,15 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// Use the SDK's Yjs instance so room documents can cross the test boundary.
-const sdkModules = path.resolve(here, "../../../misty/node_modules");
+// Use the app's Yjs instance so room documents can cross the test boundary.
+const appModules = path.resolve(here, "../../../misty/node_modules");
 
 export default defineConfig({
   resolve: {
     alias: [
-      { find: /^yjs$/, replacement: path.join(sdkModules, "yjs/dist/yjs.mjs") },
-      { find: /^y-protocols\/(.*)$/, replacement: path.join(sdkModules, "y-protocols/$1.js") },
-      { find: /^lib0\/(.*)$/, replacement: path.join(sdkModules, "lib0/$1.js") },
+      { find: /^yjs$/, replacement: path.join(appModules, "yjs/dist/yjs.mjs") },
+      { find: /^y-protocols\/(.*)$/, replacement: path.join(appModules, "y-protocols/$1.js") },
+      { find: /^lib0\/(.*)$/, replacement: path.join(appModules, "lib0/$1.js") },
     ],
   },
   test: {

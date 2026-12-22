@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { closedWith, storedDoc, textIs } from "../harness/helpers.js";
 import { startCollab, startEdge, stopAll, type Edge, type Instance } from "../harness/collab.js";
-import { client, CLOSE_CODES, direct, VIAS, type Client, type Via } from "../harness/sdk.js";
+import { client, CLOSE_CODES, direct, type Client } from "../harness/runtime.js";
 import { onDoc, until } from "../harness/wait.js";
 import { closeDatabase, database, unique, world, type World } from "../harness/world.js";
 import type { Person } from "../harness/global_setup.js";
@@ -10,7 +10,7 @@ import type { Person } from "../harness/global_setup.js";
 const owner = async (roomId: string) =>
   String((await database().query(`SELECT owner_url FROM collab_rooms WHERE id=$1`, [roomId])).rows[0]?.owner_url ?? "");
 
-describe.each(VIAS)("two instances over %s", (via: Via) => {
+describe("two instances", () => {
   let edge: Edge;
   let first: Instance;
   let second: Instance;
@@ -32,7 +32,7 @@ describe.each(VIAS)("two instances over %s", (via: Via) => {
   });
 
   const open = async (person: Person, key: string, url: string) => {
-    const made = client({ via, url, space: drive.space, key, person, token: (await drive.token(person)).token });
+    const made = client({ url, space: drive.space, key, person, token: (await drive.token(person)).token });
     opened.add(made);
     return made;
   };
@@ -52,15 +52,11 @@ describe.each(VIAS)("two instances over %s", (via: Via) => {
     expect(b.opens.items).toEqual([first.url]);
     await textIs(b, "content", "owned by the first");
 
-    const misty = await direct({ via, url: second.url, space: drive.space, token: (await drive.token(cyd)).token, person: cyd });
-    try {
-      expect(await misty.read(key, { as: "json" })).toMatchObject({ content: "owned by the first" });
-      await misty.change(key, (doc) => doc.getText("content").insert(0, "> "));
-      await textIs(a, "content", "> owned by the first");
-      await textIs(b, "content", "> owned by the first");
-    } finally {
-      misty.close();
-    }
+    const misty = direct({ url: second.url, space: drive.space, token: (await drive.token(cyd)).token });
+    expect(await misty.readJson(key)).toMatchObject({ content: "owned by the first" });
+    await misty.change(key, (doc) => doc.getText("content").insert(0, "> "));
+    await textIs(a, "content", "> owned by the first");
+    await textIs(b, "content", "> owned by the first");
   });
 
   test("an instance that stops hands its rooms back: everyone moves to the other one and nothing saved or typed is lost", async () => {
@@ -93,7 +89,7 @@ describe.each(VIAS)("two instances over %s", (via: Via) => {
     a.doc.getText("content").insert(a.doc.getText("content").length, " and after");
     await textIs(b, "content", "while moving: typed before the stop and after");
     const fresh = new Y.Doc();
-    const check = client({ via, url: second.url, space: drive.space, key, person: ada, token: (await drive.token(ada)).token, doc: fresh });
+    const check = client({ url: second.url, space: drive.space, key, person: ada, token: (await drive.token(ada)).token, doc: fresh });
     opened.add(check);
     await check.room.synced;
     await textIs(check, "content", "while moving: typed before the stop and after");

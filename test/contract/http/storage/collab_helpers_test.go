@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -113,24 +112,5 @@ func eventually(t *testing.T, what string, check func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(400 * time.Millisecond)
-	}
-}
-
-func readEvent(t *testing.T, lines func() (string, bool)) (string, string) {
-	t.Helper()
-	event, data := "", []string{}
-	for {
-		line, ok := lines()
-		if !ok {
-			t.Fatal("the stream ended before an event")
-		}
-		switch {
-		case strings.HasPrefix(line, "event: "):
-			event = strings.TrimPrefix(line, "event: ")
-		case strings.HasPrefix(line, "data: "):
-			data = append(data, strings.TrimPrefix(line, "data: "))
-		case line == "" && event != "":
-			return event, strings.Join(data, "\n")
-		}
 	}
 }

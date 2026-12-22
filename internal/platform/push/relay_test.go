@@ -1,18 +1,14 @@
 package push
 
 import (
-	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
 func TestRelayOriginsArePublicNamesOnly(t *testing.T) {
@@ -73,47 +69,5 @@ func TestARelaySignatureCoversRouteOriginTimeAndBody(t *testing.T) {
 	request.Header.Set(RelayHeaderOrigin, "10.0.0.1")
 	if _, err := ReadRelaySignature(request, body, now); err == nil {
 		t.Fatal("a private origin was read")
-	}
-}
-
-func TestRelayAnswersBecomeOutcomes(t *testing.T) {
-	_, key, _ := ed25519.GenerateKey(rand.Reader)
-	var status int
-	var header string
-	relayServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == RelayTargetsRoute {
-			_ = json.NewEncoder(w).Encode(RelayTargetAnswer{Target: "1.abc"})
-			return
-		}
-		if header != "" {
-			w.Header().Set("Retry-After", header)
-		}
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(RelayAnswer{Code: "x"})
-	}))
-	defer relayServer.Close()
-	base, _ := url.Parse(relayServer.URL)
-	sender := NewRelay(base, "misty.example.com", key)
-	sender.Client = relayServer.Client()
-	notice, _ := New(TurnFinished, Fields{Space: "s", Channel: "c", Thread: "t"})
-	due := db.DuePush{TargetID: "t1", Kind: db.PushKindAPNs, Environment: "sandbox", Token: strings.Repeat("ab", 32), ExpiresAt: time.Now().Add(time.Hour)}
-	for _, check := range []struct {
-		status int
-		header string
-		kind   OutcomeKind
-		least  time.Duration
-	}{
-		{http.StatusGone, "", Gone, 0},
-		{http.StatusBadRequest, "", Dropped, 0},
-		{http.StatusTooManyRequests, "120", Retry, 2 * time.Minute},
-		{http.StatusUnauthorized, "", Retry, relaySignatureWait},
-		{http.StatusServiceUnavailable, "30", Retry, 30 * time.Second},
-		{http.StatusConflict, "", Retry, relayKeyChangedWait},
-	} {
-		status, header = check.status, check.header
-		outcome := sender.Send(context.Background(), due, notice)
-		if outcome.Kind != check.kind || outcome.RetryAfter < check.least {
-			t.Errorf("%d became %+v", check.status, outcome)
-		}
 	}
 }

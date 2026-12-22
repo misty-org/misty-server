@@ -145,11 +145,11 @@ func searchKinds(hits []SpaceSearchHit) map[string]string {
 func TestSearchAcrossSpacesFindsOnlyWhatTheReaderMaySee(t *testing.T) {
 	f := newChannelsFixture(t, "search-kinds")
 	everyone := SpaceResourceAudience{Kind: SpaceAudienceSpace}
-	shared, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.crew.ID, f.space.ID, "Zeppelin route", everyone, "Over the hills", "public")
+	shared, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Zeppelin route", everyone, "Over the hills", "public")
 	if err != nil {
 		t.Fatal(err)
 	}
-	secret, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.crew.ID, f.space.ID, "Zeppelin budget", everyone, "Numbers", "private")
+	secret, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Zeppelin budget", everyone, "Numbers", "private")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestSearchAcrossSpacesFindsOnlyWhatTheReaderMaySee(t *testing.T) {
 	private := f.privateChannel(t)
 	hidden := f.say(t, f.crew, private.ID, "zeppelin crew only")
 	elsewhere := createTestSpace(t, f.database, f.ctx, f.stranger.ID, "Other")
-	if _, err := f.database.CreateSpaceNote(f.ctx, f.stranger.ID, elsewhere.ID, "Zeppelin elsewhere"); err != nil {
+	if _, err := f.database.TestingSeedSpaceNote(f.ctx, f.stranger.ID, elsewhere.ID, "Zeppelin elsewhere"); err != nil {
 		t.Fatal(err)
 	}
 

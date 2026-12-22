@@ -6,42 +6,41 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
-func readyNoteAsset(t *testing.T, fixture noteFixture, suffix, digestCharacter string) (*SpaceNoteAsset, string) {
+type legacyNoteAsset struct{ ID, FileID string }
+
+// Seed pre-retirement rows, including shared blobs, for export and retention.
+func readyNoteAsset(t *testing.T, fixture noteFixture, suffix, digestCharacter string) (*legacyNoteAsset, string) {
 	t.Helper()
-	digest := strings.Repeat(digestCharacter, 64)
-	token := "cleanup-token-" + suffix
+	domain := text(t, fixture.database, `SELECT security_domain_id FROM spaces WHERE id=$1`, fixture.spaceID)
+	blob := "blob_" + fixture.note.ID + digestCharacter
 	key := "library/cleanup-" + suffix
-	upload, err := fixture.database.CreateNoteAssetUpload(fixture.ctx, fixture.creator, fixture.note.ID, suffix+".png", "image/png", 256, digest, key, token, time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.database.SetLibraryUploadState(fixture.ctx, fixture.creator, fixture.spaceID, upload.ID, token, "initiated", "uploaded_unverified"); err != nil {
-		t.Fatal(err)
-	}
-	result, err := fixture.database.CompleteLibraryUpload(fixture.ctx, fixture.creator, fixture.spaceID, upload.ID, token, 256, digest, "image/png", nil)
-	if err != nil || result.NoteAsset == nil {
-		t.Fatalf("complete note asset = %#v, %v", result, err)
-	}
-	return result.NoteAsset, key
+	asset := &legacyNoteAsset{ID: "noteasset_" + uuid.NewString(), FileID: "file_" + uuid.NewString()}
+	exec(t, fixture.database, `INSERT INTO library_blobs(id,security_domain_id,r2_object_key,sha256,byte_size,client_declared_mime_type,server_detected_mime_type,scan_status,processing_status,lifecycle_state)
+ VALUES($1,$2,$3,$4,256,'image/png','image/png','skipped','ready','ready') ON CONFLICT(id) DO NOTHING`, blob, domain, key, strings.Repeat(digestCharacter, 64))
+	exec(t, fixture.database, `INSERT INTO library_files(id,blob_id,security_domain_id,uploader_user_id,original_filename,intrinsic_metadata,lifecycle_state) VALUES($1,$2,$3,$4,$5,'{}','ready')`, asset.FileID, blob, domain, fixture.creator, suffix+".png")
+	exec(t, fixture.database, `INSERT INTO space_note_assets(id,note_id,file_id,uploader_user_id,display_name) VALUES($1,$2,$3,$4,$5)`, asset.ID, fixture.note.ID, asset.FileID, fixture.creator, suffix+".png")
+	return asset, key
 }
 
-func removedLongAgo(t *testing.T, fixture noteFixture, asset *SpaceNoteAsset) {
+func removeLegacyAsset(t *testing.T, fixture noteFixture, id string) {
 	t.Helper()
-	if err := fixture.database.DeleteNoteAsset(fixture.ctx, fixture.creator, fixture.note.ID, asset.ID); err != nil {
-		t.Fatal(err)
-	}
+	exec(t, fixture.database, `UPDATE space_note_assets SET lifecycle_state='deleting',deleted_at=now() WHERE id=$1`, id)
+}
+
+func removedLongAgo(t *testing.T, fixture noteFixture, asset *legacyNoteAsset) {
+	t.Helper()
+	removeLegacyAsset(t, fixture, asset.ID)
 	exec(t, fixture.database, `UPDATE space_note_assets SET deleted_at=now()-interval '2 days' WHERE id=$1`, asset.ID)
 }
 
 func TestRemovedNoteAssetsArePurgedAfterTheSafetyWindow(t *testing.T) {
 	fixture := newNoteFixture(t, "journal-purge")
 	asset, key := readyNoteAsset(t, fixture, "purge", "c")
-	if err := fixture.database.DeleteNoteAsset(fixture.ctx, fixture.creator, fixture.note.ID, asset.ID); err != nil {
-		t.Fatal(err)
-	}
+	removeLegacyAsset(t, fixture, asset.ID)
 	if claims, err := fixture.database.ClaimExpiredJournalAssets(fixture.ctx, 0, 0); err != nil || len(claims) != 0 {
 		t.Fatalf("claims inside the safety window = %#v, %v; want none", claims, err)
 	}
@@ -105,9 +104,8 @@ func TestNoteAssetPurgeKeepsBytesStillInUse(t *testing.T) {
 	if err := fixture.database.CompleteJournalAssetPurge(fixture.ctx, claims[0]); err != nil {
 		t.Fatal(err)
 	}
-	download, err := fixture.database.NoteAssetDownload(fixture.ctx, fixture.member, fixture.note.ID, kept.ID)
-	if err != nil || download == nil {
-		t.Fatalf("the asset sharing those bytes = %#v, %v; want it still downloadable", download, err)
+	if state := text(t, fixture.database, `SELECT lifecycle_state FROM library_files WHERE id=$1`, kept.FileID); state != "ready" {
+		t.Fatalf("shared file = %s", state)
 	}
 	exec(t, fixture.database, `INSERT INTO library_legal_holds(id,security_domain_id,space_id,target_kind,target_id,reason_code)
 		SELECT 'hold-1',s.security_domain_id,s.id,'file',$2,'litigation' FROM spaces s WHERE s.id=$1`, fixture.spaceID, held.FileID)

@@ -13,9 +13,7 @@ func TestAccountExportCarriesOwnAssetsAndLiveConnectionsOnly(t *testing.T) {
 	fixture := newNoteFixture(t, "export-reach")
 	asset, _ := readyNoteAsset(t, fixture, "export-diagram", "f")
 	removed, _ := readyNoteAsset(t, fixture, "export-removed", "0")
-	if err := fixture.database.DeleteNoteAsset(fixture.ctx, fixture.creator, fixture.note.ID, removed.ID); err != nil {
-		t.Fatal(err)
-	}
+	removeLegacyAsset(t, fixture, removed.ID)
 	exec(t, fixture.database, `INSERT INTO cloud_connections(id,user_id,provider,name,account_id,account_display,credential_ciphertext,credential_nonce)
 		VALUES('conn-live',$1,'onedrive','Work drive','acct-1','me@work','\x0102'::bytea,'\x03'::bytea)`, fixture.creator)
 	exec(t, fixture.database, `INSERT INTO cloud_connections(id,user_id,provider,name,account_id,credential_ciphertext,credential_nonce,revoked_at)

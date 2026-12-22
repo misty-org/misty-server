@@ -54,32 +54,11 @@ func loadCompletedLibraryUploadTx(ctx context.Context, tx *sql.Tx, upload *Libra
 	if err := scanLibraryFile(tx.QueryRowContext(ctx, `SELECT id,blob_id,security_domain_id,uploader_user_id,original_filename,intrinsic_metadata,lifecycle_state,original_uploaded_at,version FROM library_files WHERE id=$1`, upload.FileID), &result.File); err != nil {
 		return err
 	}
-	if upload.Purpose == UploadPurposeNoteAttachment {
-		asset := &SpaceNoteAsset{}
-		if err := tx.QueryRowContext(
-			ctx,
-			`SELECT a.id,a.note_id,a.file_id,a.uploader_user_id,a.display_name,
-			        a.lifecycle_state,a.created_at,
-			        COALESCE(b.server_detected_mime_type,b.client_declared_mime_type),b.byte_size,b.sha256
-			 FROM space_note_assets a JOIN library_files f ON f.id=a.file_id JOIN library_blobs b ON b.id=f.blob_id
-			 WHERE a.file_id=$1`,
-			upload.FileID,
-		).Scan(
-			&asset.ID, &asset.NoteID, &asset.FileID,
-			&asset.UploaderUserID, &asset.DisplayName,
-			&asset.LifecycleState, &asset.CreatedAt,
-			&asset.MIMEType, &asset.ByteSize, &asset.SHA256,
-		); err != nil {
-			return err
-		}
-		result.NoteAsset = asset
-	} else {
-		attachment := &MessageAttachment{}
-		if err := scanMessageAttachment(tx.QueryRowContext(ctx, messageAttachmentSelect+` WHERE a.upload_id=$1`, upload.ID), attachment); err != nil {
-			return err
-		}
-		result.Attachment = attachment
+	attachment := &MessageAttachment{}
+	if err := scanMessageAttachment(tx.QueryRowContext(ctx, messageAttachmentSelect+` WHERE a.upload_id=$1`, upload.ID), attachment); err != nil {
+		return err
 	}
+	result.Attachment = attachment
 	return nil
 }
 

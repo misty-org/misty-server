@@ -25,7 +25,7 @@ func talkSeesEvent(t *testing.T, f rolesFixture, user *User, after int64, eventT
 func TestTalkVisibilityEventsFollowTheItemsAudience(t *testing.T) {
 	f := newRolesFixture(t, "talk-visibility-events")
 	channel := f.privateChannel(t)
-	note, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.crew.ID, f.space.ID, "Crew plan",
+	note, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Crew plan",
 		SpaceResourceAudience{Kind: SpaceAudienceConversation, ConversationID: channel.ID}, "", VisibilityPublic)
 	if err != nil {
 		t.Fatal(err)

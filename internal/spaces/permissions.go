@@ -45,21 +45,17 @@ func IsRetiredPermission(permission string) bool { return retiredPermissions[per
 
 const (
 	UploadPurposeChatAttachment = "attachment"
-	UploadPurposeNoteAttachment = "note_attachment"
 	UploadPurposeArtifact       = "artifact"
 )
 
 const (
 	DefaultChatAttachmentMaxFileBytes = int64(10 << 20)
-	DefaultNoteAttachmentMaxFileBytes = int64(15 << 20)
 )
 
 func MaxUploadBytesForPurpose(purpose string) int64 {
 	switch purpose {
 	case UploadPurposeChatAttachment:
 		return DefaultChatAttachmentMaxFileBytes
-	case UploadPurposeNoteAttachment:
-		return DefaultNoteAttachmentMaxFileBytes
 	case UploadPurposeArtifact:
 		return math.MaxInt64
 	default:

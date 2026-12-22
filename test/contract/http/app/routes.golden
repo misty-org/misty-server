@@ -6,7 +6,6 @@ DELETE /v1/me/devices/{deviceID}
 DELETE /v1/me/memory/{memoryID}
 DELETE /v1/me/second-factor
 DELETE /v1/me/sessions/current/push
-DELETE /v1/me/sessions/current/push/activities/{threadID}
 DELETE /v1/me/sessions/{sessionID}
 DELETE /v1/me/workspaces/{workspaceID}/threads/{threadID}
 DELETE /v1/spaces/{spaceID}

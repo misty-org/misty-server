@@ -9,7 +9,7 @@ func TestAcctReplayStopsAtItsLimitAndResumesFromItsCursor(t *testing.T) {
 	cursor := f.lastEventID(t, f.crew.ID)
 	made := []string{}
 	for _, title := range []string{"First", "Second", "Third"} {
-		note, err := f.database.CreateSpaceNote(f.ctx, f.owner.ID, f.space.ID, title)
+		note, err := f.database.TestingSeedSpaceNote(f.ctx, f.owner.ID, f.space.ID, title)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -45,12 +45,12 @@ func TestAcctReplayStopsAtItsLimitAndResumesFromItsCursor(t *testing.T) {
 
 func TestAcctAPurgedNoteStillTellsMembersItWasDeleted(t *testing.T) {
 	f := newRolesFixture(t, "acct-note-purged")
-	note, err := f.database.CreateSpaceNote(f.ctx, f.crew.ID, f.space.ID, "Short lived")
+	note, err := f.database.TestingSeedSpaceNote(f.ctx, f.crew.ID, f.space.ID, "Short lived")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cursor := f.lastEventID(t, f.rest.ID)
-	if err := f.database.DeleteSpaceNote(f.ctx, f.crew.ID, note.ID); err != nil {
+	if err := f.database.TestingMarkNoteDeleted(f.ctx, f.crew.ID, note.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := acctEventTypesFor(t, f, f.rest.ID, cursor, note.ID); !contains(got, "note.deleted") {

@@ -29,9 +29,6 @@ func runLifecycleQueues(ctx context.Context, server *Server) {
 		log.Printf("push is off: %v", err)
 	} else {
 		senders := push.NewSenders(cfg)
-		if relay, ok := senders.Apple.(*push.Relay); ok {
-			relay.Alerts = server.Database
-		}
 		queues["push"] = func(ctx context.Context) (int, error) { return push.Deliver(ctx, server.Database, senders) }
 	}
 	var workers sync.WaitGroup

@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -20,7 +19,6 @@ type AppleMode string
 
 const (
 	AppleDirect AppleMode = "direct"
-	AppleRelay  AppleMode = "relay"
 	AppleOff    AppleMode = "off"
 )
 
@@ -42,7 +40,6 @@ type Config struct {
 	KeyID      string
 	BundleID   string
 	AppleKey   *ecdsa.PrivateKey
-	RelayURL   *url.URL
 	VAPID      *ecdsa.PrivateKey
 	SigningKey ed25519.PrivateKey
 	Subject    string
@@ -52,7 +49,6 @@ type Config struct {
 func pushSettings() map[string]string {
 	return map[string]string{
 		"MISTY_PUSH_APPLE":       config.Getenv("MISTY_PUSH_APPLE"),
-		"MISTY_PUSH_RELAY_URL":   config.Getenv("MISTY_PUSH_RELAY_URL"),
 		"APNS_TEAM_ID":           config.Getenv("APNS_TEAM_ID"),
 		"APNS_KEY_ID":            config.Getenv("APNS_KEY_ID"),
 		"APNS_BUNDLE_ID":         config.Getenv("APNS_BUNDLE_ID"),

@@ -63,19 +63,16 @@ type UploadPurpose = string
 
 const (
 	UploadPurposeChatAttachment UploadPurpose = db.UploadPurposeChatAttachment
-	UploadPurposeNoteAttachment UploadPurpose = db.UploadPurposeNoteAttachment
 	UploadPurposeArtifact       UploadPurpose = db.UploadPurposeArtifact
 )
 
 type UploadLimits struct {
 	ChatAttachment int64
-	NoteAttachment int64
 }
 
 func DefaultUploadLimits() UploadLimits {
 	return UploadLimits{
 		ChatAttachment: db.DefaultChatAttachmentMaxFileBytes,
-		NoteAttachment: db.DefaultNoteAttachmentMaxFileBytes,
 	}
 }
 
@@ -83,8 +80,6 @@ func (l UploadLimits) Max(purpose UploadPurpose) int64 {
 	switch purpose {
 	case UploadPurposeChatAttachment:
 		return l.ChatAttachment
-	case UploadPurposeNoteAttachment:
-		return l.NoteAttachment
 	default:
 		return 0
 	}
@@ -96,7 +91,6 @@ func (l UploadLimits) Validate() error {
 		value   int64
 	}{
 		{UploadPurposeChatAttachment, l.ChatAttachment},
-		{UploadPurposeNoteAttachment, l.NoteAttachment},
 	} {
 		ceiling := db.MaxUploadBytesForPurpose(limit.purpose)
 		if limit.value < 1 || limit.value > ceiling {

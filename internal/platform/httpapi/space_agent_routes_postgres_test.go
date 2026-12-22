@@ -155,8 +155,8 @@ func TestSpaceSearchRoutesShowOnlyWhatThePersonCanSeePostgres(t *testing.T) {
 	f := newSpaceRouteFixture(t)
 	ctx := t.Context()
 	note := func(creator, title, body string) string {
-		created, err := f.database.CreateSpaceNoteWithAudience(ctx, creator, f.space.ID, title,
-			db.SpaceResourceAudience{Kind: db.SpaceAudienceSpace}, body)
+		created, err := f.database.TestingSeedNote(ctx, creator, f.space.ID, title,
+			db.SpaceResourceAudience{Kind: db.SpaceAudienceSpace}, body, db.VisibilityPublic)
 		if err != nil {
 			t.Fatal(err)
 		}

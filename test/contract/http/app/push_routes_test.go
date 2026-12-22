@@ -79,10 +79,9 @@ func TestPhonesRegisterPushForTheirOwnSessionOnly(t *testing.T) {
 		t.Fatalf("no session has a filter: %+v %v %v", filter, found, err)
 	}
 
-	iphone.Do(http.MethodDelete, "/v1/me/sessions/current/push/activities/thr_1", nil).Want(http.StatusNoContent)
 	android.Do(http.MethodDelete, "/v1/me/sessions/current/push", nil).Want(http.StatusNoContent)
-	if n := pushTargets(t, s, ana.ID); n != 1 {
-		t.Fatalf("%d push targets after removing two", n)
+	if n := pushTargets(t, s, ana.ID); n != 2 {
+		t.Fatalf("%d push targets after removing the Android session targets", n)
 	}
 
 	var sessions struct {

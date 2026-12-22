@@ -20,13 +20,11 @@ const (
 
 const (
 	UploadPurposeChatAttachment = spaces.UploadPurposeChatAttachment
-	UploadPurposeNoteAttachment = spaces.UploadPurposeNoteAttachment
 	UploadPurposeArtifact       = spaces.UploadPurposeArtifact
 )
 
 const (
 	DefaultChatAttachmentMaxFileBytes = spaces.DefaultChatAttachmentMaxFileBytes
-	DefaultNoteAttachmentMaxFileBytes = spaces.DefaultNoteAttachmentMaxFileBytes
 )
 
 func MaxUploadBytesForPurpose(purpose string) int64 { return spaces.MaxUploadBytesForPurpose(purpose) }
@@ -114,7 +112,6 @@ type CompleteLibraryUploadResult struct {
 	Upload           LibraryUpload      `json:"upload"`
 	File             LibraryFile        `json:"file"`
 	Attachment       *MessageAttachment `json:"attachment,omitempty"`
-	NoteAsset        *SpaceNoteAsset    `json:"note_asset,omitempty"`
 	DiscardObjectKey string             `json:"-"`
 }
 

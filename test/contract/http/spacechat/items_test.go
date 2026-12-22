@@ -11,7 +11,7 @@ func TestItemVisibilityNeedsAKnownKindAndValue(t *testing.T) {
 	s := apitest.Start(t)
 	ana, eve := s.Person("ana"), s.Person("eve")
 	space := ana.Space("Harbor")
-	created, err := s.Database.CreateSpaceNote(t.Context(), ana.ID, space, "Log")
+	created, err := s.Database.TestingSeedSpaceNote(t.Context(), ana.ID, space, "Log")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestSearchAcrossSpacesFindsOnlyWhatThePersonCanSee(t *testing.T) {
 	ana, eve := s.Person("ana"), s.Person("eve")
 	space := ana.Space("Harbor")
 	postSpaceMessage(ana, space, "the lantern is lit")
-	if _, err := s.Database.CreateSpaceNote(t.Context(), ana.ID, space, "Lantern care"); err != nil {
+	if _, err := s.Database.TestingSeedSpaceNote(t.Context(), ana.ID, space, "Lantern care"); err != nil {
 		t.Fatal(err)
 	}
 	var found struct {

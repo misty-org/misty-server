@@ -19,7 +19,7 @@ func settingsHome(t *testing.T, files map[string]string) string {
 			t.Fatal(err)
 		}
 	}
-	write("misty.conf", "[metadata]\nMISTY_ROOT = ~/.misty/rel/1.0.0\n\n[server]\nMISTY_URL=api.example.com\nMISTY_OWNER_EMAIL=owner@example.com\nMISTY_EMAIL=off\nMISTY_MIN_APP_VERSION=0.0.0\nMISTY_PUSH_APPLE=relay\nMISTY_PUSH_RELAY_URL=https://push.mistysys.com\n")
+	write("misty.conf", "[metadata]\nMISTY_ROOT = ~/.misty/rel/1.0.0\n\n[server]\nMISTY_URL=api.example.com\nMISTY_OWNER_EMAIL=owner@example.com\nMISTY_EMAIL=off\nMISTY_MIN_APP_VERSION=0.0.0\n")
 	for name, text := range files {
 		write("rel/1.0.0/.env/server/"+name, text)
 	}

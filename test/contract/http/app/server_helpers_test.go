@@ -55,7 +55,6 @@ func productionSettings() map[string]string {
 		"MISTY_PUSH_APPLE":          "",
 		"MISTY_PUSH_VAPID_KEY":      "",
 		"MISTY_PUSH_SIGNING_KEY":    "",
-		"MISTY_PUSH_RELAY_URL":      "",
 		"APNS_TEAM_ID":              "",
 		"APNS_KEY_ID":               "",
 		"APNS_BUNDLE_ID":            "",

@@ -56,7 +56,7 @@ func TestCreatorRemovedKeepsTheNote(t *testing.T) {
 
 func TestDeletedNoteIsPurgedWithoutWaitingForARoom(t *testing.T) {
 	fixture := newNoteFixture(t, "note-life-delivery")
-	if err := fixture.database.DeleteSpaceNote(fixture.ctx, fixture.creator, fixture.note.ID); err != nil {
+	if err := fixture.database.TestingMarkNoteDeleted(fixture.ctx, fixture.creator, fixture.note.ID); err != nil {
 		t.Fatal(err)
 	}
 	purged, err := fixture.database.PurgeExpiredNotes(fixture.ctx, 100)

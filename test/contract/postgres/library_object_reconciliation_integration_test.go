@@ -1,10 +1,11 @@
 package db
 
 import (
-	. "github.com/misty-org/misty-server/internal/platform/db"
 	"strings"
 	"testing"
 	"time"
+
+	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
 func TestLibraryObjectReconciliationTracksInterruptedAndReadyObjects(t *testing.T) {
@@ -14,10 +15,10 @@ func TestLibraryObjectReconciliationTracksInterruptedAndReadyObjects(t *testing.
 		byteSize  = int64(4096)
 		tokenHash = "reconciliation-token"
 	)
-	upload, err := fixture.database.CreateNoteAssetUpload(
+	upload, err := fixture.database.CreateLibraryUpload(
 		fixture.ctx,
 		fixture.creator,
-		fixture.note.ID,
+		fixture.spaceID, UploadPurposeChatAttachment,
 		"reconciliation.png",
 		"image/png",
 		byteSize,
@@ -75,7 +76,7 @@ func TestLibraryObjectReconciliationTracksInterruptedAndReadyObjects(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if completed.NoteAsset == nil {
+	if completed.Attachment == nil {
 		t.Fatalf("completed upload = %#v", completed)
 	}
 	expected, err = fixture.database.LibraryObjectExpectations(

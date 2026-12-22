@@ -48,16 +48,6 @@ func TestLibSpaceUploadLimitHoldsForEveryArtifactPath(t *testing.T) {
 		t.Fatalf("a refused save left versions: %+v", got)
 	}
 
-	note, err := f.database.CreateSpaceNote(f.ctx, f.rest.ID, f.space.ID, "Pictures")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.database.CreateNoteAssetUpload(f.ctx, f.rest.ID, note.ID, "big.png", "image/png", size, digest, "library/lib-note-big", "lib-note-token", time.Now().Add(time.Hour)); !errors.Is(err, ErrSpaceUploadLimit) {
-		t.Fatalf("a note picture past the limit = %v", err)
-	}
-	if _, err := f.database.CreateNoteAssetUpload(f.ctx, f.rest.ID, note.ID, "small.png", "image/png", 8, digest, "library/lib-note-small", "lib-note-token-2", time.Now().Add(time.Hour)); err != nil {
-		t.Fatalf("a note picture under the limit = %v", err)
-	}
 }
 
 func TestLibABoostedSpaceCountsEveryCopyAgainstItsStorage(t *testing.T) {

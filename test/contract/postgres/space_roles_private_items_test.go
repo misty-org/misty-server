@@ -42,12 +42,12 @@ func TestPrivateChannelItemsAreHiddenFromMembersWithoutRead(t *testing.T) {
 	cursor := f.lastEventID(t, f.rest.ID)
 	audience := SpaceResourceAudience{Kind: SpaceAudienceConversation, ConversationID: channel.ID}
 
-	if _, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.rest.ID, f.space.ID, "Sneaky", audience, "", "public"); !errors.Is(err, ErrSpaceForbidden) {
+	if _, err := f.database.TestingSeedNote(f.ctx, f.rest.ID, f.space.ID, "Sneaky", audience, "", "public"); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a non-reader put a note in the private channel: %v", err)
 	}
-	note, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.crew.ID, f.space.ID, "Crew plans", audience, "", "public")
+	note, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Crew plans", audience, "", "public")
 	if err != nil {
-		t.Fatalf("CreateSpaceNoteWithVisibility(crew) error = %v", err)
+		t.Fatalf("TestingSeedNote(crew) error = %v", err)
 	}
 
 	notes, err := f.database.AccessibleSpaceNotes(f.ctx, f.rest.ID, f.space.ID)

@@ -3,8 +3,9 @@ package db
 import (
 	"context"
 	"errors"
-	. "github.com/misty-org/misty-server/internal/platform/db"
 	"testing"
+
+	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
 type noteFixture struct {
@@ -46,7 +47,7 @@ func newNoteFixture(t *testing.T, prefix string) noteFixture {
 			t.Fatal(respondErr)
 		}
 	}
-	note, err := database.CreateSpaceNote(ctx, creator.ID, space.ID, "Beta launch checklist")
+	note, err := database.TestingSeedSpaceNote(ctx, creator.ID, space.ID, "Beta launch checklist")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,13 +173,13 @@ func TestUnauthorizedNoteLooksExactlyLikeAMissingNote(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	unauthorized, err := fixture.database.RequireNoteView(fixture.ctx, outsider.ID, fixture.note.ID)
+	unauthorized, err := fixture.database.SpaceNoteByID(fixture.ctx, outsider.ID, fixture.note.ID)
 	if !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("unauthorized RequireNoteView() = %v, want ErrSpaceNotFound", err)
+		t.Fatalf("unauthorized SpaceNoteByID() = %v, want ErrSpaceNotFound", err)
 	}
-	missing, err := fixture.database.RequireNoteView(fixture.ctx, outsider.ID, "note_00000000-0000-0000-0000-000000000000")
+	missing, err := fixture.database.SpaceNoteByID(fixture.ctx, outsider.ID, "note_00000000-0000-0000-0000-000000000000")
 	if !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("missing RequireNoteView() = %v, want ErrSpaceNotFound", err)
+		t.Fatalf("missing SpaceNoteByID() = %v, want ErrSpaceNotFound", err)
 	}
 	if unauthorized != missing {
 		t.Fatalf("unauthorized %#v differs from missing %#v", unauthorized, missing)
@@ -187,7 +188,7 @@ func TestUnauthorizedNoteLooksExactlyLikeAMissingNote(t *testing.T) {
 
 func TestAccessibleNotesListsEverySpaceNote(t *testing.T) {
 	fixture := newNoteFixture(t, "note-list")
-	second, err := fixture.database.CreateSpaceNote(fixture.ctx, fixture.member, fixture.spaceID, "Member's own note")
+	second, err := fixture.database.TestingSeedSpaceNote(fixture.ctx, fixture.member, fixture.spaceID, "Member's own note")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -73,11 +73,11 @@ func TestChannelManagersRenameAndRestrictButCannotGrantWhatTheyLack(t *testing.T
 func TestNoteAccessFollowsItsVisibility(t *testing.T) {
 	f := newChannelsFixture(t, "item-access")
 	audience := SpaceResourceAudience{Kind: SpaceAudienceSpace}
-	shared, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.crew.ID, f.space.ID, "Shared", audience, "", "public")
+	shared, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Shared", audience, "", "public")
 	if err != nil {
 		t.Fatal(err)
 	}
-	private, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.crew.ID, f.space.ID, "Mine", audience, "", "private")
+	private, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Mine", audience, "", "private")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,15 +101,6 @@ func TestNoteAccessFollowsItsVisibility(t *testing.T) {
 	elsewhere := createTestSpace(t, f.database, f.ctx, f.crew.ID, "Elsewhere")
 	if _, _, err := f.database.SpaceItemAccess(f.ctx, SpaceItemNote, f.crew.ID, elsewhere.ID, shared.ID); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("a note read through another Space: %v", err)
-	}
-	if _, err := f.database.SpaceItemLimitsForItem(f.ctx, "spreadsheet", shared.ID); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("limits for an unknown kind: %v", err)
-	}
-	if limits, err := f.database.SpaceItemLimitsForItem(f.ctx, SpaceItemNote, "note_missing"); err != nil || limits.HistoryDays != nil {
-		t.Fatalf("limits for a missing note = %#v, %v", limits, err)
-	}
-	if _, err := f.database.SpaceItemLimitsForItem(f.ctx, SpaceItemNote, shared.ID); err != nil {
-		t.Fatalf("limits for a note = %v", err)
 	}
 }
 

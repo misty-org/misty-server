@@ -4,10 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 const (
@@ -150,75 +147,6 @@ type SpaceNote struct {
 	BacklinkCount          int64     `json:"backlink_count"`
 }
 
-func (db *Database) CreateSpaceNote(ctx context.Context, creatorUserID, spaceID, title string) (*SpaceNote, error) {
-	return db.CreateSpaceNoteWithAudience(ctx, creatorUserID, spaceID, title, SpaceResourceAudience{Kind: SpaceAudienceSpace}, "")
-}
-
-func (db *Database) CreateSpaceNoteWithAudience(ctx context.Context, creatorUserID, spaceID, title string, audience SpaceResourceAudience, markdown string) (*SpaceNote, error) {
-	return db.CreateSpaceNoteWithVisibility(ctx, creatorUserID, spaceID, title, audience, markdown, "")
-}
-
-func (db *Database) CreateSpaceNoteWithVisibility(ctx context.Context, creatorUserID, spaceID, title string, audience SpaceResourceAudience, markdown, visibility string) (*SpaceNote, error) {
-	if creatorUserID == "" || spaceID == "" {
-		return nil, ErrSpaceInvalid
-	}
-	if visibility != "" && visibility != "public" && visibility != "private" {
-		return nil, ErrSpaceInvalid
-	}
-	if body := strings.TrimSpace(markdown); body != "" {
-		named := strings.TrimSpace(title)
-		if named == "" || len([]rune(named)) > 500 || len([]rune(body)) > 100_000 {
-			return nil, ErrSpaceInvalid
-		}
-	}
-	note := &SpaceNote{
-		ID: "note_" + uuid.NewString(), SpaceID: spaceID, CreatorUserID: creatorUserID,
-		TitleProjection: title, LifecycleState: NoteLifecycleActive, ACLVersion: 1,
-		Role: NoteRoleCreator, CanDelete: true,
-	}
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, creatorUserID); err != nil {
-			return err
-		}
-		if err := requireStorageNotFullTx(ctx, tx, creatorUserID, spaceID); err != nil {
-			return err
-		}
-		normalized, err := NormalizeResourceAudience(audience.Kind, audience.ConversationID)
-		if err != nil {
-			return err
-		}
-		if err := validateResourceAudienceTx(ctx, tx, creatorUserID, spaceID, normalized); err != nil {
-			return err
-		}
-		note.AudienceKind, note.AudienceConversationID = normalized.Kind, normalized.ConversationID
-		insert := `INSERT INTO space_notes(id,space_id,creator_user_id,title_projection,audience_kind,audience_conversation_id) VALUES($1,$2,$3,$4,$5,NULLIF($6,''))
-			 RETURNING created_at,updated_at,visibility`
-		args := []any{note.ID, spaceID, creatorUserID, title, normalized.Kind, normalized.ConversationID}
-		if visibility != "" {
-			insert = `INSERT INTO space_notes(id,space_id,creator_user_id,title_projection,audience_kind,audience_conversation_id,visibility) VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7)
-			 RETURNING created_at,updated_at,visibility`
-			args = append(args, visibility)
-		}
-		if err := tx.QueryRowContext(ctx, insert, args...).Scan(&note.CreatedAt, &note.UpdatedAt, &note.Visibility); err != nil {
-			return err
-		}
-		if body := strings.TrimSpace(markdown); body != "" {
-			if err := writeNoteContentTx(ctx, tx, note.ID, creatorUserID, spaceID, strings.TrimSpace(title), body); err != nil {
-				return err
-			}
-			note.TitleProjection = strings.TrimSpace(title)
-			note.MarkdownProjection = body
-			note.PlainTextProjection = noteMarkdownPlainText(body)
-			note.CollaborationRevision = 1
-		}
-		return recordNoteEventTx(ctx, tx, note.SpaceID, creatorUserID, "note.created", note.ID, nil)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return note, nil
-}
-
 func (db *Database) AccessibleSpaceNotes(ctx context.Context, userID, spaceID string) ([]SpaceNote, error) {
 	notes := []SpaceNote{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
@@ -256,11 +184,4 @@ func (db *Database) AccessibleSpaceNotes(ctx context.Context, userID, spaceID st
 		return rows.Err()
 	})
 	return notes, err
-}
-
-func requireStorageNotFullTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) error {
-	if err := prepareStorageReservationTx(ctx, tx, userID, spaceID); err != nil {
-		return err
-	}
-	return RequireStorageRoomTx(ctx, tx, userID, spaceID, 1)
 }

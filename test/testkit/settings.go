@@ -52,7 +52,7 @@ var testSettings = [][2]string{
 }
 
 var outsideSettings = []string{"MISTY_EMAIL_FROM", "MAILJET_API_KEY", "MAILJET_SECRET_KEY",
-	"MISTY_PUSH_RELAY_URL", "APNS_TEAM_ID", "APNS_KEY_ID", "APNS_BUNDLE_ID", "APNS_PRIVATE_KEY"}
+	"APNS_TEAM_ID", "APNS_KEY_ID", "APNS_BUNDLE_ID", "APNS_PRIVATE_KEY"}
 
 func derivedTestKey(name string) string {
 	key, ok := serverenv.Lookup(name)

@@ -41,7 +41,7 @@ func countRows(t *testing.T, tx *sql.Tx, query string, args ...any) int {
 func TestPrivateNoteOpensOnlyForItsCreator(t *testing.T) {
 	f := newTeamFixture(t)
 	ctx := context.Background()
-	note, err := f.database.CreateSpaceNote(ctx, f.alice.ID, f.space.ID, "Salary notes")
+	note, err := f.database.TestingSeedSpaceNote(ctx, f.alice.ID, f.space.ID, "Salary notes")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,9 +69,6 @@ func TestPrivateNoteOpensOnlyForItsCreator(t *testing.T) {
 	}
 	if access, err := f.database.NoteAccessFor(ctx, f.bob.ID, note.ID); err != nil || access.CanView || access.CanEdit || access.CanDelete {
 		t.Fatalf("another member's access to a private note = %#v, %v", access, err)
-	}
-	if err := f.database.DeleteSpaceNote(ctx, f.bob.ID, note.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("another member deleted a private note: %v", err)
 	}
 	if hits, err := f.database.SearchSpaces(ctx, f.bob.ID, "Salary", f.space.ID, true, true, 20); err != nil {
 		t.Fatal(err)
@@ -116,7 +113,7 @@ func TestItemsStartPrivateInASoloSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	space := createTestSpace(t, database, ctx, user.ID, "Just me")
-	note, err := database.CreateSpaceNote(ctx, user.ID, space.ID, "Draft")
+	note, err := database.TestingSeedSpaceNote(ctx, user.ID, space.ID, "Draft")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,14 +125,14 @@ func TestItemsStartPrivateInASoloSpace(t *testing.T) {
 func TestLeavingASpaceDeletesThePrivateLayer(t *testing.T) {
 	f := newTeamFixture(t)
 	ctx := context.Background()
-	private, err := f.database.CreateSpaceNote(ctx, f.bob.ID, f.space.ID, "Bob's private")
+	private, err := f.database.TestingSeedSpaceNote(ctx, f.bob.ID, f.space.ID, "Bob's private")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.database.SetSpaceItemVisibility(ctx, f.bob.ID, f.space.ID, "note", private.ID, VisibilityPrivate); err != nil {
 		t.Fatal(err)
 	}
-	public, err := f.database.CreateSpaceNote(ctx, f.bob.ID, f.space.ID, "Bob's public")
+	public, err := f.database.TestingSeedSpaceNote(ctx, f.bob.ID, f.space.ID, "Bob's public")
 	if err != nil {
 		t.Fatal(err)
 	}

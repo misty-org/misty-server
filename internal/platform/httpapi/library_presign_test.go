@@ -265,9 +265,6 @@ func TestUploadLimitsAreEnforcedPerPurpose(t *testing.T) {
 	if limits.Max("library") != 0 {
 		t.Fatalf("library limit = %d, want 0", limits.Max("library"))
 	}
-	if limits.Max(UploadPurposeNoteAttachment) != 15<<20 {
-		t.Fatalf("note limit = %d, want 15MB", limits.Max(UploadPurposeNoteAttachment))
-	}
 	if limits.Max(UploadPurposeChatAttachment) != 10<<20 {
 		t.Fatalf("chat limit = %d, want 10MB", limits.Max(UploadPurposeChatAttachment))
 	}
@@ -284,11 +281,6 @@ func TestUploadLimitsRejectValuesAboveDatabaseCeiling(t *testing.T) {
 		t.Fatal("validate() accepted a chat limit above the database ceiling")
 	}
 
-	limits = DefaultUploadLimits()
-	limits.NoteAttachment = 0
-	if err := limits.Validate(); err == nil {
-		t.Fatal("validate() accepted a zero note limit")
-	}
 }
 
 func TestUploadPurposeEnabledRejectsJournalAssetsOnGenericEndpoint(t *testing.T) {
@@ -296,7 +288,7 @@ func TestUploadPurposeEnabledRejectsJournalAssetsOnGenericEndpoint(t *testing.T)
 		AttachmentsEnabled: true,
 	}
 
-	if service.UploadPurposeEnabled(UploadPurposeNoteAttachment) {
+	if service.UploadPurposeEnabled("note_attachment") {
 		t.Fatal("generic Library upload endpoint accepted the note_attachment purpose")
 	}
 	if !service.UploadPurposeEnabled(UploadPurposeChatAttachment) {

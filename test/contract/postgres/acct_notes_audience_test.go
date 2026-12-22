@@ -2,7 +2,6 @@ package db
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
@@ -27,9 +26,9 @@ func acctRoomNote(t *testing.T, f rolesFixture) *SpaceNote {
 	t.Helper()
 	channel := f.privateChannel(t)
 	audience := SpaceResourceAudience{Kind: SpaceAudienceConversation, ConversationID: channel.ID}
-	note, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.crew.ID, f.space.ID, "Crew notes", audience, "", "public")
+	note, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Crew notes", audience, "", "public")
 	if err != nil {
-		t.Fatalf("CreateSpaceNoteWithVisibility(crew) error = %v", err)
+		t.Fatalf("TestingSeedNote(crew) error = %v", err)
 	}
 	return note
 }
@@ -46,14 +45,11 @@ func TestAcctNoteInAPrivateChannelOpensOnlyToItsReaders(t *testing.T) {
 	if err != nil || rest != (NoteAccess{}) {
 		t.Fatalf("NoteAccessFor(rest) = %#v, %v; want no access", rest, err)
 	}
-	if access, err := f.database.RequireNoteView(f.ctx, f.crew.ID, note.ID); err != nil || !access.CanView {
-		t.Fatalf("RequireNoteView(crew) = %#v, %v", access, err)
+	if access, err := f.database.SpaceNoteByID(f.ctx, f.crew.ID, note.ID); err != nil || access == nil {
+		t.Fatalf("SpaceNoteByID(crew) = %#v, %v", access, err)
 	}
-	if _, err := f.database.RequireNoteView(f.ctx, f.rest.ID, note.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("RequireNoteView(rest) error = %v, want ErrSpaceNotFound", err)
-	}
-	if err := f.database.DeleteSpaceNote(f.ctx, f.rest.ID, note.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("DeleteSpaceNote(rest) error = %v, want ErrSpaceNotFound", err)
+	if _, err := f.database.SpaceNoteByID(f.ctx, f.rest.ID, note.ID); !errors.Is(err, ErrSpaceNotFound) {
+		t.Fatalf("SpaceNoteByID(rest) error = %v, want ErrSpaceNotFound", err)
 	}
 	stored, err := f.database.SpaceNoteByID(f.ctx, f.crew.ID, note.ID)
 	if err != nil || stored.TitleProjection != "Crew notes" || stored.LifecycleState != NoteLifecycleActive {
@@ -79,7 +75,7 @@ func TestAcctVisibilityChangesOfAChannelNoteReachOnlyItsReaders(t *testing.T) {
 
 func TestAcctVisibilityChangesOfASpaceNoteReachEveryMember(t *testing.T) {
 	f := newRolesFixture(t, "acct-note-public")
-	note, err := f.database.CreateSpaceNote(f.ctx, f.crew.ID, f.space.ID, "Open plans")
+	note, err := f.database.TestingSeedSpaceNote(f.ctx, f.crew.ID, f.space.ID, "Open plans")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +94,7 @@ func TestAcctVisibilityChangesOfASpaceNoteReachEveryMember(t *testing.T) {
 func TestAcctOneEventIsServedOnlyToWhoMaySeeIt(t *testing.T) {
 	f := newRolesFixture(t, "acct-event-by-id")
 	cursor := f.lastEventID(t, f.crew.ID)
-	note, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.crew.ID, f.space.ID, "Diary", SpaceResourceAudience{}, "", VisibilityPrivate)
+	note, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Diary", SpaceResourceAudience{}, "", VisibilityPrivate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,44 +121,11 @@ func TestAcctOneEventIsServedOnlyToWhoMaySeeIt(t *testing.T) {
 	}
 }
 
-func TestAcctNoteInputsAreCheckedBeforeAnythingIsWritten(t *testing.T) {
+func TestMissingNoteIdentifiersGiveNoAccess(t *testing.T) {
 	f := newRolesFixture(t, "acct-note-inputs")
-	before, err := f.database.AccessibleSpaceNotes(f.ctx, f.owner.ID, f.space.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, attempt := range map[string]func() error{
-		"no creator": func() error {
-			_, err := f.database.CreateSpaceNote(f.ctx, "", f.space.ID, "Nobody's")
-			return err
-		},
-		"a body with no title": func() error {
-			_, err := f.database.CreateSpaceNoteWithAudience(f.ctx, f.crew.ID, f.space.ID, "  ", SpaceResourceAudience{}, "Some text")
-			return err
-		},
-		"a title past 500 characters": func() error {
-			_, err := f.database.CreateSpaceNoteWithAudience(f.ctx, f.crew.ID, f.space.ID, strings.Repeat("t", 501), SpaceResourceAudience{}, "Some text")
-			return err
-		},
-		"an unknown visibility": func() error {
-			_, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.crew.ID, f.space.ID, "Odd", SpaceResourceAudience{}, "", "secret")
-			return err
-		},
-	} {
-		if err := attempt(); !errors.Is(err, ErrSpaceInvalid) {
-			t.Errorf("%s: error = %v, want ErrSpaceInvalid", name, err)
-		}
-	}
-	after, err := f.database.AccessibleSpaceNotes(f.ctx, f.owner.ID, f.space.ID)
-	if err != nil || len(after) != len(before) {
-		t.Fatalf("notes after refused creations = %d, %v; want %d", len(after), err, len(before))
-	}
 	for _, pair := range [][2]string{{"", "note_x"}, {f.crew.ID, ""}} {
 		if access, err := f.database.NoteAccessFor(f.ctx, pair[0], pair[1]); err != nil || access != (NoteAccess{}) {
 			t.Fatalf("NoteAccessFor(%q, %q) = %#v, %v; want no access", pair[0], pair[1], access, err)
 		}
-	}
-	if err := f.database.DeleteSpaceNote(f.ctx, f.owner.ID, "note_missing"); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("DeleteSpaceNote(missing) error = %v, want ErrSpaceNotFound", err)
 	}
 }

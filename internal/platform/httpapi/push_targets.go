@@ -114,20 +114,6 @@ func SetPushActivity(database *db.Database) http.HandlerFunc {
 	}
 }
 
-func RemovePushActivity(database *db.Database) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, session, ok := pushSession(w, r)
-		if !ok {
-			return
-		}
-		if err := database.RemovePushActivity(r.Context(), userID, session, chi.URLParam(r, "threadID")); err != nil {
-			writePushError(w, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}
-}
-
 func SetPushFilter(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, session, ok := pushSession(w, r)

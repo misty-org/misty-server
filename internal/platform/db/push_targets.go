@@ -165,17 +165,6 @@ func (db *Database) SetPushTarget(ctx context.Context, userID, sessionHash strin
 	})
 }
 
-func (db *Database) RemovePushActivity(ctx context.Context, userID, sessionHash, threadID string) error {
-	return db.serviceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := lockPhoneSessionTx(ctx, tx, userID, sessionHash); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM session_push_targets WHERE session_hash=$1 AND user_id=$2 AND kind='apns_activity' AND thread_id=$3`,
-			sessionHash, userID, threadID)
-		return err
-	})
-}
-
 func (db *Database) RemovePushTargets(ctx context.Context, userID, sessionHash string) error {
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if _, err := lockPhoneSessionTx(ctx, tx, userID, sessionHash); err != nil {

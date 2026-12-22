@@ -5,13 +5,14 @@ name: misty
 # read by one service, `settings`, which mounts it read-only, checks it, and
 # writes each service its own settings into the settings volume:
 # - the [server] section of ~/.misty/misty.conf: MISTY_URL, MISTY_OWNER_EMAIL,
-#   MISTY_EMAIL, MISTY_MIN_APP_VERSION and optional MISTY_PUSH_APPLE (direct);
+#   MISTY_EMAIL and MISTY_MIN_APP_VERSION;
 # - one file per provider in <MISTY_ROOT>/.env/server, the root misty.conf
 #   names: oauth.env (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET), cloudflare.env
 #   (CLOUDFLARE_API_TOKEN), database.env (DB_NAME, DB_USER, DB_MIGRATION_USER),
 #   while MISTY_EMAIL is on, mailjet.env (MAILJET_API_KEY,
-#   MAILJET_SECRET_KEY, MISTY_EMAIL_FROM), while MISTY_PUSH_APPLE is direct,
-#   apns.env (APNS_PRIVATE_KEY, the .p8 key on one line).
+#   MAILJET_SECRET_KEY, MISTY_EMAIL_FROM), and to send phone notifications
+#   with your own Apple key, apns.env (all four of APNS_TEAM_ID, APNS_KEY_ID,
+#   APNS_BUNDLE_ID and APNS_PRIVATE_KEY, the .p8 key on one line).
 # Each service mounts only its own folder of the settings volume, so the API
 # never sees the Cloudflare token. The ports are fixed: the API listens on 8080
 # inside Docker, and LiveKit uses 7881 (TCP), 7882 (UDP) and 3478 (UDP).

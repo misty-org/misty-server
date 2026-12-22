@@ -9,11 +9,8 @@ import (
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
-func TestAccountExportCarriesOwnAssetsAndLiveConnectionsOnly(t *testing.T) {
-	fixture := newNoteFixture(t, "export-reach")
-	asset, _ := readyNoteAsset(t, fixture, "export-diagram", "f")
-	removed, _ := readyNoteAsset(t, fixture, "export-removed", "0")
-	removeLegacyAsset(t, fixture, removed.ID)
+func TestAccountExportCarriesLiveConnectionsOnly(t *testing.T) {
+	fixture := newExportFixture(t, "export-reach")
 	exec(t, fixture.database, `INSERT INTO cloud_connections(id,user_id,provider,name,account_id,account_display,credential_ciphertext,credential_nonce)
 		VALUES('conn-live',$1,'onedrive','Work drive','acct-1','me@work','\x0102'::bytea,'\x03'::bytea)`, fixture.creator)
 	exec(t, fixture.database, `INSERT INTO cloud_connections(id,user_id,provider,name,account_id,credential_ciphertext,credential_nonce,revoked_at)
@@ -21,10 +18,6 @@ func TestAccountExportCarriesOwnAssetsAndLiveConnectionsOnly(t *testing.T) {
 	export, err := fixture.database.AccountPortableExport(fixture.ctx, fixture.creator)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(export.Assets) != 1 || export.Assets[0].ID != asset.ID || export.Assets[0].Kind != "note" || export.Assets[0].ParentID != fixture.note.ID ||
-		export.Assets[0].ByteSize != 256 || export.Assets[0].SHA256 != strings.Repeat("f", 64) {
-		t.Fatalf("exported assets = %#v, want only the note's ready diagram", export.Assets)
 	}
 	if len(export.Connections) != 1 || export.Connections[0]["name"] != "Work drive" || export.Connections[0]["account_display"] != "me@work" {
 		t.Fatalf("exported connections = %#v, want only the live Work drive", export.Connections)
@@ -43,7 +36,7 @@ func TestAccountExportCarriesOwnAssetsAndLiveConnectionsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(theirs.Assets) != 0 || len(theirs.Connections) != 0 || len(theirs.Journal) != 0 {
+	if len(theirs.Assets) != 0 || len(theirs.Connections) != 0 {
 		t.Fatalf("a fellow member's export = %#v, want none of the creator's things", theirs)
 	}
 	roles := map[string]string{}

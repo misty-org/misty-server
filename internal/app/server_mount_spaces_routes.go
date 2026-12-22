@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/misty-org/misty-server/internal/platform/config"
 
@@ -46,7 +45,6 @@ func (s *Server) mountSpacesRoutes(prefix string, spaces *api.SpacesService, rea
 	s.Router.MethodFunc(http.MethodPost, prefix+"/space-invitations/{token}", spaces.SpaceInvitationToken())
 	s.Router.Delete(prefix+"/spaces/{spaceID}/members/{userID}", spaces.RemoveMember())
 	s.Router.Post(prefix+"/spaces/{spaceID}/leave", spaces.LeaveSpace())
-	s.Router.Put(prefix+"/spaces/{spaceID}/items/{kind}/{itemID}/visibility", spaces.SpaceItemVisibility())
 	s.Router.Post(prefix+"/spaces/{spaceID}/transfer", spaces.TransferOwner())
 	s.Router.MethodFunc(http.MethodGet, prefix+"/spaces/{spaceID}/messages", api.ConditionalGET(spaces.Messages()))
 	s.Router.MethodFunc(http.MethodPost, prefix+"/spaces/{spaceID}/messages", spaces.Messages())
@@ -72,7 +70,6 @@ func (s *Server) mountSpacesRoutes(prefix string, spaces *api.SpacesService, rea
 	s.Router.Get(prefix+"/spaces/{spaceID}/threads", spaces.Threads())
 	s.Router.Get(prefix+"/spaces/{spaceID}/messages/{messageID}/replies", spaces.ThreadReplies())
 	s.Router.Post(prefix+"/spaces/{spaceID}/messages/{messageID}/thread/read", spaces.ThreadRead())
-	s.Router.Get(prefix+"/spaces/{spaceID}/notes/{noteID}", spaces.SpaceNote())
 	s.Router.MethodFunc(http.MethodPut, prefix+"/spaces/{spaceID}/messages/{messageID}", spaces.Message())
 	s.Router.MethodFunc(http.MethodDelete, prefix+"/spaces/{spaceID}/messages/{messageID}", spaces.Message())
 	s.Router.MethodFunc(http.MethodPut, prefix+"/spaces/{spaceID}/messages/{messageID}/reactions/{emoji}", spaces.MessageReaction())
@@ -110,15 +107,4 @@ func (s *Server) CleanupExpiredLibraryData(ctx context.Context, limit int) (int,
 		return 0, nil
 	}
 	return s.Library.CleanupExpired(ctx, limit)
-}
-
-func (s *Server) CleanupExpiredJournalAssets(
-	ctx context.Context,
-	safetyWindow time.Duration,
-	limit int,
-) (int, error) {
-	if s.Library == nil {
-		return 0, nil
-	}
-	return s.Library.CleanupExpiredJournalAssets(ctx, safetyWindow, limit)
 }

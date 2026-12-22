@@ -207,15 +207,11 @@ func (db *Database) DeleteSpace(ctx context.Context, userID, spaceID, confirmati
 			memberIDs = append(memberIDs, memberID)
 		}
 		rows.Close()
-		if err := purgeSpaceMembersTx(ctx, tx, spaceID, memberIDs); err != nil {
-			return err
-		}
+
 		if err := notifySpaceControlTx(ctx, tx, map[string]any{"type": "space.deleted", "space_id": spaceID, "user_ids": memberIDs}); err != nil {
 			return err
 		}
-		if err := revokeNoteAccessForSpaceTx(ctx, tx, spaceID); err != nil {
-			return err
-		}
+
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "space.deletion_requested", spaceID, map[string]any{"recover_days": 30}); err != nil {
 			return err
 		}

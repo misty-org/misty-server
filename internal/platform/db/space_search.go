@@ -12,10 +12,6 @@ const SpaceSearchMaxQuery = 500
 
 const spaceSearchMaxWords = 32
 
-const spaceNoteSearchVector = `(setweight(to_tsvector('simple'::regconfig,COALESCE(n.title_projection,'')),'A')
-	|| setweight(to_tsvector('simple'::regconfig,COALESCE(n.shared_tags::text,'')),'B')
-	|| setweight(to_tsvector('simple'::regconfig,COALESCE(n.plain_text_projection,'')),'C'))`
-
 func spaceSearchQuery(text string) string {
 	words := strings.FieldsFunc(text, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
@@ -25,50 +21,6 @@ func spaceSearchQuery(text string) string {
 		terms = append(terms, "'"+word+"':*")
 	}
 	return strings.Join(terms, " & ")
-}
-
-func (db *Database) SearchSpaceNotes(ctx context.Context, userID, spaceID, text string, limit int) ([]SpaceNote, error) {
-	notes := []SpaceNote{}
-	query := spaceSearchQuery(text)
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
-			return err
-		}
-		if query == "" {
-			return nil
-		}
-		rows, err := tx.QueryContext(ctx,
-			`SELECT n.id,n.space_id,n.creator_user_id,n.title_projection,n.markdown_projection,n.plain_text_projection,n.lifecycle_state,
-			        n.collaboration_revision,n.acl_version,n.audience_kind,COALESCE(n.audience_conversation_id,''),n.visibility,n.created_at,n.updated_at,
-			        CASE WHEN n.creator_user_id=$1 THEN 'creator' ELSE 'editor' END AS effective_role,
-			        (n.creator_user_id=$1 OR EXISTS(SELECT 1 FROM spaces s WHERE s.id=n.space_id AND s.owner_user_id=$1)) AS can_delete,
-			        (SELECT COUNT(*) FROM space_note_links links
-			         JOIN space_notes source ON source.id=links.source_note_id
-			         WHERE links.target_note_id=n.id AND source.lifecycle_state='active'
-			           AND (source.visibility='public' OR source.creator_user_id=$3)
-			           AND (source.audience_kind='space' OR public.misty_can_read_space_conversation(source.audience_conversation_id,$1))) AS backlink_count
-			 FROM space_notes n CROSS JOIN to_tsquery('simple',$4) q
-			 WHERE n.space_id=$2 AND n.lifecycle_state='active' AND `+spaceNoteSearchVector+` @@ q
-			   AND (n.visibility='public' OR n.creator_user_id=$3)
-			   AND (n.audience_kind='space' OR public.misty_can_read_space_conversation(n.audience_conversation_id,$1))
-			 ORDER BY ts_rank_cd(`+spaceNoteSearchVector+`,q) DESC,n.updated_at DESC,n.id LIMIT $5`,
-			userID, spaceID, userID, query, limit)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var note SpaceNote
-			if err := rows.Scan(&note.ID, &note.SpaceID, &note.CreatorUserID, &note.TitleProjection,
-				&note.MarkdownProjection, &note.PlainTextProjection, &note.LifecycleState, &note.CollaborationRevision, &note.ACLVersion, &note.AudienceKind, &note.AudienceConversationID,
-				&note.Visibility, &note.CreatedAt, &note.UpdatedAt, &note.Role, &note.CanDelete, &note.BacklinkCount); err != nil {
-				return err
-			}
-			notes = append(notes, note)
-		}
-		return rows.Err()
-	})
-	return notes, err
 }
 
 func spaceMessageVisibleTo(user string) string {
@@ -127,12 +79,7 @@ type SpaceSearchHit struct {
 	SpaceName string
 }
 
-func (db *Database) SearchSpaces(ctx context.Context, userID, text, spaceID string, notes, messages bool, limit int) ([]SpaceSearchHit, error) {
-	return db.SearchSpaceKinds(ctx, userID, text, spaceID, map[string]bool{"note": notes, "message": messages}, limit)
-}
-
-func (db *Database) SearchSpaceKinds(ctx context.Context, userID, text, spaceID string, kinds map[string]bool, limit int) ([]SpaceSearchHit, error) {
-	notes, messages := kinds[SpaceItemNote], kinds["message"]
+func (db *Database) SearchSpaces(ctx context.Context, userID, text, spaceID string, limit int) ([]SpaceSearchHit, error) {
 	hits := []SpaceSearchHit{}
 	query := spaceSearchQuery(text)
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
@@ -149,21 +96,12 @@ func (db *Database) SearchSpaceKinds(ctx context.Context, userID, text, spaceID 
 				SELECT s.id,s.name FROM spaces s JOIN space_members member ON member.space_id=s.id
 				WHERE member.user_id=$1 AND s.lifecycle_state='active' AND ($3='' OR s.id=$3)
 			)
-			SELECT kind,id,title,body,space_id,space_name FROM (
-				SELECT 'note' kind,n.id,n.title_projection title,n.plain_text_projection body,n.space_id,mine.name space_name,
-					ts_rank_cd(`+spaceNoteSearchVector+`,q) score,n.updated_at moment
-				FROM space_notes n JOIN mine ON mine.id=n.space_id CROSS JOIN to_tsquery('simple',$2) q
-				WHERE $5 AND n.lifecycle_state='active' AND `+spaceNoteSearchVector+` @@ q
-				  AND (n.visibility='public' OR n.creator_user_id=$4)
-				  AND (n.audience_kind='space' OR public.misty_can_read_space_conversation(n.audience_conversation_id,$1))
-				UNION ALL
-				SELECT 'message',m.id,CASE WHEN m.conversation_id IS NULL THEN 'Space chat' ELSE COALESCE(NULLIF(c.title,''),'Conversation') END,m.content::text,m.space_id,mine.name,
-					ts_rank_cd(m.search_tsv,q),m.created_at
+				SELECT 'message',m.id,CASE WHEN m.conversation_id IS NULL THEN 'Space chat' ELSE COALESCE(NULLIF(c.title,''),'Conversation') END,m.content::text,m.space_id,mine.name
 				FROM space_messages m JOIN mine ON mine.id=m.space_id LEFT JOIN space_conversations c ON c.id=m.conversation_id
 				CROSS JOIN to_tsquery('simple',$2) q
-				WHERE $6 AND m.search_tsv @@ q AND `+spaceMessageVisibleTo("$1")+`
-			) found ORDER BY score DESC,moment DESC,id LIMIT $7`,
-			userID, query, spaceID, userID, notes, messages, limit)
+				WHERE m.search_tsv @@ q AND `+spaceMessageVisibleTo("$1")+`
+			ORDER BY ts_rank_cd(m.search_tsv,q) DESC,m.created_at DESC,m.id LIMIT $4`,
+			userID, query, spaceID, limit)
 		if err != nil {
 			return err
 		}
@@ -173,9 +111,7 @@ func (db *Database) SearchSpaceKinds(ctx context.Context, userID, text, spaceID 
 			if err := rows.Scan(&hit.Kind, &hit.ID, &hit.Title, &hit.Text, &hit.SpaceID, &hit.SpaceName); err != nil {
 				return err
 			}
-			if hit.Kind == "message" {
-				hit.Text = spaceSearchMessageText(hit.Text)
-			}
+			hit.Text = spaceSearchMessageText(hit.Text)
 			hits = append(hits, hit)
 		}
 		return rows.Err()

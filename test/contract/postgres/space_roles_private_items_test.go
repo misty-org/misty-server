@@ -36,41 +36,6 @@ func (f rolesFixture) lastEventID(t *testing.T, userID string) int64 {
 	return events[len(events)-1].ID
 }
 
-func TestPrivateChannelItemsAreHiddenFromMembersWithoutRead(t *testing.T) {
-	f := newRolesFixture(t, "roles-items")
-	channel := f.privateChannel(t)
-	cursor := f.lastEventID(t, f.rest.ID)
-	audience := SpaceResourceAudience{Kind: SpaceAudienceConversation, ConversationID: channel.ID}
-
-	if _, err := f.database.TestingSeedNote(f.ctx, f.rest.ID, f.space.ID, "Sneaky", audience, "", "public"); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a non-reader put a note in the private channel: %v", err)
-	}
-	note, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Crew plans", audience, "", "public")
-	if err != nil {
-		t.Fatalf("TestingSeedNote(crew) error = %v", err)
-	}
-
-	notes, err := f.database.AccessibleSpaceNotes(f.ctx, f.rest.ID, f.space.ID)
-	if err != nil || containsNote(notes, note.ID) {
-		t.Fatalf("AccessibleSpaceNotes(rest) = %#v, %v, want no private-channel note", notes, err)
-	}
-	if crewNotes, err := f.database.AccessibleSpaceNotes(f.ctx, f.crew.ID, f.space.ID); err != nil || !containsNote(crewNotes, note.ID) {
-		t.Fatalf("AccessibleSpaceNotes(crew) = %#v, %v, want the note", crewNotes, err)
-	}
-	if hits, err := f.database.SearchSpaceNotes(f.ctx, f.rest.ID, f.space.ID, "Crew plans", 20); err != nil || containsNote(hits, note.ID) {
-		t.Fatalf("SearchSpaceNotes(rest) = %#v, %v, want no hit", hits, err)
-	}
-	events, _, err := f.database.SpaceEventsAfter(f.ctx, f.rest.ID, cursor, 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, event := range events {
-		if event.EntityID == note.ID {
-			t.Fatalf("a non-reader got %s for the private channel's note", event.EventType)
-		}
-	}
-}
-
 func TestMentioningANonReaderInAPrivateChannelReachesNobodyElse(t *testing.T) {
 	f := newRolesFixture(t, "roles-mention")
 	channel := f.privateChannel(t)
@@ -155,15 +120,6 @@ func roleIDsOf(t *testing.T, f rolesFixture, userID string) []string {
 	}
 	t.Fatalf("%s isn't a member", userID)
 	return nil
-}
-
-func containsNote(notes []SpaceNote, noteID string) bool {
-	for _, note := range notes {
-		if note.ID == noteID {
-			return true
-		}
-	}
-	return false
 }
 
 func TestRoleMentionsNeedAMentionableRoleOrTheOwner(t *testing.T) {

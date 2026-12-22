@@ -9,7 +9,7 @@ import (
 )
 
 func TestLibraryObjectReconciliationTracksInterruptedAndReadyObjects(t *testing.T) {
-	fixture := newNoteFixture(t, "object-reconciliation")
+	fixture := newExportFixture(t, "object-reconciliation")
 	const (
 		objectKey = "library/reconciliationobject"
 		byteSize  = int64(4096)

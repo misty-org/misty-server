@@ -30,9 +30,6 @@ func TestOperatorExportNeedsTheTokenAndNoPassword(t *testing.T) {
 	if account["email"] != "reader@example.com" {
 		t.Fatalf("export should hold the account's data: %v", body)
 	}
-	if _, ok := body["documents"]; !ok {
-		t.Fatalf("export should list documents: %v", body)
-	}
 	if cache := rec.Header().Get("Cache-Control"); cache != "no-store" {
 		t.Fatalf("Cache-Control = %q", cache)
 	}

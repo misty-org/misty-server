@@ -180,7 +180,6 @@ func (s *RealtimeService) broadcastControl(payload []byte) {
 		SessionID      string          `json:"session_id"`
 		SpaceID        string          `json:"space_id"`
 		UserIDs        []string        `json:"user_ids"`
-		NoteID         string          `json:"note_id"`
 		KeepConnection bool            `json:"keep_connection"`
 		Event          json.RawMessage `json:"event"`
 	}
@@ -215,9 +214,6 @@ func (s *RealtimeService) broadcastControl(payload []byte) {
 		affected[userID] = true
 	}
 	envelopeFields := map[string]any{"type": "control", "action": control.Type, "space_id": control.SpaceID}
-	if control.NoteID != "" {
-		envelopeFields["note_id"] = control.NoteID
-	}
 	envelope, _ := json.Marshal(envelopeFields)
 	s.Mu.RLock()
 	clients := make([]*RealtimeClient, 0)

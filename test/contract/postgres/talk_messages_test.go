@@ -158,12 +158,9 @@ func TestTalkSearchReadsRoleMentionsAndIgnoresEmptyQueries(t *testing.T) {
 	}, nil, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	hits, err := f.database.SearchSpaces(f.ctx, f.rest.ID, "zephyrine", f.space.ID, true, true, 20)
+	hits, err := f.database.SearchSpaces(f.ctx, f.rest.ID, "zephyrine", f.space.ID, 20)
 	if err != nil || len(hits) != 1 || hits[0].Kind != "message" || hits[0].Text != "zephyrine drill for @Crew" {
 		t.Fatalf("SearchSpaces = %#v, %v", hits, err)
-	}
-	if notes, err := f.database.SearchSpaceNotes(f.ctx, f.rest.ID, f.space.ID, " && ", 20); err != nil || len(notes) != 0 {
-		t.Fatalf("SearchSpaceNotes(punctuation) = %#v, %v", notes, err)
 	}
 	if messages, err := f.database.SearchSpaceMessages(f.ctx, f.rest.ID, f.space.ID, "  ", 20); err != nil || len(messages) != 0 {
 		t.Fatalf("SearchSpaceMessages(blank) = %#v, %v", messages, err)

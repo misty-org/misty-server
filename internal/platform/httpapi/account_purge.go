@@ -28,13 +28,6 @@ func (s *SpacesService) PurgeDeletedSpaces(ctx context.Context, limit int) (int,
 	}
 	purged := 0
 	for _, id := range ids {
-		waiting, err := s.database.BeginSpacePurge(ctx, id)
-		if err != nil {
-			return purged, err
-		}
-		if waiting > 0 {
-			continue
-		}
 		keys, err := s.database.SpacePurgeObjectKeys(ctx, id)
 		if err != nil {
 			return purged, err

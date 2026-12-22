@@ -36,8 +36,6 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	exec(t, database, `INSERT INTO space_notes(id,space_id,creator_user_id,visibility) VALUES('note-1',$1,$2,'private')`, home.ID, alice.ID)
-
 	before := map[string][]any{
 		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`: {home.SecurityDomainID},
 	}
@@ -78,7 +76,6 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`: {home.SecurityDomainID},
 		`SELECT count(*) FROM security_domains WHERE id=$1`:              {home.SecurityDomainID},
 		`SELECT count(*) FROM space_members WHERE user_id=$1`:            {alice.ID},
-		`SELECT count(*) FROM space_notes WHERE id=$1`:                   {"note-1"},
 	}
 	for query, args := range gone {
 		if n := count(t, database, query, args...); n != 0 {
@@ -165,9 +162,6 @@ func purgeSpaces(t *testing.T, database *Database, ctx context.Context, ownedID 
 		t.Fatal(err)
 	}
 	for _, id := range ids {
-		if waiting, err := database.BeginSpacePurge(ctx, id); err != nil || waiting != 0 {
-			t.Fatalf("waiting rooms = %d %v", waiting, err)
-		}
 		if keys, err := database.SpacePurgeObjectKeys(ctx, id); err != nil {
 			t.Fatal(err)
 		} else if id == ownedID && len(keys) == 0 {

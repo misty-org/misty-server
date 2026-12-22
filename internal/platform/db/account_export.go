@@ -26,17 +26,6 @@ type AccountExportProfile struct {
 	CreatedAt        time.Time          `json:"created_at"`
 }
 
-type AccountExportJournal struct {
-	Kind       string    `json:"kind"`
-	ID         string    `json:"id"`
-	SpaceID    string    `json:"space_id"`
-	Title      string    `json:"title"`
-	Markdown   string    `json:"markdown"`
-	ACLVersion int64     `json:"acl_version"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-}
-
 type AccountExportAsset struct {
 	Kind      string    `json:"kind"`
 	ID        string    `json:"id"`
@@ -63,7 +52,6 @@ type AccountPortableExport struct {
 	Account       AccountExportProfile   `json:"account"`
 	Settings      UserSettings           `json:"settings"`
 	Spaces        []AccountExportSpace   `json:"spaces"`
-	Journal       []AccountExportJournal `json:"journal"`
 	Assets        []AccountExportAsset   `json:"assets"`
 	Messages      []AccountExportMessage `json:"authored_messages"`
 	Connections   []map[string]any       `json:"cloud_connections"`
@@ -76,7 +64,6 @@ func (db *Database) AccountPortableExport(
 		FormatVersion: 3,
 		ExportedAt:    time.Now().UTC(),
 		Spaces:        []AccountExportSpace{},
-		Journal:       []AccountExportJournal{},
 		Assets:        []AccountExportAsset{},
 		Messages:      []AccountExportMessage{},
 		Connections:   []map[string]any{},
@@ -89,9 +76,6 @@ func (db *Database) AccountPortableExport(
 			return err
 		}
 		if err := loadExportSpaces(ctx, tx, userID, out); err != nil {
-			return err
-		}
-		if err := loadExportJournal(ctx, tx, userID, out); err != nil {
 			return err
 		}
 		if err := loadExportAssets(ctx, tx, userID, out); err != nil {

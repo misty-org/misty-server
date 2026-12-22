@@ -29,15 +29,6 @@ func (db *Database) DueSpacePurges(ctx context.Context, limit int) ([]string, er
 	return ids, err
 }
 
-func (db *Database) BeginSpacePurge(ctx context.Context, spaceID string) (int, error) {
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE space_notes SET lifecycle_state=$1,acl_version=acl_version+1,updated_at=NOW()
-			WHERE space_id=$2 AND lifecycle_state<>$1`, NoteLifecycleDeleting, spaceID)
-		return err
-	})
-	return 0, err
-}
-
 func spacePurgeIDsTx(ctx context.Context, tx *sql.Tx, query, spaceID string) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, query, spaceID)
 	if err != nil {

@@ -55,54 +55,10 @@ func loadExportSpaces(
 	})
 }
 
-func loadExportJournal(
-	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
-) error {
-	return scanExportQuery(ctx, tx, `
-			SELECT 'note',id,space_id,title_projection,markdown_projection,acl_version,created_at,updated_at
-			FROM space_notes n
-			WHERE creator_user_id=$1 AND lifecycle_state='active'
-			  AND EXISTS(
-			      SELECT 1 FROM space_members m
-			      WHERE m.space_id=n.space_id AND m.user_id=$1
-			  )
-			  AND (n.audience_kind='space' OR EXISTS(
-			      SELECT 1 FROM space_conversation_members cm
-			      WHERE cm.conversation_id=n.audience_conversation_id
-			        AND cm.user_id=$1
-			  ))
-			ORDER BY created_at`, userID, func(rows *sql.Rows) error {
-		var item AccountExportJournal
-		if err := rows.Scan(
-			&item.Kind, &item.ID, &item.SpaceID, &item.Title, &item.Markdown,
-			&item.ACLVersion, &item.CreatedAt, &item.UpdatedAt,
-		); err != nil {
-			return err
-		}
-		out.Journal = append(out.Journal, item)
-		return nil
-	})
-}
-
 func loadExportAssets(
 	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
 ) error {
 	return scanExportQuery(ctx, tx, `
-			SELECT 'note',a.id,a.note_id,a.display_name,b.r2_object_key,
-			       COALESCE(b.server_detected_mime_type,b.client_declared_mime_type),
-			       b.byte_size,b.sha256,a.created_at
-			FROM space_note_assets a
-			JOIN space_notes n ON n.id=a.note_id
-			JOIN library_files f ON f.id=a.file_id
-			JOIN library_blobs b ON b.id=f.blob_id
-			WHERE n.creator_user_id=$1 AND a.lifecycle_state='ready'
-			  AND f.lifecycle_state='ready' AND b.lifecycle_state='ready'
-			  AND (n.audience_kind='space' OR EXISTS(
-			      SELECT 1 FROM space_conversation_members cm
-			      WHERE cm.conversation_id=n.audience_conversation_id
-			        AND cm.user_id=$1
-			  ))
-			UNION ALL
 			SELECT 'message_attachment',a.id,COALESCE(a.message_id,a.space_id),
 			       a.display_name,b.r2_object_key,
 			       COALESCE(b.server_detected_mime_type,b.client_declared_mime_type),

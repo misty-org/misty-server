@@ -8,40 +8,6 @@ import (
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
-func talkSeesEvent(t *testing.T, f rolesFixture, user *User, after int64, eventType, entityID string) bool {
-	t.Helper()
-	events, _, err := f.database.SpaceEventsAfter(f.ctx, user.ID, after, 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, event := range events {
-		if event.EventType == eventType && event.EntityID == entityID {
-			return true
-		}
-	}
-	return false
-}
-
-func TestTalkVisibilityEventsFollowTheItemsAudience(t *testing.T) {
-	f := newRolesFixture(t, "talk-visibility-events")
-	channel := f.privateChannel(t)
-	note, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Crew plan",
-		SpaceResourceAudience{Kind: SpaceAudienceConversation, ConversationID: channel.ID}, "", VisibilityPublic)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cursor := f.lastEventID(t, f.owner.ID)
-	if err := f.database.SetSpaceItemVisibility(f.ctx, f.crew.ID, f.space.ID, "note", note.ID, VisibilityPrivate); err != nil {
-		t.Fatal(err)
-	}
-	if !talkSeesEvent(t, f, f.crew, cursor, "item.visibility_changed", note.ID) || !talkSeesEvent(t, f, f.owner, cursor, "item.visibility_changed", note.ID) {
-		t.Fatal("a reader of the channel missed its note's visibility change")
-	}
-	if talkSeesEvent(t, f, f.rest, cursor, "item.visibility_changed", note.ID) {
-		t.Fatal("a member who can't read the channel was told about its note")
-	}
-}
-
 func TestTalkMessagesShareOnlyArtifactsOfTheirSpace(t *testing.T) {
 	f := newArtifactsFixture(t, "tma")
 	report := f.create(t, f.crew.ID, "report.md", "# report")

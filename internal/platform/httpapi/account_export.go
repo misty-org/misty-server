@@ -98,12 +98,9 @@ func (s *SpacesService) accountExportManifest(ctx context.Context, userID string
 			Download:           download,
 		})
 	}
-	documents := export.Journal
-	export.Journal = nil
 	export.Assets = nil
 	return map[string]any{
 		"account_data": export,
-		"documents":    documents,
 		"assets":       assets,
 	}, nil
 }

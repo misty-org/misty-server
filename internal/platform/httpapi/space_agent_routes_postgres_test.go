@@ -154,21 +154,6 @@ func sameIDs(got []string, want ...string) bool {
 func TestSpaceSearchRoutesShowOnlyWhatThePersonCanSeePostgres(t *testing.T) {
 	f := newSpaceRouteFixture(t)
 	ctx := t.Context()
-	note := func(creator, title, body string) string {
-		created, err := f.database.TestingSeedNote(ctx, creator, f.space.ID, title,
-			db.SpaceResourceAudience{Kind: db.SpaceAudienceSpace}, body, db.VisibilityPublic)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return created.ID
-	}
-	public := note(f.owner, "Launch plan", "The budget review is on Friday")
-	titled := note(f.member, "Budget ideas", "Nothing else here")
-	secret := note(f.owner, "Private thoughts", "budget worries")
-	note(f.owner, "Unrelated", "Lunch menu")
-	if err := f.database.SetSpaceItemVisibility(ctx, f.owner, f.space.ID, "note", secret, db.VisibilityPrivate); err != nil {
-		t.Fatal(err)
-	}
 	send := func(sender, conversationID, text string) string {
 		content := []db.MessageSpan{{Type: "text", Text: text}}
 		if conversationID == "" {
@@ -230,7 +215,7 @@ func TestSpaceSearchRoutesShowOnlyWhatThePersonCanSeePostgres(t *testing.T) {
 		t.Fatalf("an empty search = %d", got.Code)
 	}
 
-	if got := f.ids(f.do(f.other, "GET", "/search?q=budget", nil), "results"); !sameIDs(got, public, titled, chat) {
+	if got := f.ids(f.do(f.other, "GET", "/search?q=budget", nil), "results"); !sameIDs(got, chat) {
 		t.Fatalf("search across Spaces = %v", got)
 	}
 	if got := f.ids(f.do(f.member, "GET", "/search?q=budget&kinds=message&space_id="+f.space.ID, nil), "results"); !sameIDs(got, chat, private) {

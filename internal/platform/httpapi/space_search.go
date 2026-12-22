@@ -33,12 +33,12 @@ func (s *SpacesService) Search() http.HandlerFunc {
 			writeSpaceError(w, db.ErrSpaceInvalid)
 			return
 		}
-		kinds, valid := spaceSearchKinds(r.URL.Query().Get("kinds"))
+		valid = validSpaceSearchKinds(r.URL.Query().Get("kinds"))
 		if !valid {
 			writeSpaceError(w, db.ErrSpaceInvalid)
 			return
 		}
-		hits, err := s.database.SearchSpaceKinds(r.Context(), userID, text, strings.TrimSpace(r.URL.Query().Get("space_id")), kinds, spaceSearchLimit(r))
+		hits, err := s.database.SearchSpaces(r.Context(), userID, text, strings.TrimSpace(r.URL.Query().Get("space_id")), spaceSearchLimit(r))
 		if err != nil {
 			writeSpaceError(w, err)
 			return
@@ -74,27 +74,16 @@ func (s *SpacesService) SearchMessages() http.HandlerFunc {
 	}
 }
 
-func spaceSearchKinds(raw string) (map[string]bool, bool) {
-	kinds := map[string]bool{}
-	all := strings.TrimSpace(raw) == ""
-	if all {
-		kinds["message"] = true
-		for _, kind := range db.SpaceItemKinds() {
-			kinds[kind.Name] = true
-		}
-		return kinds, true
+func validSpaceSearchKinds(raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return true
 	}
 	for _, name := range strings.Split(raw, ",") {
-		name = strings.TrimSpace(name)
-		if name == "message" || name == "messages" {
-			kinds["message"] = true
-			continue
+		switch strings.TrimSpace(name) {
+		case "message", "messages":
+		default:
+			return false
 		}
-		kind, ok := db.SpaceItemKindNamed(name)
-		if !ok {
-			return nil, false
-		}
-		kinds[kind.Name] = true
 	}
-	return kinds, true
+	return true
 }

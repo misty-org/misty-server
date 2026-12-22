@@ -13,7 +13,6 @@ type route struct{ method, path string }
 func spaceRoutes(space string) []route {
 	sp := "/v1/spaces/" + space
 	conv := sp + "/conversations/space_conversation_x"
-	note := sp + "/notes/note_x"
 	return []route{
 		{http.MethodGet, "/v1/spaces"}, {http.MethodPost, "/v1/spaces"},
 		{http.MethodGet, sp}, {http.MethodPatch, sp}, {http.MethodDelete, sp},
@@ -38,8 +37,6 @@ func spaceRoutes(space string) []route {
 		{http.MethodGet, sp + "/pins"}, {http.MethodPost, sp + "/read"},
 		{http.MethodGet, sp + "/threads"}, {http.MethodGet, sp + "/messages/msg_x/replies"}, {http.MethodPost, sp + "/messages/msg_x/thread/read"},
 		{http.MethodGet, sp + "/avatar"}, {http.MethodPut, sp + "/avatar"}, {http.MethodPut, sp + "/avatar/decoration"},
-		{http.MethodGet, note},
-		{http.MethodPut, sp + "/items/note/note_x/visibility"},
 		{http.MethodGet, "/v1/me/space-people"}, {http.MethodGet, "/v1/search?q=x"},
 		{http.MethodPost, "/v1/space-invitations/some-token"},
 	}

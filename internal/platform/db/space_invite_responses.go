@@ -163,9 +163,7 @@ func (db *Database) RemoveSpaceMember(ctx context.Context, ownerID, spaceID, mem
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_conversation_members cm USING space_conversations c WHERE cm.conversation_id=c.id AND c.space_id=$1 AND cm.user_id=$2`, spaceID, memberID); err != nil {
 			return err
 		}
-		if err := purgeSpaceMemberTx(ctx, tx, spaceID, memberID); err != nil {
-			return err
-		}
+
 		result, err := tx.ExecContext(ctx, `DELETE FROM space_members WHERE space_id=$1 AND user_id=$2 AND role='member'`, spaceID, memberID)
 		if err != nil {
 			return err
@@ -174,9 +172,6 @@ func (db *Database) RemoveSpaceMember(ctx context.Context, ownerID, spaceID, mem
 			return ErrSpaceNotFound
 		}
 
-		if err := revokeNoteAccessForSpaceTx(ctx, tx, spaceID); err != nil {
-			return err
-		}
 		if _, err = recordSpaceEventTx(ctx, tx, spaceID, ownerID, "member.removed", memberID, map[string]any{}); err != nil {
 			return err
 		}
@@ -199,16 +194,11 @@ func (db *Database) LeaveSpace(ctx context.Context, userID, spaceID string) erro
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_conversation_members cm USING space_conversations c WHERE cm.conversation_id=c.id AND c.space_id=$1 AND cm.user_id=$2`, spaceID, userID); err != nil {
 			return err
 		}
-		if err := purgeSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
-			return err
-		}
+
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_members WHERE space_id=$1 AND user_id=$2`, spaceID, userID); err != nil {
 			return err
 		}
 
-		if err := revokeNoteAccessForSpaceTx(ctx, tx, spaceID); err != nil {
-			return err
-		}
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "member.left", userID, map[string]any{}); err != nil {
 			return err
 		}

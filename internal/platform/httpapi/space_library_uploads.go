@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -13,32 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
-
-func (s *SpaceLibraryService) CleanupExpiredJournalAssets(
-	ctx context.Context,
-	safetyWindow time.Duration,
-	limit int,
-) (int, error) {
-	claims, err := s.database.ClaimExpiredJournalAssets(ctx, safetyWindow, limit)
-	if err != nil {
-		return 0, err
-	}
-	completed := 0
-	for _, claim := range claims {
-		if claim.DeleteBlob {
-			if err := s.Store.Delete(ctx, claim.ObjectKey); err != nil &&
-				!errors.Is(err, ErrLibraryObjectNotFound) {
-				return completed, err
-			}
-		}
-		if err := s.database.CompleteJournalAssetPurge(ctx, claim); err != nil {
-			return completed, err
-		}
-		completed++
-	}
-	_, err = s.database.ReconcileLibraryStorageUsage(ctx, limit)
-	return completed, err
-}
 
 func (s *SpaceLibraryService) Usage() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

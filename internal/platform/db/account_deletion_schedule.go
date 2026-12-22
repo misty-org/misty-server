@@ -70,9 +70,7 @@ func (db *Database) ScheduleAccountDeletion(
 				  AND cm.user_id=$2`, spaceID, userID); err != nil {
 				return err
 			}
-			if err := revokeNoteAccessForSpaceTx(ctx, tx, spaceID); err != nil {
-				return err
-			}
+
 			if _, err := tx.ExecContext(ctx, `
 				DELETE FROM space_members WHERE space_id=$1 AND user_id=$2`,
 				spaceID, userID,

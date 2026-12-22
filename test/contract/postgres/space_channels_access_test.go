@@ -70,40 +70,6 @@ func TestChannelManagersRenameAndRestrictButCannotGrantWhatTheyLack(t *testing.T
 	}
 }
 
-func TestNoteAccessFollowsItsVisibility(t *testing.T) {
-	f := newChannelsFixture(t, "item-access")
-	audience := SpaceResourceAudience{Kind: SpaceAudienceSpace}
-	shared, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Shared", audience, "", "public")
-	if err != nil {
-		t.Fatal(err)
-	}
-	private, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Mine", audience, "", "private")
-	if err != nil {
-		t.Fatal(err)
-	}
-	access, _, err := f.database.SpaceItemAccess(f.ctx, SpaceItemNote, f.crew.ID, f.space.ID, private.ID)
-	if err != nil || !access.CanView || !access.CanEdit || !access.CanDelete {
-		t.Fatalf("the creator's own private note = %#v, %v", access, err)
-	}
-	if _, _, err := f.database.SpaceItemAccess(f.ctx, SpaceItemNote, f.rest.ID, f.space.ID, private.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("another member reached a private note: %v", err)
-	}
-	access, _, err = f.database.SpaceItemAccess(f.ctx, SpaceItemNote, f.rest.ID, f.space.ID, shared.ID)
-	if err != nil || !access.CanView {
-		t.Fatalf("a member's view of a shared note = %#v, %v", access, err)
-	}
-	if _, _, err := f.database.SpaceItemAccess(f.ctx, SpaceItemNote, f.stranger.ID, f.space.ID, shared.ID); err == nil {
-		t.Fatal("a stranger reached a shared note")
-	}
-	if _, _, err := f.database.SpaceItemAccess(f.ctx, "spreadsheet", f.crew.ID, f.space.ID, shared.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("an unknown kind: %v", err)
-	}
-	elsewhere := createTestSpace(t, f.database, f.ctx, f.crew.ID, "Elsewhere")
-	if _, _, err := f.database.SpaceItemAccess(f.ctx, SpaceItemNote, f.crew.ID, elsewhere.ID, shared.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("a note read through another Space: %v", err)
-	}
-}
-
 func TestMemberOverwritesLetOnePersonInOrKeepThemOut(t *testing.T) {
 	f := newChannelsFixture(t, "member-overwrites")
 	channel := f.channel(t, "backroom")

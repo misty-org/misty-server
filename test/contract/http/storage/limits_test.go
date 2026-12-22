@@ -73,9 +73,6 @@ func TestReconciliationFindsOrphanedMissingAndChangedObjects(t *testing.T) {
 	if _, err := s.Library.ReconcileLibraryObjects(context.Background(), 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Library.CleanupExpiredJournalAssets(context.Background(), time.Hour, 100); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.LibraryStore.Health(context.Background()); err != nil {
 		t.Fatal(err)
 	}

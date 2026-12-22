@@ -296,11 +296,6 @@ func (s *RealtimeService) broadcastPresence(spaceID string) {
 		if hasFilePlace && s.database != nil {
 			if _, loaded := fileReadersByRecipient[client.UserID]; !loaded {
 				allowed := map[string]bool{}
-				if notes, err := s.database.AccessibleSpaceNotes(ctx, client.UserID, spaceID); err == nil {
-					for _, note := range notes {
-						allowed[note.ID] = true
-					}
-				}
 				if page, err := s.database.Artifacts(ctx, client.UserID, spaceID, db.ArtifactFilter{Limit: db.MaxArtifactPage}); err == nil && page != nil {
 					for _, artifact := range page.Artifacts {
 						allowed[artifact.ID] = true

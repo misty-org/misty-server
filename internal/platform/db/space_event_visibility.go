@@ -10,7 +10,6 @@ import (
 
 func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, event SpaceEvent, permissionCache map[string]bool) (bool, error) {
 	permission := ""
-	itemKind, isItemEvent := spaceItemKindForEvent(event.EventType)
 	switch {
 	case strings.HasPrefix(event.EventType, "read."):
 		return event.ActorUserID != "" && event.ActorUserID == userID, nil
@@ -22,14 +21,6 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 			return false, err
 		}
 		return payload.UserID == userID, nil
-	case event.EventType == "item.visibility_changed":
-		var payload struct {
-			Kind string `json:"kind"`
-		}
-		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return false, err
-		}
-		return itemAudienceReadableTx(ctx, tx, userID, event.SpaceID, payload.Kind, event.EntityID)
 	case strings.HasPrefix(event.EventType, "message."), strings.HasPrefix(event.EventType, "conversation."):
 		var payload struct {
 			ConversationID     string   `json:"conversation_id"`
@@ -66,14 +57,6 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 		permission = PermissionMessagesRead
 	case strings.HasPrefix(event.EventType, "library."):
 		return event.ActorUserID != "" && event.ActorUserID == userID, nil
-	case isItemEvent && itemKind.Name == SpaceItemNote:
-		return noteEventVisibleToUserTx(ctx, tx, userID, event)
-	case isItemEvent:
-		visible, err := resourceEntityAudienceVisibleTx(ctx, tx, userID, event.SpaceID, itemKind.Table, event.EntityID)
-		if err != nil || !visible {
-			return false, err
-		}
-		permission = PermissionMessagesRead
 	case event.EventType == "project.mail_wake":
 		var payload struct {
 			OwnerUserID string `json:"owner_user_id"`
@@ -138,29 +121,6 @@ func humanConversationParticipantTx(ctx context.Context, tx *sql.Tx, userID, spa
 	var visible bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_conversation_members cm JOIN space_conversations c ON c.id=cm.conversation_id WHERE cm.conversation_id=$1 AND cm.user_id=$2 AND c.space_id=$3)`, conversationID, userID, spaceID).Scan(&visible)
 	return visible, err
-}
-
-func resourceEntityAudienceVisibleTx(ctx context.Context, tx *sql.Tx, userID, spaceID, table, entityID string) (bool, error) {
-	if _, made := spaceItemKindForTable(table); !made {
-		return false, ErrSpaceInvalid
-	}
-	owner := "creator_user_id"
-	var audienceKind, conversationID string
-	var private bool
-	err := tx.QueryRowContext(ctx, `SELECT audience_kind,COALESCE(audience_conversation_id,''),visibility='private' AND `+owner+`<>$3 FROM `+table+` WHERE id=$1 AND space_id=$2`, entityID, spaceID, userID).Scan(&audienceKind, &conversationID, &private)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if private {
-		return false, nil
-	}
-	if audienceKind == SpaceAudienceSpace {
-		return true, nil
-	}
-	return conversationReadableTx(ctx, tx, userID, spaceID, conversationID)
 }
 
 var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "project.", "task.", "task_comment.", "task_label."}

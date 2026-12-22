@@ -93,7 +93,6 @@ GET /v1/spaces/{spaceID}/messages
 GET /v1/spaces/{spaceID}/messages/search
 GET /v1/spaces/{spaceID}/messages/{messageID}/around
 GET /v1/spaces/{spaceID}/messages/{messageID}/replies
-GET /v1/spaces/{spaceID}/notes/{noteID}
 GET /v1/spaces/{spaceID}/pins
 GET /v1/spaces/{spaceID}/project-setups
 GET /v1/spaces/{spaceID}/projects
@@ -221,7 +220,6 @@ PUT /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/pin
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/reactions/{emoji}
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/overwrites
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/place
-PUT /v1/spaces/{spaceID}/items/{kind}/{itemID}/visibility
 PUT /v1/spaces/{spaceID}/members/{userID}/roles
 PUT /v1/spaces/{spaceID}/messages/{messageID}
 PUT /v1/spaces/{spaceID}/messages/{messageID}/pin

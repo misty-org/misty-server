@@ -68,13 +68,6 @@ func runRetentionPass(ctx context.Context, tasks []retentionTask) error {
 func retentionTasks(server *Server) []retentionTask {
 	tasks := []retentionTask{
 		{"library-expired", 100, func(ctx context.Context) (int, error) { return server.CleanupExpiredLibraryData(ctx, 100) }},
-		{"journal-assets", 100, func(ctx context.Context) (int, error) {
-			return server.CleanupExpiredJournalAssets(ctx, 24*time.Hour, 100)
-		}},
-		{"notes", 100, func(ctx context.Context) (int, error) {
-			n, err := server.Database.PurgeExpiredNotes(ctx, 100)
-			return int(n), err
-		}},
 		{"space-data", 1000, func(ctx context.Context) (int, error) {
 			n, err := server.Database.PurgeExpiredSpaceData(ctx, 1000)
 			return int(n), err

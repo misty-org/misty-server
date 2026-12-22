@@ -21,7 +21,10 @@ func attackServer(t *testing.T) *Server {
 		t.Skip("requires the disposable PostgreSQL from misty server test --isolated")
 	}
 	testkit.ApplyDatabaseEnvironment(t)
-	server := noteRouteTestServer(t)
+	server := newServer(t)
+	if err := server.MountHandlers(); err != nil {
+		t.Fatal(err)
+	}
 	if err := server.Database.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +189,7 @@ func TestAttackAnotherAccountsSpaceIsUnreachable(t *testing.T) {
 		body         any
 	}{
 		{http.MethodGet, "/v1/spaces/" + escaped, nil},
-		{http.MethodGet, "/v1/spaces/" + escaped + "/notes/note-1", nil},
+		{http.MethodGet, "/v1/spaces/" + escaped + "/messages", nil},
 		{http.MethodGet, "/v1/spaces/" + escaped + "/members", nil},
 		{http.MethodGet, "/v1/spaces/" + escaped + "/messages", nil},
 		{http.MethodPost, "/v1/spaces/" + escaped + "/invitations", map[string]string{"email": attackEmail("space_attacker")}},
@@ -241,7 +244,7 @@ func TestAttackInjectionPayloadsAreInert(t *testing.T) {
 	for _, payload := range payloads {
 		for _, path := range []string{
 			"/v1/spaces/" + url.PathEscape(payload),
-			"/v1/spaces/" + url.PathEscape(payload) + "/notes/note-1?q=" + url.QueryEscape(payload),
+			"/v1/spaces/" + url.PathEscape(payload) + "/messages?q=" + url.QueryEscape(payload),
 			"/v1/search/spaces?q=" + url.QueryEscape(payload),
 		} {
 			response := user.do(http.MethodGet, path, nil, nil)

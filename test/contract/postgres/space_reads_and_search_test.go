@@ -144,15 +144,6 @@ func searchKinds(hits []SpaceSearchHit) map[string]string {
 
 func TestSearchAcrossSpacesFindsOnlyWhatTheReaderMaySee(t *testing.T) {
 	f := newChannelsFixture(t, "search-kinds")
-	everyone := SpaceResourceAudience{Kind: SpaceAudienceSpace}
-	shared, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Zeppelin route", everyone, "Over the hills", "public")
-	if err != nil {
-		t.Fatal(err)
-	}
-	secret, err := f.database.TestingSeedNote(f.ctx, f.crew.ID, f.space.ID, "Zeppelin budget", everyone, "Numbers", "private")
-	if err != nil {
-		t.Fatal(err)
-	}
 	channel := f.channel(t, "Hangar")
 	spoken, _, err := f.database.TestingCreateSpaceConversationMessageWithReferences(f.ctx, f.crew.ID, f.space.ID, channel.ID,
 		[]MessageSpan{{Type: "text", Text: "zeppelin lands at noon, "}, {Type: "mention", UserID: f.rest.ID, Label: "rest"}}, nil, nil, "")
@@ -161,23 +152,15 @@ func TestSearchAcrossSpacesFindsOnlyWhatTheReaderMaySee(t *testing.T) {
 	}
 	private := f.privateChannel(t)
 	hidden := f.say(t, f.crew, private.ID, "zeppelin crew only")
-	elsewhere := createTestSpace(t, f.database, f.ctx, f.stranger.ID, "Other")
-	if _, err := f.database.TestingSeedSpaceNote(f.ctx, f.stranger.ID, elsewhere.ID, "Zeppelin elsewhere"); err != nil {
-		t.Fatal(err)
-	}
-
-	hits, err := f.database.SearchSpaces(f.ctx, f.rest.ID, "zeppelin", "", true, true, 20)
+	hits, err := f.database.SearchSpaces(f.ctx, f.rest.ID, "zeppelin", "", 20)
 	if err != nil {
 		t.Fatal(err)
 	}
 	found := searchKinds(hits)
-	if len(found) != 2 || found[shared.ID] != "note:Over the hills" || found[spoken.ID] != "message:zeppelin lands at noon, rest" {
+	if len(found) != 1 || found[spoken.ID] != "message:zeppelin lands at noon, rest" {
 		t.Fatalf("rest found %v", found)
 	}
-	if _, ok := found[secret.ID]; ok {
-		t.Fatal("someone else's private note was found")
-	}
-	crewHits, err := f.database.SearchSpaces(f.ctx, f.crew.ID, "zeppelin", f.space.ID, false, true, 20)
+	crewHits, err := f.database.SearchSpaces(f.ctx, f.crew.ID, "zeppelin", f.space.ID, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,17 +168,11 @@ func TestSearchAcrossSpacesFindsOnlyWhatTheReaderMaySee(t *testing.T) {
 	if len(crewFound) != 2 || crewFound[hidden.ID] == "" || crewFound[spoken.ID] == "" {
 		t.Fatalf("crew's message search = %v", crewFound)
 	}
-	if hits, err := f.database.SearchSpaces(f.ctx, f.rest.ID, " !! ", "", true, true, 20); err != nil || len(hits) != 0 {
+	if hits, err := f.database.SearchSpaces(f.ctx, f.rest.ID, " !! ", "", 20); err != nil || len(hits) != 0 {
 		t.Fatalf("a query of no words = %#v, %v", hits, err)
 	}
-	if _, err := f.database.SearchSpaces(f.ctx, f.stranger.ID, "zeppelin", f.space.ID, true, true, 20); !errors.Is(err, ErrSpaceForbidden) {
+	if _, err := f.database.SearchSpaces(f.ctx, f.stranger.ID, "zeppelin", f.space.ID, 20); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a stranger searched the Space: %v", err)
-	}
-	if _, err := f.database.SearchSpaceNotes(f.ctx, f.stranger.ID, f.space.ID, "zeppelin", 20); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a stranger searched the Space's notes: %v", err)
-	}
-	if notes, err := f.database.SearchSpaceNotes(f.ctx, f.crew.ID, f.space.ID, "zeppelin", 20); err != nil || len(notes) != 2 || !notes[0].CanDelete {
-		t.Fatalf("the author's own note search = %#v, %v", notes, err)
 	}
 	if messages, err := f.database.SearchSpaceMessages(f.ctx, f.rest.ID, f.space.ID, "zeppelin", 20); err != nil || len(messages) != 1 || messages[0].ID != spoken.ID {
 		t.Fatalf("rest's message search = %#v, %v", messages, err)

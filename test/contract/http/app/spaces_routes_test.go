@@ -7,14 +7,16 @@ import (
 )
 
 func TestSpacesToolsRemainMountedAndAuthenticated(t *testing.T) {
-	server := noteRouteTestServer(t)
+	server := newServer(t)
+	if err := server.MountHandlers(); err != nil {
+		t.Fatal(err)
+	}
 	for _, prefix := range []string{"/v1"} {
 		for _, endpoint := range []struct{ method, path string }{
 			{"GET", "/spaces"}, {"POST", "/spaces"},
 			{"GET", "/spaces/example"}, {"GET", "/spaces/example/members"},
 			{"GET", "/spaces/example/messages"}, {"POST", "/spaces/example/messages"},
 			{"GET", "/spaces/example/conversations"},
-			{"GET", "/spaces/example/notes/sample"},
 			{"GET", "/spaces/example/library/usage"},
 		} {
 			t.Run(endpoint.method+prefix+endpoint.path, func(t *testing.T) {

@@ -8,14 +8,7 @@ import (
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
-func requireHidden(t *testing.T, database *Database, ctx context.Context, viewer, other *User, why string) {
-	t.Helper()
-	if _, err := database.PersonBannerReference(ctx, viewer.ID, other.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("%s: banner error = %v, want ErrSpaceNotFound", why, err)
-	}
-}
-
-func TestPersonProfileIsPublicToSignedInPeople(t *testing.T) {
+func TestBlockedPeopleCarryTheirBannerVersion(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
 	ana, err := database.CreateUserWithUsername("profile_ana", "profile-ana@example.com", "password123")
@@ -26,26 +19,16 @@ func TestPersonProfileIsPublicToSignedInPeople(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BumpUserBannerVersion(ben.ID, "banners/"+ben.ID+"-test"); err != nil {
-		t.Fatal(err)
-	}
-
-	requireHidden(t, database, ctx, ana, ana, "asking about yourself")
-	requireHidden(t, database, ctx, ana, &User{ID: "nobody"}, "an account that doesn't exist")
-
-	banner, err := database.PersonBannerReference(ctx, ana.ID, ben.ID)
+	version, err := database.BumpUserBannerVersion(ben.ID, "banners/"+ben.ID+"-test")
 	if err != nil {
-		t.Fatalf("a stranger's banner error = %v", err)
-	}
-	if banner.Version == 0 || banner.ObjectKey != "banners/"+ben.ID+"-test" {
-		t.Fatalf("a stranger's banner = %#v, want the uploaded one", banner)
+		t.Fatal(err)
 	}
 	if err := database.Block(ctx, ana.ID, ben.ID); err != nil {
 		t.Fatal(err)
 	}
 	blocked, err := database.Blocked(ctx, ana.ID)
-	if err != nil || len(blocked) != 1 || blocked[0].UserID != ben.ID || blocked[0].BannerVersion != banner.Version {
-		t.Fatalf("Blocked() = %#v, %v; want ben with banner_version %d", blocked, err, banner.Version)
+	if err != nil || len(blocked) != 1 || blocked[0].UserID != ben.ID || blocked[0].BannerVersion != version {
+		t.Fatalf("Blocked() = %#v, %v; want ben with banner_version %d", blocked, err, version)
 	}
 	if theirs, err := database.Blocked(ctx, ben.ID); err != nil || len(theirs) != 0 {
 		t.Fatalf("Blocked(ben) = %#v, %v; want nobody", theirs, err)

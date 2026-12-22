@@ -127,29 +127,6 @@ func (s *SocialService) Statuses() http.HandlerFunc {
 	}
 }
 
-func (s *SocialService) Notices() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		if noticeID := chi.URLParam(r, "noticeID"); noticeID != "" {
-			if err := s.database.MarkAccountNoticeSeen(r.Context(), userID, noticeID); err != nil {
-				writeSpaceError(w, err)
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		notices, err := s.database.AccountNotices(r.Context(), userID)
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"notices": notices})
-	}
-}
-
 func (s *SocialService) endDirectCallsBetween(r *http.Request, userID, otherID string) {
 	directs, err := s.database.DirectChatsBetween(r.Context(), userID, otherID)
 	if err != nil {

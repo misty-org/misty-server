@@ -61,7 +61,6 @@ func TestPicturesNeedASignedInPerson(t *testing.T) {
 	nobody.Do(http.MethodPut, "/v1/me/banner", pngOf(t, 300, 100), pngType).Want(http.StatusUnauthorized)
 	nobody.Do(http.MethodPut, "/v1/me/avatar/decoration", map[string]string{"outline": "#112233"}).Want(http.StatusUnauthorized)
 	nobody.Do(http.MethodGet, "/v1/people/"+ana.ID+"/avatar", nil).Want(http.StatusUnauthorized)
-	nobody.Do(http.MethodGet, "/v1/people/"+ana.ID+"/banner", nil).Want(http.StatusUnauthorized)
 	ana.Do(http.MethodPut, "/v1/me/avatar", pngOf(t, 8, 8), apitest.Header{"Content-Type": "image/png", "X-Misty-CSRF": ""}).Want(http.StatusForbidden)
 }
 
@@ -90,9 +89,6 @@ func TestABannerMustBeAThreeToOnePNG(t *testing.T) {
 	s := apitest.Start(t)
 	ana, ben := s.Person("ana"), s.Person("ben")
 	ana.Do(http.MethodGet, "/v1/me/banner", nil).Want(http.StatusNotFound)
-	ben.Do(http.MethodGet, "/v1/people/"+ana.ID+"/banner", nil).Want(http.StatusNotFound)
-	ana.Do(http.MethodGet, "/v1/people/"+ana.ID+"/banner", nil).Want(http.StatusNotFound)
-	ben.Do(http.MethodGet, "/v1/people/00000000-0000-0000-0000-000000000000/banner", nil).Want(http.StatusNotFound)
 	ana.Do(http.MethodPut, "/v1/me/banner", pngOf(t, 300, 300), pngType).Want(http.StatusBadRequest)
 	ana.Do(http.MethodPut, "/v1/me/banner", pngOf(t, 150, 50), pngType).Want(http.StatusBadRequest)
 	ana.Do(http.MethodPut, "/v1/me/banner", pngOf(t, 3300, 1100), pngType).Want(http.StatusBadRequest)

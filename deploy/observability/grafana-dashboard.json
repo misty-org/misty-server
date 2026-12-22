@@ -34,11 +34,10 @@
       "gridPos": {"h": 8, "w": 8, "x": 0, "y": 8}
     },
     {
-      "title": "Library and upload backlogs",
+      "title": "Upload backlog",
       "type": "timeseries",
       "targets": [
-        {"expr": "misty_upload_reservations_active", "legendFormat": "upload reservations"},
-        {"expr": "misty_library_jobs_pending_ai", "legendFormat": "AI"}
+        {"expr": "misty_upload_reservations_active", "legendFormat": "upload reservations"}
       ],
       "gridPos": {"h": 8, "w": 8, "x": 8, "y": 8}
     }

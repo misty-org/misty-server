@@ -1,12 +1,8 @@
 package people
 
 import (
-	"context"
-	"database/sql"
 	"net/http"
 	"testing"
-
-	"github.com/misty-org/misty-server/internal/platform/db"
 
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
@@ -77,7 +73,7 @@ func TestAStatusRoundTripsAndRejectsWhatItCannotHold(t *testing.T) {
 	s.Anonymous().Do(http.MethodGet, "/v1/me/status", nil).Want(http.StatusUnauthorized)
 }
 
-func TestStatusesAndNoticesBelongToTheSignedInPerson(t *testing.T) {
+func TestStatusesNeedASignedInPerson(t *testing.T) {
 	s := apitest.Start(t)
 	ana, ben := s.Person("ana"), s.Person("ben")
 	ana.Invite(ana.Space("Harbor"), ben)
@@ -85,38 +81,5 @@ func TestStatusesAndNoticesBelongToTheSignedInPerson(t *testing.T) {
 		Statuses []map[string]any `json:"statuses"`
 	}
 	ana.Do(http.MethodGet, "/v1/statuses", nil).Want(http.StatusOK).Decode(&statuses)
-	addNotice(t, s, ana.ID, "notice_ana_"+ana.ID)
-	addNotice(t, s, ben.ID, "notice_ben_"+ben.ID)
-	ana.Do(http.MethodPost, "/v1/me/notices/notice_ben_"+ben.ID+"/seen", nil).Want(http.StatusNoContent)
-	if noticesOf(ben) != 1 {
-		t.Fatal("ana marked ben's notice seen")
-	}
-	if noticesOf(ana) != 1 {
-		t.Fatal("ana does not see her notice")
-	}
-	ana.Do(http.MethodPost, "/v1/me/notices/notice_ana_"+ana.ID+"/seen", nil).Want(http.StatusNoContent)
-	if noticesOf(ana) != 0 {
-		t.Fatal("a seen notice is still listed")
-	}
 	s.Anonymous().Do(http.MethodGet, "/v1/statuses", nil).Want(http.StatusUnauthorized)
-	s.Anonymous().Do(http.MethodGet, "/v1/me/notices", nil).Want(http.StatusUnauthorized)
-}
-
-func addNotice(t *testing.T, s *apitest.Server, userID, id string) {
-	t.Helper()
-	err := s.Database.WithRLSContext(context.Background(), db.ServiceRLSSettings(), func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO account_notices(id,user_id,kind) VALUES($1,$2,'space_removed')`, id, userID)
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func noticesOf(p *apitest.Person) int {
-	var notices struct {
-		Notices []map[string]any `json:"notices"`
-	}
-	p.Do(http.MethodGet, "/v1/me/notices", nil).Want(http.StatusOK).Decode(&notices)
-	return len(notices.Notices)
 }

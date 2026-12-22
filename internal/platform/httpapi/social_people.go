@@ -23,22 +23,3 @@ func (s *SocialService) PersonAvatar(store LibraryObjectStore) http.HandlerFunc 
 		serveAvatarObject(w, r, store, avatar.ObjectKey, avatar.Version)
 	}
 }
-
-func (s *SocialService) PersonBanner(store LibraryObjectStore) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		banner, err := s.database.PersonBannerReference(r.Context(), userID, chi.URLParam(r, "userID"))
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		if banner.Version == 0 {
-			writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
-			return
-		}
-		serveBannerObject(w, r, store, banner.ObjectKey, banner.Version)
-	}
-}

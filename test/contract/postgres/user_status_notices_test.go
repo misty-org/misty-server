@@ -97,33 +97,6 @@ func TestStatusAudienceIsSharedSpacesLessBlocks(t *testing.T) {
 	}
 }
 
-func TestAccountNoticesShowOnceToTheirOwner(t *testing.T) {
-	database := openTestDatabase(t)
-	ctx := context.Background()
-	people := newPeople(t, database, "notice", 2)
-	me, other := people[0], people[1]
-	exec(t, database, `INSERT INTO account_notices(id,user_id,kind,payload) VALUES('notice_a',$1,'space_removed','{"space_name":"Studio"}')`, me.ID)
-	notices, err := database.AccountNotices(ctx, me.ID)
-	if err != nil || len(notices) != 1 || notices[0].Kind != "space_removed" || !strings.Contains(string(notices[0].Payload), "Studio") {
-		t.Fatalf("AccountNotices = %#v, %v", notices, err)
-	}
-	if theirs, err := database.AccountNotices(ctx, other.ID); err != nil || len(theirs) != 0 {
-		t.Fatalf("AccountNotices(other) = %#v, %v; want none", theirs, err)
-	}
-	if err := database.MarkAccountNoticeSeen(ctx, other.ID, "notice_a"); err != nil {
-		t.Fatal(err)
-	}
-	if notices, _ := database.AccountNotices(ctx, me.ID); len(notices) != 1 {
-		t.Fatal("someone else marked my notice seen")
-	}
-	if err := database.MarkAccountNoticeSeen(ctx, me.ID, "notice_a"); err != nil {
-		t.Fatal(err)
-	}
-	if notices, err := database.AccountNotices(ctx, me.ID); err != nil || len(notices) != 0 {
-		t.Fatalf("AccountNotices after seen = %#v, %v; want none", notices, err)
-	}
-}
-
 func failureKey(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])

@@ -20,25 +20,15 @@ var (
 )
 
 type WorkSyncSnapshot struct {
-	Revision           int64           `json:"revision"`
-	Workspaces         json.RawMessage `json:"workspaces"`
-	Tabs               json.RawMessage `json:"tabs"`
-	Bots               json.RawMessage `json:"bots"`
-	Presets            json.RawMessage `json:"presets"`
-	WorkspaceOverrides json.RawMessage `json:"workspace_overrides"`
-	AutomationOwners   json.RawMessage `json:"automation_owners"`
-	UpdatedAt          *time.Time      `json:"updated_at,omitempty"`
+	Revision   int64           `json:"revision"`
+	Workspaces json.RawMessage `json:"workspaces"`
+	UpdatedAt  *time.Time      `json:"updated_at,omitempty"`
 }
 
 func emptyWorkSyncSnapshot() *WorkSyncSnapshot {
 	return &WorkSyncSnapshot{
-		Revision:           0,
-		Workspaces:         json.RawMessage("[]"),
-		Tabs:               json.RawMessage("[]"),
-		Bots:               json.RawMessage("[]"),
-		Presets:            json.RawMessage("[]"),
-		WorkspaceOverrides: json.RawMessage("[]"),
-		AutomationOwners:   json.RawMessage("[]"),
+		Revision:   0,
+		Workspaces: json.RawMessage("[]"),
 	}
 }
 
@@ -69,42 +59,27 @@ func ValidateWorkSyncArray(raw json.RawMessage) (json.RawMessage, error) {
 
 func scanWorkSyncRow(row *sql.Row) (*WorkSyncSnapshot, error) {
 	var (
-		rev                int64
-		workspaces         []byte
-		tabs               []byte
-		bots               []byte
-		presets            []byte
-		workspaceOverrides []byte
-		automationOwners   []byte
-		updatedAt          time.Time
+		rev        int64
+		workspaces []byte
+		updatedAt  time.Time
 	)
 	if err := row.Scan(
 		&rev,
 		&workspaces,
-		&tabs,
-		&bots,
-		&presets,
-		&workspaceOverrides,
-		&automationOwners,
 		&updatedAt,
 	); err != nil {
 		return nil, err
 	}
 	return &WorkSyncSnapshot{
-		Revision:           rev,
-		Workspaces:         json.RawMessage(workspaces),
-		Tabs:               json.RawMessage(tabs),
-		Bots:               json.RawMessage(bots),
-		Presets:            json.RawMessage(presets),
-		WorkspaceOverrides: json.RawMessage(workspaceOverrides),
-		AutomationOwners:   json.RawMessage(automationOwners),
-		UpdatedAt:          &updatedAt,
+		Revision:   rev,
+		Workspaces: json.RawMessage(workspaces),
+		UpdatedAt:  &updatedAt,
 	}, nil
 }
 
 func selectWorkSyncTx(ctx context.Context, tx *sql.Tx, userID string) (*WorkSyncSnapshot, error) {
 	row := tx.QueryRowContext(ctx, `
-		SELECT revision, workspaces, tabs, bots, presets, workspace_overrides, automation_owners, updated_at
+		SELECT revision, workspaces, updated_at
 		FROM user_work_sync
 		WHERE user_id = $1
 	`, userID)
@@ -126,30 +101,11 @@ func (db *Database) GetWorkSync(ctx context.Context, userID string) (*WorkSyncSn
 }
 
 type PutWorkSyncInput struct {
-	ExpectedRevision   int64
-	Workspaces         json.RawMessage
-	Tabs               json.RawMessage
-	Bots               json.RawMessage
-	Presets            json.RawMessage
-	WorkspaceOverrides json.RawMessage
-	AutomationOwners   json.RawMessage
+	ExpectedRevision int64
+	Workspaces       json.RawMessage
 }
 
 func (db *Database) PutWorkSync(
-	ctx context.Context,
-	userID string,
-	expectedRevision int64,
-	workspaces, tabs, bots json.RawMessage,
-) (*WorkSyncSnapshot, error) {
-	return db.PutWorkSyncV2(ctx, userID, PutWorkSyncInput{
-		ExpectedRevision: expectedRevision,
-		Workspaces:       workspaces,
-		Tabs:             tabs,
-		Bots:             bots,
-	})
-}
-
-func (db *Database) PutWorkSyncV2(
 	ctx context.Context,
 	userID string,
 	in PutWorkSyncInput,
@@ -161,26 +117,6 @@ func (db *Database) PutWorkSyncV2(
 	if err != nil {
 		return nil, err
 	}
-	validTabs, err := ValidateWorkSyncArray(in.Tabs)
-	if err != nil {
-		return nil, err
-	}
-	validBots, err := ValidateWorkSyncArray(in.Bots)
-	if err != nil {
-		return nil, err
-	}
-	validPresets, err := ValidateWorkSyncArray(in.Presets)
-	if err != nil {
-		return nil, err
-	}
-	validWorkspaceOverrides, err := ValidateWorkSyncArray(in.WorkspaceOverrides)
-	if err != nil {
-		return nil, err
-	}
-	validAutomationOwners, err := ValidateWorkSyncArray(in.AutomationOwners)
-	if err != nil {
-		return nil, err
-	}
 
 	var out *WorkSyncSnapshot
 	err = db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
@@ -188,28 +124,21 @@ func (db *Database) PutWorkSyncV2(
 		if in.ExpectedRevision == 0 {
 			row = tx.QueryRowContext(ctx, `
 				INSERT INTO user_work_sync (
-					user_id, revision, workspaces, tabs, bots, presets, workspace_overrides, automation_owners
+					user_id, revision, workspaces
 				)
-				VALUES ($1, 1, $2::jsonb, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb, $7::jsonb)
+				VALUES ($1, 1, $2::jsonb)
 				ON CONFLICT (user_id) DO NOTHING
-				RETURNING revision, workspaces, tabs, bots, presets, workspace_overrides, automation_owners, updated_at
-			`, userID, []byte(validWorkspaces), []byte(validTabs), []byte(validBots),
-				[]byte(validPresets), []byte(validWorkspaceOverrides), []byte(validAutomationOwners))
+				RETURNING revision, workspaces, updated_at
+			`, userID, []byte(validWorkspaces))
 		} else {
 			row = tx.QueryRowContext(ctx, `
 				UPDATE user_work_sync
 				SET revision = revision + 1,
 					workspaces = $3::jsonb,
-					tabs = $4::jsonb,
-					bots = $5::jsonb,
-					presets = $6::jsonb,
-					workspace_overrides = $7::jsonb,
-					automation_owners = $8::jsonb,
 					updated_at = now()
 				WHERE user_id = $1 AND revision = $2
-				RETURNING revision, workspaces, tabs, bots, presets, workspace_overrides, automation_owners, updated_at
-			`, userID, in.ExpectedRevision, []byte(validWorkspaces), []byte(validTabs), []byte(validBots),
-				[]byte(validPresets), []byte(validWorkspaceOverrides), []byte(validAutomationOwners))
+				RETURNING revision, workspaces, updated_at
+			`, userID, in.ExpectedRevision, []byte(validWorkspaces))
 		}
 		snap, scanErr := scanWorkSyncRow(row)
 		if errors.Is(scanErr, sql.ErrNoRows) {

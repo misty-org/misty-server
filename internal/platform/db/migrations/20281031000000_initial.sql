@@ -597,18 +597,6 @@ CREATE TABLE public.account_devices (
 
 ALTER TABLE ONLY public.account_devices FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE public.account_notices (
-    id text NOT NULL,
-    user_id text NOT NULL,
-    kind text NOT NULL,
-    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    seen_at timestamp with time zone,
-    CONSTRAINT account_notices_kind_check CHECK (((kind ~ '^[a-z][a-z_]{0,63}$'::text) AND (kind <> 'personal_space_private'::text)))
-);
-
-ALTER TABLE ONLY public.account_notices FORCE ROW LEVEL SECURITY;
-
 CREATE TABLE public.account_second_factors (
     user_id text NOT NULL,
     totp_sealed bytea NOT NULL,
@@ -841,19 +829,6 @@ CREATE TABLE public.library_blobs (
 
 ALTER TABLE ONLY public.library_blobs FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE public.library_derivatives (
-    id text NOT NULL,
-    security_domain_id text NOT NULL,
-    source_file_id text NOT NULL,
-    derivative_blob_id text,
-    kind text NOT NULL,
-    lifecycle_state text DEFAULT 'processing'::text NOT NULL,
-    CONSTRAINT library_derivatives_kind_check CHECK ((kind = ANY (ARRAY['thumbnail'::text, 'image_preview'::text, 'document_preview'::text, 'video_transcode'::text, 'audio_waveform'::text, 'ocr'::text, 'ai_metadata'::text, 'embedding'::text, 'search_document'::text, 'export'::text, 'duplicate_fingerprint'::text]))),
-    CONSTRAINT library_derivatives_lifecycle_state_check CHECK ((lifecycle_state = ANY (ARRAY['processing'::text, 'ready'::text, 'failed'::text, 'recovery'::text, 'purging'::text, 'deleted'::text])))
-);
-
-ALTER TABLE ONLY public.library_derivatives FORCE ROW LEVEL SECURITY;
-
 CREATE TABLE public.library_files (
     id text NOT NULL,
     blob_id text NOT NULL,
@@ -887,20 +862,6 @@ CREATE TABLE public.library_legal_holds (
 );
 
 ALTER TABLE ONLY public.library_legal_holds FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE public.library_processing_jobs (
-    id text NOT NULL,
-    security_domain_id text NOT NULL,
-    space_id text,
-    job_kind text NOT NULL,
-    target_kind text NOT NULL,
-    target_id text NOT NULL,
-    state text DEFAULT 'queued'::text NOT NULL,
-    CONSTRAINT library_processing_jobs_job_kind_check CHECK ((job_kind = ANY (ARRAY['verify'::text, 'scan'::text, 'preview'::text, 'ocr'::text, 'metadata'::text, 'ai'::text, 'media'::text, 'duplicates'::text, 'export'::text, 'retention'::text, 'gc'::text, 'quota_reconcile'::text, 'r2_reconcile'::text, 'import'::text]))),
-    CONSTRAINT library_processing_jobs_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'leased'::text, 'running'::text, 'completed'::text, 'failed'::text, 'dead'::text, 'canceled'::text])))
-);
-
-ALTER TABLE ONLY public.library_processing_jobs FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.licenses (
     user_id text NOT NULL,
@@ -1979,15 +1940,8 @@ CREATE TABLE public.user_work_sync (
     user_id text NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     workspaces jsonb DEFAULT '[]'::jsonb NOT NULL,
-    tabs jsonb DEFAULT '[]'::jsonb NOT NULL,
-    bots jsonb DEFAULT '[]'::jsonb NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    presets jsonb DEFAULT '[]'::jsonb NOT NULL,
-    workspace_overrides jsonb DEFAULT '[]'::jsonb NOT NULL,
-    automation_owners jsonb DEFAULT '[]'::jsonb NOT NULL,
-    CONSTRAINT user_work_sync_bots_check CHECK (((jsonb_typeof(bots) = 'array'::text) AND (octet_length((bots)::text) <= 131072))),
     CONSTRAINT user_work_sync_revision_check CHECK ((revision >= 1)),
-    CONSTRAINT user_work_sync_tabs_check CHECK (((jsonb_typeof(tabs) = 'array'::text) AND (octet_length((tabs)::text) <= 131072))),
     CONSTRAINT user_work_sync_workspaces_check CHECK (((jsonb_typeof(workspaces) = 'array'::text) AND (octet_length((workspaces)::text) <= 131072)))
 );
 
@@ -2063,9 +2017,6 @@ ALTER TABLE ONLY public.account_deletion_requests
 ALTER TABLE ONLY public.account_devices
     ADD CONSTRAINT account_devices_pkey PRIMARY KEY (user_id, device_id);
 
-ALTER TABLE ONLY public.account_notices
-    ADD CONSTRAINT account_notices_pkey PRIMARY KEY (id);
-
 ALTER TABLE ONLY public.account_second_factors
     ADD CONSTRAINT account_second_factors_pkey PRIMARY KEY (user_id);
 
@@ -2126,20 +2077,11 @@ ALTER TABLE ONLY public.library_blobs
 ALTER TABLE ONLY public.library_blobs
     ADD CONSTRAINT library_blobs_r2_object_key_key UNIQUE (r2_object_key);
 
-ALTER TABLE ONLY public.library_derivatives
-    ADD CONSTRAINT library_derivatives_pkey PRIMARY KEY (id);
-
 ALTER TABLE ONLY public.library_files
     ADD CONSTRAINT library_files_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.library_legal_holds
     ADD CONSTRAINT library_legal_holds_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.library_processing_jobs
-    ADD CONSTRAINT library_processing_jobs_job_kind_target_kind_target_id_key UNIQUE (job_kind, target_kind, target_id);
-
-ALTER TABLE ONLY public.library_processing_jobs
-    ADD CONSTRAINT library_processing_jobs_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.licenses
     ADD CONSTRAINT licenses_pkey PRIMARY KEY (id);
@@ -2423,8 +2365,6 @@ CREATE INDEX account_deletion_requests_due_idx ON public.account_deletion_reques
 
 CREATE UNIQUE INDEX account_devices_one_main ON public.account_devices USING btree (user_id) WHERE is_main;
 
-CREATE INDEX account_notices_unseen_idx ON public.account_notices USING btree (user_id) WHERE (seen_at IS NULL);
-
 CREATE INDEX account_setup_keys_user_idx ON public.account_setup_keys USING btree (user_id, created_at DESC);
 
 CREATE INDEX account_sign_in_keys_seen ON public.account_sign_in_keys USING btree (last_seen_at);
@@ -2460,8 +2400,6 @@ CREATE INDEX idx_sessions_expires_at ON public.sessions USING btree (expires_at)
 CREATE INDEX idx_sessions_user_id ON public.sessions USING btree (user_id);
 
 CREATE UNIQUE INDEX library_blobs_domain_digest_idx ON public.library_blobs USING btree (security_domain_id, sha256, byte_size) WHERE (lifecycle_state <> 'deleted'::text);
-
-CREATE INDEX library_derivatives_file_idx ON public.library_derivatives USING btree (source_file_id, kind);
 
 CREATE INDEX library_files_blob_idx ON public.library_files USING btree (blob_id);
 
@@ -2738,9 +2676,6 @@ ALTER TABLE ONLY public.account_deletion_requests
 ALTER TABLE ONLY public.account_devices
     ADD CONSTRAINT account_devices_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY public.account_notices
-    ADD CONSTRAINT account_notices_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY public.account_second_factors
     ADD CONSTRAINT account_second_factors_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
@@ -2786,15 +2721,6 @@ ALTER TABLE ONLY public.invite_codes
 ALTER TABLE ONLY public.library_blobs
     ADD CONSTRAINT library_blobs_security_domain_id_fkey FOREIGN KEY (security_domain_id) REFERENCES public.security_domains(id) ON DELETE RESTRICT;
 
-ALTER TABLE ONLY public.library_derivatives
-    ADD CONSTRAINT library_derivatives_derivative_blob_id_fkey FOREIGN KEY (derivative_blob_id) REFERENCES public.library_blobs(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY public.library_derivatives
-    ADD CONSTRAINT library_derivatives_security_domain_id_fkey FOREIGN KEY (security_domain_id) REFERENCES public.security_domains(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY public.library_derivatives
-    ADD CONSTRAINT library_derivatives_source_file_id_fkey FOREIGN KEY (source_file_id) REFERENCES public.library_files(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY public.library_files
     ADD CONSTRAINT library_files_blob_id_fkey FOREIGN KEY (blob_id) REFERENCES public.library_blobs(id) ON DELETE RESTRICT;
 
@@ -2812,12 +2738,6 @@ ALTER TABLE ONLY public.library_legal_holds
 
 ALTER TABLE ONLY public.library_legal_holds
     ADD CONSTRAINT library_legal_holds_space_id_fkey FOREIGN KEY (space_id) REFERENCES public.spaces(id) ON DELETE SET NULL;
-
-ALTER TABLE ONLY public.library_processing_jobs
-    ADD CONSTRAINT library_processing_jobs_security_domain_id_fkey FOREIGN KEY (security_domain_id) REFERENCES public.security_domains(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.library_processing_jobs
-    ADD CONSTRAINT library_processing_jobs_space_id_fkey FOREIGN KEY (space_id) REFERENCES public.spaces(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.owner_agent_sessions
     ADD CONSTRAINT owner_agent_sessions_owner_user_id_fkey FOREIGN KEY (owner_user_id) REFERENCES public.users(id) ON DELETE CASCADE;
@@ -3299,10 +3219,6 @@ ALTER TABLE public.account_devices ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY account_devices_owner ON public.account_devices USING ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id()))) WITH CHECK ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id())));
 
-ALTER TABLE public.account_notices ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY account_notices_policy ON public.account_notices USING ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id()))) WITH CHECK ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id())));
-
 ALTER TABLE public.account_second_factors ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY account_second_factors_service ON public.account_second_factors USING (public.misty_rls_is_service()) WITH CHECK (public.misty_rls_is_service());
@@ -3363,19 +3279,11 @@ ALTER TABLE public.library_blobs ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY library_blobs_policy ON public.library_blobs USING ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id))) WITH CHECK ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id)));
 
-ALTER TABLE public.library_derivatives ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY library_derivatives_policy ON public.library_derivatives USING ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id))) WITH CHECK ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id)));
-
 ALTER TABLE public.library_files ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY library_files_policy ON public.library_files USING ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id))) WITH CHECK ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id)));
 
 ALTER TABLE public.library_legal_holds ENABLE ROW LEVEL SECURITY;
-
-ALTER TABLE public.library_processing_jobs ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY library_processing_jobs_service_policy ON public.library_processing_jobs USING (public.misty_rls_is_service()) WITH CHECK (public.misty_rls_is_service());
 
 ALTER TABLE public.licenses ENABLE ROW LEVEL SECURITY;
 

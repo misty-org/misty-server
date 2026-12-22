@@ -42,29 +42,19 @@ func PutWorkSync(database *db.Database) http.HandlerFunc {
 		}
 
 		var body struct {
-			ExpectedRevision   int64           `json:"expected_revision"`
-			Workspaces         json.RawMessage `json:"workspaces"`
-			Tabs               json.RawMessage `json:"tabs"`
-			Bots               json.RawMessage `json:"bots"`
-			Presets            json.RawMessage `json:"presets"`
-			WorkspaceOverrides json.RawMessage `json:"workspace_overrides"`
-			AutomationOwners   json.RawMessage `json:"automation_owners"`
+			ExpectedRevision int64           `json:"expected_revision"`
+			Workspaces       json.RawMessage `json:"workspaces"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
 
-		snap, err := database.PutWorkSyncV2(
+		snap, err := database.PutWorkSync(
 			r.Context(),
 			userID,
 			db.PutWorkSyncInput{
-				ExpectedRevision:   body.ExpectedRevision,
-				Workspaces:         body.Workspaces,
-				Tabs:               body.Tabs,
-				Bots:               body.Bots,
-				Presets:            body.Presets,
-				WorkspaceOverrides: body.WorkspaceOverrides,
-				AutomationOwners:   body.AutomationOwners,
+				ExpectedRevision: body.ExpectedRevision,
+				Workspaces:       body.Workspaces,
 			},
 		)
 		if errors.Is(err, db.ErrWorkSyncInvalid) {

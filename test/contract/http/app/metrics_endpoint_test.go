@@ -32,7 +32,6 @@ func TestMetricsEndpointThroughTheRealRouter(t *testing.T) {
 		"misty_http_requests_total",
 		`route="/v1/spaces/{spaceID}/messages"`,
 		"misty_realtime_connections",
-		"misty_library_jobs_pending_ai",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("scrape missing %q", want)

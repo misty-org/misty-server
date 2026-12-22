@@ -106,9 +106,6 @@ func TestOperatorsSeeASpacesPeopleAndLiveUploads(t *testing.T) {
 	if _, err := f.database.OperatorSpaceByID(f.ctx, "space_missing"); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("a missing Space error = %v, want ErrSpaceNotFound", err)
 	}
-	if jobs, err := f.database.PendingLibraryJobs(f.ctx); err != nil || len(jobs) != 0 {
-		t.Fatalf("PendingLibraryJobs() = %v, %v, want none", jobs, err)
-	}
 	if active, err := f.database.ActiveUploadReservations(f.ctx); err != nil || active != 0 {
 		t.Fatalf("ActiveUploadReservations() = %d, %v", active, err)
 	}

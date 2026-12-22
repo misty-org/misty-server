@@ -58,7 +58,6 @@ GET /v1/me/devices
 GET /v1/me/events
 GET /v1/me/invite-code
 GET /v1/me/memory
-GET /v1/me/notices
 GET /v1/me/sessions
 GET /v1/me/settings
 GET /v1/me/space-people
@@ -66,12 +65,10 @@ GET /v1/me/status
 GET /v1/me/work-sync
 GET /v1/me/workspaces/{workspaceID}/threads
 GET /v1/people/{userID}/avatar
-GET /v1/people/{userID}/banner
 GET /v1/realtime
 GET /v1/search
 GET /v1/server/alerts
 GET /v1/space-invitations/{token}
-GET /v1/space-invitations/{token}/status
 GET /v1/spaces
 GET /v1/spaces/{spaceID}
 GET /v1/spaces/{spaceID}/artifacts
@@ -148,7 +145,6 @@ POST /v1/me/bots/{botID}/mentions/{mentionID}/publish
 POST /v1/me/deletion
 POST /v1/me/export
 POST /v1/me/memory
-POST /v1/me/notices/{noticeID}/seen
 POST /v1/me/second-factor
 POST /v1/me/second-factor/backup-codes
 POST /v1/me/second-factor/confirm

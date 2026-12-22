@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -132,42 +131,6 @@ func (db *Database) StatusAudience(ctx context.Context, userID string) ([]string
 		return rows.Err()
 	})
 	return out, err
-}
-
-type AccountNotice struct {
-	ID        string          `json:"id"`
-	Kind      string          `json:"kind"`
-	Payload   json.RawMessage `json:"payload"`
-	CreatedAt time.Time       `json:"created_at"`
-}
-
-func (db *Database) AccountNotices(ctx context.Context, userID string) ([]AccountNotice, error) {
-	out := []AccountNotice{}
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,kind,payload,created_at FROM account_notices WHERE user_id=$1 AND seen_at IS NULL ORDER BY created_at`, userID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var notice AccountNotice
-			var raw []byte
-			if err := rows.Scan(&notice.ID, &notice.Kind, &raw, &notice.CreatedAt); err != nil {
-				return err
-			}
-			notice.Payload = json.RawMessage(raw)
-			out = append(out, notice)
-		}
-		return rows.Err()
-	})
-	return out, err
-}
-
-func (db *Database) MarkAccountNoticeSeen(ctx context.Context, userID, noticeID string) error {
-	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE account_notices SET seen_at=now() WHERE id=$1 AND user_id=$2 AND seen_at IS NULL`, noticeID, userID)
-		return err
-	})
 }
 
 func (db *Database) CanJoinCall(ctx context.Context, userID, room string) (bool, error) {

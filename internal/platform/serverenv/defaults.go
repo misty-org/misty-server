@@ -57,7 +57,7 @@ func Defaults(getenv func(string) string) (map[string]string, error) {
 				}
 			}
 			if key.Previous != "" && version.Previous > 0 && unset(key.Previous) {
-				if values[key.Previous], err = key.PreviousValue(secret, version.Previous); err != nil {
+				if values[key.Previous], err = key.Value(secret, version.Previous); err != nil {
 					return nil, fmt.Errorf("%s: %w", key.Previous, err)
 				}
 			}

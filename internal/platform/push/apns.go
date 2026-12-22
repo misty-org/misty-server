@@ -21,9 +21,6 @@ const (
 	appleProductionHost = "https://api.push.apple.com"
 	appleSandboxHost    = "https://api.sandbox.push.apple.com"
 	appleTokenReuse     = 20 * time.Minute
-	activityStale       = 15 * time.Minute
-	activityDismissal   = 15 * time.Minute
-	ActivityAttributes  = "MistyTurnActivityAttributes"
 )
 
 type APNs struct {
@@ -100,56 +97,10 @@ type AppleRequest struct {
 	Payload  []byte
 }
 
-func BuildAppleRequest(bundleID, kind string, notice Notice, now time.Time) (AppleRequest, error) {
+func BuildAppleRequest(bundleID string, notice Notice) (AppleRequest, error) {
 	aps := map[string]any{}
 	request := AppleRequest{Topic: bundleID}
-	switch notice.delivery(kind) {
-	case deliverActivity:
-		request.PushType, request.Topic, request.Priority = "liveactivity", bundleID+".push-type.liveactivity", 10
-		event := "update"
-		switch {
-		case kind == db.PushKindAPNsStart:
-			event = "start"
-		case notice.Code == TurnFinished || notice.Code == TurnStopped:
-			event = "end"
-		case notice.Code == TurnRunning:
-			request.Priority = 5
-		}
-		aps["timestamp"] = now.Unix()
-		aps["event"] = event
-		// Keep the ActivityKit Codable names in Shared/MistyWidgetModels.swift.
-		phase := "working"
-		switch notice.Code {
-		case TurnWaiting:
-			phase = "waiting"
-		case TurnFinished:
-			phase = "finished"
-		case TurnStopped:
-			phase = "stopped"
-		}
-		aps["content-state"] = map[string]any{"code": notice.Code, "state": phase, "doing": notice.Doing, "at": notice.At, "startedAt": notice.At}
-		if event == "end" {
-			aps["dismissal-date"] = now.Add(activityDismissal).Unix()
-		} else {
-			aps["stale-date"] = now.Add(activityStale).Unix()
-		}
-		if event == "start" {
-			aps["attributes-type"] = ActivityAttributes
-			agent, title := notice.Agent, notice.Title
-			if agent == "" {
-				agent = "Agent"
-			}
-			if title == "" {
-				title = "Agent thread"
-			}
-			aps["attributes"] = map[string]any{"agent": agent, "title": title, "route": notice.Route, "thread": title,
-				"threadId": notice.Thread, "spaceId": notice.Space, "channelId": notice.Channel, "mark": string([]rune(agent)[0])}
-			aps["input-push-token"] = 1
-		}
-		if event == "start" || notice.Code == TurnWaiting {
-			title, body := notice.alert()
-			aps["alert"] = map[string]any{"title": title, "body": body}
-		}
+	switch notice.delivery() {
 	case deliverSilent:
 		request.PushType, request.Priority = "background", 5
 		aps["content-available"] = 1
@@ -161,10 +112,8 @@ func BuildAppleRequest(bundleID, kind string, notice Notice, now time.Time) (App
 			alert["body"] = body
 		}
 		aps["alert"] = alert
-		aps["interruption-level"] = notice.interruption()
-		if notice.interruption() != "passive" {
-			aps["sound"] = "default"
-		}
+		aps["interruption-level"] = "active"
+		aps["sound"] = "default"
 		if notice.Thread != "" {
 			aps["thread-id"] = notice.Thread
 		} else if notice.Channel != "" {
@@ -188,7 +137,7 @@ func collapseID(collapse string) string {
 }
 
 func (a *APNs) Send(ctx context.Context, due db.DuePush, notice Notice) Outcome {
-	built, err := BuildAppleRequest(a.BundleID, due.Kind, notice, a.now())
+	built, err := BuildAppleRequest(a.BundleID, notice)
 	if err != nil {
 		return Outcome{Kind: Dropped, Reason: "notice"}
 	}

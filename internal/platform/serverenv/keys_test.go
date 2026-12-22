@@ -50,12 +50,6 @@ func TestEveryKeyIsDistinctAndWellFormed(t *testing.T) {
 			t.Fatalf("%s and %s derive the same value", key.Name, other)
 		}
 		seen[value] = key.Name
-		if key.Format == Ed25519 {
-			public, err := key.PreviousValue(source, 1)
-			if err != nil || public == value || len(public) != 44 {
-				t.Fatalf("the previous slot of %s holds its public key: %q %v", key.Name, public, err)
-			}
-		}
 	}
 	if _, err := Encode(Hex, make([]byte, 32)); err != nil {
 		t.Fatal(err)

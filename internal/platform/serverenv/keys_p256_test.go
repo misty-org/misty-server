@@ -61,21 +61,3 @@ func TestP256RefusesScalarsOutsideOneToNMinusOne(t *testing.T) {
 		t.Fatal("a short scalar was taken")
 	}
 }
-
-func TestPushSigningKeyIsEd25519(t *testing.T) {
-	key, ok := Lookup("MISTY_PUSH_SIGNING_KEY")
-	if !ok || key.Format != Ed25519 || key.Scope != FromAPISecret || key.Previous != "" {
-		t.Fatalf("MISTY_PUSH_SIGNING_KEY is %+v", key)
-	}
-	source, _ := key.Source(testRoot())
-	value, err := key.Value(source, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Ed25519PrivateKey(value); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := P256PrivateKey(value); err == nil {
-		t.Fatal("an Ed25519 key read as P-256")
-	}
-}

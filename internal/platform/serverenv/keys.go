@@ -2,7 +2,6 @@ package serverenv
 
 import (
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/rand"
@@ -29,7 +28,6 @@ const (
 	Base64 Format = iota
 	Hex
 	OperatorToken
-	Ed25519
 	AgeKey
 	P256
 )
@@ -59,7 +57,6 @@ var Keys = []Key{
 	{Name: "MISTY_BACKUP_AGE_IDENTITY", Purpose: "backup-age-identity", Format: AgeKey, Scope: FromRoot},
 	{Name: "LIVEKIT_API_SECRET", Purpose: "livekit-api-secret", Format: Hex},
 	{Name: "MISTY_PUSH_VAPID_KEY", Purpose: "push-vapid", Format: P256},
-	{Name: "MISTY_PUSH_SIGNING_KEY", Purpose: "push-signing", Format: Ed25519},
 }
 
 var errScalarOutOfRange = errors.New("a P-256 private key is a scalar from 1 to n-1")
@@ -124,21 +121,6 @@ func (k Key) Value(source []byte, version int) (string, error) {
 	}
 }
 
-func (k Key) PreviousValue(source []byte, version int) (string, error) {
-	value, err := k.Value(source, version)
-	if err != nil || k.Format != Ed25519 {
-		return value, err
-	}
-	return Ed25519PublicKey(value)
-}
-
-func (k Key) PreviousOf(value string) (string, error) {
-	if k.Format != Ed25519 {
-		return value, nil
-	}
-	return Ed25519PublicKey(value)
-}
-
 func derive(secret []byte, purpose string, version int) ([]byte, error) {
 	if len(secret) < 32 {
 		return nil, errors.New("the secret to derive from is shorter than 32 bytes")
@@ -157,15 +139,6 @@ func Encode(format Format, raw []byte) (string, error) {
 		return hex.EncodeToString(raw), nil
 	case OperatorToken:
 		return "misty_op_" + base64.RawURLEncoding.EncodeToString(raw), nil
-	case Ed25519:
-		if len(raw) != ed25519.SeedSize {
-			return "", errors.New("an Ed25519 seed is 32 bytes")
-		}
-		der, err := x509.MarshalPKCS8PrivateKey(ed25519.NewKeyFromSeed(raw))
-		if err != nil {
-			return "", err
-		}
-		return base64.StdEncoding.EncodeToString(der), nil
 	case AgeKey:
 		return AgeIdentity(raw)
 	case P256:
@@ -199,30 +172,6 @@ func P256PrivateKey(encoded string) (*ecdsa.PrivateKey, error) {
 		return nil, errors.New("must be a P-256 key")
 	}
 	return key, nil
-}
-
-func Ed25519PrivateKey(encoded string) (ed25519.PrivateKey, error) {
-	der, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
-	if err != nil {
-		return nil, errors.New("must be base64-encoded PKCS#8")
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(der)
-	if err != nil {
-		return nil, errors.New("must be a PKCS#8 private key")
-	}
-	key, ok := parsed.(ed25519.PrivateKey)
-	if !ok {
-		return nil, errors.New("must be an Ed25519 key")
-	}
-	return key, nil
-}
-
-func Ed25519PublicKey(encoded string) (string, error) {
-	key, err := Ed25519PrivateKey(encoded)
-	if err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)), nil
 }
 
 type Version struct{ Current, Previous int }

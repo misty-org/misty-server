@@ -46,9 +46,7 @@ var testSettings = [][2]string{
 	{"MISTY_AUTH_SIGNING_KEY", testKey("auth-signing")},
 	{"MISTY_OPERATOR_TOKEN", "misty_op_test"},
 	{"MISTY_METRICS_TOKEN", "misty-test-metrics"},
-	{"MISTY_PUSH_APPLE", ""},
 	{"MISTY_PUSH_VAPID_KEY", derivedTestKey("MISTY_PUSH_VAPID_KEY")},
-	{"MISTY_PUSH_SIGNING_KEY", derivedTestKey("MISTY_PUSH_SIGNING_KEY")},
 }
 
 var outsideSettings = []string{"MISTY_EMAIL_FROM", "MAILJET_API_KEY", "MAILJET_SECRET_KEY",

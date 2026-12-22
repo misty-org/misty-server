@@ -32,7 +32,6 @@ DELETE /v1/spaces/{spaceID}/tasks/{taskID}
 DELETE /v1/spaces/{spaceID}/tasks/{taskID}/attachments/{attachmentID}
 DELETE /v1/spaces/{spaceID}/tasks/{taskID}/links/{linkID}
 DELETE /v1/spaces/{spaceID}/tasks/{taskID}/relations/{relationID}
-GET /.well-known/misty-push-key
 GET /health
 GET /metrics
 GET /operator/v1/accounts
@@ -202,7 +201,6 @@ PUT /v1/me/bots
 PUT /v1/me/devices/{deviceID}/main
 PUT /v1/me/password
 PUT /v1/me/sessions/current/push
-PUT /v1/me/sessions/current/push/activities/{threadID}
 PUT /v1/me/sessions/current/push/filter
 PUT /v1/me/settings
 PUT /v1/me/status

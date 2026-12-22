@@ -60,7 +60,7 @@ func (s *SpacesService) BeginAccountDeletion() http.HandlerFunc {
 			return
 		}
 
-		statusToken := randomToken(32)
+		statusToken := randomURLToken(32)
 		requestID := "deletion_" + uuid.NewString()
 		request, err := s.database.BeginAccountDeletion(
 			r.Context(), userID, requestID, security.HashToken(statusToken),
@@ -155,7 +155,7 @@ func (s *SpacesService) PurgeDueAccountDeletions(
 	return completed, nil
 }
 
-func randomToken(size int) string {
+func randomURLToken(size int) string {
 	value := make([]byte, size)
 	_, _ = rand.Read(value)
 	return base64.RawURLEncoding.EncodeToString(value)

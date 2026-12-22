@@ -22,7 +22,6 @@ var secretSpecs = []secretSpec{
 	{Key: key("MISTY_METRICS_TOKEN"), Rotatable: true},
 	{Key: key("LIVEKIT_API_SECRET"), Rotatable: true},
 	{Key: key("MISTY_PUSH_VAPID_KEY"), Rotatable: true},
-	{Key: key("MISTY_PUSH_SIGNING_KEY"), Rotatable: true},
 	{Key: key("SPACE_LINK_ENCRYPTION_KEY"), DataBound: true},
 	{Key: key("MISTY_BACKUP_AGE_IDENTITY"), DataBound: true},
 }
@@ -154,7 +153,7 @@ func (s *Store) deriveFrom(root []byte, name string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return spec.PreviousValue(source, previous)
+		return spec.Value(source, previous)
 	}
 	return "", nil
 }

@@ -2,7 +2,6 @@ package app
 
 import (
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
-	"github.com/misty-org/misty-server/internal/platform/push"
 )
 
 func (s *Server) mountSignInRoutes(prefix string) {
@@ -23,8 +22,6 @@ func (s *Server) mountSignInRoutes(prefix string) {
 	s.Router.Put(prefix+"/me/sessions/current/push", s.liveSession(api.SetPushTarget(s.Database)))
 	s.Router.Delete(prefix+"/me/sessions/current/push", s.liveSession(api.RemovePushTargets(s.Database)))
 	s.Router.Put(prefix+"/me/sessions/current/push/filter", s.liveSession(api.SetPushFilter(s.Database)))
-	s.Router.Put(prefix+"/me/sessions/current/push/activities/{threadID}", s.liveSession(api.SetPushActivity(s.Database)))
-	s.Router.Get(push.RelayKeyPath, api.PushRelayKey())
 	s.Router.Post(prefix+"/rooms/tickets", s.liveSession(api.RoomTicket(s.Database)))
 	s.Router.Get(prefix+"/me/devices", api.ListDevices(s.Database, s.Realtime))
 	s.Router.Delete(prefix+"/me/devices/{deviceID}", api.RemoveDevice(s.Database, s.Realtime))

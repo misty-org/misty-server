@@ -161,8 +161,7 @@ func TestRouteGoldenHasNoRemovedRoutes(t *testing.T) {
 		if problem := routeProblem(path); problem != "" {
 			t.Errorf("routes.golden has %s: %s", line, problem)
 		}
-		if !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/operator/v1/") && path != "/health" && path != "/metrics" &&
-			path != "/.well-known/misty-push-key" {
+		if !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/operator/v1/") && path != "/health" && path != "/metrics" {
 			t.Errorf("routes.golden has a route outside /v1: %s", line)
 		}
 	}

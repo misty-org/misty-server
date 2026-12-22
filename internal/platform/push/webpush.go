@@ -213,9 +213,9 @@ func (w *WebPush) Send(ctx context.Context, due db.DuePush, notice Notice) Outco
 
 func (n Notice) urgency() string {
 	switch n.Code {
-	case TurnWaiting, QueueReady, NewSignIn, SessionRevoked, SecondFactorChanged:
+	case NewSignIn, SessionRevoked, SecondFactorChanged:
 		return "high"
-	case TurnRunning, Sync:
+	case Sync:
 		return "low"
 	}
 	return "normal"

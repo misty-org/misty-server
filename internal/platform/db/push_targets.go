@@ -14,18 +14,14 @@ import (
 )
 
 const (
-	PushKindAPNs         = "apns"
-	PushKindAPNsStart    = "apns_start"
-	PushKindAPNsActivity = "apns_activity"
-	PushKindWebPush      = "webpush"
+	PushKindAPNs    = "apns"
+	PushKindWebPush = "webpush"
 
 	PushEnvironmentSandbox    = "sandbox"
 	PushEnvironmentProduction = "production"
 
-	maxPushActivities  = 32
 	maxPushMuted       = 500
 	maxPushMutedLength = 200
-	maxPushThreadID    = 128
 	maxPushToken       = 512
 	maxPushEndpoint    = 2048
 )
@@ -38,7 +34,6 @@ var (
 type PushTarget struct {
 	Kind        string
 	Environment string
-	ThreadID    string
 	Token       string
 	Endpoint    string
 	P256DH      string
@@ -59,7 +54,7 @@ type PushFilter struct {
 
 func (t PushTarget) check(platform string) error {
 	switch t.Kind {
-	case PushKindAPNs, PushKindAPNsStart, PushKindAPNsActivity:
+	case PushKindAPNs:
 		if platform != "ios" {
 			return ErrPushTargetInvalid
 		}
@@ -69,23 +64,17 @@ func (t PushTarget) check(platform string) error {
 		if !hexToken(t.Token) || t.Endpoint != "" || t.P256DH != "" || t.Auth != "" {
 			return ErrPushTargetInvalid
 		}
-		if (t.Kind == PushKindAPNsActivity) != (t.ThreadID != "") {
-			return ErrPushTargetInvalid
-		}
 	case PushKindWebPush:
 		if platform != "android" {
 			return ErrPushTargetInvalid
 		}
-		if t.Environment != "" || t.Token != "" || t.ThreadID != "" {
+		if t.Environment != "" || t.Token != "" {
 			return ErrPushTargetInvalid
 		}
 		if t.Endpoint == "" || len(t.Endpoint) > maxPushEndpoint || t.P256DH == "" || len(t.P256DH) > 128 || t.Auth == "" || len(t.Auth) > 64 {
 			return ErrPushTargetInvalid
 		}
 	default:
-		return ErrPushTargetInvalid
-	}
-	if len(t.ThreadID) > maxPushThreadID || !utf8.ValidString(t.ThreadID) || strings.ContainsAny(t.ThreadID, "/ \t\r\n") {
 		return ErrPushTargetInvalid
 	}
 	return nil
@@ -133,8 +122,8 @@ func (db *Database) SetPushTarget(ctx context.Context, userID, sessionHash strin
 			return err
 		}
 		var id string
-		err = tx.QueryRowContext(ctx, `SELECT id FROM session_push_targets WHERE session_hash=$1 AND kind=$2 AND thread_id=$3`,
-			sessionHash, target.Kind, target.ThreadID).Scan(&id)
+		err = tx.QueryRowContext(ctx, `SELECT id FROM session_push_targets WHERE session_hash=$1 AND kind=$2`,
+			sessionHash, target.Kind).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			id, err = "spt_"+strings.ReplaceAll(uuid.NewString(), "-", ""), nil
 		}
@@ -149,18 +138,10 @@ func (db *Database) SetPushTarget(ctx context.Context, userID, sessionHash strin
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO session_push_targets(id,session_hash,user_id,kind,environment,thread_id,secret)
-			VALUES($1,$2,$3,$4,$5,$6,$7)
-			ON CONFLICT(session_hash,kind,thread_id) DO UPDATE SET environment=EXCLUDED.environment,secret=EXCLUDED.secret,updated_at=now()`,
-			id, sessionHash, userID, target.Kind, target.Environment, target.ThreadID, sealed); err != nil {
-			return err
-		}
-		if target.Kind != PushKindAPNsActivity {
-			return nil
-		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM session_push_targets WHERE id IN (
-			SELECT id FROM session_push_targets WHERE session_hash=$1 AND kind='apns_activity'
-			ORDER BY updated_at DESC, id OFFSET $2)`, sessionHash, maxPushActivities)
+		_, err = tx.ExecContext(ctx, `INSERT INTO session_push_targets(id,session_hash,user_id,kind,environment,secret)
+			VALUES($1,$2,$3,$4,$5,$6)
+			ON CONFLICT(session_hash,kind) DO UPDATE SET environment=EXCLUDED.environment,secret=EXCLUDED.secret,updated_at=now()`,
+			id, sessionHash, userID, target.Kind, target.Environment, sealed)
 		return err
 	})
 }

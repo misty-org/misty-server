@@ -52,7 +52,7 @@ func with(values map[string]string, extra ...string) map[string]string {
 
 func TestUnconfiguredApplePushLeavesAppleOff(t *testing.T) {
 	cfg, err := ParseConfig(baseSettings(t))
-	if err != nil || cfg.Apple != AppleOff || cfg.Subject != "https://misty.example.com" || cfg.VAPID == nil {
+	if err != nil || cfg.AppleKey != nil || cfg.Subject != "https://misty.example.com" || cfg.VAPID == nil {
 		t.Fatalf("unconfigured: %+v %v", cfg, err)
 	}
 	if senders := NewSenders(cfg); senders.Apple != nil || senders.WebPush == nil {
@@ -64,7 +64,7 @@ func TestDirectNeedsEveryAppleValueInAPNsEnv(t *testing.T) {
 	direct := with(baseSettings(t), "APNS_TEAM_ID", "7D6BVN4W87", "APNS_KEY_ID", "ABCDE12345", "APNS_BUNDLE_ID", "com.mistysys.mobile",
 		"APNS_PRIVATE_KEY", appleKeyText(t))
 	cfg, err := ParseConfig(direct)
-	if err != nil || cfg.Apple != AppleDirect || cfg.AppleKey == nil || cfg.TeamID != "7D6BVN4W87" {
+	if err != nil || cfg.AppleKey == nil || cfg.TeamID != "7D6BVN4W87" {
 		t.Fatalf("direct: %v", err)
 	}
 	if senders := NewSenders(cfg); senders.Apple == nil {
@@ -94,18 +94,13 @@ func TestDirectNeedsEveryAppleValueInAPNsEnv(t *testing.T) {
 	}
 }
 
-func TestOnlyDirectModeAndValidVAPIDAreAccepted(t *testing.T) {
+func TestOnlyAServerNameAndValidVAPIDAreAccepted(t *testing.T) {
 	base := baseSettings(t)
-	for _, mode := range []string{"relay", "off", "on", "Direct", "apns"} {
-		if _, err := ParseConfig(with(base, "MISTY_PUSH_APPLE", mode)); err == nil || !strings.Contains(err.Error(), "MISTY_PUSH_APPLE") {
-			t.Errorf("mode %q = %v", mode, err)
-		}
-	}
 	if _, err := ParseConfig(with(base, "MISTY_URL", "")); err == nil || !strings.Contains(err.Error(), "MISTY_URL") {
 		t.Errorf("without MISTY_URL = %v", err)
 	}
-	if _, err := ParseConfig(with(base, "MISTY_PUSH_VAPID_KEY", derivedKey(t, "MISTY_PUSH_SIGNING_KEY"))); err == nil {
-		t.Fatal("an Ed25519 key was taken as the VAPID key")
+	if _, err := ParseConfig(with(base, "MISTY_PUSH_VAPID_KEY", derivedKey(t, "MISTY_AUTH_SIGNING_KEY"))); err == nil {
+		t.Fatal("a symmetric key was taken as the VAPID key")
 	}
 	cfg, err := ParseConfig(base)
 	if err != nil {

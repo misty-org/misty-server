@@ -12,7 +12,7 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
-var allowedKeys = []string{"v", "code", "route", "space", "channel", "thread", "agent", "title", "who", "doing", "at"}
+var allowedKeys = []string{"v", "code", "route", "space", "channel", "thread", "title", "who", "at"}
 
 func fieldsFor(code Code) Fields {
 	switch codeSpecs[code].place {
@@ -21,7 +21,7 @@ func fieldsFor(code Code) Fields {
 	case channelPlace:
 		return Fields{Space: "spc_1", Channel: "chn_1", Who: "Ana", Title: "general"}
 	}
-	return Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", Agent: "Scout", Title: "Pricing audit", Who: "Ana", Doing: "Reading files"}
+	return Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", Title: "general", Who: "Ana"}
 }
 
 func TestEveryCodeCarriesOnlyTheFixedKeys(t *testing.T) {
@@ -57,7 +57,7 @@ func TestEveryCodeCarriesOnlyTheFixedKeys(t *testing.T) {
 			t.Errorf("%s has no delivery", code)
 		}
 		for _, kind := range notice.PushKinds() {
-			if !slices.Contains([]string{db.PushKindAPNs, db.PushKindAPNsStart, db.PushKindAPNsActivity, db.PushKindWebPush}, kind) {
+			if !slices.Contains([]string{db.PushKindAPNs, db.PushKindWebPush}, kind) {
 				t.Errorf("%s goes to %q", code, kind)
 			}
 		}
@@ -88,7 +88,7 @@ func TestNoMessageTurnOrFileFieldCanBeSet(t *testing.T) {
 		t.Fatalf("Notice has %d fields, the contract %d", reflect.TypeOf(Notice{}).NumField(), len(allowedKeys))
 	}
 	for _, extra := range []string{`"text":"hello"`, `"message":"hi"`, `"body":"x"`, `"files":[]`} {
-		raw := `{"v":1,"code":"turn.waiting","route":"space/s/c/c/t/t","space":"s","channel":"c","thread":"t","at":1,` + extra + `}`
+		raw := `{"v":1,"code":"mention","route":"space/s/c/c/t/t","space":"s","channel":"c","thread":"t","at":1,` + extra + `}`
 		if _, err := ParseNotice([]byte(raw)); err == nil {
 			t.Errorf("a notice with %s was read", extra)
 		}
@@ -97,11 +97,11 @@ func TestNoMessageTurnOrFileFieldCanBeSet(t *testing.T) {
 
 func TestNamesAreClippedAndPlacesChecked(t *testing.T) {
 	long := strings.Repeat("ā", 300)
-	notice, err := New(TurnWaiting, Fields{Space: "s", Channel: "c", Thread: "t", Agent: long, Title: long + "\n\tmore", Who: long, Doing: long})
+	notice, err := New(Mention, Fields{Space: "s", Channel: "c", Thread: "t", Title: long + "\n\tmore", Who: long})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, pair := range map[string][2]any{"agent": {notice.Agent, 80}, "title": {notice.Title, 120}, "who": {notice.Who, 80}, "doing": {notice.Doing, 120}} {
+	for name, pair := range map[string][2]any{"title": {notice.Title, 120}, "who": {notice.Who, 80}} {
 		if utf8.RuneCountInString(pair[0].(string)) != pair[1].(int) {
 			t.Errorf("%s is %d runes", name, utf8.RuneCountInString(pair[0].(string)))
 		}
@@ -116,10 +116,9 @@ func TestNamesAreClippedAndPlacesChecked(t *testing.T) {
 		code   Code
 		fields Fields
 	}{
-		"turn without a thread":    {TurnWaiting, Fields{Space: "s", Channel: "c"}},
 		"security with a place":    {NewSignIn, Fields{Space: "s"}},
 		"mention without channel":  {Mention, Fields{Space: "s"}},
-		"an id with a slash":       {TurnRunning, Fields{Space: "s/x", Channel: "c", Thread: "t"}},
+		"an id with a slash":       {Mention, Fields{Space: "s/x", Channel: "c", Thread: "t"}},
 		"a thread with no channel": {Sync, Fields{Space: "s", Thread: "t"}},
 		"an unknown code":          {Code("turn.text"), Fields{Space: "s", Channel: "c", Thread: "t"}},
 	} {
@@ -133,19 +132,14 @@ func TestNamesAreClippedAndPlacesChecked(t *testing.T) {
 	}
 }
 
-func TestTheLatestStateOfAThreadReplacesTheLast(t *testing.T) {
-	running, _ := New(TurnRunning, fieldsFor(TurnRunning))
-	waiting, _ := New(TurnWaiting, fieldsFor(TurnWaiting))
-	finished, _ := New(TurnFinished, fieldsFor(TurnFinished))
-	if running.PushCollapse() != waiting.PushCollapse() || waiting.PushCollapse() != finished.PushCollapse() {
-		t.Fatal("a thread's turn states do not share a collapse key")
+func TestTheLatestNoticeOfAChannelReplacesTheLast(t *testing.T) {
+	first, _ := New(Mention, Fields{Space: "spc_1", Channel: "chn_1", Who: "Ana"})
+	second, _ := New(Mention, Fields{Space: "spc_1", Channel: "chn_1", Who: "Ben"})
+	other, _ := New(Mention, Fields{Space: "spc_1", Channel: "chn_2", Who: "Ana"})
+	if first.PushCollapse() != second.PushCollapse() {
+		t.Fatal("a channel's mentions do not share a collapse key")
 	}
-	other, _ := New(TurnWaiting, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_2"})
-	if other.PushCollapse() == waiting.PushCollapse() {
-		t.Fatal("two threads share a collapse key")
-	}
-	if !slices.Contains(running.PushKinds(), db.PushKindAPNsStart) || slices.Contains(waiting.PushKinds(), db.PushKindAPNsStart) ||
-		slices.Contains(running.PushKinds(), db.PushKindAPNs) {
-		t.Fatal("only a running turn starts a Live Activity, and it raises no alert")
+	if first.PushCollapse() == other.PushCollapse() {
+		t.Fatal("two channels share a collapse key")
 	}
 }

@@ -62,7 +62,7 @@ func (s *scriptedSender) Send(_ context.Context, due db.DuePush, _ Notice) Outco
 }
 
 func TestDeliveryFollowsEachOutcome(t *testing.T) {
-	notice := waitingNotice(t)
+	notice := mentionNotice(t)
 	body, _ := json.Marshal(notice)
 	row := func(id int64, kind string, attempts int) db.DuePush {
 		return db.DuePush{ID: id, TargetID: "spt_" + string(rune('a'+id)), Kind: kind, Code: string(notice.Code), Attempts: attempts, Body: body}
@@ -70,7 +70,7 @@ func TestDeliveryFollowsEachOutcome(t *testing.T) {
 	store := &fakeStore{due: []db.DuePush{
 		row(1, db.PushKindWebPush, 1), row(2, db.PushKindWebPush, 1), row(3, db.PushKindWebPush, 3), row(4, db.PushKindWebPush, 1),
 		row(5, db.PushKindAPNs, 1), row(6, db.PushKindWebPush, db.MaxPushAttempts),
-		{ID: 7, TargetID: "spt_x", Kind: db.PushKindWebPush, Code: "turn.waiting", Body: json.RawMessage(`{"v":1,"code":"turn.waiting","text":"secret"}`)},
+		{ID: 7, TargetID: "spt_x", Kind: db.PushKindWebPush, Code: "mention", Body: json.RawMessage(`{"v":1,"code":"mention","text":"secret"}`)},
 		{ID: 8, TargetID: "spt_y", Kind: db.PushKindWebPush, Code: "sync", Body: body},
 	}}
 	web := &scriptedSender{outcomes: map[int64]Outcome{

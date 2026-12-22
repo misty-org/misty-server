@@ -46,7 +46,7 @@ type Store interface {
 
 func (s Senders) senderFor(kind string) Sender {
 	switch kind {
-	case db.PushKindAPNs, db.PushKindAPNsStart, db.PushKindAPNsActivity:
+	case db.PushKindAPNs:
 		return s.Apple
 	case db.PushKindWebPush:
 		return s.WebPush

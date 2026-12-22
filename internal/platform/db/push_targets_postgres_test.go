@@ -65,9 +65,6 @@ func (f pushFixture) register(t *testing.T) {
 	if err := f.database.SetPushTarget(ctx, f.user, f.iphone, db.PushTarget{Kind: db.PushKindAPNs, Environment: "sandbox", Token: appleToken}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.database.SetPushTarget(ctx, f.user, f.iphone, db.PushTarget{Kind: db.PushKindAPNsStart, Environment: "sandbox", Token: strings.Repeat("b2", 32)}); err != nil {
-		t.Fatal(err)
-	}
 	if err := f.database.SetPushTarget(ctx, f.user, f.android, db.PushTarget{Kind: db.PushKindWebPush, Endpoint: webEndpoint, P256DH: webP256DH, Auth: webAuth}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,14 +81,12 @@ func (f pushFixture) count(t *testing.T, query string, args ...any) int {
 	return n
 }
 
-func notice(t *testing.T, code push.Code, thread string) push.Notice {
+func notice(t *testing.T, code push.Code) push.Notice {
 	t.Helper()
-	fields := push.Fields{Agent: "Scout", Title: "Pricing audit"}
+	fields := push.Fields{Space: "spc_1", Channel: "everyone", Who: "Ana"}
 	switch code {
 	case push.NewSignIn, push.SessionRevoked, push.SecondFactorChanged:
 		fields = push.Fields{Who: "Pixel 10"}
-	default:
-		fields.Space, fields.Channel, fields.Thread = "spc_1", "everyone", thread
 	}
 	n, err := push.New(code, fields)
 	if err != nil {
@@ -114,11 +109,10 @@ func TestOnlyPhoneSessionsHoldPushTargetsForTheirOwnPlatform(t *testing.T) {
 		t.Fatalf("another account used this session: %v", err)
 	}
 	for name, bad := range map[string]db.PushTarget{
-		"activity without a thread": {Kind: db.PushKindAPNsActivity, Environment: "sandbox", Token: appleToken},
-		"no environment":            {Kind: db.PushKindAPNs, Token: appleToken},
-		"a token that is not hex":   {Kind: db.PushKindAPNs, Environment: "sandbox", Token: strings.Repeat("zz", 32)},
-		"a short token":             {Kind: db.PushKindAPNs, Environment: "sandbox", Token: "abcd"},
-		"an unknown kind":           {Kind: "fcm", Environment: "sandbox", Token: appleToken},
+		"no environment":          {Kind: db.PushKindAPNs, Token: appleToken},
+		"a token that is not hex": {Kind: db.PushKindAPNs, Environment: "sandbox", Token: strings.Repeat("zz", 32)},
+		"a short token":           {Kind: db.PushKindAPNs, Environment: "sandbox", Token: "abcd"},
+		"an unknown kind":         {Kind: "fcm", Environment: "sandbox", Token: appleToken},
 	} {
 		if err := f.database.SetPushTarget(ctx, f.user, f.iphone, bad); !errors.Is(err, db.ErrPushTargetInvalid) {
 			t.Errorf("%s: %v", name, err)
@@ -142,44 +136,21 @@ func TestOnlyPhoneSessionsHoldPushTargetsForTheirOwnPlatform(t *testing.T) {
 			t.Fatalf("the Web Push secret is stored in the clear: %s", plain)
 		}
 	}
-	for index := range 40 {
-		thread := "thr_" + strings.Repeat("x", 3) + string(rune('a'+index%26)) + string(rune('a'+index/26))
-		if err := f.database.SetPushTarget(ctx, f.user, f.iphone, db.PushTarget{Kind: db.PushKindAPNsActivity, Environment: "sandbox",
-			Token: appleToken, ThreadID: thread}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n := f.count(t, `SELECT count(*) FROM session_push_targets WHERE session_hash=$1 AND kind='apns_activity'`, f.iphone); n != 32 {
-		t.Fatalf("a session keeps %d Live Activity tokens", n)
-	}
 }
 
-func TestNoticesQueueForEachTargetAndTheLatestStateWins(t *testing.T) {
+func TestNoticesQueueForEachTargetAndTheLatestWins(t *testing.T) {
 	f := newPushFixture(t)
 	ctx := context.Background()
 	f.register(t)
-	running := notice(t, push.TurnRunning, "thr_1")
-	if n, err := f.database.EnqueuePush(ctx, f.user, "", running); err != nil || n != 2 {
-		t.Fatalf("running queued %d: %v", n, err)
+	for range 2 {
+		if n, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Mention)); err != nil || n != 2 {
+			t.Fatalf("a mention queued %d: %v", n, err)
+		}
 	}
-	if n := f.count(t, `SELECT count(*) FROM push_outbox o JOIN session_push_targets t ON t.id=o.target_id WHERE t.kind='apns_start'`); n != 1 {
-		t.Fatal("a running turn with no Live Activity did not start one")
+	if n := f.count(t, `SELECT count(*) FROM push_outbox WHERE code='mention'`); n != 2 {
+		t.Fatalf("a newer mention did not replace the unsent one: %d", n)
 	}
-	if err := f.database.SetPushTarget(ctx, f.user, f.iphone, db.PushTarget{Kind: db.PushKindAPNsActivity, Environment: "sandbox",
-		Token: strings.Repeat("c3", 32), ThreadID: "thr_1"}); err != nil {
-		t.Fatal(err)
-	}
-	waiting := notice(t, push.TurnWaiting, "thr_1")
-	if n, err := f.database.EnqueuePush(ctx, f.user, "", waiting); err != nil || n != 3 {
-		t.Fatalf("waiting queued %d: %v", n, err)
-	}
-	if n := f.count(t, `SELECT count(*) FROM push_outbox WHERE code='turn.running' AND target_id IN (SELECT id FROM session_push_targets WHERE kind='webpush')`); n != 0 {
-		t.Fatal("a newer state did not replace the unsent one")
-	}
-	if n, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.TurnRunning, "thr_1")); err != nil || n != 2 {
-		t.Fatalf("with a Live Activity, running goes to it and Android only: %d %v", n, err)
-	}
-	security := notice(t, push.NewSignIn, "")
+	security := notice(t, push.NewSignIn)
 	if n, err := f.database.EnqueuePush(ctx, f.user, f.iphone, security); err != nil || n != 1 {
 		t.Fatalf("a security alert reached the session it is about: %d %v", n, err)
 	}
@@ -197,8 +168,8 @@ func TestNoticesQueueForEachTargetAndTheLatestStateWins(t *testing.T) {
 			t.Fatalf("stored body %s: %v", row.Body, err)
 		}
 	}
-	if kinds["apns:turn.waiting"].Token != appleToken || kinds["webpush:security.new_sign_in"].Endpoint != webEndpoint ||
-		kinds["webpush:security.new_sign_in"].P256DH != webP256DH || kinds["apns_activity:turn.running"].ThreadID != "thr_1" {
+	if kinds["apns:mention"].Token != appleToken || kinds["webpush:security.new_sign_in"].Endpoint != webEndpoint ||
+		kinds["webpush:security.new_sign_in"].P256DH != webP256DH {
 		t.Fatalf("claimed %v", kinds)
 	}
 	if again, _ := f.database.ClaimDuePushes(ctx, 50); len(again) != 0 {
@@ -239,7 +210,7 @@ func TestAnEndedSessionTakesItsTargetsFilterAndPushesWithIt(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.TurnWaiting, "thr_1")); err != nil {
+	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Mention)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.database.DeleteSession(f.iphone); err != nil {
@@ -275,11 +246,11 @@ func TestPushesExpireAndSkipChannelsThePersonCannotRead(t *testing.T) {
 	if n, err := f.database.EnqueuePush(ctx, f.user, "", mention); err != nil || n != 2 {
 		t.Fatalf("mention queued %d: %v", n, err)
 	}
-	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.QueueReady, "thr_9")); err != nil {
+	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Sync)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.database.SpaceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE push_outbox SET expires_at=now()-interval '1 second' WHERE code='queue.ready'`)
+		_, err := tx.Exec(`UPDATE push_outbox SET expires_at=now()-interval '1 second' WHERE code='sync'`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -306,7 +277,7 @@ func TestThePushQueueWakesItsWorker(t *testing.T) {
 	if _, pending, err := f.database.NextWorkerDelay(ctx, "push"); err != nil || pending {
 		t.Fatalf("an empty outbox is pending: %v", err)
 	}
-	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.TurnWaiting, "thr_1")); err != nil {
+	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Mention)); err != nil {
 		t.Fatal(err)
 	}
 	workerWake(t, wake)

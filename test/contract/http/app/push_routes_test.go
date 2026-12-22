@@ -55,8 +55,6 @@ func TestPhonesRegisterPushForTheirOwnSessionOnly(t *testing.T) {
 		Want(http.StatusBadRequest)
 	iphone.Do(http.MethodPut, "/v1/me/sessions/current/push", map[string]string{"kind": "apns_activity", "environment": "sandbox", "token": token}).
 		Want(http.StatusBadRequest)
-	iphone.Do(http.MethodPut, "/v1/me/sessions/current/push/activities/thr_1", map[string]string{"environment": "sandbox", "token": token}).
-		Want(http.StatusNoContent)
 
 	keys := map[string]string{"kind": "webpush", "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
 		"auth": base64.RawURLEncoding.EncodeToString(make([]byte, 16))}
@@ -67,7 +65,7 @@ func TestPhonesRegisterPushForTheirOwnSessionOnly(t *testing.T) {
 	keys["endpoint"] = "https://ntfy.example.com/upAbc"
 	android.Do(http.MethodPut, "/v1/me/sessions/current/push", keys).Want(http.StatusNoContent)
 	iphone.Do(http.MethodPut, "/v1/me/sessions/current/push", keys).Want(http.StatusBadRequest)
-	if n := pushTargets(t, s, ana.ID); n != 3 {
+	if n := pushTargets(t, s, ana.ID); n != 2 {
 		t.Fatalf("%d push targets", n)
 	}
 
@@ -80,7 +78,7 @@ func TestPhonesRegisterPushForTheirOwnSessionOnly(t *testing.T) {
 	}
 
 	android.Do(http.MethodDelete, "/v1/me/sessions/current/push", nil).Want(http.StatusNoContent)
-	if n := pushTargets(t, s, ana.ID); n != 2 {
+	if n := pushTargets(t, s, ana.ID); n != 1 {
 		t.Fatalf("%d push targets after removing the Android session targets", n)
 	}
 

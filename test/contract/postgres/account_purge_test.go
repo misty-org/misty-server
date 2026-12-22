@@ -59,7 +59,7 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 	if started, err := database.BeginClosedAccountDeletion(ctx, alice.ID, requestID, security.HashToken(requestID)); err != nil || !started {
 		t.Fatalf("begin = %v %v", started, err)
 	}
-	if err := database.ScheduleAccountDeletion(ctx, requestID, map[string]string{}); err != nil {
+	if err := database.ScheduleAccountDeletion(ctx, requestID); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.CompleteAccountDeletion(ctx, requestID); err != nil {

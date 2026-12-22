@@ -87,7 +87,7 @@ func TestAnAvatarOutlineRoundTripsAndRejectsAnythingElse(t *testing.T) {
 
 func TestABannerMustBeAThreeToOnePNG(t *testing.T) {
 	s := apitest.Start(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
+	ana := s.Person("ana")
 	ana.Do(http.MethodGet, "/v1/me/banner", nil).Want(http.StatusNotFound)
 	ana.Do(http.MethodPut, "/v1/me/banner", pngOf(t, 300, 300), pngType).Want(http.StatusBadRequest)
 	ana.Do(http.MethodPut, "/v1/me/banner", pngOf(t, 150, 50), pngType).Want(http.StatusBadRequest)

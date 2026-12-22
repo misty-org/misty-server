@@ -1113,16 +1113,13 @@ CREATE TABLE public.session_push_targets (
     user_id text NOT NULL,
     kind text NOT NULL,
     environment text DEFAULT ''::text NOT NULL,
-    thread_id text DEFAULT ''::text NOT NULL,
     secret bytea NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT session_push_targets_environment CHECK (((kind = 'webpush'::text) = (environment = ''::text))),
     CONSTRAINT session_push_targets_environment_check CHECK ((environment = ANY (ARRAY[''::text, 'sandbox'::text, 'production'::text]))),
     CONSTRAINT session_push_targets_id_check CHECK (((char_length(id) >= 1) AND (char_length(id) <= 64))),
-    CONSTRAINT session_push_targets_kind_check CHECK ((kind = ANY (ARRAY['apns'::text, 'apns_start'::text, 'apns_activity'::text, 'webpush'::text]))),
-    CONSTRAINT session_push_targets_secret_check CHECK (((octet_length(secret) >= 1) AND (octet_length(secret) <= 4096))),
-    CONSTRAINT session_push_targets_thread CHECK (((kind = 'apns_activity'::text) = (thread_id <> ''::text))),
-    CONSTRAINT session_push_targets_thread_id_check CHECK ((char_length(thread_id) <= 128))
+    CONSTRAINT session_push_targets_kind_check CHECK ((kind = ANY (ARRAY['apns'::text, 'webpush'::text]))),
+    CONSTRAINT session_push_targets_secret_check CHECK (((octet_length(secret) >= 1) AND (octet_length(secret) <= 4096)))
 );
 
 ALTER TABLE ONLY public.session_push_targets FORCE ROW LEVEL SECURITY;
@@ -2087,7 +2084,7 @@ ALTER TABLE ONLY public.session_push_targets
     ADD CONSTRAINT session_push_targets_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY public.session_push_targets
-    ADD CONSTRAINT session_push_targets_session_hash_kind_thread_id_key UNIQUE (session_hash, kind, thread_id);
+    ADD CONSTRAINT session_push_targets_session_hash_kind_key UNIQUE (session_hash, kind);
 
 ALTER TABLE ONLY public.sessions
     ADD CONSTRAINT sessions_pkey PRIMARY KEY (token_hash);
@@ -2357,8 +2354,6 @@ CREATE INDEX project_members_user ON public.project_members USING btree (user_id
 CREATE INDEX push_outbox_due ON public.push_outbox USING btree (send_after);
 
 CREATE INDEX push_outbox_target ON public.push_outbox USING btree (target_id, collapse);
-
-CREATE INDEX push_outbox_waiting_turn ON public.push_outbox USING btree (collapse) WHERE (code = 'turn.waiting'::text);
 
 CREATE INDEX realtime_tickets_expiry_idx ON public.realtime_tickets USING btree (expires_at);
 

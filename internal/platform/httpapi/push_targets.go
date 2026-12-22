@@ -5,8 +5,6 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/push"
 )
@@ -20,11 +18,6 @@ type pushTargetRequest struct {
 	Endpoint    string `json:"endpoint"`
 	P256DH      string `json:"p256dh"`
 	Auth        string `json:"auth"`
-}
-
-type pushActivityRequest struct {
-	Environment string `json:"environment"`
-	Token       string `json:"token"`
 }
 
 type pushFilterRequest struct {
@@ -81,31 +74,11 @@ func SetPushTarget(database *db.Database) http.HandlerFunc {
 				writePushError(w, err)
 				return
 			}
-		case db.PushKindAPNs, db.PushKindAPNsStart:
+		case db.PushKindAPNs:
 		default:
 			writePushError(w, db.ErrPushTargetInvalid)
 			return
 		}
-		if err := database.SetPushTarget(r.Context(), userID, session, target); err != nil {
-			writePushError(w, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}
-}
-
-func SetPushActivity(database *db.Database) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, session, ok := pushSession(w, r)
-		if !ok {
-			return
-		}
-		var body pushActivityRequest
-		if decodeJSONUpTo(w, r, &body, maxPushBodyBytes) != nil {
-			return
-		}
-		target := db.PushTarget{Kind: db.PushKindAPNsActivity, Environment: body.Environment, Token: body.Token,
-			ThreadID: chi.URLParam(r, "threadID")}
 		if err := database.SetPushTarget(r.Context(), userID, session, target); err != nil {
 			writePushError(w, err)
 			return

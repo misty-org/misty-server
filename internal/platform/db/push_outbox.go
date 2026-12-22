@@ -20,7 +20,6 @@ const (
 
 type PushMessage interface {
 	PushCode() string
-	PushThread() string
 	PushCollapse() string
 	PushKinds() []string
 	PushExpiry() time.Duration
@@ -33,7 +32,6 @@ type DuePush struct {
 	UserID      string
 	Kind        string
 	Environment string
-	ThreadID    string
 	Platform    string
 	Code        string
 	Attempts    int
@@ -71,23 +69,18 @@ func EnqueuePushTx(ctx context.Context, tx *sql.Tx, userID, exceptSessionHash st
 	result, err := tx.ExecContext(ctx, `WITH targets AS (
 			SELECT t.id FROM session_push_targets t JOIN sessions s ON s.token_hash=t.session_hash
 			WHERE t.user_id=$1 AND s.user_id=$1 AND t.session_hash<>$2 AND t.kind=ANY($3)
-				AND s.expires_at>now() AND s.last_used_at>now()-make_interval(secs => $8)
-				AND ($6 NOT IN ('turn.waiting','turn.finished','turn.stopped','turn.running','direct','mention','queue.ready') OR NOT EXISTS (
-                    SELECT 1 FROM session_push_filters f WHERE f.session_hash=t.session_hash AND
-                    (f.spaces='off' OR ($7::jsonb->>'space')=ANY(f.muted)
-                    OR (($7::jsonb->>'space')||'/'||($7::jsonb->>'channel'))=ANY(f.muted))))
-                AND CASE t.kind
-					WHEN 'apns_activity' THEN $4<>'' AND t.thread_id=$4
-					WHEN 'apns_start' THEN $4<>'' AND NOT EXISTS (SELECT 1 FROM session_push_targets a
-						WHERE a.session_hash=t.session_hash AND a.kind='apns_activity' AND a.thread_id=$4)
-					ELSE true END
+				AND s.expires_at>now() AND s.last_used_at>now()-make_interval(secs => $7)
+				AND ($5 NOT IN ('direct','mention') OR NOT EXISTS (
+					SELECT 1 FROM session_push_filters f WHERE f.session_hash=t.session_hash AND
+					(f.spaces='off' OR ($6::jsonb->>'space')=ANY(f.muted)
+					OR (($6::jsonb->>'space')||'/'||($6::jsonb->>'channel'))=ANY(f.muted))))
 		), replaced AS (
-			DELETE FROM push_outbox o USING targets WHERE o.target_id=targets.id AND o.collapse=$5
+			DELETE FROM push_outbox o USING targets WHERE o.target_id=targets.id AND o.collapse=$4
 				AND (o.lease_until IS NULL OR o.lease_until<now())
 		)
 		INSERT INTO push_outbox(target_id,code,collapse,body,expires_at)
-		SELECT id,$6,$5,$7::jsonb,now()+make_interval(secs => $9) FROM targets`,
-		userID, exceptSessionHash, pq.Array(kinds), message.PushThread(), message.PushCollapse(), message.PushCode(),
+		SELECT id,$5,$4,$6::jsonb,now()+make_interval(secs => $8) FROM targets`,
+		userID, exceptSessionHash, pq.Array(kinds), message.PushCollapse(), message.PushCode(),
 		string(body), accounts.SessionIdleTTL.Seconds(), expiry.Seconds())
 	if err != nil {
 		return 0, err
@@ -105,11 +98,10 @@ func (db *Database) ClaimDuePushes(ctx context.Context, limit int) ([]DuePush, e
 					AND s.last_used_at>now()-make_interval(secs => $2)
 					AND (COALESCE(o.body->>'channel','') IN ('','everyone')
 						OR misty_can_read_space_conversation(o.body->>'channel', t.user_id))
-               AND (o.code<>'turn.waiting' OR o.body->>'channel'='everyone')
-               AND (o.code NOT IN ('turn.waiting','turn.finished','turn.stopped','turn.running','direct','mention','queue.ready') OR NOT EXISTS (
-                 SELECT FROM session_push_filters f WHERE f.session_hash=t.session_hash AND
-                 (f.spaces='off' OR (o.body->>'space')=ANY(f.muted)
-                  OR ((o.body->>'space')||'/'||(o.body->>'channel'))=ANY(f.muted)))))`,
+					AND (o.code NOT IN ('direct','mention') OR NOT EXISTS (
+						SELECT FROM session_push_filters f WHERE f.session_hash=t.session_hash AND
+						(f.spaces='off' OR (o.body->>'space')=ANY(f.muted)
+						OR ((o.body->>'space')||'/'||(o.body->>'channel'))=ANY(f.muted)))))`,
 			MaxPushAttempts, accounts.SessionIdleTTL.Seconds()); err != nil {
 			return err
 		}
@@ -118,7 +110,7 @@ func (db *Database) ClaimDuePushes(ctx context.Context, limit int) ([]DuePush, e
 			WHERE t.id=o.target_id AND o.id IN (SELECT id FROM push_outbox
 				WHERE send_after<=now() AND (lease_until IS NULL OR lease_until<now())
 				ORDER BY send_after, id LIMIT $1 FOR UPDATE SKIP LOCKED)
-			RETURNING o.id,o.target_id,t.user_id,t.kind,t.environment,t.thread_id,s.platform,o.code,o.attempts,o.body,o.expires_at,t.secret`,
+			RETURNING o.id,o.target_id,t.user_id,t.kind,t.environment,s.platform,o.code,o.attempts,o.body,o.expires_at,t.secret`,
 			limit, pushLease.Seconds())
 		if err != nil {
 			return err
@@ -127,7 +119,7 @@ func (db *Database) ClaimDuePushes(ctx context.Context, limit int) ([]DuePush, e
 		for rows.Next() {
 			var push DuePush
 			var body, sealed []byte
-			if err := rows.Scan(&push.ID, &push.TargetID, &push.UserID, &push.Kind, &push.Environment, &push.ThreadID, &push.Platform,
+			if err := rows.Scan(&push.ID, &push.TargetID, &push.UserID, &push.Kind, &push.Environment, &push.Platform,
 				&push.Code, &push.Attempts, &body, &push.ExpiresAt, &sealed); err != nil {
 				return err
 			}

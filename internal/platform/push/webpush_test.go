@@ -153,9 +153,9 @@ func (s *pushServer) clientFor() *http.Client {
 	return &http.Client{Transport: transport}
 }
 
-func waitingNotice(t *testing.T) Notice {
+func mentionNotice(t *testing.T) Notice {
 	t.Helper()
-	notice, err := New(TurnWaiting, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", Agent: "Scout", Title: "Pricing audit"})
+	notice, err := New(Mention, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", Who: "Ana", Title: "general"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,14 +169,14 @@ func TestWebPushSendsAnEncryptedNoticeWithVAPID(t *testing.T) {
 	userKey, _ := ecdh.P256().GenerateKey(rand.Reader)
 	authSecret := make([]byte, 16)
 	_, _ = rand.Read(authSecret)
-	notice := waitingNotice(t)
+	notice := mentionNotice(t)
 	due := db.DuePush{ID: 1, TargetID: "spt_1", Kind: db.PushKindWebPush, Code: string(notice.Code),
 		Endpoint: "https://example.com/push/abc", P256DH: base64.RawURLEncoding.EncodeToString(userKey.PublicKey().Bytes()),
 		Auth: base64.RawURLEncoding.EncodeToString(authSecret), ExpiresAt: time.Now().Add(time.Hour)}
 	if outcome := sender.Send(context.Background(), due, notice); outcome.Kind != Sent {
 		t.Fatalf("outcome %+v", outcome)
 	}
-	if server.headers.Get("Content-Encoding") != "aes128gcm" || server.headers.Get("Urgency") != "high" ||
+	if server.headers.Get("Content-Encoding") != "aes128gcm" || server.headers.Get("Urgency") != "normal" ||
 		len(server.headers.Get("Topic")) != 32 || server.headers.Get("TTL") == "" || server.headers.Get("TTL") == "0" {
 		t.Fatalf("headers %v", server.headers)
 	}

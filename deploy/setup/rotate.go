@@ -120,11 +120,7 @@ func rotate(store *Store, name string) error {
 		delete(store.Values, name)
 		version.Previous = 0
 		if spec.Previous != "" {
-			previous, err := spec.PreviousOf(old)
-			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-			store.Set(spec.Previous, previous)
+			store.Set(spec.Previous, old)
 		}
 	} else {
 		version = serverenv.Version{Current: version.Current + 1}

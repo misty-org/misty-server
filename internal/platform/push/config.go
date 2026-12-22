@@ -2,24 +2,17 @@ package push
 
 import (
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/misty-org/misty-server/internal/platform/config"
 	"github.com/misty-org/misty-server/internal/platform/serverenv"
-)
-
-type AppleMode string
-
-const (
-	AppleDirect AppleMode = "direct"
-	AppleOff    AppleMode = "off"
 )
 
 const (
@@ -29,33 +22,28 @@ const (
 )
 
 var (
-	appleIDPattern     = regexp.MustCompile(`^[A-Z0-9]{10}$`)
-	bundleIDPattern    = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
-	directOnlySettings = []string{"APNS_TEAM_ID", "APNS_KEY_ID", "APNS_BUNDLE_ID", "APNS_PRIVATE_KEY"}
+	appleIDPattern  = regexp.MustCompile(`^[A-Z0-9]{10}$`)
+	bundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
+	appleSettings   = []string{"APNS_TEAM_ID", "APNS_KEY_ID", "APNS_BUNDLE_ID", "APNS_PRIVATE_KEY"}
 )
 
 type Config struct {
-	Apple      AppleMode
-	TeamID     string
-	KeyID      string
-	BundleID   string
-	AppleKey   *ecdsa.PrivateKey
-	VAPID      *ecdsa.PrivateKey
-	SigningKey ed25519.PrivateKey
-	Subject    string
-	Origin     string
+	TeamID   string
+	KeyID    string
+	BundleID string
+	AppleKey *ecdsa.PrivateKey
+	VAPID    *ecdsa.PrivateKey
+	Subject  string
 }
 
 func pushSettings() map[string]string {
 	return map[string]string{
-		"MISTY_PUSH_APPLE":       config.Getenv("MISTY_PUSH_APPLE"),
-		"APNS_TEAM_ID":           config.Getenv("APNS_TEAM_ID"),
-		"APNS_KEY_ID":            config.Getenv("APNS_KEY_ID"),
-		"APNS_BUNDLE_ID":         config.Getenv("APNS_BUNDLE_ID"),
-		"APNS_PRIVATE_KEY":       config.Getenv("APNS_PRIVATE_KEY"),
-		"MISTY_PUSH_VAPID_KEY":   config.Getenv("MISTY_PUSH_VAPID_KEY"),
-		"MISTY_PUSH_SIGNING_KEY": config.Getenv("MISTY_PUSH_SIGNING_KEY"),
-		"MISTY_URL":              config.Getenv("MISTY_URL"),
+		"APNS_TEAM_ID":         config.Getenv("APNS_TEAM_ID"),
+		"APNS_KEY_ID":          config.Getenv("APNS_KEY_ID"),
+		"APNS_BUNDLE_ID":       config.Getenv("APNS_BUNDLE_ID"),
+		"APNS_PRIVATE_KEY":     config.Getenv("APNS_PRIVATE_KEY"),
+		"MISTY_PUSH_VAPID_KEY": config.Getenv("MISTY_PUSH_VAPID_KEY"),
+		"MISTY_URL":            config.Getenv("MISTY_URL"),
 	}
 }
 
@@ -67,16 +55,6 @@ func ParseConfig(values map[string]string) (Config, error) {
 	get := func(name string) string { return strings.TrimSpace(values[name]) }
 	var cfg Config
 	var err error
-	cfg.Apple = AppleMode(get("MISTY_PUSH_APPLE"))
-	set := func(names ...string) []string {
-		var out []string
-		for _, name := range names {
-			if get(name) != "" {
-				out = append(out, name)
-			}
-		}
-		return out
-	}
 	missing := func(names ...string) error {
 		for _, name := range names {
 			if get(name) == "" {
@@ -85,15 +63,9 @@ func ParseConfig(values map[string]string) (Config, error) {
 		}
 		return nil
 	}
-	applePresent := set(directOnlySettings...)
-	switch {
-	case cfg.Apple != "" && cfg.Apple != AppleDirect:
-		return Config{}, fmt.Errorf("MISTY_PUSH_APPLE only supports direct, not %q: remove it or set APNs values in %s", get("MISTY_PUSH_APPLE"), inAPNsEnv)
-	case len(applePresent) == 0 && cfg.Apple != AppleDirect:
-		cfg.Apple = AppleOff
-	default:
-		cfg.Apple = AppleDirect
-		if err := missing(directOnlySettings...); err != nil {
+	appleConfigured := slices.ContainsFunc(appleSettings, func(name string) bool { return get(name) != "" })
+	if appleConfigured {
+		if err := missing(appleSettings...); err != nil {
 			return Config{}, err
 		}
 		cfg.TeamID, cfg.KeyID, cfg.BundleID = get("APNS_TEAM_ID"), get("APNS_KEY_ID"), get("APNS_BUNDLE_ID")
@@ -115,17 +87,11 @@ func ParseConfig(values map[string]string) (Config, error) {
 			return Config{}, fmt.Errorf("MISTY_PUSH_VAPID_KEY %v: %s", err, inStack)
 		}
 	}
-	if signing := get("MISTY_PUSH_SIGNING_KEY"); signing != "" {
-		if cfg.SigningKey, err = serverenv.Ed25519PrivateKey(signing); err != nil {
-			return Config{}, fmt.Errorf("MISTY_PUSH_SIGNING_KEY %v: %s", err, inStack)
-		}
-	}
 	host := strings.ToLower(get("MISTY_URL"))
 	if host == "" || strings.Contains(host, "/") {
 		return Config{}, fmt.Errorf("MISTY_URL must be the server's bare host name, such as misty.example.com: set it in %s", inMistyConf)
 	}
 	cfg.Subject = "https://" + host
-	cfg.Origin = host
 	return cfg, nil
 }
 
@@ -159,7 +125,7 @@ func NewSenders(cfg Config) Senders {
 	if cfg.VAPID != nil {
 		senders.WebPush = NewWebPush(cfg.VAPID, cfg.Subject)
 	}
-	if cfg.Apple == AppleDirect {
+	if cfg.AppleKey != nil {
 		senders.Apple = NewAPNs(cfg.TeamID, cfg.KeyID, cfg.BundleID, cfg.AppleKey)
 	}
 	return senders

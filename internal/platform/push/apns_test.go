@@ -75,7 +75,7 @@ func TestAPNsSendsOverHTTP2WithAFreshProviderToken(t *testing.T) {
 	sender.Client = server.Client()
 	sender.Hosts = map[string]string{db.PushEnvironmentSandbox: server.URL, db.PushEnvironmentProduction: server.URL}
 	sender.Now = func() time.Time { return clock }
-	notice := waitingNotice(t)
+	notice := mentionNotice(t)
 	token := strings.Repeat("ab", 32)
 	due := db.DuePush{ID: 1, TargetID: "spt_1", Kind: db.PushKindAPNs, Environment: db.PushEnvironmentSandbox, Code: string(notice.Code),
 		Token: token, ExpiresAt: clock.Add(time.Hour)}
@@ -94,7 +94,7 @@ func TestAPNsSendsOverHTTP2WithAFreshProviderToken(t *testing.T) {
 	verifyProviderToken(t, first, key)
 	aps := server.payload["aps"].(map[string]any)
 	alert := aps["alert"].(map[string]any)
-	if alert["title"] != "Scout is waiting for you" || alert["body"] != "Pricing audit" || aps["interruption-level"] != "time-sensitive" ||
+	if alert["title"] != "Ana mentioned you in #general" || alert["body"] != nil || aps["interruption-level"] != "active" ||
 		aps["thread-id"] != "thr_1" {
 		t.Fatalf("aps %v", aps)
 	}
@@ -138,62 +138,24 @@ func TestAPNsSendsOverHTTP2WithAFreshProviderToken(t *testing.T) {
 }
 
 func TestAppleRequestsForEachDelivery(t *testing.T) {
-	now := time.Unix(1_900_000_000, 0)
-	running, _ := New(TurnRunning, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", Agent: "Scout", Title: "Pricing audit", Doing: "Reading files", At: now})
-	start, err := BuildAppleRequest("com.mistysys.mobile", db.PushKindAPNsStart, running, now)
-	if err != nil {
-		t.Fatal(err)
+	payload := func(notice Notice) (AppleRequest, map[string]any) {
+		request, err := BuildAppleRequest("com.mistysys.mobile", notice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body map[string]any
+		if err := json.Unmarshal(request.Payload, &body); err != nil {
+			t.Fatal(err)
+		}
+		return request, body["aps"].(map[string]any)
 	}
-	var payload map[string]any
-	_ = json.Unmarshal(start.Payload, &payload)
-	aps := payload["aps"].(map[string]any)
-	if start.PushType != "liveactivity" || start.Topic != "com.mistysys.mobile.push-type.liveactivity" || aps["event"] != "start" ||
-		aps["attributes-type"] != ActivityAttributes || aps["input-push-token"] != float64(1) || aps["stale-date"] != float64(now.Add(15*time.Minute).Unix()) {
-		t.Fatalf("start %s %s", start.PushType, start.Payload)
+	mention, _ := New(Mention, Fields{Space: "spc_1", Channel: "chn_1", Who: "Ana"})
+	if request, aps := payload(mention); request.PushType != "alert" || request.Priority != 10 || aps["alert"] == nil ||
+		aps["sound"] != "default" || aps["thread-id"] != "spc_1/chn_1" {
+		t.Fatalf("mention %s %s", request.PushType, request.Payload)
 	}
-	attributes := aps["attributes"].(map[string]any)
-	if aps["attributes-type"] != "MistyTurnActivityAttributes" || attributes["threadId"] != "thr_1" || attributes["channelId"] != "chn_1" || attributes["spaceId"] != "spc_1" || attributes["thread"] != "Pricing audit" || attributes["mark"] != "S" {
-		t.Fatalf("ActivityKit attributes %v", attributes)
-	}
-	if attributes["agent"] != "Scout" || attributes["route"] != "space/spc_1/c/chn_1/t/thr_1" {
-		t.Fatalf("attributes %v", attributes)
-	}
-	update, _ := BuildAppleRequest("com.mistysys.mobile", db.PushKindAPNsActivity, running, now)
-	_ = json.Unmarshal(update.Payload, &payload)
-	if aps = payload["aps"].(map[string]any); aps["event"] != "update" || update.Priority != 5 || aps["alert"] != nil {
-		t.Fatalf("update %s", update.Payload)
-	}
-	state := aps["content-state"].(map[string]any)
-	if state["state"] != "working" || state["startedAt"] != float64(now.UnixMilli()) {
-		t.Fatalf("ActivityKit state %v", state)
-	}
-	if state["code"] != "turn.running" || state["doing"] != "Reading files" {
-		t.Fatalf("content-state %v", state)
-	}
-	waiting, _ := New(TurnWaiting, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", At: now})
-	action, err := BuildAppleRequest("com.mistysys.mobile", db.PushKindAPNsActivity, waiting, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = json.Unmarshal(action.Payload, &payload)
-	if payload["aps"].(map[string]any)["content-state"].(map[string]any)["state"] != "waiting" {
-		t.Fatal("missing waiting state")
-	}
-	finished, _ := New(TurnFinished, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", Agent: "Scout", At: now})
-	end, _ := BuildAppleRequest("com.mistysys.mobile", db.PushKindAPNsActivity, finished, now)
-	_ = json.Unmarshal(end.Payload, &payload)
-	if aps = payload["aps"].(map[string]any); aps["event"] != "end" || aps["dismissal-date"] != float64(now.Add(15*time.Minute).Unix()) {
-		t.Fatalf("end %s", end.Payload)
-	}
-	passive, _ := BuildAppleRequest("com.mistysys.mobile", db.PushKindAPNs, finished, now)
-	_ = json.Unmarshal(passive.Payload, &payload)
-	if aps = payload["aps"].(map[string]any); aps["interruption-level"] != "passive" || aps["sound"] != nil {
-		t.Fatalf("finished alert %s", passive.Payload)
-	}
-	read, _ := New(Read, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", At: now})
-	silent, _ := BuildAppleRequest("com.mistysys.mobile", db.PushKindAPNs, read, now)
-	_ = json.Unmarshal(silent.Payload, &payload)
-	if aps = payload["aps"].(map[string]any); silent.PushType != "background" || silent.Priority != 5 || aps["content-available"] != float64(1) || aps["alert"] != nil {
-		t.Fatalf("read %s %s", silent.PushType, silent.Payload)
+	read, _ := New(Read, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1"})
+	if request, aps := payload(read); request.PushType != "background" || request.Priority != 5 || aps["content-available"] != float64(1) || aps["alert"] != nil {
+		t.Fatalf("read %s %s", request.PushType, request.Payload)
 	}
 }

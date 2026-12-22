@@ -2,11 +2,7 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"strings"
-
-	"github.com/misty-org/misty-server/internal/platform/config"
 
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 )
@@ -91,14 +87,6 @@ func (s *Server) StartRealtime() error {
 		return nil
 	}
 	return s.Realtime.Start()
-}
-
-func spaceLinkEncryptionKeyFromEnv() (string, error) {
-	key := strings.TrimSpace(config.Getenv("SPACE_LINK_ENCRYPTION_KEY"))
-	if key == "" {
-		return "", fmt.Errorf("SPACE_LINK_ENCRYPTION_KEY is required: %s", inStack)
-	}
-	return key, nil
 }
 
 func (s *Server) CleanupExpiredLibraryData(ctx context.Context, limit int) (int, error) {

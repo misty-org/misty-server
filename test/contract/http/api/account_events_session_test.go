@@ -2,7 +2,6 @@ package api
 
 import (
 	"bufio"
-	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,10 +24,7 @@ func TestAccountEventsRevalidateSessionWithoutReconnecting(t *testing.T) {
 	}
 	session := testkit.NewBoundSession(t, database, user.ID, "stream")
 	sid := session.SID
-	service, err := NewSpacesService(database, base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
-	if err != nil {
-		t.Fatal(err)
-	}
+	service := NewSpacesService(database)
 	server := httptest.NewServer(accounts.SessionMiddleware(service.AccountEvents()))
 	defer server.Close()
 	req, _ := http.NewRequest(http.MethodGet, server.URL, nil)

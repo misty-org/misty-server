@@ -567,7 +567,6 @@ CREATE TABLE public.account_deletion_requests (
     status text DEFAULT 'processing'::text NOT NULL,
     status_token_hash text NOT NULL,
     purge_after timestamp with time zone NOT NULL,
-    provider_revocation_status jsonb DEFAULT '{}'::jsonb NOT NULL,
     last_error_code text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -633,26 +632,6 @@ CREATE TABLE public.account_sign_in_keys (
 );
 
 ALTER TABLE ONLY public.account_sign_in_keys FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE public.cloud_connections (
-    id text NOT NULL,
-    user_id text NOT NULL,
-    provider text NOT NULL,
-    name text NOT NULL,
-    account_id text NOT NULL,
-    account_display text DEFAULT ''::text NOT NULL,
-    credential_ciphertext bytea NOT NULL,
-    credential_nonce bytea NOT NULL,
-    key_version smallint DEFAULT 1 NOT NULL,
-    uses_custom_oauth_client boolean DEFAULT false NOT NULL,
-    expires_at timestamp with time zone,
-    revoked_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT cloud_connections_provider_check CHECK ((provider = ANY (ARRAY['drive'::text, 'dropbox'::text, 'onedrive'::text])))
-);
-
-ALTER TABLE ONLY public.cloud_connections FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.collab_documents (
     room_id text NOT NULL,
@@ -1640,24 +1619,6 @@ CREATE TABLE public.space_projects (
 
 ALTER TABLE ONLY public.space_projects FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE public.space_provider_credentials (
-    id text NOT NULL,
-    integration_id text NOT NULL,
-    space_id text NOT NULL,
-    user_id text NOT NULL,
-    provider text NOT NULL,
-    ciphertext bytea NOT NULL,
-    nonce bytea NOT NULL,
-    key_version smallint DEFAULT 1 NOT NULL,
-    account_id text DEFAULT ''::text NOT NULL,
-    account_display text DEFAULT ''::text NOT NULL,
-    expires_at timestamp with time zone,
-    revoked_at timestamp with time zone,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-ALTER TABLE ONLY public.space_provider_credentials FORCE ROW LEVEL SECURITY;
-
 CREATE TABLE public.space_roles (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     space_id text NOT NULL,
@@ -2026,15 +1987,6 @@ ALTER TABLE ONLY public.account_setup_keys
 ALTER TABLE ONLY public.account_sign_in_keys
     ADD CONSTRAINT account_sign_in_keys_pkey PRIMARY KEY (user_id, dpop_jkt);
 
-ALTER TABLE ONLY public.cloud_connections
-    ADD CONSTRAINT cloud_connections_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.cloud_connections
-    ADD CONSTRAINT cloud_connections_user_id_name_key UNIQUE (user_id, name);
-
-ALTER TABLE ONLY public.cloud_connections
-    ADD CONSTRAINT cloud_connections_user_id_provider_account_id_key UNIQUE (user_id, provider, account_id);
-
 ALTER TABLE ONLY public.collab_documents
     ADD CONSTRAINT collab_documents_pkey PRIMARY KEY (room_id);
 
@@ -2263,15 +2215,6 @@ ALTER TABLE ONLY public.space_projects
 ALTER TABLE ONLY public.space_projects
     ADD CONSTRAINT space_projects_space_id_key_key UNIQUE (space_id, key);
 
-ALTER TABLE ONLY public.space_provider_credentials
-    ADD CONSTRAINT space_provider_credentials_integration_id_key UNIQUE (integration_id);
-
-ALTER TABLE ONLY public.space_provider_credentials
-    ADD CONSTRAINT space_provider_credentials_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.space_provider_credentials
-    ADD CONSTRAINT space_provider_credentials_space_id_user_id_provider_accoun_key UNIQUE (space_id, user_id, provider, account_id);
-
 ALTER TABLE ONLY public.space_roles
     ADD CONSTRAINT space_roles_pkey PRIMARY KEY (id);
 
@@ -2368,8 +2311,6 @@ CREATE UNIQUE INDEX account_devices_one_main ON public.account_devices USING btr
 CREATE INDEX account_setup_keys_user_idx ON public.account_setup_keys USING btree (user_id, created_at DESC);
 
 CREATE INDEX account_sign_in_keys_seen ON public.account_sign_in_keys USING btree (last_seen_at);
-
-CREATE INDEX cloud_connections_user_idx ON public.cloud_connections USING btree (user_id) WHERE (revoked_at IS NULL);
 
 CREATE INDEX collab_history_room_idx ON public.collab_history USING btree (room_id, created_at, id);
 
@@ -2553,8 +2494,6 @@ CREATE INDEX space_projects_order ON public.space_projects USING btree (space_id
 
 CREATE UNIQUE INDEX space_projects_thread_scope ON public.space_projects USING btree (space_id, id);
 
-CREATE INDEX space_provider_credentials_owner_idx ON public.space_provider_credentials USING btree (user_id, space_id, provider);
-
 CREATE UNIQUE INDEX space_roles_one_default_idx ON public.space_roles USING btree (space_id) WHERE is_default;
 
 CREATE INDEX space_storage_contributions_usage_idx ON public.space_storage_contributions USING btree (space_id, user_id, state);
@@ -2684,9 +2623,6 @@ ALTER TABLE ONLY public.account_setup_keys
 
 ALTER TABLE ONLY public.account_sign_in_keys
     ADD CONSTRAINT account_sign_in_keys_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.cloud_connections
-    ADD CONSTRAINT cloud_connections_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.collab_documents
     ADD CONSTRAINT collab_documents_room_id_fkey FOREIGN KEY (room_id) REFERENCES public.collab_rooms(id) ON DELETE CASCADE;
@@ -3048,12 +2984,6 @@ ALTER TABLE ONLY public.space_projects
 ALTER TABLE ONLY public.space_projects
     ADD CONSTRAINT space_projects_space_id_fkey FOREIGN KEY (space_id) REFERENCES public.spaces(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY public.space_provider_credentials
-    ADD CONSTRAINT space_provider_credentials_space_id_fkey FOREIGN KEY (space_id) REFERENCES public.spaces(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.space_provider_credentials
-    ADD CONSTRAINT space_provider_credentials_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY public.space_roles
     ADD CONSTRAINT space_roles_space_id_fkey FOREIGN KEY (space_id) REFERENCES public.spaces(id) ON DELETE CASCADE;
 
@@ -3230,10 +3160,6 @@ CREATE POLICY account_setup_keys_service ON public.account_setup_keys USING (pub
 ALTER TABLE public.account_sign_in_keys ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY account_sign_in_keys_service ON public.account_sign_in_keys USING (public.misty_rls_is_service()) WITH CHECK (public.misty_rls_is_service());
-
-ALTER TABLE public.cloud_connections ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY cloud_connections_owner ON public.cloud_connections USING ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id()))) WITH CHECK ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id())));
 
 ALTER TABLE public.collab_documents ENABLE ROW LEVEL SECURITY;
 
@@ -3508,14 +3434,6 @@ CREATE POLICY space_project_setups_members ON public.space_project_setups USING 
 ALTER TABLE public.space_projects ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY space_projects_members ON public.space_projects USING ((public.misty_rls_is_service() OR public.misty_is_space_member(space_id))) WITH CHECK (public.misty_rls_is_service());
-
-ALTER TABLE public.space_provider_credentials ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY space_provider_credentials_owner ON public.space_provider_credentials USING ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id()) OR (EXISTS ( SELECT 1
-   FROM public.spaces s
-  WHERE ((s.id = space_provider_credentials.space_id) AND (s.owner_user_id = public.misty_rls_user_id())))))) WITH CHECK ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id()) OR (EXISTS ( SELECT 1
-   FROM public.spaces s
-  WHERE ((s.id = space_provider_credentials.space_id) AND (s.owner_user_id = public.misty_rls_user_id()))))));
 
 ALTER TABLE public.space_roles ENABLE ROW LEVEL SECURITY;
 

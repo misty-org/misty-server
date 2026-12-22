@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -116,10 +115,7 @@ func newArtifactFixture(t *testing.T, label string) *artifactFixture {
 		t.Fatal(err)
 	}
 	artifacts.Presigner = artifactPresigner{}
-	spaces, err := NewSpacesService(f.database, base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
-	if err != nil {
-		t.Fatal(err)
-	}
+	spaces := NewSpacesService(f.database)
 	f.artifacts, f.router = artifacts, newArtifactTestRouter(artifacts, spaces)
 	person := func(name string) artifactTestPerson {
 		created, err := f.database.CreateUser(uniqueTestEmail(name), "password123")

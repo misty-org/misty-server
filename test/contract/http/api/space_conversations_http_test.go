@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
 )
 
 import (
@@ -87,11 +86,7 @@ func TestConversationHTTPAccessControl(t *testing.T) {
 	database := openPresenceTestDatabase(t)
 	ctx := context.Background()
 
-	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32)))
-	spaces, err := NewSpacesService(database, key)
-	if err != nil {
-		t.Fatalf("NewSpacesService() error = %v", err)
-	}
+	spaces := NewSpacesService(database)
 	router := newConversationTestRouter(t, spaces)
 
 	owner, err := database.CreateUser(uniqueTestEmail("owner"), "password123")

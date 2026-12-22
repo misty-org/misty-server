@@ -1,8 +1,6 @@
 package api
 
 import (
-	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -17,10 +15,7 @@ func newMemoryV2TestRouter(t *testing.T, database *db.Database) http.Handler {
 	t.Helper()
 	r := chi.NewRouter()
 	r.Use(accounts.SessionMiddleware)
-	spaces, err := NewSpacesService(database, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x24}, 32)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	spaces := NewSpacesService(database)
 
 	r.Get("/v1/me/memory", ListOwnerMemory(database))
 	r.Post("/v1/me/memory", CreateOwnerMemory(database))

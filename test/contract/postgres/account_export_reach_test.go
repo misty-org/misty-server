@@ -9,18 +9,11 @@ import (
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
-func TestAccountExportCarriesLiveConnectionsOnly(t *testing.T) {
+func TestAccountExportCarriesOnlyTheAccountsOwnThings(t *testing.T) {
 	fixture := newExportFixture(t, "export-reach")
-	exec(t, fixture.database, `INSERT INTO cloud_connections(id,user_id,provider,name,account_id,account_display,credential_ciphertext,credential_nonce)
-		VALUES('conn-live',$1,'onedrive','Work drive','acct-1','me@work','\x0102'::bytea,'\x03'::bytea)`, fixture.creator)
-	exec(t, fixture.database, `INSERT INTO cloud_connections(id,user_id,provider,name,account_id,credential_ciphertext,credential_nonce,revoked_at)
-		VALUES('conn-old',$1,'dropbox','Old','acct-2','\x01'::bytea,'\x02'::bytea,now())`, fixture.creator)
 	export, err := fixture.database.AccountPortableExport(fixture.ctx, fixture.creator)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(export.Connections) != 1 || export.Connections[0]["name"] != "Work drive" || export.Connections[0]["account_display"] != "me@work" {
-		t.Fatalf("exported connections = %#v, want only the live Work drive", export.Connections)
 	}
 	if export.Account.ID != fixture.creator || export.Account.Email != userEmail(t, fixture.database, fixture.creator) {
 		t.Fatalf("exported account = %#v", export.Account)
@@ -29,14 +22,14 @@ func TestAccountExportCarriesLiveConnectionsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "library/cleanup-export") || strings.Contains(string(raw), "credential") {
-		t.Fatalf("the export carries storage keys or credentials: %s", raw)
+	if strings.Contains(string(raw), "library/cleanup-export") {
+		t.Fatalf("the export carries storage keys: %s", raw)
 	}
 	theirs, err := fixture.database.AccountPortableExport(fixture.ctx, fixture.member)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(theirs.Assets) != 0 || len(theirs.Connections) != 0 {
+	if len(theirs.Assets) != 0 {
 		t.Fatalf("a fellow member's export = %#v, want none of the creator's things", theirs)
 	}
 	roles := map[string]string{}

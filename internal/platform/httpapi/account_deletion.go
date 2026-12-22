@@ -60,7 +60,7 @@ func (s *SpacesService) BeginAccountDeletion() http.HandlerFunc {
 			return
 		}
 
-		statusToken := randomProviderValue(32)
+		statusToken := randomToken(32)
 		requestID := "deletion_" + uuid.NewString()
 		request, err := s.database.BeginAccountDeletion(
 			r.Context(), userID, requestID, security.HashToken(statusToken),
@@ -93,8 +93,8 @@ func (s *SpacesService) ProcessAccountDeletions(
 	}
 	completed := 0
 	for _, request := range requests {
-		status, processErr := s.revokeAccountProviders(ctx, request.UserID)
-		if processErr == nil && s.avatarStore != nil {
+		var processErr error
+		if s.avatarStore != nil {
 			keys := []string{avatarObjectKey(request.UserID)}
 			if avatar, err := s.database.GetUserAvatarReference(request.UserID); err == nil &&
 				avatar.ObjectKey != keys[0] {
@@ -115,11 +115,11 @@ func (s *SpacesService) ProcessAccountDeletions(
 		}
 		if processErr != nil {
 			_ = s.database.RecordAccountDeletionFailure(
-				ctx, request.ID, "provider_or_storage_cleanup_failed",
+				ctx, request.ID, "storage_cleanup_failed",
 			)
 			return completed, processErr
 		}
-		if err := s.database.ScheduleAccountDeletion(ctx, request.ID, status); err != nil {
+		if err := s.database.ScheduleAccountDeletion(ctx, request.ID); err != nil {
 			_ = s.database.RecordAccountDeletionFailure(
 				ctx, request.ID, "database_cleanup_failed",
 			)
@@ -155,7 +155,7 @@ func (s *SpacesService) PurgeDueAccountDeletions(
 	return completed, nil
 }
 
-func randomProviderValue(size int) string {
+func randomToken(size int) string {
 	value := make([]byte, size)
 	_, _ = rand.Read(value)
 	return base64.RawURLEncoding.EncodeToString(value)

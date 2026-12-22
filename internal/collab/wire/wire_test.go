@@ -6,7 +6,7 @@ import (
 )
 
 func TestParseOpen(t *testing.T) {
-	open, err := ParseOpen([]byte(`{"type":"open","v":1,"space":"sp_1","key":"app:drawio:board","options":{"history":true},"token":"t","client":"misty-sdk/0.3.0"}`))
+	open, err := ParseOpen([]byte(`{"type":"open","v":1,"space":"sp_1","key":"app:drawio:board","options":{"history":true},"token":"t","client":"misty"}`))
 	if err != nil || open.Key != "app:drawio:board" || open.Token != "t" {
 		t.Fatalf("open %+v %v", open, err)
 	}

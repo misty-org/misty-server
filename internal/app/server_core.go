@@ -61,14 +61,7 @@ func CreateServerWithStore(store api.LibraryObjectStore) (*Server, error) {
 		return nil, fmt.Errorf("configure Space uploads: %w", err)
 	}
 	s.Library.SetAttachmentsEnabled(true)
-	spaceKey, err := spaceLinkEncryptionKeyFromEnv()
-	if err != nil {
-		return nil, err
-	}
-	s.Spaces, err = api.NewSpacesService(s.Database, spaceKey)
-	if err != nil {
-		return nil, fmt.Errorf("configure Space link encryption: %w", err)
-	}
+	s.Spaces = api.NewSpacesService(s.Database)
 	s.Spaces.SetLibraryProvider(s.Library)
 	s.Spaces.SetAvatarStore(s.LibraryStore)
 	s.Realtime = api.NewRealtimeService(s.Database, s.Database.GetDSN())

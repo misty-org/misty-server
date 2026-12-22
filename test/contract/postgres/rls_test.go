@@ -28,8 +28,6 @@ func TestTablesHaveRowLevelSecurityEnabled(t *testing.T) {
 		"space_message_reactions",
 		"space_conversations",
 		"space_conversation_members",
-		"space_provider_credentials",
-		"cloud_connections",
 		"space_events",
 		"abuse_blocks",
 		"realtime_tickets",

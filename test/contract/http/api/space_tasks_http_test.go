@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -86,10 +84,7 @@ func newTaskTestRouter(spaces *SpacesService) *chi.Mux {
 func newTaskFixture(t *testing.T, label string) *taskFixture {
 	t.Helper()
 	f := &taskFixture{artifactFixture: artifactFixture{t: t, ctx: context.Background(), database: openPresenceTestDatabase(t)}}
-	spaces, err := NewSpacesService(f.database, base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
-	if err != nil {
-		t.Fatal(err)
-	}
+	spaces := NewSpacesService(f.database)
 	f.router = newTaskTestRouter(spaces)
 	person := func(name string) artifactTestPerson {
 		created, err := f.database.CreateUser(uniqueTestEmail(name), "password123")

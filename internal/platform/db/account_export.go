@@ -54,7 +54,6 @@ type AccountPortableExport struct {
 	Spaces        []AccountExportSpace   `json:"spaces"`
 	Assets        []AccountExportAsset   `json:"assets"`
 	Messages      []AccountExportMessage `json:"authored_messages"`
-	Connections   []map[string]any       `json:"cloud_connections"`
 }
 
 func (db *Database) AccountPortableExport(
@@ -66,7 +65,6 @@ func (db *Database) AccountPortableExport(
 		Spaces:        []AccountExportSpace{},
 		Assets:        []AccountExportAsset{},
 		Messages:      []AccountExportMessage{},
-		Connections:   []map[string]any{},
 	}
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		if err := loadExportAccountProfile(ctx, tx, userID, out); err != nil {
@@ -81,10 +79,7 @@ func (db *Database) AccountPortableExport(
 		if err := loadExportAssets(ctx, tx, userID, out); err != nil {
 			return err
 		}
-		if err := loadExportMessages(ctx, tx, userID, out); err != nil {
-			return err
-		}
-		return loadExportConnections(ctx, tx, userID, out)
+		return loadExportMessages(ctx, tx, userID, out)
 	})
 	return out, err
 }

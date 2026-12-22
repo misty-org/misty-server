@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"time"
 )
 
 func loadExportAccountProfile(
@@ -115,33 +114,6 @@ func loadExportMessages(
 			return err
 		}
 		out.Messages = append(out.Messages, item)
-		return nil
-	})
-}
-
-func loadExportConnections(
-	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
-) error {
-	return scanExportQuery(ctx, tx, `
-			SELECT provider,name,account_id,account_display,
-			       uses_custom_oauth_client,created_at,updated_at
-			FROM cloud_connections
-			WHERE user_id=$1 AND revoked_at IS NULL
-			ORDER BY created_at`, userID, func(rows *sql.Rows) error {
-		var provider, name, accountID, display string
-		var custom bool
-		var createdAt, updatedAt time.Time
-		if err := rows.Scan(
-			&provider, &name, &accountID, &display, &custom,
-			&createdAt, &updatedAt,
-		); err != nil {
-			return err
-		}
-		out.Connections = append(out.Connections, map[string]any{
-			"provider": provider, "name": name, "account_id": accountID,
-			"account_display": display, "uses_custom_oauth_client": custom,
-			"created_at": createdAt, "updated_at": updatedAt,
-		})
 		return nil
 	})
 }

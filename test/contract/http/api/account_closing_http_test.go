@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/base64"
 	"net/http"
 	"strings"
 	"testing"
@@ -19,10 +18,7 @@ func readOnlyServer(t *testing.T) http.Handler {
 	t.Helper()
 	t.Setenv("MISTY_PUBLIC_API_URL", "https://cloud.misty.example/v1")
 	database := testkit.OpenDatabase(t)
-	spaces, err := NewSpacesService(database, base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
-	if err != nil {
-		t.Fatal(err)
-	}
+	spaces := NewSpacesService(database)
 	guard := NewSuspensionGuard(database)
 	router := chi.NewRouter()
 	router.Use(guard.Middleware)

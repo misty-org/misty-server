@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -20,25 +18,11 @@ type SpacesService struct {
 	database    *db.Database
 	library     *SpaceLibraryService
 	avatarStore LibraryObjectStore
-	aead        cipher.AEAD
-	keyVer      int16
 	inCall      func(userID, spaceID string) bool
 }
 
-func NewSpacesService(database *db.Database, encryptionKey string) (*SpacesService, error) {
-	key, err := parseSpaceEncryptionKey(encryptionKey)
-	if err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	return &SpacesService{database: database, aead: aead, keyVer: 1}, nil
+func NewSpacesService(database *db.Database) *SpacesService {
+	return &SpacesService{database: database}
 }
 
 func (s *SpacesService) SetLibraryProvider(library *SpaceLibraryService) {

@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"strings"
 
 	"github.com/google/uuid"
@@ -26,12 +25,8 @@ func (db *Database) RecordAccountDeletionFailure(
 }
 
 func (db *Database) ScheduleAccountDeletion(
-	ctx context.Context, requestID string, providerStatus map[string]string,
+	ctx context.Context, requestID string,
 ) error {
-	raw, err := json.Marshal(providerStatus)
-	if err != nil {
-		return err
-	}
 	return db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		var userID string
 		if err := tx.QueryRowContext(ctx, `
@@ -84,25 +79,10 @@ func (db *Database) ScheduleAccountDeletion(
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE cloud_connections
-			SET revoked_at=NOW(),credential_ciphertext=''::bytea,
-			    credential_nonce=''::bytea,updated_at=NOW()
-			WHERE user_id=$1`, userID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE space_provider_credentials
-			SET revoked_at=NOW(),ciphertext=''::bytea,nonce=''::bytea,
-			    updated_at=NOW()
-			WHERE user_id=$1`, userID); err != nil {
-			return err
-		}
 		_, err = tx.ExecContext(ctx, `
 			UPDATE account_deletion_requests
-			SET status='scheduled',provider_revocation_status=$1,
-			    updated_at=NOW(),last_error_code=''
-			WHERE id=$2`, raw, requestID)
+			SET status='scheduled',updated_at=NOW(),last_error_code=''
+			WHERE id=$1`, requestID)
 		return err
 	})
 }
@@ -116,7 +96,7 @@ func (db *Database) DueAccountDeletions(
 	out := []AccountDeletionRequest{}
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id,user_id,status,purge_after,provider_revocation_status,
+			SELECT id,user_id,status,purge_after,
 			       last_error_code,created_at,updated_at,completed_at
 			FROM account_deletion_requests
 			WHERE cleanup_owner='go' AND status='scheduled' AND purge_after<=NOW()
@@ -193,14 +173,9 @@ func (db *Database) CompleteAccountDeletion(
 func scanAccountDeletionRequest(
 	scanner interface{ Scan(...any) error }, out *AccountDeletionRequest,
 ) error {
-	var providerStatus []byte
-	if err := scanner.Scan(
+	return scanner.Scan(
 		&out.ID, &out.UserID, &out.Status, &out.PurgeAfter,
-		&providerStatus, &out.LastErrorCode, &out.CreatedAt,
+		&out.LastErrorCode, &out.CreatedAt,
 		&out.UpdatedAt, &out.CompletedAt,
-	); err != nil {
-		return err
-	}
-	out.ProviderRevocationStatus = map[string]string{}
-	return json.Unmarshal(providerStatus, &out.ProviderRevocationStatus)
+	)
 }

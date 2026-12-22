@@ -69,26 +69,15 @@ func TestAccountDeletionWaitsForSharedSpacesToChangeHands(t *testing.T) {
 	}
 }
 
-func TestAccountDeletionRevokesConnectionsThenAnonymizes(t *testing.T) {
+func TestAccountDeletionLeavesSpacesThenAnonymizes(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
-	people := newPeople(t, database, "anonymize", 3)
-	leaver, host, other := people[0], people[1], people[2]
+	people := newPeople(t, database, "anonymize", 2)
+	leaver, host := people[0], people[1]
 	club := createTestSpace(t, database, ctx, host.ID, "Club")
 	join(t, database, ctx, host.ID, club.ID, leaver)
-	exec(t, database, `INSERT INTO cloud_connections(id,user_id,provider,name,account_id,credential_ciphertext,credential_nonce)
-		VALUES('conn-1',$1,'drive','Drive','acct','\x01'::bytea,'\x02'::bytea)`, leaver.ID)
-	exec(t, database, `INSERT INTO cloud_connections(id,user_id,provider,name,account_id,credential_ciphertext,credential_nonce)
-		VALUES('conn-2',$1,'dropbox','Dropbox','acct','\x01'::bytea,'\x02'::bytea)`, other.ID)
 	if _, err := database.BeginAccountDeletion(ctx, leaver.ID, "deletion_anon", security.HashToken("anon"), 48*time.Hour); err != nil {
 		t.Fatal(err)
-	}
-	connections, err := database.AccountDeletionConnections(ctx, leaver.ID)
-	if err != nil || len(connections) != 1 || connections[0].ID != "conn-1" || string(connections[0].CredentialCiphertext) != "\x01" {
-		t.Fatalf("AccountDeletionConnections = %#v, %v; want only the leaver's Drive", connections, err)
-	}
-	if credentials, err := database.AccountDeletionProviderCredentials(ctx, leaver.ID); err != nil || len(credentials) != 0 {
-		t.Fatalf("AccountDeletionProviderCredentials = %#v, %v; want none", credentials, err)
 	}
 	if err := database.RecordAccountDeletionFailure(ctx, "deletion_anon", " "); err != nil {
 		t.Fatal(err)
@@ -96,7 +85,7 @@ func TestAccountDeletionRevokesConnectionsThenAnonymizes(t *testing.T) {
 	if request := processingRequest(t, database, ctx, "deletion_anon"); request == nil || request.LastErrorCode != "cleanup_failed" {
 		t.Fatalf("processing request = %#v, want cleanup_failed recorded", request)
 	}
-	if err := database.ScheduleAccountDeletion(ctx, "deletion_anon", map[string]string{"drive": "revoked"}); err != nil {
+	if err := database.ScheduleAccountDeletion(ctx, "deletion_anon"); err != nil {
 		t.Fatal(err)
 	}
 	if processingRequest(t, database, ctx, "deletion_anon") != nil {
@@ -104,12 +93,6 @@ func TestAccountDeletionRevokesConnectionsThenAnonymizes(t *testing.T) {
 	}
 	if n := count(t, database, `SELECT count(*) FROM space_members WHERE space_id=$1 AND user_id=$2`, club.ID, leaver.ID); n != 0 {
 		t.Fatal("the leaver is still a member of someone else's Space")
-	}
-	if left, err := database.AccountDeletionConnections(ctx, leaver.ID); err != nil || len(left) != 0 {
-		t.Fatalf("connections after scheduling = %#v, %v; want none", left, err)
-	}
-	if theirs, err := database.AccountDeletionConnections(ctx, other.ID); err != nil || len(theirs) != 1 {
-		t.Fatalf("someone else's connections = %#v, %v; want untouched", theirs, err)
 	}
 	if err := database.RecordAccountDeletionFailure(ctx, "deletion_anon", "late"); err != nil {
 		t.Fatal(err)
@@ -122,8 +105,8 @@ func TestAccountDeletionRevokesConnectionsThenAnonymizes(t *testing.T) {
 	}
 	exec(t, database, `UPDATE account_deletion_requests SET purge_after=now()-interval '1 minute' WHERE id='deletion_anon'`)
 	due, err := database.DueAccountDeletions(ctx, 500)
-	if err != nil || len(due) != 1 || due[0].ProviderRevocationStatus["drive"] != "revoked" || due[0].LastErrorCode != "" {
-		t.Fatalf("DueAccountDeletions = %#v, %v; want the request with its revocation status", due, err)
+	if err != nil || len(due) != 1 || due[0].LastErrorCode != "" {
+		t.Fatalf("DueAccountDeletions = %#v, %v; want the request without its old error", due, err)
 	}
 	if err := database.CompleteAccountDeletion(ctx, "deletion_anon"); err != nil {
 		t.Fatal(err)

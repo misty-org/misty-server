@@ -23,18 +23,11 @@ type rolesFixture struct {
 	rest     *User
 }
 
-func onlyChannelBesideMain(listed []SpaceConversation, id string) *SpaceConversation {
-	if len(listed) != 2 {
+func onlyChannel(listed []SpaceConversation, id string) *SpaceConversation {
+	if len(listed) != 1 || listed[0].ID != id {
 		return nil
 	}
-	main, other := &listed[0], &listed[1]
-	if other.IsOrchestrator {
-		main, other = other, main
-	}
-	if !main.IsOrchestrator || other.IsOrchestrator || other.ID != id {
-		return nil
-	}
-	return other
+	return &listed[0]
 }
 
 func newRolesFixture(t *testing.T, prefix string) rolesFixture {
@@ -141,7 +134,8 @@ func TestRolesMigrationSeedsTheDefaultEveryoneGrant(t *testing.T) {
 			seeded = append(seeded, added[1])
 		}
 	}
-	for _, later := range []string{"20280125000000_remove_library_items.sql", "20280701000200_drop_space_drive.sql"} {
+	for _, later := range []string{"20280125000000_remove_library_items.sql", "20280701000200_drop_space_drive.sql",
+		"20281029000000_membership_without_agent_tables.sql"} {
 		raw, err := os.ReadFile("../../../internal/platform/db/migrations/" + later)
 		if err != nil {
 			t.Fatal(err)
@@ -234,8 +228,8 @@ func TestPrivateChannelIsInvisibleToThoseWithoutRead(t *testing.T) {
 	}
 
 	listed, err := f.database.SpaceConversations(f.ctx, f.rest.ID, f.space.ID)
-	if err != nil || len(listed) != 1 || !listed[0].IsOrchestrator || listed[0].ID == channel.ID {
-		t.Fatalf("non-reader should see only main, got %d channels, %v", len(listed), err)
+	if err != nil || len(listed) != 0 {
+		t.Fatalf("non-reader should see no channel, got %d channels, %v", len(listed), err)
 	}
 	if _, err := f.database.SpaceConversationMessages(f.ctx, f.rest.ID, f.space.ID, channel.ID, 0, 20); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("SpaceConversationMessages(rest) error = %v, want ErrSpaceNotFound", err)
@@ -311,7 +305,7 @@ func TestReadOnlyChannelAndModeratorDeletes(t *testing.T) {
 		t.Fatalf("the owner posting in a read-only channel error = %v", err)
 	}
 	listed, err := f.database.SpaceConversations(f.ctx, f.rest.ID, f.space.ID)
-	if news := onlyChannelBesideMain(listed, channel.ID); err != nil || news == nil || slices.Contains(news.Permissions, spaces.PermissionMessagesWrite) {
+	if news := onlyChannel(listed, channel.ID); err != nil || news == nil || slices.Contains(news.Permissions, spaces.PermissionMessagesWrite) {
 		t.Fatalf("SpaceConversations(rest) = %#v, %v, want the channel without write", listed, err)
 	}
 }

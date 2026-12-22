@@ -180,7 +180,7 @@ func (db *Database) RemoveProjectMember(ctx context.Context, userID, spaceID, pr
 		if err := notifyCollabAccessTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
-		if err := unassignOutsidersTx(ctx, tx, spaceID, projectID, taskActor{userID: userID}); err != nil {
+		if err := unassignOutsidersTx(ctx, tx, spaceID, projectID, userID); err != nil {
 			return err
 		}
 		return recordProjectMembershipTx(ctx, tx, spaceID, projectID, userID, "project.member_removed", memberID)

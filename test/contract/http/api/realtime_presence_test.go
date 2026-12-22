@@ -89,13 +89,13 @@ func TestRealtimePresenceRejectsNonMembers(t *testing.T) {
 	ownerClient := newTestRealtimeClient(owner.ID)
 	outsiderClient := newTestRealtimeClient(outsider.ID)
 
-	service.SetViewing(ownerClient, space.ID, true)
+	service.SetViewingPlace(ownerClient, space.ID, true, "", "")
 	msg := readPresenceMessage(t, ownerClient)
 	if msg.Type != "presence" || msg.SpaceID != space.ID || len(msg.Viewers) != 1 || msg.Viewers[0].UserID != owner.ID || !msg.Viewers[0].Active {
 		t.Fatalf("owner presence message = %#v, want solo active owner", msg)
 	}
 
-	service.SetViewing(outsiderClient, space.ID, true)
+	service.SetViewingPlace(outsiderClient, space.ID, true, "", "")
 	assertNoMessage(t, ownerClient, "owner after outsider's rejected viewing claim")
 	assertNoMessage(t, outsiderClient, "outsider after rejected viewing claim")
 
@@ -118,7 +118,7 @@ func TestRealtimePresenceRejectsNonMembers(t *testing.T) {
 		t.Fatalf("RespondToSpaceInvite() error = %v", err)
 	}
 	memberClient := newTestRealtimeClient(member.ID)
-	service.SetViewing(memberClient, space.ID, true)
+	service.SetViewingPlace(memberClient, space.ID, true, "", "")
 
 	ownerMsg := readPresenceMessage(t, ownerClient)
 	ownerActive, ownerFound := viewerStatus(ownerMsg.Viewers, owner.ID)
@@ -131,21 +131,21 @@ func TestRealtimePresenceRejectsNonMembers(t *testing.T) {
 		t.Fatalf("member presence on join = %#v, want owner and member", memberMsg)
 	}
 
-	service.SetViewing(memberClient, space.ID, false)
+	service.SetViewingPlace(memberClient, space.ID, false, "", "")
 	ownerMsgAfterIdle := readPresenceMessage(t, ownerClient)
 	memberActiveAfterIdle, memberFoundAfterIdle := viewerStatus(ownerMsgAfterIdle.Viewers, member.ID)
 	if len(ownerMsgAfterIdle.Viewers) != 2 || !memberFoundAfterIdle || memberActiveAfterIdle {
 		t.Fatalf("owner presence after member went idle = %#v, want member present but idle", ownerMsgAfterIdle)
 	}
 
-	service.SetViewing(memberClient, "", false)
+	service.SetViewingPlace(memberClient, "", false, "", "")
 	ownerMsgAfterLeave := readPresenceMessage(t, ownerClient)
 	if len(ownerMsgAfterLeave.Viewers) != 1 || ownerMsgAfterLeave.Viewers[0].UserID != owner.ID {
 		t.Fatalf("owner presence after member left = %#v, want solo owner", ownerMsgAfterLeave)
 	}
 
 	secondMemberClient := newTestRealtimeClient(member.ID)
-	service.SetViewing(secondMemberClient, space.ID, true)
+	service.SetViewingPlace(secondMemberClient, space.ID, true, "", "")
 	readPresenceMessage(t, ownerClient)
 	readPresenceMessage(t, secondMemberClient)
 

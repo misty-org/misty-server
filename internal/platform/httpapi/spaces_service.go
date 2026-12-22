@@ -25,10 +25,6 @@ type SpacesService struct {
 	inCall      func(userID, spaceID string) bool
 }
 
-func (s *SpacesService) GateVoiceOnCall(inCall func(userID, spaceID string) bool) {
-	s.inCall = inCall
-}
-
 func NewSpacesService(database *db.Database, encryptionKey string) (*SpacesService, error) {
 	key, err := parseSpaceEncryptionKey(encryptionKey)
 	if err != nil {
@@ -102,14 +98,10 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "invitee_not_found"})
 	case errors.Is(err, db.ErrUserNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "user_not_found"})
-	case errors.Is(err, db.ErrAgentProjectMember):
-		writeJSON(w, http.StatusForbidden, map[string]string{"code": "project_member_required"})
 	case errors.Is(err, db.ErrSpaceForbidden), errors.Is(err, db.ErrLibraryForbidden):
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
 	case errors.Is(err, db.ErrSpaceLimit):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_limit_reached"})
-	case errors.Is(err, db.ErrSpaceAgentLimit):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_agent_limit_reached"})
 	case errors.Is(err, db.ErrSpaceTaskLimit):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_task_limit_reached"})
 	case errors.Is(err, db.ErrSpaceUploadLimit):

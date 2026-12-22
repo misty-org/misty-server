@@ -149,11 +149,6 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 	if s.connections[client.ConnectionID] == client {
 		delete(s.connections, client.ConnectionID)
 	}
-	leases := make([]string, 0, len(client.agentLeases))
-	for threadID := range client.agentLeases {
-		leases = append(leases, threadID)
-	}
-	client.agentLeases = nil
 	previousSpaceID := client.viewingSpaceID
 	if previousSpaceID != "" {
 		s.removeViewerLocked(previousSpaceID, client)
@@ -166,32 +161,21 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 	for scope := range client.typingScopes {
 		typing = append(typing, scope)
 	}
-	agentSpaces := map[string]bool{}
-	for key := range client.agentStates {
-		if spaceID, _, found := strings.Cut(key, "\x00"); found && spaceID != "" {
-			agentSpaces[spaceID] = true
-		}
-	}
-	client.agentStates = nil
 	s.Mu.Unlock()
-	if len(typing) > 0 || len(agentSpaces) > 0 {
-		go s.clearLeftovers(client, typing, agentSpaces)
+	if len(typing) > 0 {
+		go s.clearLeftovers(client, typing)
 	}
 	if previousSpaceID != "" {
 		s.broadcastPresence(previousSpaceID)
-	}
-	if len(leases) > 0 {
-		go s.releaseAgentLeases(client.ConnectionID, leases)
 	}
 	go s.leaveVoice(client)
 	go s.hostControlGone(client, present)
 	go s.PublishStatus(client.UserID)
 }
 
-func (s *RealtimeService) clearLeftovers(client *RealtimeClient, typing []string, agentSpaces map[string]bool) {
+func (s *RealtimeService) clearLeftovers(client *RealtimeClient, typing []string) {
 	for _, scope := range typing {
-		spaceID, rest, _ := strings.Cut(scope, "\x00")
-		conversationID, threadID, _ := strings.Cut(rest, "\x00")
+		spaceID, conversationID, _ := strings.Cut(scope, "\x00")
 		s.Mu.Lock()
 		if s.otherClientHoldsLocked(client, func(other *RealtimeClient) bool { return other.typingScopes[scope] }) {
 			s.Mu.Unlock()
@@ -203,25 +187,7 @@ func (s *RealtimeService) clearLeftovers(client *RealtimeClient, typing []string
 		client.typingScopes[scope] = true
 		client.lastTypingAt = time.Time{}
 		s.Mu.Unlock()
-		s.broadcastTyping(client, spaceID, conversationID, threadID, false)
-	}
-	for spaceID := range agentSpaces {
-		prefix := spaceID + "\x00"
-		s.Mu.Lock()
-		if s.otherClientHoldsLocked(client, func(other *RealtimeClient) bool {
-			for key := range other.agentStates {
-				if strings.HasPrefix(key, prefix) {
-					return true
-				}
-			}
-			return false
-		}) {
-			s.Mu.Unlock()
-			continue
-		}
-		client.lastAgentsAt = time.Time{}
-		s.Mu.Unlock()
-		s.broadcastAgents(client, spaceID, nil)
+		s.broadcastTyping(client, spaceID, conversationID, false)
 	}
 }
 

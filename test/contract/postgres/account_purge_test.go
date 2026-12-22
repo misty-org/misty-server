@@ -37,9 +37,6 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 	}
 
 	exec(t, database, `INSERT INTO space_notes(id,space_id,creator_user_id,visibility) VALUES('note-1',$1,$2,'private')`, home.ID, alice.ID)
-	if _, err := addTestSpaceAgent(ctx, database, alice.ID, club.ID, "agent-1", "Writer"); err != nil {
-		t.Fatal(err)
-	}
 
 	before := map[string][]any{
 		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`: {home.SecurityDomainID},

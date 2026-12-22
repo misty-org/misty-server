@@ -86,24 +86,11 @@ func TestARequestCrossesServersThroughPostgres(t *testing.T) {
 	if presence := hostTestFrameOf(t, phone, "device.presence"); presence["remote_control"] != true {
 		t.Fatalf("presence after hello = %v", presence)
 	}
-	if _, _, err := database.SetDeviceReadiness(ctx, host.ConnectionID, user.ID, []string{"claude"}); err != nil {
-		t.Fatal(err)
-	}
-	// A desktop window on the same machine cannot grant background readiness.
-	if _, err := database.EnterDevicePresence(ctx, user.ID, hostTestLaptop, "desktop.mock", db.PresenceApp); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := database.SetDeviceReadiness(ctx, "desktop.mock", user.ID, []string{"codex"}); err != nil {
-		t.Fatal(err)
-	}
 	peers, err := phoneServer.DevicePeers(ctx, user.ID)
 	if err != nil || len(peers) != 1 || !peers[0].HostOnline || !peers[0].RemoteControl || !peers[0].Main {
 		t.Fatalf("peers = %+v, %v", peers, err)
 	}
 
-	if engines := peers[0].ReadyHostEngines; len(engines) != 1 || engines[0] != "claude" {
-		t.Fatalf("Background readiness included a desktop-only engine: %v", engines)
-	}
 	requestID := hostTestID("req")
 	frame, _ := json.Marshal(map[string]any{"type": "host.request", "request_id": requestID, "target_device_id": hostTestLaptop,
 		"op": "status.get", "args": map[string]any{}, "proof": key.proof(t, requestID, hostTestLaptop, "status.get", []byte(`{}`), time.Now())})
@@ -126,8 +113,8 @@ func TestARequestCrossesServersThroughPostgres(t *testing.T) {
 		t.Fatalf("the host's presence outlived it: %+v, %v", target, err)
 	}
 	peers, err = phoneServer.DevicePeers(ctx, user.ID)
-	if err != nil || len(peers) != 1 || len(peers[0].ReadyHostEngines) != 0 || peers[0].HostOnline {
-		t.Fatalf("Readiness outlived the background host: %+v %v", peers, err)
+	if err != nil || len(peers) != 1 || peers[0].HostOnline {
+		t.Fatalf("the host stayed online after it left: %+v %v", peers, err)
 	}
 	late := hostTestID("req")
 	frame, _ = json.Marshal(map[string]any{"type": "host.request", "request_id": late, "target_device_id": hostTestLaptop,

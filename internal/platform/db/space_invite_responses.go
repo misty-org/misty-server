@@ -118,7 +118,7 @@ func (db *Database) SpaceInvitationPreview(
 		return tx.QueryRowContext(ctx, `SELECT s.name,u.username,i.invited_email,i.expires_at,
             (SELECT count(*) FROM space_members m WHERE m.space_id=i.space_id),
             (SELECT count(*) FROM space_conversations c WHERE c.space_id=i.space_id AND c.audience='space'
-               AND c.visible_to_space AND c.archived_at IS NULL AND NOT c.is_orchestrator)
+               AND c.visible_to_space)
 			FROM space_invitations i
 			JOIN spaces s ON s.id=i.space_id
 			JOIN users u ON u.id=i.invited_by_user_id

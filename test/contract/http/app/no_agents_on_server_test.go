@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
 var removedRoutePrefixes = []string{
@@ -48,18 +47,14 @@ var forbiddenRouteWord = regexp.MustCompile(`(?i)(^|[-_])(prompt|prompts|complet
 
 var forbiddenRequestField = regexp.MustCompile(`^(systemprompt|prompt|prompts|toolresult|toolresults|tooloutput|toolcall|toolcalls|modeloutput|modelresponse|modelturn|completion|assistantmessage|assistanttext|runtimeevent|agentrunkey|runkey|apikey|apikeys|secretkey|secret|credential|credentials|connectedapps|memory|memories|enginememory|enginesignin)$`)
 
-var agentDefinitionFields = map[string]bool{
-	"owner_kind": true, "created_by_user_id": true, "created_by_name": true,
-	"space_id": true, "space_name": true, "project_id": true, "agent_id": true, "agent_name": true, "owner_user_id": true, "owner_name": true,
-	"added_at": true, "visibility": true, "name": true, "role": true, "description": true, "instructions": true,
-	"icon": true, "avatar": true, "engine_id": true, "engine_model": true, "reasoning_effort": true,
-	"origin": true, "revision": true, "updated_at": true, "updated_by_user_id": true, "can_edit": true,
-	"skills": true, "plugins": true, "mcp_servers": true, "connectors": true, "allow_wake": true, "project_member": true, "main": true,
-}
-
 func routeProblem(path string) string {
 	normalized := strings.TrimPrefix(strings.TrimPrefix(path, "/api/"), "/v1/")
 	normalized = "/" + strings.TrimLeft(normalized, "/")
+	// /me/agent-sessions is typed owner-scoped session sync metadata (no server-side model execution).
+	// /me/memory and /me/memory/{memoryID} are encrypted personal vault memory index endpoints (no plaintext or model execution).
+	if normalized == "/me/agent-sessions" || normalized == "/me/agent-sessions/{sessionID}" || normalized == "/me/memory" || normalized == "/me/memory/{memoryID}" {
+		return ""
+	}
 	for _, prefix := range removedRoutePrefixes {
 		trimmed := strings.TrimSuffix(prefix, "-")
 		if normalized == trimmed || strings.HasPrefix(normalized, trimmed+"/") || (prefix != trimmed && strings.HasPrefix(normalized, prefix)) {
@@ -166,21 +161,8 @@ func TestRouteGoldenHasNoRemovedRoutes(t *testing.T) {
 		if problem := routeProblem(path); problem != "" {
 			t.Errorf("routes.golden has %s: %s", line, problem)
 		}
-		// Only the guest page shell, sandboxed public artifact view, and OAuth
-		// discovery documents use these unversioned GETs.
-		switch line {
-		case "GET /guest", "GET /public/p/{slug}",
-			"GET /.well-known/oauth-protected-resource/mcp",
-			"GET /.well-known/oauth-protected-resource/spaces/{spaceID}/mcp":
-			continue
-		}
 		if !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/operator/v1/") && path != "/health" && path != "/metrics" &&
-			path != "/.well-known/misty-push-key" &&
-			path != "/.well-known/oauth-protected-resource" &&
-			path != "/.well-known/oauth-authorization-server" &&
-			!strings.HasPrefix(path, "/oauth/") &&
-			path != "/mcp" &&
-			path != "/spaces/{spaceID}/mcp" {
+			path != "/.well-known/misty-push-key" {
 			t.Errorf("routes.golden has a route outside /v1: %s", line)
 		}
 	}
@@ -301,21 +283,6 @@ type message struct {
 		})
 		if err != nil || checked == 0 {
 			t.Fatalf("no sources checked in %s: %v", root, err)
-		}
-	}
-}
-
-func TestAnAgentsDefinitionCarriesOnlyItsDefinition(t *testing.T) {
-	for _, shape := range []reflect.Type{reflect.TypeOf(db.SpaceAgent{}), reflect.TypeOf(db.SpaceAgentDefinition{})} {
-		for index := 0; index < shape.NumField(); index++ {
-			name, _, _ := strings.Cut(shape.Field(index).Tag.Get("json"), ",")
-			if name == "" || name == "-" {
-				t.Errorf("%s.%s has no JSON name", shape.Name(), shape.Field(index).Name)
-				continue
-			}
-			if !agentDefinitionFields[name] || jsonFieldProblem(name) {
-				t.Errorf("%s declares %q, which isn't part of an agent's definition", shape.Name(), name)
-			}
 		}
 	}
 }

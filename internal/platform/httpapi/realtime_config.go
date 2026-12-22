@@ -30,7 +30,6 @@ type RealtimeClient struct {
 	UserID         string
 	SessionID      string
 	ConnectionID   string
-	agentLeases    map[string]bool
 	conn           *websocket.Conn
 	Send           chan []byte
 	Done           chan struct{}
@@ -42,8 +41,6 @@ type RealtimeClient struct {
 	placeAt        time.Time
 	lastTypingAt   time.Time
 	typingScopes   map[string]bool
-	lastAgentsAt   time.Time
-	agentStates    map[string]string
 	turnStateAt    time.Time
 	turnStateCount int
 	idle           bool
@@ -61,41 +58,34 @@ type RealtimeClient struct {
 }
 
 type RealtimeService struct {
-	database        *db.Database
-	dsn             string
-	listener        *pq.Listener
-	Mu              sync.RWMutex
-	clients         map[*RealtimeClient]struct{}
-	clientsByUser   map[string]map[*RealtimeClient]struct{}
-	Viewers         map[string]map[*RealtimeClient]struct{}
-	lastStatus      map[string]string
-	closed          chan struct{}
-	closeOnce       sync.Once
-	instanceID      string
-	instanceLock    *sql.Conn
-	connections     map[string]*RealtimeClient
-	threadReaders   map[string]threadReaders
-	readersMu       sync.Mutex
-	hosts           *hostControl
-	coreVoiceTurns  map[string]*coreVoiceTurn
-	coreVoiceJoined map[string]bool
-	coreVoiceIdle   map[string]*time.Timer
+	database      *db.Database
+	dsn           string
+	listener      *pq.Listener
+	Mu            sync.RWMutex
+	clients       map[*RealtimeClient]struct{}
+	clientsByUser map[string]map[*RealtimeClient]struct{}
+	Viewers       map[string]map[*RealtimeClient]struct{}
+	lastStatus    map[string]string
+	closed        chan struct{}
+	closeOnce     sync.Once
+	instanceID    string
+	instanceLock  *sql.Conn
+	connections   map[string]*RealtimeClient
+	hosts         *hostControl
 }
 
 func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
 	return &RealtimeService{
-		database:       database,
-		dsn:            dsn,
-		clients:        map[*RealtimeClient]struct{}{},
-		clientsByUser:  map[string]map[*RealtimeClient]struct{}{},
-		Viewers:        map[string]map[*RealtimeClient]struct{}{},
-		lastStatus:     map[string]string{},
-		closed:         make(chan struct{}),
-		instanceID:     newRealtimeInstanceID(),
-		connections:    map[string]*RealtimeClient{},
-		threadReaders:  map[string]threadReaders{},
-		hosts:          newHostControl(database),
-		coreVoiceTurns: map[string]*coreVoiceTurn{},
+		database:      database,
+		dsn:           dsn,
+		clients:       map[*RealtimeClient]struct{}{},
+		clientsByUser: map[string]map[*RealtimeClient]struct{}{},
+		Viewers:       map[string]map[*RealtimeClient]struct{}{},
+		lastStatus:    map[string]string{},
+		closed:        make(chan struct{}),
+		instanceID:    newRealtimeInstanceID(),
+		connections:   map[string]*RealtimeClient{},
+		hosts:         newHostControl(database),
 	}
 }
 
@@ -120,7 +110,7 @@ func (s *RealtimeService) Start() error {
 		return err
 	}
 	go s.listen()
-	go s.retryAgentAnswers()
+	go s.sweepDeadPresence()
 	return nil
 }
 
@@ -185,8 +175,6 @@ func (s *RealtimeService) listen() {
 
 func (s *RealtimeService) broadcastControl(payload []byte) {
 	var control struct {
-		Destination    string          `json:"destination"`
-		RelayID        string          `json:"relay_id"`
 		Type           string          `json:"type"`
 		Kind           string          `json:"kind"`
 		SessionID      string          `json:"session_id"`
@@ -197,12 +185,6 @@ func (s *RealtimeService) broadcastControl(payload []byte) {
 		Event          json.RawMessage `json:"event"`
 	}
 	if json.Unmarshal(payload, &control) != nil {
-		return
-	}
-	if control.Kind == "agent_relay" {
-		if control.Destination == s.instanceID && control.RelayID != "" {
-			s.receiveAgentFrame(control.RelayID)
-		}
 		return
 	}
 	if control.Kind == "personal_agent_event" {

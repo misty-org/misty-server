@@ -19,9 +19,8 @@ type onlineDevice struct {
 
 type DevicePeer struct {
 	db.AccountDevice
-	Online           bool     `json:"online"`
-	HostOnline       bool     `json:"host_online"`
-	ReadyHostEngines []string `json:"ready_host_engines,omitempty"`
+	Online     bool `json:"online"`
+	HostOnline bool `json:"host_online"`
 }
 
 func (s *RealtimeService) helloDevice(client *RealtimeClient, payload []byte) {
@@ -114,7 +113,7 @@ func (s *RealtimeService) DevicePeers(ctx context.Context, userID string) ([]Dev
 	peers := make([]DevicePeer, 0, len(devices))
 	for _, device := range devices {
 		state := online[device.ID]
-		peers = append(peers, DevicePeer{AccountDevice: device, Online: state.App || state.Host, HostOnline: state.Host, ReadyHostEngines: state.ReadyHostEngines})
+		peers = append(peers, DevicePeer{AccountDevice: device, Online: state.App || state.Host, HostOnline: state.Host})
 	}
 	return peers, nil
 }
@@ -135,5 +134,35 @@ func (s *RealtimeService) DeviceRemoved(userID, deviceID string) {
 	payload, _ := json.Marshal(map[string]any{"type": "device.removed", "device_id": deviceID})
 	for _, client := range targets {
 		s.deliver(client, payload)
+	}
+}
+
+func (s *RealtimeService) MainDeviceChanged(userID, deviceID string) {
+	if s == nil {
+		return
+	}
+	if err := s.routeHost(hostRoute{Kind: hostRouteMain, User: userID, Device: deviceID}); err != nil {
+		log.Printf("telling %s's devices about the main computer: %v", userID, err)
+	}
+}
+
+func (s *RealtimeService) deliverMain(route hostRoute) {
+	if route.User == "" || !db.ValidDeviceID(route.Device) {
+		return
+	}
+	out, err := json.Marshal(map[string]any{"type": "device.main", "device_id": route.Device})
+	if err != nil {
+		return
+	}
+	s.Mu.RLock()
+	targets := make([]*RealtimeClient, 0)
+	for client := range s.clientsByUser[route.User] {
+		if !client.host {
+			targets = append(targets, client)
+		}
+	}
+	s.Mu.RUnlock()
+	for _, client := range targets {
+		s.deliver(client, out)
 	}
 }

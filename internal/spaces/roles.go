@@ -63,10 +63,10 @@ var allPermissions = []string{
 	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact,
 	PermissionThreadsCreate, PermissionMessagesPin, PermissionMessagesManage,
 	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute,
-	PermissionAgentsApprove, PermissionStorageViewOwn, PermissionStudioView,
-	PermissionArtifactsWrite, PermissionArtifactsManage, PermissionTasksManage, PermissionAgentsMake,
-	PermissionChannelsCreateSingle, PermissionDirectStart,
-	PermissionProjectsCreate, PermissionAskRun, PermissionIntegrationsManage, PermissionChannelsManage, PermissionRolesManage,
+	PermissionStorageViewOwn,
+	PermissionArtifactsWrite, PermissionArtifactsManage, PermissionTasksManage,
+	PermissionDirectStart,
+	PermissionProjectsCreate, PermissionIntegrationsManage, PermissionChannelsManage, PermissionRolesManage,
 	PermissionMembersRemove, PermissionSpaceInvite, PermissionSpaceRename, PermissionSpaceLeave,
 	PermissionSpaceTransfer, PermissionSpaceDelete,
 }
@@ -75,16 +75,15 @@ var channelPermissions = []string{
 	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact,
 	PermissionThreadsCreate, PermissionMessagesPin, PermissionMessagesManage,
 	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute,
-	PermissionAgentsApprove,
 }
 
 var defaultEveryonePermissions = []string{
 	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload,
-	PermissionStorageViewOwn, PermissionStudioView, PermissionAskRun,
-	PermissionArtifactsWrite, PermissionAgentsMake,
+	PermissionStorageViewOwn,
+	PermissionArtifactsWrite,
 	PermissionMessagesReact, PermissionThreadsCreate,
 	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen,
-	PermissionChannelsCreateSingle, PermissionDirectStart,
+	PermissionDirectStart,
 }
 
 func AllPermissions() []string { return append([]string(nil), allPermissions...) }
@@ -197,24 +196,16 @@ func applyOverwrite(set PermissionSet, deny, allow []string) {
 
 const (
 	AudienceSpace  = "space"
-	AudienceSingle = "single"
 	AudienceDirect = "direct"
 )
-
-var voicePermissions = []string{
-	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute,
-}
-
-var singleOwnerPermissions = []string{
-	PermissionChannelsManage, PermissionMessagesManage, PermissionMessagesPin, PermissionThreadsCreate, PermissionAgentsApprove,
-}
 
 var writePermissions = []string{
 	PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact, PermissionThreadsCreate, PermissionMessagesPin,
 	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen,
 }
 
-func PrivatePermissions(base PermissionSet, audience string, owner, readOnly bool) PermissionSet {
+// PrivatePermissions is what a member holds in a direct or group chat.
+func PrivatePermissions(base PermissionSet, readOnly bool) PermissionSet {
 	out := PermissionSet{}
 	for _, permission := range channelPermissions {
 		if base[permission] {
@@ -222,27 +213,12 @@ func PrivatePermissions(base PermissionSet, audience string, owner, readOnly boo
 		}
 	}
 	delete(out, PermissionChannelsManage)
-	delete(out, PermissionAgentsApprove)
 	delete(out, PermissionVoiceMute)
-	switch audience {
-	case AudienceSingle:
-		for _, permission := range voicePermissions {
+	delete(out, PermissionMessagesManage)
+	if readOnly {
+		for _, permission := range writePermissions {
 			delete(out, permission)
 		}
-		if owner {
-			for _, permission := range singleOwnerPermissions {
-				out[permission] = true
-			}
-		}
-	case AudienceDirect:
-		delete(out, PermissionMessagesManage)
-		if readOnly {
-			for _, permission := range writePermissions {
-				delete(out, permission)
-			}
-		}
-	default:
-		return PermissionSet{}
 	}
 	if !out[PermissionMessagesRead] {
 		return PermissionSet{}

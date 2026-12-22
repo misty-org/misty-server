@@ -57,11 +57,7 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 				return false, nil
 			}
 		} else if payload.ConversationID != "" {
-			visible, err := conversationEventVisibleTx(ctx, tx, userID, event.SpaceID, payload.ConversationID, permissionCache)
-			if err != nil || !visible || !strings.HasPrefix(event.EventType, "message.") {
-				return visible, err
-			}
-			return agentChannelEventReaderTx(ctx, tx, userID, event.SpaceID, payload.ConversationID, permissionCache)
+			return conversationEventVisibleTx(ctx, tx, userID, event.SpaceID, payload.ConversationID, permissionCache)
 		}
 		permission = PermissionMessagesRead
 	case event.EventType == "member.requested", event.EventType == "member.request_decided":
@@ -78,18 +74,6 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 			return false, err
 		}
 		permission = PermissionMessagesRead
-	case strings.HasPrefix(event.EventType, "agent."):
-		var payload struct {
-			OwnerUserID string `json:"owner_user_id"`
-			Visibility  string `json:"visibility"`
-		}
-		if err := json.Unmarshal(event.Payload, &payload); err != nil {
-			return false, err
-		}
-		if payload.Visibility == VisibilityPrivate && payload.OwnerUserID != userID {
-			return false, nil
-		}
-		permission = PermissionStudioView
 	case event.EventType == "project.mail_wake":
 		var payload struct {
 			OwnerUserID string `json:"owner_user_id"`
@@ -103,8 +87,6 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 		return taskEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case strings.HasPrefix(event.EventType, "task."), strings.HasPrefix(event.EventType, "task_comment."), strings.HasPrefix(event.EventType, "project."):
 		return taskEventVisibleTx(ctx, tx, userID, event, permissionCache)
-	case strings.HasPrefix(event.EventType, "agent_thread."):
-		return agentThreadEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case strings.HasPrefix(event.EventType, "artifact."):
 		return true, nil
 	case spaceWideEvent(event.EventType):
@@ -122,19 +104,6 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 	}
 	permissionCache[key] = allowed
 	return allowed, nil
-}
-
-func agentChannelEventReaderTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string, cache map[string]bool) (bool, error) {
-	key := spaceID + "\x00agent-channel\x00" + conversationID
-	if reader, ok := cache[key]; ok {
-		return reader, nil
-	}
-	reader, err := agentChannelReaderTx(ctx, tx, userID, conversationID)
-	if err != nil {
-		return false, err
-	}
-	cache[key] = reader
-	return reader, nil
 }
 
 func conversationEventVisibleTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string, cache map[string]bool) (bool, error) {

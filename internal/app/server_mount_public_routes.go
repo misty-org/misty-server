@@ -56,6 +56,9 @@ func (s *Server) mountPublicProfileRoutes(prefix string, deps *mountDeps) {
 	s.Router.MethodFunc(http.MethodDelete, prefix+"/me/banner", api.UserBanner(s.Database, s.LibraryStore))
 	s.Router.Get(prefix+"/me/settings", api.GetSettings(s.Database))
 	s.Router.Put(prefix+"/me/settings", api.UpdateSettings(s.Database))
+	s.Router.Get(prefix+"/me/work-sync", api.GetWorkSync(s.Database))
+	s.Router.Put(prefix+"/me/work-sync", api.PutWorkSync(s.Database))
+	s.mountOwnerSyncAndVaultRoutes(prefix)
 	s.Router.Put(prefix+"/me/username", api.UpdateUsername(s.Database))
 	s.Router.Get(prefix+"/me/space-people", api.SpacePeople(s.Database))
 }
@@ -67,14 +70,7 @@ func (s *Server) mountPublicFeatureRoutes(prefix string, deps *mountDeps) {
 	}
 	if s.Artifacts != nil {
 		s.mountArtifactRoutes(prefix, s.Artifacts)
-		s.Router.Get("/public/p/{slug}", s.Artifacts.ServePublicArtifact())
 	}
-	s.mountAgentMailRoutes(prefix, api.NewAgentMailService(s.Database))
-	s.Router.Post(prefix+"/webhooks/{webhookID}", api.InboundWebhook(s.Database))
-	s.Router.Get("/guest", api.GuestBrowserPage)
-	s.Router.Post(prefix+"/guest/session", api.GuestBrowserSession(s.Database))
-	s.Router.MethodFunc(http.MethodGet, prefix+"/guest/threads/{token}", api.PublicGuestThread(s.Database))
-	s.Router.MethodFunc(http.MethodPost, prefix+"/guest/threads/{token}", api.PublicGuestThread(s.Database))
 }
 
 func (s *Server) mountOperationalRoutes(deps *mountDeps) {

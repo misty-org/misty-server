@@ -57,8 +57,8 @@ func (db *Database) UpdateSpaceConversation(ctx context.Context, userID, spaceID
 			return err
 		}
 		if err := tx.QueryRowContext(ctx,
-			`SELECT agent_id, category_id, position, created_at, updated_at FROM space_conversations WHERE id=$1`, conversationID,
-		).Scan(&out.AgentID, &out.CategoryID, &out.Position, &out.CreatedAt, &out.UpdatedAt); err != nil {
+			`SELECT category_id, position, created_at, updated_at FROM space_conversations WHERE id=$1`, conversationID,
+		).Scan(&out.CategoryID, &out.Position, &out.CreatedAt, &out.UpdatedAt); err != nil {
 			return err
 		}
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "conversation.updated", conversationID,
@@ -72,7 +72,7 @@ func (db *Database) UpdateSpaceConversation(ctx context.Context, userID, spaceID
 		if err := fillConversationAccessTx(ctx, tx, access, out); err != nil {
 			return err
 		}
-		return fillAgentChannelTx(ctx, tx, userID, out)
+		return nil
 	})
 	return out, err
 }

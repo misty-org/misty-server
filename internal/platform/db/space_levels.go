@@ -13,7 +13,6 @@ import (
 )
 
 var (
-	ErrSpaceAgentLimit   = errors.New("space agent limit reached")
 	ErrSpaceUploadLimit  = errors.New("space upload limit reached")
 	ErrSpaceStorageLimit = errors.New("space storage limit reached")
 )
@@ -22,7 +21,6 @@ type SpaceLevelLimits struct {
 	Members      *int64 `json:"members"`
 	StorageBytes *int64 `json:"storage_bytes"`
 	UploadBytes  *int64 `json:"upload_bytes"`
-	Agents       *int64 `json:"agents"`
 	CustomIcon   bool   `json:"custom_icon"`
 	InviteLink   bool   `json:"invite_link"`
 	HistoryDays  *int64 `json:"history_days"`
@@ -253,25 +251,6 @@ func (db *Database) OperatorSpaceByID(ctx context.Context, spaceID string) (*Ope
 		return err
 	})
 	return out, err
-}
-
-func requireSpaceAgentRoomTx(ctx context.Context, tx *sql.Tx, spaceID, agentID string) error {
-	level, err := spaceLevelTx(ctx, tx, spaceID)
-	if err != nil || level == nil || level.Limits.Agents == nil {
-		return err
-	}
-	var agents int64
-	var already bool
-	if err := asServiceTx(ctx, tx, func() error {
-		return tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(bool_or(agent_id=$2),false) FROM space_agents WHERE space_id=$1`,
-			spaceID, agentID).Scan(&agents, &already)
-	}); err != nil {
-		return err
-	}
-	if !already && agents >= *level.Limits.Agents {
-		return ErrSpaceAgentLimit
-	}
-	return nil
 }
 
 const maxSpaceMembers = 64

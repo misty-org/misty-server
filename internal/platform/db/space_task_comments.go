@@ -13,28 +13,25 @@ import (
 )
 
 type SpaceTaskComment struct {
-	ID            string     `json:"id"`
-	TaskID        string     `json:"task_id"`
-	AuthorUserID  string     `json:"author_user_id,omitempty"`
-	AuthorAgentID string     `json:"author_agent_id,omitempty"`
-	Body          string     `json:"body"`
-	CanEdit       bool       `json:"can_edit"`
-	EditedAt      *time.Time `json:"edited_at,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
+	ID           string     `json:"id"`
+	TaskID       string     `json:"task_id"`
+	AuthorUserID string     `json:"author_user_id,omitempty"`
+	Body         string     `json:"body"`
+	CanEdit      bool       `json:"can_edit"`
+	EditedAt     *time.Time `json:"edited_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
 }
 
 type SpaceTaskActivity struct {
 	ID          int64           `json:"id"`
 	ActorUserID string          `json:"actor_user_id,omitempty"`
-	ActorAgent  string          `json:"actor_agent_id,omitempty"`
 	Kind        string          `json:"kind"`
 	Data        json.RawMessage `json:"data"`
 	CreatedAt   time.Time       `json:"created_at"`
 }
 
 type SpaceTaskCommentInput struct {
-	Body    string `json:"body"`
-	AsAgent string `json:"as_agent"`
+	Body string `json:"body"`
 }
 
 const maxTaskComments = 1000
@@ -49,10 +46,10 @@ func normalizeTaskComment(body string) (string, error) {
 }
 
 func scanTaskComment(row interface{ Scan(...any) error }, out *SpaceTaskComment) error {
-	return row.Scan(&out.ID, &out.TaskID, &out.AuthorUserID, &out.AuthorAgentID, &out.Body, &out.EditedAt, &out.CreatedAt)
+	return row.Scan(&out.ID, &out.TaskID, &out.AuthorUserID, &out.Body, &out.EditedAt, &out.CreatedAt)
 }
 
-const taskCommentColumns = `id,task_id,COALESCE(author_user_id,''),author_agent_id,body,edited_at,created_at`
+const taskCommentColumns = `id,task_id,COALESCE(author_user_id,''),body,edited_at,created_at`
 
 func canEditTaskComment(comment *SpaceTaskComment, userID string) bool {
 	return comment.AuthorUserID == userID
@@ -78,7 +75,7 @@ func spaceTaskCommentsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, 
 }
 
 func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, taskID string) ([]SpaceTaskActivity, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(actor_user_id,''),actor_agent_id,kind,data,created_at FROM (
+	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(actor_user_id,''),kind,data,created_at FROM (
 		SELECT * FROM space_task_activity WHERE task_id=$1 ORDER BY id DESC LIMIT $2) a ORDER BY id`, taskID, maxTaskActivity)
 	if err != nil {
 		return nil, err
@@ -88,7 +85,7 @@ func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, taskID string) ([]Spac
 	for rows.Next() {
 		var item SpaceTaskActivity
 		var data []byte
-		if err := rows.Scan(&item.ID, &item.ActorUserID, &item.ActorAgent, &item.Kind, &data, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.ActorUserID, &item.Kind, &data, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		item.Data = json.RawMessage(data)
@@ -121,10 +118,6 @@ func (db *Database) CreateSpaceTaskComment(ctx context.Context, userID, spaceID,
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		actor, err := taskActorFor(ctx, tx, userID, spaceID, input.AsAgent)
-		if err != nil {
-			return err
-		}
 		var count int
 		err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM space_task_comments WHERE task_id=t.id) FROM space_tasks t WHERE t.space_id=$1 AND t.id=$2 FOR UPDATE`,
 			spaceID, taskID).Scan(&count)
@@ -138,8 +131,8 @@ func (db *Database) CreateSpaceTaskComment(ctx context.Context, userID, spaceID,
 			return ErrSpaceLimit
 		}
 		id := "space_task_comment_" + uuid.NewString()
-		if err := scanTaskComment(tx.QueryRowContext(ctx, `INSERT INTO space_task_comments(id,space_id,task_id,author_user_id,author_agent_id,body)
-			VALUES($1,$2,$3,$4,$5,$6) RETURNING `+taskCommentColumns, id, spaceID, taskID, userID, actor.agentID, body), out); err != nil {
+		if err := scanTaskComment(tx.QueryRowContext(ctx, `INSERT INTO space_task_comments(id,space_id,task_id,author_user_id,body)
+			VALUES($1,$2,$3,$4,$5) RETURNING `+taskCommentColumns, id, spaceID, taskID, userID, body), out); err != nil {
 			return err
 		}
 		out.CanEdit = canEditTaskComment(out, userID)

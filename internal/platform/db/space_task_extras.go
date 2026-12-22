@@ -14,13 +14,12 @@ import (
 )
 
 type SpaceTaskSummary struct {
-	ID              string `json:"id"`
-	Key             string `json:"key"`
-	Title           string `json:"title"`
-	Status          string `json:"status"`
-	Priority        string `json:"priority"`
-	AssigneeUserID  string `json:"assignee_user_id,omitempty"`
-	AssigneeAgentID string `json:"assignee_agent_id,omitempty"`
+	ID             string `json:"id"`
+	Key            string `json:"key"`
+	Title          string `json:"title"`
+	Status         string `json:"status"`
+	Priority       string `json:"priority"`
+	AssigneeUserID string `json:"assignee_user_id,omitempty"`
 }
 
 type SpaceTaskRelation struct {
@@ -32,12 +31,11 @@ type SpaceTaskRelation struct {
 }
 
 type SpaceTaskLink struct {
-	ID               string    `json:"id"`
-	URL              string    `json:"url"`
-	Title            string    `json:"title"`
-	CreatedByUserID  string    `json:"created_by_user_id,omitempty"`
-	CreatedByAgentID string    `json:"created_by_agent_id,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
+	ID              string    `json:"id"`
+	URL             string    `json:"url"`
+	Title           string    `json:"title"`
+	CreatedByUserID string    `json:"created_by_user_id,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type SpaceTaskAttachment struct {
@@ -50,15 +48,13 @@ type SpaceTaskAttachment struct {
 }
 
 type SpaceTaskRelationInput struct {
-	TaskID  string `json:"task_id"`
-	Kind    string `json:"kind"`
-	AsAgent string `json:"as_agent"`
+	TaskID string `json:"task_id"`
+	Kind   string `json:"kind"`
 }
 
 type SpaceTaskLinkInput struct {
-	URL     string `json:"url"`
-	Title   string `json:"title"`
-	AsAgent string `json:"as_agent"`
+	URL   string `json:"url"`
+	Title string `json:"title"`
 }
 
 type SpaceTaskAttachInput struct {
@@ -68,23 +64,21 @@ type SpaceTaskAttachInput struct {
 type SpaceTaskMoveInput struct {
 	ProjectID string `json:"project_id"`
 	Status    string `json:"status"`
-	AsAgent   string `json:"as_agent"`
 }
 
 type SpaceTaskDuplicateInput struct {
-	Title   string `json:"title"`
-	AsAgent string `json:"as_agent"`
+	Title string `json:"title"`
 }
 
 const maxTaskRelations = 200
 const maxTaskLinks = 100
 const maxTaskAttachments = 100
 
-const taskSummaryColumns = `t.id,p.key,t.number,t.title,t.status,t.priority,COALESCE(t.assignee_user_id,''),t.assignee_agent_id`
+const taskSummaryColumns = `t.id,p.key,t.number,t.title,t.status,t.priority,COALESCE(t.assignee_user_id,'')`
 
 func scanTaskSummary(row interface{ Scan(...any) error }, out *SpaceTaskSummary, extra ...any) error {
 	var number int64
-	if err := row.Scan(append([]any{&out.ID, &out.Key, &number, &out.Title, &out.Status, &out.Priority, &out.AssigneeUserID, &out.AssigneeAgentID}, extra...)...); err != nil {
+	if err := row.Scan(append([]any{&out.ID, &out.Key, &number, &out.Title, &out.Status, &out.Priority, &out.AssigneeUserID}, extra...)...); err != nil {
 		return err
 	}
 	out.Key = out.Key + "-" + strconv.FormatInt(number, 10)
@@ -111,14 +105,14 @@ func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, 
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	links, err := tx.QueryContext(ctx, `SELECT id,url,title,COALESCE(created_by_user_id,''),created_by_agent_id,created_at
+	links, err := tx.QueryContext(ctx, `SELECT id,url,title,COALESCE(created_by_user_id,''),created_at
 		FROM space_task_links WHERE task_id=$1 ORDER BY created_at,id LIMIT $2`, taskID, maxTaskLinks)
 	if err != nil {
 		return err
 	}
 	for links.Next() {
 		var item SpaceTaskLink
-		if err := links.Scan(&item.ID, &item.URL, &item.Title, &item.CreatedByUserID, &item.CreatedByAgentID, &item.CreatedAt); err != nil {
+		if err := links.Scan(&item.ID, &item.URL, &item.Title, &item.CreatedByUserID, &item.CreatedAt); err != nil {
 			links.Close()
 			return err
 		}
@@ -162,18 +156,14 @@ func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, 
 	return ancestors.Err()
 }
 
-func (db *Database) touchSpaceTask(ctx context.Context, userID, spaceID, taskID, asAgent string,
-	change func(tx *sql.Tx, access *memberAccess, actor taskActor, creator string) error) (*SpaceTask, error) {
+func (db *Database) touchSpaceTask(ctx context.Context, userID, spaceID, taskID string,
+	change func(tx *sql.Tx, access *memberAccess, actorID string, creator string) error) (*SpaceTask, error) {
 	var out *SpaceTask
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
 			return err
 		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
-			return err
-		}
-		actor, err := taskActorFor(ctx, tx, userID, spaceID, asAgent)
 		if err != nil {
 			return err
 		}
@@ -186,7 +176,7 @@ func (db *Database) touchSpaceTask(ctx context.Context, userID, spaceID, taskID,
 		if err != nil {
 			return err
 		}
-		if err := change(tx, access, actor, creator); err != nil {
+		if err := change(tx, access, userID, creator); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_tasks SET revision=revision+1,updated_at=now() WHERE id=$1`, taskID); err != nil {
@@ -231,7 +221,7 @@ func (db *Database) AddSpaceTaskRelation(ctx context.Context, userID, spaceID, t
 	if other == taskID {
 		other = source
 	}
-	return db.touchSpaceTask(ctx, userID, spaceID, taskID, input.AsAgent, func(tx *sql.Tx, access *memberAccess, actor taskActor, _ string) error {
+	return db.touchSpaceTask(ctx, userID, spaceID, taskID, func(tx *sql.Tx, access *memberAccess, actorID string, _ string) error {
 		otherProjects, err := taskProjectsTx(ctx, tx, []string{other})
 		if err != nil {
 			return err
@@ -253,8 +243,8 @@ func (db *Database) AddSpaceTaskRelation(ctx context.Context, userID, spaceID, t
 		if count >= maxTaskRelations {
 			return ErrSpaceInvalid
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO space_task_relations(id,space_id,source_task_id,target_task_id,kind,created_by_user_id,created_by_agent_id)
-			VALUES($1,$2,$3,$4,$5,$6,$7)`, "space_task_relation_"+uuid.NewString(), spaceID, source, target, kind, taskActorUser(actor), actor.agentID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO space_task_relations(id,space_id,source_task_id,target_task_id,kind,created_by_user_id)
+			VALUES($1,$2,$3,$4,$5,$6)`, "space_task_relation_"+uuid.NewString(), spaceID, source, target, kind, actorID)
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
 			return ErrSpaceConflict
@@ -262,12 +252,12 @@ func (db *Database) AddSpaceTaskRelation(ctx context.Context, userID, spaceID, t
 		if err != nil {
 			return err
 		}
-		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actor, "relation", map[string]any{"kind": input.Kind, "task": key, "added": true})
+		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, "relation", map[string]any{"kind": input.Kind, "task": key, "added": true})
 	})
 }
 
-func (db *Database) RemoveSpaceTaskRelation(ctx context.Context, userID, spaceID, taskID, relationID, asAgent string) (*SpaceTask, error) {
-	return db.touchSpaceTask(ctx, userID, spaceID, taskID, asAgent, func(tx *sql.Tx, _ *memberAccess, actor taskActor, _ string) error {
+func (db *Database) RemoveSpaceTaskRelation(ctx context.Context, userID, spaceID, taskID, relationID string) (*SpaceTask, error) {
+	return db.touchSpaceTask(ctx, userID, spaceID, taskID, func(tx *sql.Tx, _ *memberAccess, actorID string, _ string) error {
 		var source, target, kind string
 		err := tx.QueryRowContext(ctx, `DELETE FROM space_task_relations WHERE id=$1 AND space_id=$2 AND (source_task_id=$3 OR target_task_id=$3)
 			RETURNING source_task_id,target_task_id,kind`, relationID, spaceID, taskID).Scan(&source, &target, &kind)
@@ -288,7 +278,7 @@ func (db *Database) RemoveSpaceTaskRelation(ctx context.Context, userID, spaceID
 		if err != nil {
 			return err
 		}
-		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actor, "relation", map[string]any{"kind": shown, "task": key, "added": false})
+		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, "relation", map[string]any{"kind": shown, "task": key, "added": false})
 	})
 }
 
@@ -318,7 +308,7 @@ func (db *Database) AddSpaceTaskLink(ctx context.Context, userID, spaceID, taskI
 	if err != nil {
 		return nil, err
 	}
-	return db.touchSpaceTask(ctx, userID, spaceID, taskID, input.AsAgent, func(tx *sql.Tx, _ *memberAccess, actor taskActor, _ string) error {
+	return db.touchSpaceTask(ctx, userID, spaceID, taskID, func(tx *sql.Tx, _ *memberAccess, actorID string, _ string) error {
 		var count int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_task_links WHERE task_id=$1`, taskID).Scan(&count); err != nil {
 			return err
@@ -326,16 +316,16 @@ func (db *Database) AddSpaceTaskLink(ctx context.Context, userID, spaceID, taskI
 		if count >= maxTaskLinks {
 			return ErrSpaceInvalid
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_links(id,space_id,task_id,url,title,created_by_user_id,created_by_agent_id)
-			VALUES($1,$2,$3,$4,$5,$6,$7)`, "space_task_link_"+uuid.NewString(), spaceID, taskID, link, title, taskActorUser(actor), actor.agentID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_links(id,space_id,task_id,url,title,created_by_user_id)
+			VALUES($1,$2,$3,$4,$5,$6)`, "space_task_link_"+uuid.NewString(), spaceID, taskID, link, title, actorID); err != nil {
 			return err
 		}
-		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actor, "link", map[string]any{"url": link, "title": title, "added": true})
+		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, "link", map[string]any{"url": link, "title": title, "added": true})
 	})
 }
 
-func (db *Database) RemoveSpaceTaskLink(ctx context.Context, userID, spaceID, taskID, linkID, asAgent string) (*SpaceTask, error) {
-	return db.touchSpaceTask(ctx, userID, spaceID, taskID, asAgent, func(tx *sql.Tx, _ *memberAccess, actor taskActor, _ string) error {
+func (db *Database) RemoveSpaceTaskLink(ctx context.Context, userID, spaceID, taskID, linkID string) (*SpaceTask, error) {
+	return db.touchSpaceTask(ctx, userID, spaceID, taskID, func(tx *sql.Tx, _ *memberAccess, actorID string, _ string) error {
 		var link, title string
 		err := tx.QueryRowContext(ctx, `DELETE FROM space_task_links WHERE id=$1 AND task_id=$2 RETURNING url,title`, linkID, taskID).Scan(&link, &title)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -344,7 +334,7 @@ func (db *Database) RemoveSpaceTaskLink(ctx context.Context, userID, spaceID, ta
 		if err != nil {
 			return err
 		}
-		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actor, "link", map[string]any{"url": link, "title": title, "added": false})
+		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, "link", map[string]any{"url": link, "title": title, "added": false})
 	})
 }
 
@@ -352,7 +342,7 @@ func (db *Database) AttachSpaceTaskFiles(ctx context.Context, userID, spaceID, t
 	if len(input.AttachmentIDs) == 0 || len(input.AttachmentIDs) > maxTaskAttachments {
 		return nil, ErrSpaceInvalid
 	}
-	return db.touchSpaceTask(ctx, userID, spaceID, taskID, "", func(tx *sql.Tx, _ *memberAccess, actor taskActor, _ string) error {
+	return db.touchSpaceTask(ctx, userID, spaceID, taskID, func(tx *sql.Tx, _ *memberAccess, actorID string, _ string) error {
 		var count int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_message_attachments WHERE task_id=$1 AND lifecycle_state='ready'`, taskID).Scan(&count); err != nil {
 			return err
@@ -381,12 +371,12 @@ func (db *Database) AttachSpaceTaskFiles(ctx context.Context, userID, spaceID, t
 		if len(names) != len(input.AttachmentIDs) {
 			return ErrSpaceInvalid
 		}
-		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actor, "attachment", map[string]any{"names": names, "added": true})
+		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, "attachment", map[string]any{"names": names, "added": true})
 	})
 }
 
 func (db *Database) DetachSpaceTaskFile(ctx context.Context, userID, spaceID, taskID, attachmentID string) (*SpaceTask, error) {
-	return db.touchSpaceTask(ctx, userID, spaceID, taskID, "", func(tx *sql.Tx, access *memberAccess, actor taskActor, creator string) error {
+	return db.touchSpaceTask(ctx, userID, spaceID, taskID, func(tx *sql.Tx, access *memberAccess, actorID string, creator string) error {
 		var uploader, name string
 		err := tx.QueryRowContext(ctx, `SELECT uploader_user_id,display_name FROM space_message_attachments
 			WHERE id=$1 AND space_id=$2 AND task_id=$3 AND lifecycle_state='ready' FOR UPDATE`, attachmentID, spaceID, taskID).Scan(&uploader, &name)
@@ -409,6 +399,6 @@ func (db *Database) DetachSpaceTaskFile(ctx context.Context, userID, spaceID, ta
 		if err := releaseMessageAttachmentsTx(ctx, tx, spaceID, rows); err != nil {
 			return err
 		}
-		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actor, "attachment", map[string]any{"names": []string{name}, "added": false})
+		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, "attachment", map[string]any{"names": []string{name}, "added": false})
 	})
 }

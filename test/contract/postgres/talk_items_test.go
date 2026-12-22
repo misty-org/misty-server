@@ -26,25 +26,14 @@ func talkSeesEvent(t *testing.T, f rolesFixture, user *User, after int64, eventT
 func TestTalkVisibilityEventsFollowTheItemsAudience(t *testing.T) {
 	f := newRolesFixture(t, "talk-visibility-events")
 	channel := f.privateChannel(t)
-	if _, err := addTestSpaceAgent(f.ctx, f.database, f.owner.ID, f.space.ID, "talk-agent", "Scout"); err != nil {
-		t.Fatal(err)
-	}
 	note, err := f.database.CreateSpaceNoteWithVisibility(f.ctx, f.crew.ID, f.space.ID, "Crew plan",
 		SpaceResourceAudience{Kind: SpaceAudienceConversation, ConversationID: channel.ID}, "", VisibilityPublic)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cursor := f.lastEventID(t, f.owner.ID)
-	if err := f.database.SetSpaceItemVisibility(f.ctx, f.owner.ID, f.space.ID, "agent", "talk-agent", VisibilityPrivate); err != nil {
-		t.Fatal(err)
-	}
 	if err := f.database.SetSpaceItemVisibility(f.ctx, f.crew.ID, f.space.ID, "note", note.ID, VisibilityPrivate); err != nil {
 		t.Fatal(err)
-	}
-	for _, user := range []*User{f.owner, f.crew, f.rest} {
-		if !talkSeesEvent(t, f, user, cursor, "item.visibility_changed", "talk-agent") {
-			t.Fatalf("%s missed the agent's visibility change", user.Email)
-		}
 	}
 	if !talkSeesEvent(t, f, f.crew, cursor, "item.visibility_changed", note.ID) || !talkSeesEvent(t, f, f.owner, cursor, "item.visibility_changed", note.ID) {
 		t.Fatal("a reader of the channel missed its note's visibility change")

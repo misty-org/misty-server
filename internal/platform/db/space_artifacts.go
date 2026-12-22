@@ -33,8 +33,8 @@ func (e ArtifactStaleError) Error() string {
 const (
 	DefaultArtifactPage = 50
 	MaxArtifactPage     = 200
-	maxArtifactTagBytes = 128
-	maxArtifactPath     = 4096
+
+	maxArtifactPath = 4096
 )
 
 var (
@@ -54,8 +54,6 @@ type Artifact struct {
 	CurrentVersion int64     `json:"current_version"`
 	LastVersion    int64     `json:"last_version"`
 	VersionCount   int64     `json:"version_count"`
-	AgentID        string    `json:"agent_id"`
-	ThreadID       string    `json:"thread_id"`
 	CreatedBy      string    `json:"created_by"`
 	UpdatedBy      string    `json:"updated_by"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -66,20 +64,17 @@ type Artifact struct {
 }
 
 type ArtifactVersion struct {
-	Version        int64     `json:"version"`
-	Size           int64     `json:"size"`
-	SHA256         string    `json:"sha256"`
-	SavedByUserID  string    `json:"saved_by_user_id"`
-	SavedByAgentID string    `json:"saved_by_agent_id"`
-	CreatedAt      time.Time `json:"created_at"`
-	BlobKey        string    `json:"-"`
+	Version       int64     `json:"version"`
+	Size          int64     `json:"size"`
+	SHA256        string    `json:"sha256"`
+	SavedByUserID string    `json:"saved_by_user_id"`
+	CreatedAt     time.Time `json:"created_at"`
+	BlobKey       string    `json:"-"`
 }
 
 type ArtifactFilter struct {
-	AgentID  string
-	ThreadID string
-	Cursor   string
-	Limit    int
+	Cursor string
+	Limit  int
 }
 
 type ArtifactPage struct {
@@ -95,8 +90,6 @@ type ArtifactCreateInput struct {
 	MIME     string
 	Path     string
 	UploadID string
-	AgentID  string
-	ThreadID string
 }
 
 type ArtifactVersionInput struct {
@@ -105,8 +98,6 @@ type ArtifactVersionInput struct {
 	ArtifactID string
 	Version    int64
 	UploadID   string
-	AgentID    string
-	ThreadID   string
 }
 
 type ArtifactWrite struct {
@@ -118,23 +109,23 @@ type ArtifactWrite struct {
 
 const artifactSelect = `SELECT a.id,a.space_id,a.name,a.mime,a.path,v.byte_size,a.current_version,a.last_version,
 	(SELECT count(*) FROM space_artifact_versions c WHERE c.artifact_id=a.id),
-	a.agent_id,a.thread_id,a.created_by,a.updated_by,a.created_at,a.updated_at,
+	a.created_by,a.updated_by,a.created_at,a.updated_at,
 	a.revision,v.sha256,v.blob_key
 	FROM space_artifacts a JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version`
 
 func scanArtifact(row interface{ Scan(...any) error }) (Artifact, error) {
 	var out Artifact
 	err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.MIME, &out.Path, &out.Size, &out.CurrentVersion, &out.LastVersion, &out.VersionCount,
-		&out.AgentID, &out.ThreadID, &out.CreatedBy, &out.UpdatedBy, &out.CreatedAt, &out.UpdatedAt,
+		&out.CreatedBy, &out.UpdatedBy, &out.CreatedAt, &out.UpdatedAt,
 		&out.Revision, &out.SHA256, &out.BlobKey)
 	return out, err
 }
 
-const artifactVersionSelect = `SELECT version,byte_size,sha256,saved_by_user_id,saved_by_agent_id,created_at,blob_key FROM space_artifact_versions`
+const artifactVersionSelect = `SELECT version,byte_size,sha256,saved_by_user_id,created_at,blob_key FROM space_artifact_versions`
 
 func scanArtifactVersion(row interface{ Scan(...any) error }) (ArtifactVersion, error) {
 	var out ArtifactVersion
-	err := row.Scan(&out.Version, &out.Size, &out.SHA256, &out.SavedByUserID, &out.SavedByAgentID, &out.CreatedAt, &out.BlobKey)
+	err := row.Scan(&out.Version, &out.Size, &out.SHA256, &out.SavedByUserID, &out.CreatedAt, &out.BlobKey)
 	return out, err
 }
 
@@ -218,23 +209,6 @@ func validArtifactTag(value string, most int) bool {
 	return true
 }
 
-func requireArtifactAgentTx(ctx context.Context, tx *sql.Tx, spaceID, agentID string) error {
-	if agentID == "" {
-		return nil
-	}
-	if !validArtifactTag(agentID, maxArtifactTagBytes) {
-		return ErrLibraryInvalid
-	}
-	var found bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_agents WHERE space_id=$1 AND agent_id=$2)`, spaceID, agentID).Scan(&found); err != nil {
-		return err
-	}
-	if !found {
-		return ErrLibraryInvalid
-	}
-	return nil
-}
-
 func requireArtifactRemoveTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, artifact Artifact) error {
 	if artifact.CreatedBy == userID {
 		return requireArtifactWriteTx(ctx, tx, userID, spaceID)
@@ -246,9 +220,9 @@ func artifactSourceID(artifactID string, version int64) string {
 	return fmt.Sprintf("%s#%d", artifactID, version)
 }
 
-func insertArtifactVersionTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID string, version int64, blob artifactBlob, userID, agentID, threadID string) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifact_versions(artifact_id,space_id,version,sha256,byte_size,blob_key,saved_by_user_id,saved_by_agent_id,saved_by_thread_id)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, artifactID, spaceID, version, blob.sha, blob.size, blob.key, userID, agentID, threadID); err != nil {
+func insertArtifactVersionTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID string, version int64, blob artifactBlob, userID string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifact_versions(artifact_id,space_id,version,sha256,byte_size,blob_key,saved_by_user_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7)`, artifactID, spaceID, version, blob.sha, blob.size, blob.key, userID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_storage_contributions(id,space_id,user_id,file_id,source_kind,source_id,logical_bytes,state)
@@ -309,17 +283,6 @@ func dropArtifactVersionsTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID
 func recordArtifactChangedTx(ctx context.Context, tx *sql.Tx, spaceID, userID string, artifact Artifact) error {
 	_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "artifact.changed", artifact.ID, map[string]any{"artifact": artifact})
 	return err
-}
-
-func artifactBlobReadyTx(ctx context.Context, tx *sql.Tx, key string) error {
-	var found bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM library_blobs WHERE r2_object_key=$1 AND lifecycle_state='ready')`, key).Scan(&found); err != nil {
-		return err
-	}
-	if !found {
-		return ErrArtifactBlobMissing
-	}
-	return nil
 }
 
 func encodeArtifactCursor(artifact Artifact) string {

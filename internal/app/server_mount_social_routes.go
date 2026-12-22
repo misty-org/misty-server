@@ -5,7 +5,6 @@ import (
 )
 
 func (s *Server) mountSocialRoutes(prefix string, social *api.SocialService) {
-	social.MountGlobalChats(s.Router, prefix, s.LibraryStore)
 	s.Router.Get(prefix+"/people/{userID}/avatar", social.PersonAvatar(s.LibraryStore))
 	s.Router.Get(prefix+"/people/{userID}/banner", social.PersonBanner(s.LibraryStore))
 	s.Router.Get(prefix+"/people/{userID}/shared-spaces", social.SharedSpaces())
@@ -21,7 +20,4 @@ func (s *Server) mountSocialRoutes(prefix string, social *api.SocialService) {
 	s.Router.Post(prefix+"/calls/{room}/token", s.liveSession(social.CallToken()))
 	s.Router.Post(prefix+"/calls/livekit-events", s.LiveKitRooms.Webhook())
 	s.Router.Post(prefix+"/calls/{room}/moderate", s.LiveKitRooms.Moderate(s.Database))
-	for _, action := range []string{"review", "consent", "address"} {
-		s.Router.Post(prefix+"/calls/{room}/agent/"+action, social.CallAgent(s.LiveKitRooms, action))
-	}
 }

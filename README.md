@@ -13,8 +13,9 @@
 
 The server behind [Misty](https://github.com/misty-org/misty): accounts, Spaces and their chat, projects and
 files, live co-editing rooms, and calls through LiveKit. It's written in Go on PostgreSQL and runs as one Docker
-Compose stack, published through a Cloudflare Tunnel. No AI runs here: agents and their engines run on each
-person's computer. The server holds no model keys of its own. A Space may store its own ElevenLabs key for
+Compose stack, published through a Cloudflare Tunnel. Execution stays on authorized hosts. The server holds no model keys of its own.
+See the [Misty architecture decision](https://github.com/misty-org/misty/blob/main/docs/architecture.md)
+for the target storage and execution boundaries. A Space may store its own ElevenLabs key for
 voice, encrypted, which the server uses only to mint single-use tokens.
 
 ## Run your own

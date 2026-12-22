@@ -10,7 +10,7 @@ import (
 func TestArtifactVersionsRestoreAndContent(t *testing.T) {
 	f := newArtifactFixture(t, "versions")
 	made := f.create(f.owner, f.base, "plan.md", "one", nil)
-	second := f.save(f.member, made.ID, "two", map[string]any{"agent_id": f.agentID, "thread_id": "thread-2"})
+	second := f.save(f.member, made.ID, "two", nil)
 	if second.CurrentVersion != 2 || second.LastVersion != 2 || second.VersionCount != 2 || second.Size != int64(len("two")) || second.UpdatedBy != f.member.id {
 		t.Fatalf("second version = %+v", second)
 	}
@@ -25,8 +25,8 @@ func TestArtifactVersionsRestoreAndContent(t *testing.T) {
 	}
 	versions := f.versions(f.owner, made.ID)
 	if len(versions) != 2 || versions[0].Version != 2 || versions[1].Version != 1 ||
-		versions[0].SHA256 != artifactSHA([]byte("two")) || versions[0].SavedByUserID != f.member.id || versions[0].SavedByAgentID != f.agentID ||
-		versions[1].SHA256 != artifactSHA([]byte("one")) || versions[1].SavedByUserID != f.owner.id || versions[1].SavedByAgentID != "" {
+		versions[0].SHA256 != artifactSHA([]byte("two")) || versions[0].SavedByUserID != f.member.id ||
+		versions[1].SHA256 != artifactSHA([]byte("one")) || versions[1].SavedByUserID != f.owner.id {
 		t.Fatalf("versions = %+v", versions)
 	}
 

@@ -9,7 +9,7 @@ import (
 )
 
 func TestNoteCreatedPrivateNeverReachesAnotherMember(t *testing.T) {
-	f := newSpaceAgentFixture(t)
+	f := newTeamFixture(t)
 	ctx := context.Background()
 	note, err := f.database.CreateSpaceNoteWithVisibility(ctx, f.alice.ID, f.space.ID, "Questions: Photosynthesis",
 		SpaceResourceAudience{Kind: SpaceAudienceSpace}, "", VisibilityPrivate)

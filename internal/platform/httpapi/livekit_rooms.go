@@ -149,7 +149,6 @@ func (w *LiveKitRoomWatcher) Webhook() http.HandlerFunc {
 			writeJSON(rw, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
 			return
 		}
-		rosterErr := forgetVoiceRoster(r.Context(), event)
 		w.handle(event)
 		w.recordCallUsage(event)
 		switch event.Event {
@@ -167,10 +166,6 @@ func (w *LiveKitRoomWatcher) Webhook() http.HandlerFunc {
 					clearVoiceRoom(spaceID, channelID)
 				}
 			}
-		}
-		if rosterErr != nil {
-			writeJSON(rw, http.StatusServiceUnavailable, map[string]string{"code": "call_roster_unavailable"})
-			return
 		}
 		rw.WriteHeader(http.StatusOK)
 	}

@@ -16,8 +16,7 @@ func (db *Database) CreateArtifact(ctx context.Context, in ArtifactCreateInput) 
 }
 
 func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, resolve func(*sql.Tx) (artifactBlob, int64, []string, error)) (*ArtifactWrite, error) {
-	if !ValidArtifactID(in.ID) || !validArtifactTag(in.ThreadID, maxArtifactTagBytes) ||
-		!validArtifactTag(in.Path, maxArtifactPath) {
+	if !ValidArtifactID(in.ID) || !validArtifactTag(in.Path, maxArtifactPath) {
 		return nil, ErrLibraryInvalid
 	}
 	mime, err := normalizeArtifactMIME(in.MIME)
@@ -48,9 +47,6 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 		if err != nil {
 			return err
 		}
-		if err := requireArtifactAgentTx(ctx, tx, in.SpaceID, in.AgentID); err != nil {
-			return err
-		}
 		blob, held, discard, err := resolve(tx)
 		if err != nil {
 			return err
@@ -60,12 +56,12 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifacts(id,space_id,name,mime,path,current_version,last_version,revision,
-			agent_id,thread_id,created_by,updated_by)
-			VALUES($1,$2,$3,$4,$5,1,1,1,$6,$7,$8,$8)`,
-			in.ID, in.SpaceID, name, mime, in.Path, in.AgentID, in.ThreadID, in.UserID); err != nil {
+			created_by,updated_by)
+			VALUES($1,$2,$3,$4,$5,1,1,1,$6,$6)`,
+			in.ID, in.SpaceID, name, mime, in.Path, in.UserID); err != nil {
 			return err
 		}
-		if err := insertArtifactVersionTx(ctx, tx, in.SpaceID, in.ID, 1, blob, in.UserID, in.AgentID, in.ThreadID); err != nil {
+		if err := insertArtifactVersionTx(ctx, tx, in.SpaceID, in.ID, 1, blob, in.UserID); err != nil {
 			return err
 		}
 		if out.Artifact, err = artifactTx(ctx, tx, in.UserID, in.SpaceID, in.ID, false); err != nil {
@@ -80,7 +76,7 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 	return out, nil
 }
 
-func saveArtifactVersionTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, artifact Artifact, version int64, blob artifactBlob, held int64, agentID, threadID string) (Artifact, error) {
+func saveArtifactVersionTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, artifact Artifact, version int64, blob artifactBlob, held int64) (Artifact, error) {
 	if blob.sha == artifact.SHA256 && blob.size == artifact.Size && version == artifact.CurrentVersion {
 		return artifact, nil
 	}
@@ -90,7 +86,7 @@ func saveArtifactVersionTx(ctx context.Context, tx *sql.Tx, userID, spaceID stri
 	if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, blob.size-held); err != nil {
 		return Artifact{}, err
 	}
-	if err := insertArtifactVersionTx(ctx, tx, spaceID, artifact.ID, version, blob, userID, agentID, threadID); err != nil {
+	if err := insertArtifactVersionTx(ctx, tx, spaceID, artifact.ID, version, blob, userID); err != nil {
 		return Artifact{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE space_artifacts SET current_version=$2,last_version=$2,revision=revision+1,
@@ -105,7 +101,7 @@ func saveArtifactVersionTx(ctx context.Context, tx *sql.Tx, userID, spaceID stri
 }
 
 func (db *Database) AddArtifactVersion(ctx context.Context, in ArtifactVersionInput) (*ArtifactWrite, error) {
-	if in.UploadID == "" || in.Version < 2 || !validArtifactTag(in.ThreadID, maxArtifactTagBytes) {
+	if in.UploadID == "" || in.Version < 2 {
 		return nil, ErrLibraryInvalid
 	}
 	out := &ArtifactWrite{DiscardKeys: []string{}, RetireKeys: []string{}}
@@ -117,15 +113,12 @@ func (db *Database) AddArtifactVersion(ctx context.Context, in ArtifactVersionIn
 		if err != nil {
 			return err
 		}
-		if err := requireArtifactAgentTx(ctx, tx, in.SpaceID, in.AgentID); err != nil {
-			return err
-		}
 		blob, held, discard, err := resolveArtifactUploadTx(ctx, tx, in.UserID, in.SpaceID, in.UploadID)
 		if err != nil {
 			return err
 		}
 		out.DiscardKeys = discard
-		out.Artifact, err = saveArtifactVersionTx(ctx, tx, in.UserID, in.SpaceID, artifact, in.Version, blob, held, in.AgentID, in.ThreadID)
+		out.Artifact, err = saveArtifactVersionTx(ctx, tx, in.UserID, in.SpaceID, artifact, in.Version, blob, held)
 		return err
 	})
 	if err != nil {

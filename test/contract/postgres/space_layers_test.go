@@ -39,7 +39,7 @@ func countRows(t *testing.T, tx *sql.Tx, query string, args ...any) int {
 }
 
 func TestPrivateNoteOpensOnlyForItsCreator(t *testing.T) {
-	f := newSpaceAgentFixture(t)
+	f := newTeamFixture(t)
 	ctx := context.Background()
 	note, err := f.database.CreateSpaceNote(ctx, f.alice.ID, f.space.ID, "Salary notes")
 	if err != nil {
@@ -108,33 +108,6 @@ func TestPrivateNoteOpensOnlyForItsCreator(t *testing.T) {
 	})
 }
 
-func TestPrivateAgentCantBeMentionedBySomeoneElse(t *testing.T) {
-	f := newSpaceAgentFixture(t)
-	ctx := context.Background()
-	f.grantAgentManager(t)
-	if err := f.database.SetSpaceItemVisibility(ctx, f.bob.ID, f.space.ID, "agent", bobAgentID, VisibilityPrivate); err != nil {
-		t.Fatal(err)
-	}
-	agents, err := f.database.SpaceAgents(ctx, f.alice.ID, f.space.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, agent := range agents {
-		if agent.AgentID == bobAgentID {
-			t.Fatal("a private agent is in another member's list")
-		}
-	}
-	if mine, err := f.database.SpaceAgents(ctx, f.bob.ID, f.space.ID); err != nil || len(mine) == 0 {
-		t.Fatalf("the owner lost their private agent: %#v, %v", mine, err)
-	}
-	asMember(t, f.database, f.alice.ID, func(tx *sql.Tx) error {
-		if n := countRows(t, tx, `SELECT count(*) FROM space_agents WHERE agent_id=$1`, bobAgentID); n != 0 {
-			t.Fatalf("RLS let another member see a private agent (%d rows)", n)
-		}
-		return nil
-	})
-}
-
 func TestItemsStartPrivateInASoloSpace(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()
@@ -153,7 +126,7 @@ func TestItemsStartPrivateInASoloSpace(t *testing.T) {
 }
 
 func TestLeavingASpaceDeletesThePrivateLayer(t *testing.T) {
-	f := newSpaceAgentFixture(t)
+	f := newTeamFixture(t)
 	ctx := context.Background()
 	private, err := f.database.CreateSpaceNote(ctx, f.bob.ID, f.space.ID, "Bob's private")
 	if err != nil {

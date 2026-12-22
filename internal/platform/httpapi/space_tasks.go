@@ -277,7 +277,7 @@ func (s *SpacesService) SpaceTaskRelations() http.HandlerFunc {
 func (s *SpacesService) SpaceTaskRelation() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.spaceTaskAction(w, r, func(userID, spaceID, taskID string) (*db.SpaceTask, error) {
-			return s.database.RemoveSpaceTaskRelation(r.Context(), userID, spaceID, taskID, chi.URLParam(r, "relationID"), r.URL.Query().Get("as_agent"))
+			return s.database.RemoveSpaceTaskRelation(r.Context(), userID, spaceID, taskID, chi.URLParam(r, "relationID"))
 		})
 	}
 }
@@ -297,7 +297,7 @@ func (s *SpacesService) SpaceTaskLinks() http.HandlerFunc {
 func (s *SpacesService) SpaceTaskLink() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s.spaceTaskAction(w, r, func(userID, spaceID, taskID string) (*db.SpaceTask, error) {
-			return s.database.RemoveSpaceTaskLink(r.Context(), userID, spaceID, taskID, chi.URLParam(r, "linkID"), r.URL.Query().Get("as_agent"))
+			return s.database.RemoveSpaceTaskLink(r.Context(), userID, spaceID, taskID, chi.URLParam(r, "linkID"))
 		})
 	}
 }

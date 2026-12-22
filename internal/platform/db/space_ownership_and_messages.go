@@ -75,7 +75,7 @@ func validateMessageWithReferences(content []MessageSpan, referenceCount int) er
 			chars += len([]rune(span.Text))
 		case "mention":
 			named := 0
-			for _, id := range []string{span.UserID, span.AgentID, span.RoleID} {
+			for _, id := range []string{span.UserID, span.RoleID} {
 				if id != "" {
 					named++
 				}

@@ -33,18 +33,15 @@ type artifactTestArtifact struct {
 	CurrentVersion int64  `json:"current_version"`
 	LastVersion    int64  `json:"last_version"`
 	VersionCount   int64  `json:"version_count"`
-	AgentID        string `json:"agent_id"`
-	ThreadID       string `json:"thread_id"`
 	CreatedBy      string `json:"created_by"`
 	UpdatedBy      string `json:"updated_by"`
 }
 
 type artifactTestVersion struct {
-	Version        int64  `json:"version"`
-	Size           int64  `json:"size"`
-	SHA256         string `json:"sha256"`
-	SavedByUserID  string `json:"saved_by_user_id"`
-	SavedByAgentID string `json:"saved_by_agent_id"`
+	Version       int64  `json:"version"`
+	Size          int64  `json:"size"`
+	SHA256        string `json:"sha256"`
+	SavedByUserID string `json:"saved_by_user_id"`
 }
 
 type artifactTestPerson struct {
@@ -52,15 +49,15 @@ type artifactTestPerson struct {
 }
 
 type artifactFixture struct {
-	t                        *testing.T
-	ctx                      context.Context
-	database                 *db.Database
-	store                    *MemoryLibraryObjectStore
-	artifacts                *SpaceArtifactService
-	router                   *chi.Mux
-	spaceID, otherSpaceID    string
-	owner, member, outsider  artifactTestPerson
-	base, otherBase, agentID string
+	t                       *testing.T
+	ctx                     context.Context
+	database                *db.Database
+	store                   *MemoryLibraryObjectStore
+	artifacts               *SpaceArtifactService
+	router                  *chi.Mux
+	spaceID, otherSpaceID   string
+	owner, member, outsider artifactTestPerson
+	base, otherBase         string
 }
 
 type artifactPresigner struct{}
@@ -153,20 +150,6 @@ func newArtifactFixture(t *testing.T, label string) *artifactFixture {
 		t.Fatal(err)
 	}
 	if _, err := f.database.RespondToSpaceInvite(f.ctx, f.member.id, invite.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	f.agentID = "researcher-" + uuid.NewString()[:8]
-	projectName := "Research"
-	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.id, space.ID, db.SpaceProjectInput{Name: &projectName})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.database.PutSpaceAgent(f.ctx, f.owner.id, space.ID, f.agentID, db.SpaceAgentDefinition{
-		ProjectID: project.ID, Name: "Researcher", Instructions: "Check the sources.", EngineID: "claude",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.database.AddProjectMember(f.ctx, f.owner.id, space.ID, project.ID, f.member.id, ""); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -307,12 +290,10 @@ func TestArtifactUploadCreateAndRepeat(t *testing.T) {
 	id := "art_" + uuid.NewString()
 	content := []byte("# Findings\n")
 	uploadID := f.upload(f.owner, f.base, content)
-	body := map[string]any{"id": id, "name": "findings.md", "mime": "text/markdown", "path": "reports", "upload_id": uploadID,
-		"agent_id": f.agentID, "thread_id": "thread-1"}
+	body := map[string]any{"id": id, "name": "findings.md", "mime": "text/markdown", "path": "reports", "upload_id": uploadID}
 	made := artifactJSON[artifactTestArtifact](t, f.call(f.owner, http.MethodPost, f.base, body), http.StatusCreated)
 	if made.ID != id || made.SpaceID != f.spaceID || made.Name != "findings.md" || made.MIME != "text/markdown" || made.Path != "reports" ||
 		made.Size != int64(len(content)) || made.CurrentVersion != 1 || made.LastVersion != 1 || made.VersionCount != 1 ||
-		made.AgentID != f.agentID || made.ThreadID != "thread-1" ||
 		made.CreatedBy != f.owner.id || made.UpdatedBy != f.owner.id {
 		t.Fatalf("made = %+v", made)
 	}
@@ -331,15 +312,9 @@ func TestArtifactUploadCreateAndRepeat(t *testing.T) {
 	}
 	listed := artifactJSON[struct {
 		Artifacts []artifactTestArtifact `json:"artifacts"`
-	}](t, f.call(f.member, http.MethodGet, f.base+"?agent_id="+f.agentID, nil), http.StatusOK)
+	}](t, f.call(f.member, http.MethodGet, f.base, nil), http.StatusOK)
 	if len(listed.Artifacts) != 1 || listed.Artifacts[0].ID != id {
-		t.Fatalf("listed by agent = %+v", listed.Artifacts)
-	}
-	none := artifactJSON[struct {
-		Artifacts []artifactTestArtifact `json:"artifacts"`
-	}](t, f.call(f.member, http.MethodGet, f.base+"?thread_id=another-thread", nil), http.StatusOK)
-	if len(none.Artifacts) != 0 {
-		t.Fatalf("listed by another thread = %+v", none.Artifacts)
+		t.Fatalf("listed = %+v", listed.Artifacts)
 	}
 	for _, bad := range []map[string]any{
 		{"id": "not-an-artifact-id", "name": "findings.md", "upload_id": uploadID},

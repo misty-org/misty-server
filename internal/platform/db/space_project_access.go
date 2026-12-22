@@ -111,7 +111,7 @@ func (db *Database) RequireTaskContentVisible(ctx context.Context, userID, space
 	})
 }
 
-func unassignOutsidersTx(ctx context.Context, tx *sql.Tx, spaceID, projectID string, actor taskActor) error {
+func unassignOutsidersTx(ctx context.Context, tx *sql.Tx, spaceID, projectID string, actorID string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT assignee_user_id FROM space_tasks WHERE project_id=$1 AND assignee_user_id IS NOT NULL`, projectID)
 	if err != nil {
 		return err
@@ -153,17 +153,17 @@ func unassignOutsidersTx(ctx context.Context, tx *sql.Tx, spaceID, projectID str
 		if err := taskRows.Close(); err != nil {
 			return err
 		}
-		raw, _ := json.Marshal(map[string]any{"user_id": "", "agent_id": ""})
+		raw, _ := json.Marshal(map[string]any{"user_id": ""})
 		for _, taskID := range taskIDs {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_activity(space_id,task_id,actor_user_id,actor_agent_id,kind,data)
-				VALUES($1,$2,NULLIF($3,''),$4,'assignee',$5)`, spaceID, taskID, actor.userID, actor.agentID, raw); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_activity(space_id,task_id,actor_user_id,kind,data)
+				VALUES($1,$2,NULLIF($3,''),'assignee',$4)`, spaceID, taskID, actorID, raw); err != nil {
 				return err
 			}
 			task, err := spaceTaskRowForEventTx(ctx, tx, spaceID, taskID)
 			if err != nil {
 				return err
 			}
-			if err := recordTaskEventTx(ctx, tx, spaceID, actor.userID, "task.updated", task); err != nil {
+			if err := recordTaskEventTx(ctx, tx, spaceID, actorID, "task.updated", task); err != nil {
 				return err
 			}
 		}

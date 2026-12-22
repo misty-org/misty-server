@@ -35,6 +35,9 @@ var (
 		"terminal.list": true, "terminal.open": true, "terminal.attach": true,
 		"terminal.input": true, "terminal.resize": true, "terminal.close": true,
 		"folder.list": true, "folder.read": true, "turn.steer": true,
+		"context.handoff.offer": true, "context.handoff.chunk": true, "context.handoff.ack": true,
+		"projection.sync":   true,
+		"environment.apply": true, "remote.turn.start": true, "remote.turn.answer": true,
 	}
 	hostOps = map[string]bool{
 		"status.get": true, "host.subscribe": true, "runs.list": true,
@@ -42,6 +45,10 @@ var (
 		"terminal.list": true, "terminal.open": true, "terminal.attach": true, "terminal.input": true,
 		"terminal.resize": true, "terminal.close": true, "folder.list": true, "folder.read": true,
 		"changes.get": true, "usage.get": true,
+		"context.handoff.offer": true, "context.handoff.chunk": true, "context.handoff.ack": true,
+		"projection.sync": true,
+		"providers.probe": true, "environment.get": true, "environment.apply": true,
+		"remote.turn.start": true, "remote.turn.answer": true,
 	}
 )
 
@@ -124,9 +131,6 @@ func (s *RealtimeService) hostHello(client *RealtimeClient, frame hostFrame) {
 	}
 	on, remote := true, stored.RemoteControl
 	s.routeHost(hostRoute{Kind: hostRoutePresence, User: client.UserID, Device: deviceID, Online: &on, RemoteControl: &remote})
-	if remote {
-		s.announceQueueTargets(client.UserID, deviceID)
-	}
 }
 
 func (s *RealtimeService) refuseHostRequest(client *RealtimeClient, requestID, code string) {
@@ -259,7 +263,7 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 
 func (s *RealtimeService) liveHostConnection(connections []string) string {
 	for _, connection := range connections {
-		if db.AgentConnectionInstance(connection) != s.instanceID {
+		if db.ConnectionInstance(connection) != s.instanceID {
 			return connection
 		}
 		s.Mu.RLock()

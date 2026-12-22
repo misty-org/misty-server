@@ -7,8 +7,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-
-	"github.com/misty-org/misty-server/internal/spaces"
 )
 
 func spaceDirectKey(a, b string) string {
@@ -56,60 +54,12 @@ func addPrivateMemberTx(ctx context.Context, tx *sql.Tx, spaceID, conversationID
 	return err
 }
 
-func (db *Database) createSingleAgentChannel(ctx context.Context, userID, spaceID string, in NewSpaceChannel) (*SpaceConversation, error) {
-	if kind := strings.TrimSpace(in.Kind); kind != "" && kind != ChannelKindAgent {
-		return nil, ErrSpaceInvalid
-	}
-	title, err := normalizeConversationTitle(in.Title)
-	if err != nil {
-		return nil, err
-	}
-	if in.AgentID == "" || len(in.Overwrites) > 0 || strings.TrimSpace(in.PeerUserID) != "" {
-		return nil, ErrSpaceInvalid
-	}
-	var out *SpaceConversation
-	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
-			return err
-		}
-		if !access.base.Has(PermissionChannelsCreateSingle) {
-			return ErrSpaceForbidden
-		}
-		if err := requireAgentChannelAgentTx(ctx, tx, userID, spaceID, in.AgentID); err != nil {
-			return err
-		}
-		id := "space_conversation_" + uuid.NewString()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_conversations(id,space_id,title,created_by_user_id,visible_to_space,audience,kind,agent_id)
-			VALUES($1,$2,$3,$4,FALSE,'single','agent',$5)`, id, spaceID, title, userID, in.AgentID); err != nil {
-			return err
-		}
-		if in.Repository.URL != "" {
-			if err := setChannelRepositoryTx(ctx, tx, id, in.Repository); err != nil {
-				return err
-			}
-		}
-		if err := addPrivateMemberTx(ctx, tx, spaceID, id, userID, in.CategoryID); err != nil {
-			return err
-		}
-		if err := createMainAgentThreadTx(ctx, tx, spaceID, id, userID); err != nil {
-			return err
-		}
-		if err := recordPrivateConversationEventTx(ctx, tx, spaceID, userID, "conversation.created", id); err != nil {
-			return err
-		}
-		out, err = viewedConversationTx(ctx, tx, access, spaceID, id)
-		return err
-	})
-	return out, err
-}
-
 func (db *Database) createOrOpenDirect(ctx context.Context, userID, spaceID string, in NewSpaceChannel) (*SpaceConversation, bool, error) {
 	if kind := strings.TrimSpace(in.Kind); kind != "" && kind != ChannelKindText {
 		return nil, false, ErrSpaceInvalid
 	}
 	peerID := strings.TrimSpace(in.PeerUserID)
-	if peerID == "" || peerID == userID || in.AgentID != "" || len(in.Overwrites) > 0 {
+	if peerID == "" || peerID == userID || len(in.Overwrites) > 0 {
 		return nil, false, ErrSpaceInvalid
 	}
 	key := spaceDirectKey(userID, peerID)
@@ -184,7 +134,7 @@ func viewedConversationTx(ctx context.Context, tx *sql.Tx, access *memberAccess,
 	if err := fillConversationAccessTx(ctx, tx, access, out); err != nil {
 		return nil, err
 	}
-	return out, fillAgentChannelTx(ctx, tx, access.userID, out)
+	return out, nil
 }
 
 func (db *Database) HideSpaceConversation(ctx context.Context, userID, spaceID, conversationID string) error {
@@ -200,92 +150,12 @@ func (db *Database) HideSpaceConversation(ctx context.Context, userID, spaceID, 
 		if err != nil {
 			return err
 		}
-		if audience != ChannelAudienceDirect {
+		if audience != ChannelAudienceDirect && audience != ChannelAudienceGroup {
 			return ErrSpaceInvalid
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE space_conversation_members SET hidden_at=now() WHERE conversation_id=$1 AND user_id=$2`, conversationID, userID)
 		return err
 	})
-}
-
-func (db *Database) MakeSpaceChannelMulti(ctx context.Context, userID, spaceID, conversationID string, overwrites []SpaceConversationOverwrite) (*SpaceConversation, error) {
-	normalized, ok := spaces.NormalizeOverwrites(domainOverwrites(overwrites))
-	if !ok {
-		return nil, ErrSpaceInvalid
-	}
-	var out *SpaceConversation
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := lockSpaceRolesTx(ctx, tx, spaceID); err != nil {
-			return err
-		}
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
-			return err
-		}
-		var audience, creator, title string
-		var agentID, categoryID sql.NullString
-		var member bool
-		err = tx.QueryRowContext(ctx, `SELECT c.audience,COALESCE(c.created_by_user_id,''),c.title,c.agent_id,cm.category_id,cm.user_id IS NOT NULL
-			FROM space_conversations c LEFT JOIN space_conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$3
-			WHERE c.id=$1 AND c.space_id=$2 FOR UPDATE OF c`, conversationID, spaceID, userID).
-			Scan(&audience, &creator, &title, &agentID, &categoryID, &member)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrSpaceNotFound
-		}
-		if err != nil {
-			return err
-		}
-		switch {
-		case audience == ChannelAudienceSpace:
-			return ErrSpaceInvalid
-		case !member || (audience == ChannelAudienceSingle && creator != userID):
-			return ErrSpaceNotFound
-		case audience != ChannelAudienceSingle:
-			return ErrSpaceInvalid
-		case !access.base.Has(PermissionChannelsManage):
-			return ErrSpaceForbidden
-		case !access.owner && !spaces.OverwriteChangesHeld(access.base, nil, normalized):
-			return ErrSpaceForbidden
-		}
-		if err := requireSpaceRoleIDsTx(ctx, tx, spaceID, normalized); err != nil {
-			return err
-		}
-		if err := requireMultiAgentTx(ctx, tx, userID, spaceID, agentID.String); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM space_conversation_overwrites WHERE conversation_id=$1`, conversationID); err != nil {
-			return err
-		}
-		if err := insertConversationOverwritesTx(ctx, tx, conversationID, normalized); err != nil {
-			return err
-		}
-		category, err := channelCategoryOrDefaultTx(ctx, tx, spaceID, categoryID.String)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE space_conversations SET audience='space',visible_to_space=TRUE,category_id=$3,
-			position=(SELECT COALESCE(max(position)+1,0) FROM space_conversations WHERE space_id=$2 AND category_id=$3),updated_at=now()
-			WHERE id=$1 AND space_id=$2`, conversationID, spaceID, category); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE space_conversation_members SET category_id=NULL,position=0,hidden_at=NULL
-			WHERE conversation_id=$1`, conversationID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_conversation_members(conversation_id,user_id)
-			SELECT $1,user_id FROM space_members WHERE space_id=$2 ON CONFLICT DO NOTHING`, conversationID, spaceID); err != nil {
-			return err
-		}
-		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "conversation.created", conversationID, map[string]any{
-			"conversation_id": conversationID, "title": title, "kind": ChannelKindAgent, "audience": ChannelAudienceSpace,
-			"agent_id": agentID.String, "shared": true,
-		}); err != nil {
-			return err
-		}
-		out, err = viewedConversationTx(ctx, tx, access, spaceID, conversationID)
-		return err
-	})
-	return out, err
 }
 
 func idsTx(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
@@ -306,16 +176,6 @@ func idsTx(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string
 }
 
 func dropMemberPrivateChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, userID, actorID string) error {
-	singles, err := idsTx(ctx, tx, `SELECT id FROM space_conversations WHERE space_id=$1 AND audience='single' AND created_by_user_id=$2
-		ORDER BY id FOR UPDATE`, spaceID, userID)
-	if err != nil {
-		return err
-	}
-	for _, id := range singles {
-		if err := deleteConversationTx(ctx, tx, spaceID, actorID, id, []string{userID}); err != nil {
-			return err
-		}
-	}
 	directs, err := idsTx(ctx, tx, `SELECT c.id FROM space_conversations c JOIN space_conversation_members cm
 		ON cm.conversation_id=c.id AND cm.user_id=$2 WHERE c.space_id=$1 AND c.audience='direct' ORDER BY c.id FOR UPDATE OF c`, spaceID, userID)
 	if err != nil {
@@ -338,6 +198,29 @@ func dropMemberPrivateChannelsTx(ctx context.Context, tx *sql.Tx, spaceID, userI
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_conversation_members WHERE conversation_id=$1 AND user_id=$2`, id, userID); err != nil {
 			return err
+		}
+		if err := recordPrivateConversationEventTx(ctx, tx, spaceID, actorID, "conversation.updated", id); err != nil {
+			return err
+		}
+	}
+	groups, err := idsTx(ctx, tx, `SELECT c.id FROM space_conversations c JOIN space_conversation_members cm
+		ON cm.conversation_id=c.id AND cm.user_id=$2 WHERE c.space_id=$1 AND c.audience='group' ORDER BY c.id FOR UPDATE OF c`, spaceID, userID)
+	if err != nil {
+		return err
+	}
+	for _, id := range groups {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM space_conversation_members WHERE conversation_id=$1 AND user_id=$2`, id, userID); err != nil {
+			return err
+		}
+		remaining, err := humanMemberIDsForConversationTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if len(remaining) == 0 {
+			if err := deleteConversationTx(ctx, tx, spaceID, actorID, id, []string{userID}); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := recordPrivateConversationEventTx(ctx, tx, spaceID, actorID, "conversation.updated", id); err != nil {
 			return err
@@ -375,11 +258,4 @@ func recordViewerConversationEventTx(ctx context.Context, tx *sql.Tx, spaceID, a
 		ConversationID: conversationID, SpaceConversation: *conversation, Permissions: conversation.Permissions, ViewerUserID: viewerID,
 	})
 	return err
-}
-
-func privateViewer(audience, userID string) string {
-	if rolesApply(audience) {
-		return ""
-	}
-	return userID
 }

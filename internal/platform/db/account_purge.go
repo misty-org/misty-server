@@ -6,14 +6,6 @@ import (
 )
 
 var accountPurgeTables = []struct{ Table, Column string }{
-	{"personal_library_grants", "recipient_id"},
-	{"library_copy_operations", "actor_id"},
-	{"personal_artifacts", "owner_id"},
-	{"global_chat_members", "user_id"},
-	{"friendships", "low_id"},
-	{"friendships", "high_id"},
-	{"global_reactions", "user_id"},
-	{"personal_agent_identities", "owner_id"},
 	{"sessions", "user_id"},
 	{"device_sign_in_requests", "approved_user_id"},
 	{"email_verification_tokens", "user_id"},
@@ -41,7 +33,6 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"space_join_requests", "user_id"},
 	{"space_join_requests", "invited_by_user_id"},
 	{"project_members", "user_id"},
-	{"space_agent_thread_reads", "user_id"},
 	{"account_sign_in_keys", "user_id"},
 	{"account_call_sessions", "user_id"},
 }
@@ -70,8 +61,6 @@ var accountPurgeKept = map[string]string{
 	"library_legal_holds.created_by_user_id":     "holds on those Spaces",
 	"space_events.actor_user_id":                 "activity in those Spaces, kept seven days",
 	"space_library_audit_events.actor_user_id":   "the Library audit trail of those Spaces",
-	"global_messages.sender_user_id":             "shared message history",
-	"space_agents.owner_user_id":                 "the agent's name in those Spaces",
 	"space_integrations.created_by":              "integrations made in those Spaces",
 	"space_projects.created_by_user_id":          "projects in those Spaces",
 	"space_tasks.created_by_user_id":             "tasks in those Spaces",
@@ -106,17 +95,7 @@ func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE space_agents SET updated_by_user_id=NULLIF(updated_by_user_id,$1),owner_user_id=NULLIF(owner_user_id,$1) WHERE updated_by_user_id=$1 OR owner_user_id=$1`, userID); err != nil {
-		return err
-	}
 	for _, target := range accountPurgeTables {
-		if target.Table == "personal_library_grants" {
-			// Include expired recipient rows hidden from ordinary service reads.
-			if err := retireLibraryGrantsTx(ctx, tx, userID, nil); err != nil {
-				return err
-			}
-			continue
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+target.Table+` WHERE `+target.Column+`=$1`, userID); err != nil {
 			return err
 		}

@@ -68,7 +68,6 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"POST /auth/confirm-email":                               {Limit: 20, Window: time.Minute},
 			"POST /auth/confirm-email/sign-in":                       {Limit: 20, Window: time.Minute},
 			"POST /setup-keys/redeem":                                {Limit: 20, Window: time.Minute},
-			"GET /operator/v1/agent-runs/health":                     {Limit: 30, Window: time.Minute},
 			"GET /operator/v1/accounts":                              {Limit: 600, Window: time.Minute},
 			"POST /operator/v1/accounts":                             {Limit: 600, Window: time.Minute},
 			"GET /operator/v1/accounts/{id}":                         {Limit: 600, Window: time.Minute},
@@ -91,30 +90,7 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"GET /spaces/{spaceID}/members/{id}/avatar":              {Limit: avatarReadLimit, Window: time.Minute},
 			"POST /me/export":                                        {Limit: 3, Window: time.Hour},
 			"POST /me/deletion":                                      {Limit: 3, Window: time.Hour},
-			"POST /spaces/{spaceID}/core/voice-token":                {Limit: 12, Window: time.Minute},
 			"POST /spaces/{spaceID}/dictation/token":                 {Limit: 24, Window: time.Minute},
-			"POST /webhooks/{webhookID}":                             {Limit: 60, Window: time.Minute},
-			"GET /guest":                                             {Limit: 30, Window: time.Minute},
-			"GET /public/p/{slug}":                                   {Limit: 60, Window: time.Minute},
-			"POST /guest/session":                                    {Limit: 40, Window: time.Minute},
-			"GET /guest/threads/{token}":                             {Limit: 30, Window: time.Minute},
-			"POST /guest/threads/{token}":                            {Limit: 10, Window: time.Minute},
-			"POST /spaces/{spaceID}/artifacts/{artifactID}/publications": {
-				Limit: 20, Window: time.Minute,
-			},
-			"DELETE /spaces/{spaceID}/artifacts/{artifactID}/publications/{slug}": {
-				Limit: 30, Window: time.Minute,
-			},
-			"GET /oauth/authorize":                                   {Limit: 20, Window: time.Minute},
-			"POST /oauth/finish":                                     {Limit: 30, Window: time.Minute},
-			"POST /me/mcp/review":                                    {Limit: 20, Window: time.Minute},
-			"POST /oauth/register":                                   {Limit: 10, Window: time.Minute},
-			"POST /oauth/token":                                      {Limit: 30, Window: time.Minute},
-			"GET /oauth/providers":                                   {Limit: 60, Window: time.Minute},
-			"GET /oauth/providers/{provider}/start":                  {Limit: 20, Window: time.Minute},
-			"GET /oauth/providers/{provider}/callback":               {Limit: 30, Window: time.Minute},
-			"POST /oauth/providers/{provider}/exchange":              {Limit: 30, Window: time.Minute},
-			"POST /oauth/providers/{provider}/refresh":               {Limit: 30, Window: time.Minute},
 			"POST /spaces/{spaceID}/invitations":                     {Limit: 10, Window: time.Minute},
 			"POST /spaces/{spaceID}/notes/{id}/collaboration-ticket": {Limit: collaborationTicketLimit, Window: time.Minute},
 			"POST /spaces/{spaceID}/apps/{id}/rooms/{id}/collaboration-ticket": {
@@ -130,8 +106,6 @@ func NewAPIRateLimiter() *APIRateLimiter {
 		Limiters: make(map[string]*SlidingWindowLimiter),
 	}
 	addSignInRoutePolicies(limiter.RoutePolicies)
-	addAgentThreadRoutePolicies(limiter.RoutePolicies)
-	addGlobalChatPolicies(limiter.RoutePolicies)
 	return limiter
 }
 

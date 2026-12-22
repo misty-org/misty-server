@@ -89,20 +89,6 @@ func TestSpaceLevelsRiseWithMembersBoosts(t *testing.T) {
 		t.Fatal("an outsider read the Space's boosts")
 	}
 
-	// The protected main channel already occupies one of these two agent slots.
-	if got := count(t, database, `SELECT count(*) FROM space_agents WHERE space_id=$1 AND origin='orchestrator'`, space.ID); got != 1 {
-		t.Fatalf("main agents = %d", got)
-	}
-	if _, err := addTestSpaceAgent(ctx, database, owner.ID, space.ID, "agent-a", "a"); err != nil {
-		t.Fatalf("second agent = %v", err)
-	}
-	if _, err := addTestSpaceAgent(ctx, database, owner.ID, space.ID, "agent-a", "renamed"); err != nil {
-		t.Fatalf("rename = %v", err)
-	}
-	if _, err := addTestSpaceAgent(ctx, database, owner.ID, space.ID, "agent-c", "c"); !errors.Is(err, ErrSpaceAgentLimit) {
-		t.Fatalf("third agent = %v", err)
-	}
-
 	upload := func(size int64) error {
 		key := strings.Repeat("a", 64)
 		_, err := database.CreateLibraryUpload(ctx, friend.ID, space.ID, "attachment", "f.bin", "application/octet-stream", size,
@@ -142,9 +128,6 @@ func TestSpaceLevelsRiseWithMembersBoosts(t *testing.T) {
 	if err != nil || len(members) != 2 {
 		t.Fatalf("members after lapse = %d %v", len(members), err)
 	}
-	if _, err := addTestSpaceAgent(ctx, database, owner.ID, space.ID, "agent-d", "d"); !errors.Is(err, ErrSpaceAgentLimit) {
-		t.Fatalf("agent after lapse = %v", err)
-	}
 	if err := database.SetSpaceBoosts(ctx, "space_missing", owner.ID, 1); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("missing Space = %v", err)
 	}
@@ -165,10 +148,5 @@ func TestWithoutSpaceLevelsEverySpaceIsUnlimited(t *testing.T) {
 	state, err := database.SpaceBoosts(ctx, owner.ID, space.ID)
 	if err != nil || state.Enabled || state.Level != nil {
 		t.Fatalf("self-hosted = %+v %v", state, err)
-	}
-	for i := 0; i < 5; i++ {
-		if _, err := addTestSpaceAgent(ctx, database, owner.ID, space.ID, "agent-"+string(rune('a'+i)), "agent"); err != nil {
-			t.Fatalf("agent %d = %v", i, err)
-		}
 	}
 }

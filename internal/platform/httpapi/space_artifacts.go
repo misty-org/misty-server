@@ -144,7 +144,7 @@ func (s *SpaceArtifactService) ListArtifacts() http.HandlerFunc {
 			return
 		}
 		query := r.URL.Query()
-		filter := db.ArtifactFilter{AgentID: query.Get("agent_id"), ThreadID: query.Get("thread_id"),
+		filter := db.ArtifactFilter{
 			Cursor: query.Get("cursor")}
 		if raw := query.Get("limit"); raw != "" {
 			limit, err := strconv.Atoi(raw)
@@ -192,8 +192,6 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 			MIME     string `json:"mime"`
 			Path     string `json:"path"`
 			UploadID string `json:"upload_id"`
-			AgentID  string `json:"agent_id"`
-			ThreadID string `json:"thread_id"`
 		}
 		if decodeJSONUpTo(w, r, &body, maxArtifactBodyBytes) != nil {
 			return
@@ -203,7 +201,7 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 		s.landArtifactUpload(r, userID, spaceID, uploadID)
 		result, err := s.database.CreateArtifact(r.Context(), db.ArtifactCreateInput{
 			UserID: userID, SpaceID: spaceID, ID: strings.TrimSpace(body.ID), Name: body.Name, MIME: body.MIME, Path: body.Path,
-			UploadID: uploadID, AgentID: body.AgentID, ThreadID: body.ThreadID,
+			UploadID: uploadID,
 		})
 		if err != nil {
 			writeArtifactError(w, err)
@@ -266,8 +264,6 @@ func (s *SpaceArtifactService) AddArtifactVersion() http.HandlerFunc {
 		var body struct {
 			UploadID string `json:"upload_id"`
 			Version  int64  `json:"version"`
-			AgentID  string `json:"agent_id"`
-			ThreadID string `json:"thread_id"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
@@ -277,7 +273,7 @@ func (s *SpaceArtifactService) AddArtifactVersion() http.HandlerFunc {
 		s.landArtifactUpload(r, userID, spaceID, uploadID)
 		result, err := s.database.AddArtifactVersion(r.Context(), db.ArtifactVersionInput{
 			UserID: userID, SpaceID: spaceID, ArtifactID: chi.URLParam(r, "artifactID"), UploadID: uploadID,
-			Version: body.Version, AgentID: body.AgentID, ThreadID: body.ThreadID,
+			Version: body.Version,
 		})
 		if err != nil {
 			writeArtifactError(w, err)

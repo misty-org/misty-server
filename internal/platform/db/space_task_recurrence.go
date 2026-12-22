@@ -105,7 +105,7 @@ func nextOccurrence(rule taskRecurrence, from time.Time) time.Time {
 	}
 }
 
-func repeatTaskTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actor taskActor) error {
+func repeatTaskTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actorID string) error {
 	var raw []byte
 	var projectID, startOn, dueOn, key string
 	var number int64
@@ -161,9 +161,9 @@ func repeatTaskTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actor
 	}
 	id := "space_task_" + uuid.NewString()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_tasks(id,space_id,project_id,number,title,description,status,priority,rank,
-			assignee_user_id,assignee_agent_id,start_on,due_on,parent_task_id,created_by_user_id,created_by_agent_id,recurrence,column_id)
-		SELECT $1,space_id,project_id,$2,title,description,'todo',priority,$3,assignee_user_id,assignee_agent_id,NULLIF($4,'')::date,NULLIF($5,'')::date,parent_task_id,
-			created_by_user_id,created_by_agent_id,recurrence,
+			assignee_user_id,start_on,due_on,parent_task_id,created_by_user_id,recurrence,column_id)
+		SELECT $1,space_id,project_id,$2,title,description,'todo',priority,$3,assignee_user_id,NULLIF($4,'')::date,NULLIF($5,'')::date,parent_task_id,
+			created_by_user_id,recurrence,
 			(SELECT c.id FROM space_project_columns c WHERE c.project_id=space_tasks.project_id AND c.kind='todo' ORDER BY c.position,c.id LIMIT 1)
 		FROM space_tasks WHERE id=$6`, id, number2, rank, nextStart, nextDue, taskID); err != nil {
 		return err
@@ -180,12 +180,12 @@ func repeatTaskTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actor
 	if err := fillRequiredFieldsTx(ctx, tx, projectID, []string{id}); err != nil {
 		return err
 	}
-	if err := recordTaskActivityTx(ctx, tx, spaceID, id, actor, "created", map[string]any{"repeats": key + "-" + strconv.FormatInt(number, 10)}); err != nil {
+	if err := recordTaskActivityTx(ctx, tx, spaceID, id, actorID, "created", map[string]any{"repeats": key + "-" + strconv.FormatInt(number, 10)}); err != nil {
 		return err
 	}
-	made, err := spaceTaskTx(ctx, tx, &memberAccess{}, actor.userID, spaceID, id)
+	made, err := spaceTaskTx(ctx, tx, &memberAccess{}, actorID, spaceID, id)
 	if err != nil {
 		return err
 	}
-	return recordTaskEventTx(ctx, tx, spaceID, actor.userID, "task.created", made)
+	return recordTaskEventTx(ctx, tx, spaceID, actorID, "task.created", made)
 }

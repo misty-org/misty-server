@@ -87,16 +87,13 @@ func (s *RealtimeService) setVoice(client *RealtimeClient, msg voiceMessage) {
 		}
 	}
 	s.Mu.Lock()
-	previousSpace, previousChannel := client.voiceSpaceID, client.voiceChannelID
+	previousSpace := client.voiceSpaceID
 	if channelID == "" {
 		client.voiceSpaceID, client.voiceChannelID = "", ""
 	} else {
 		client.voiceSpaceID, client.voiceChannelID = msg.SpaceID, channelID
 	}
 	s.Mu.Unlock()
-	if previousSpace != msg.SpaceID || previousChannel != channelID {
-		s.coreVoiceLeftChannel(client.ConnectionID, previousSpace, previousChannel)
-	}
 	if previousSpace != "" && previousSpace != msg.SpaceID {
 		go s.broadcastVoice(previousSpace, client.UserID)
 	}
@@ -106,12 +103,10 @@ func (s *RealtimeService) setVoice(client *RealtimeClient, msg voiceMessage) {
 }
 
 func (s *RealtimeService) leaveVoice(client *RealtimeClient) {
-	s.releaseCoreVoiceForConnection(client.ConnectionID)
 	s.Mu.Lock()
-	spaceID, channelID := client.voiceSpaceID, client.voiceChannelID
+	spaceID := client.voiceSpaceID
 	client.voiceSpaceID, client.voiceChannelID = "", ""
 	s.Mu.Unlock()
-	s.coreVoiceLeftChannel(client.ConnectionID, spaceID, channelID)
 	if spaceID != "" && s.database != nil {
 		go s.broadcastVoice(spaceID, client.UserID)
 	}

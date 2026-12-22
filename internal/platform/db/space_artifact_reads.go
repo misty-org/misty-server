@@ -18,18 +18,6 @@ func (db *Database) Artifacts(ctx context.Context, userID, spaceID string, filte
 	}
 	query := artifactSelect + ` WHERE a.space_id=$1`
 	args := []any{spaceID}
-	for _, tag := range []struct{ column, value string }{
-		{"a.agent_id", filter.AgentID}, {"a.thread_id", filter.ThreadID},
-	} {
-		if tag.value == "" {
-			continue
-		}
-		if !validArtifactTag(tag.value, maxArtifactTagBytes) {
-			return nil, ErrLibraryInvalid
-		}
-		args = append(args, tag.value)
-		query += fmt.Sprintf(` AND %s=$%d`, tag.column, len(args))
-	}
 	if filter.Cursor != "" {
 		at, id, err := decodeArtifactCursor(filter.Cursor)
 		if err != nil {

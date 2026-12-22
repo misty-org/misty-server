@@ -11,21 +11,6 @@ import (
 )
 
 func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID, threadRootID, clientNonce string) (*SpaceMessage, []string, error) {
-	return db.createSpaceMessageWithSender(ctx, userID, spaceID, conversationID, "", content, artifactIDs, attachmentIDs, replyToMessageID, threadRootID, clientNonce)
-}
-
-// CreateBadgedAgentMessage posts a Space/channel message authored by an agent
-// owned by userID, governed strictly by userID's existing Space/channel write
-// permissions and verified via space_agents.owner_user_id == userID.
-func (db *Database) CreateBadgedAgentMessage(ctx context.Context, userID, spaceID, conversationID, agentID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID, threadRootID, clientNonce string) (*SpaceMessage, []string, error) {
-	agentID = strings.TrimSpace(agentID)
-	if agentID == "" {
-		return nil, nil, ErrSpaceInvalid
-	}
-	return db.createSpaceMessageWithSender(ctx, userID, spaceID, conversationID, agentID, content, artifactIDs, attachmentIDs, replyToMessageID, threadRootID, clientNonce)
-}
-
-func (db *Database) createSpaceMessageWithSender(ctx context.Context, userID, spaceID, conversationID, agentID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID, threadRootID, clientNonce string) (*SpaceMessage, []string, error) {
 	artifactIDs = uniqueSpaceIDs(artifactIDs)
 	if err := validateMessageWithReferences(content, len(artifactIDs)+len(attachmentIDs)); err != nil {
 		return nil, nil, err
@@ -44,7 +29,7 @@ func (db *Database) createSpaceMessageWithSender(ctx context.Context, userID, sp
 		if conversationID != "" {
 			if audience, err := conversationAudienceTx(ctx, tx, conversationID); err != nil {
 				return err
-			} else if audience == ChannelAudienceDirect {
+			} else if audience == ChannelAudienceDirect || audience == ChannelAudienceGroup {
 				if err := unhideDirectTx(ctx, tx, conversationID); err != nil {
 					return err
 				}
@@ -119,35 +104,10 @@ func (db *Database) createSpaceMessageWithSender(ctx context.Context, userID, sp
 					return ErrSpaceInvalid
 				}
 			}
-			if span.AgentID != "" {
-				if err := requireAgentMentionTx(ctx, tx, userID, spaceID, span.AgentID); err != nil {
-					return err
-				}
-				agentMentions = append(agentMentions, span.AgentID)
-			}
 		}
 		raw, _ := json.Marshal(content)
-		var agentAuthor *MessageAgentAuthor
-		var agentAuthorRaw any
-		senderKind := "person"
-		var senderAgentArg any
-		if agentID != "" {
-			var err error
-			agentAuthor, err = agentAuthorTx(ctx, tx, userID, spaceID, agentID)
-			if err != nil {
-				return err
-			}
-			encoded, err := json.Marshal(agentAuthor)
-			if err != nil {
-				return err
-			}
-			agentAuthorRaw = encoded
-			senderKind = "agent"
-			senderAgentArg = agentAuthor.AgentID
-			out.Agent = agentAuthor
-		}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO space_messages(id,space_id,conversation_id,sender_user_id,sender_kind,sender_agent_id,content,artifact_ids,reply_to_message_id,thread_root_id,expires_at,client_nonce,agent_author)
-			VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,NULLIF($9,''),NULLIF($11,''),NULL,NULLIF($10,''),$12) RETURNING seq,created_at`, out.ID, spaceID, conversationID, userID, senderKind, senderAgentArg, raw, pqStringArray(artifactIDs), replyToMessageID, clientNonce, threadRootID, agentAuthorRaw).Scan(&out.Seq, &out.CreatedAt); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO space_messages(id,space_id,conversation_id,sender_user_id,content,artifact_ids,reply_to_message_id,thread_root_id,expires_at,client_nonce)
+			VALUES($1,$2,NULLIF($3,''),$4,$5,$6,NULLIF($7,''),NULLIF($9,''),NULL,NULLIF($8,'')) RETURNING seq,created_at`, out.ID, spaceID, conversationID, userID, raw, pqStringArray(artifactIDs), replyToMessageID, clientNonce, threadRootID).Scan(&out.Seq, &out.CreatedAt); err != nil {
 			return err
 		}
 		if conversationID != "" {
@@ -175,11 +135,7 @@ func (db *Database) createSpaceMessageWithSender(ctx context.Context, userID, sp
 		if err := tx.QueryRowContext(ctx, `SELECT username,avatar_version,avatar_decoration FROM users WHERE id=$1`, userID).Scan(&out.SenderName, &out.SenderAvatarVersion, &out.SenderAvatarDecoration); err != nil {
 			return err
 		}
-		if agentAuthor != nil {
-			markAgentSender(out)
-		} else {
-			out.Sender = SpaceMessageSender{Kind: "person", UserID: userID, DisplayName: out.SenderName, AvatarVersion: out.SenderAvatarVersion, AvatarDecoration: out.SenderAvatarDecoration}
-		}
+		out.Sender = SpaceMessageSender{Kind: "person", UserID: userID, DisplayName: out.SenderName, AvatarVersion: out.SenderAvatarVersion, AvatarDecoration: out.SenderAvatarDecoration}
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "message.created", out.ID, out); err != nil {
 			return err
 		}
@@ -226,32 +182,17 @@ func pqStringArray(values []string) string {
 }
 
 func scanSpaceMessage(scanner interface{ Scan(...any) error }, out *SpaceMessage) error {
-	var raw, agent []byte
+	var raw []byte
 	var files string
-	if err := scanner.Scan(&out.Seq, &out.ID, &out.SpaceID, &out.ConversationID, &out.SenderUserID, &out.SenderName, &out.SenderAvatarVersion, &out.SenderAvatarDecoration, &raw, &files, &out.EditedAt, &out.CreatedAt, &out.ReplyToMessageID, &out.ThreadRootID, &agent, &out.SenderKind, &out.SenderAgentID); err != nil {
+	if err := scanner.Scan(&out.Seq, &out.ID, &out.SpaceID, &out.ConversationID, &out.SenderUserID, &out.SenderName, &out.SenderAvatarVersion, &out.SenderAvatarDecoration, &raw, &files, &out.EditedAt, &out.CreatedAt, &out.ReplyToMessageID, &out.ThreadRootID); err != nil {
 		return err
 	}
-	return decodeScannedSpaceMessage(out, raw, files, agent)
+	return decodeScannedSpaceMessage(out, raw, files)
 }
 
-func decodeScannedSpaceMessage(out *SpaceMessage, raw []byte, artifactIDs string, agent []byte) error {
-	if out.SenderKind == "" {
-		out.SenderKind = "person"
-	}
+func decodeScannedSpaceMessage(out *SpaceMessage, raw []byte, artifactIDs string) error {
+	out.SenderKind = "person"
 	out.Sender = SpaceMessageSender{Kind: out.SenderKind, UserID: out.SenderUserID, DisplayName: out.SenderName, AvatarVersion: out.SenderAvatarVersion, AvatarDecoration: out.SenderAvatarDecoration}
-	if len(agent) > 0 && string(agent) != "null" {
-		author := &MessageAgentAuthor{}
-		if err := json.Unmarshal(agent, author); err != nil {
-			return err
-		}
-		if author.Steps == nil {
-			author.Steps = []string{}
-		}
-		out.Agent = author
-		markAgentSender(out)
-	} else if out.SenderKind == "agent" {
-		markAgentSender(out)
-	}
 	if err := json.Unmarshal(raw, &out.Content); err != nil {
 		return err
 	}
@@ -268,7 +209,7 @@ func parsePGTextArray(raw string) []string {
 	return strings.Split(strings.TrimSuffix(strings.TrimPrefix(raw, "{"), "}"), ",")
 }
 
-const spaceMessageColumns = `m.seq,m.id,m.space_id,COALESCE(m.conversation_id,''),m.sender_user_id,COALESCE(u.username,'System'),COALESCE(u.avatar_version,0),COALESCE(u.avatar_decoration,'{}'::jsonb),m.content,m.artifact_ids::text,m.edited_at,m.created_at,COALESCE(m.reply_to_message_id,''),COALESCE(m.thread_root_id,''),m.agent_author,m.sender_kind,COALESCE(m.sender_agent_id,'')`
+const spaceMessageColumns = `m.seq,m.id,m.space_id,COALESCE(m.conversation_id,''),m.sender_user_id,COALESCE(u.username,'System'),COALESCE(u.avatar_version,0),COALESCE(u.avatar_decoration,'{}'::jsonb),m.content,m.artifact_ids::text,m.edited_at,m.created_at,COALESCE(m.reply_to_message_id,''),COALESCE(m.thread_root_id,'')`
 
 func (db *Database) SpaceMessages(ctx context.Context, userID, spaceID string, before int64, limit int) ([]SpaceMessage, error) {
 	if limit < 1 || limit > 100 {

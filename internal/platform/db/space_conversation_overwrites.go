@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 
 	"github.com/lib/pq"
 	"github.com/misty-org/misty-server/internal/spaces"
@@ -62,15 +61,6 @@ func insertConversationOverwritesTx(ctx context.Context, tx *sql.Tx, conversatio
 	return nil
 }
 
-func deniesEveryoneReading(everyoneRoleID string, overwrites []spaces.Overwrite) bool {
-	for _, overwrite := range overwrites {
-		if overwrite.RoleID == everyoneRoleID && slices.Contains(overwrite.Deny, PermissionMessagesRead) {
-			return true
-		}
-	}
-	return false
-}
-
 func requireSpaceRoleIDsTx(ctx context.Context, tx *sql.Tx, spaceID string, overwrites []spaces.Overwrite) error {
 	for _, overwrite := range overwrites {
 		var exists bool
@@ -91,7 +81,7 @@ func requireSpaceRoleIDsTx(ctx context.Context, tx *sql.Tx, spaceID string, over
 func fillConversationAccessTx(ctx context.Context, tx *sql.Tx, access *memberAccess, conversation *SpaceConversation) error {
 	conversation.Overwrites = []SpaceConversationOverwrite{}
 	if !rolesApply(conversation.Audience) {
-		permissions, err := privatePermissionsTx(ctx, tx, access, conversation.ID, conversation.Audience, conversation.CreatedByUserID, conversation.LeftAt != nil)
+		permissions, err := privatePermissionsTx(ctx, tx, access, conversation.ID, conversation.Audience, conversation.LeftAt != nil)
 		if err != nil {
 			return err
 		}
@@ -131,9 +121,6 @@ func loadSpaceConversationForTx(ctx context.Context, tx *sql.Tx, spaceID, conver
 		if out.Overwrites, err = conversationOverwritesTx(ctx, tx, conversationID); err != nil {
 			return nil, err
 		}
-	}
-	if err := fillAgentChannelTx(ctx, tx, "", out); err != nil {
-		return nil, err
 	}
 	return out, nil
 }
@@ -181,11 +168,6 @@ func (db *Database) SetSpaceConversationOverwrites(ctx context.Context, userID, 
 			}
 			return err
 		}
-		if main, err := mainChannelTx(ctx, tx, conversationID); err != nil {
-			return err
-		} else if main && deniesEveryoneReading(access.everyoneRoleID, normalized) {
-			return ErrSpaceForbidden
-		}
 		if err := requireSpaceRoleIDsTx(ctx, tx, spaceID, normalized); err != nil {
 			return err
 		}
@@ -221,7 +203,7 @@ func (db *Database) SetSpaceConversationOverwrites(ctx context.Context, userID, 
 		if err := fillConversationAccessTx(ctx, tx, access, out); err != nil {
 			return err
 		}
-		return fillAgentChannelTx(ctx, tx, userID, out)
+		return nil
 	})
 	if err != nil {
 		return nil, err

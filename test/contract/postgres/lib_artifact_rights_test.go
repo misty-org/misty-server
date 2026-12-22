@@ -3,7 +3,6 @@ package db
 import (
 	"encoding/base64"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -176,9 +175,6 @@ func TestLibArtifactInputsAreValidatedBeforeWriting(t *testing.T) {
 	}
 	for _, bad := range []ArtifactVersionInput{
 		{ArtifactID: made.ID},
-		{ArtifactID: made.ID, UploadID: upload, ThreadID: "thread\x07"},
-		{ArtifactID: made.ID, UploadID: upload, AgentID: "nobody-here"},
-		{ArtifactID: made.ID, UploadID: upload, AgentID: strings.Repeat("a", 200)},
 	} {
 		bad.UserID, bad.SpaceID, bad.Version = f.crew.ID, f.space.ID, 2
 		if _, err := f.database.AddArtifactVersion(f.ctx, bad); !errors.Is(err, ErrLibraryInvalid) {
@@ -186,8 +182,6 @@ func TestLibArtifactInputsAreValidatedBeforeWriting(t *testing.T) {
 		}
 	}
 	for _, bad := range []ArtifactCreateInput{
-		{AgentID: "agent\x01"},
-		{ThreadID: "a\x00b"},
 		{MIME: "not a type"},
 		{Path: strings.Repeat("p", 4097)},
 	} {
@@ -207,56 +201,4 @@ func TestLibArtifactInputsAreValidatedBeforeWriting(t *testing.T) {
 	if message := (ArtifactStaleError{Revision: 7}).Error(); !strings.Contains(message, "7") {
 		t.Fatalf("stale error = %q, want the revision", message)
 	}
-}
-
-func TestLibArtifactsKeepTheAgentThatMadeThem(t *testing.T) {
-	f := newArtifactsFixture(t, "lib-tags")
-	agent, err := addTestSpaceAgent(f.ctx, f.database, f.crew.ID, f.space.ID, "agent-lib-writer", "Writer")
-	if err != nil {
-		t.Fatal(err)
-	}
-	made, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.crew.ID, SpaceID: f.space.ID, ID: newArtifactID(),
-		Name: "brief.md", AgentID: agent.AgentID, ThreadID: "thread-a", UploadID: f.landedUpload(t, f.crew.ID, "brief")})
-	if err != nil || made.Artifact.AgentID != agent.AgentID {
-		t.Fatalf("CreateArtifact() = %+v, %v", made, err)
-	}
-	f.create(t, f.crew.ID, "loose.md", "loose")
-	next, err := f.database.AddArtifactVersion(f.ctx, ArtifactVersionInput{UserID: f.rest.ID, SpaceID: f.space.ID, ArtifactID: made.Artifact.ID,
-		Version: 2, AgentID: agent.AgentID, ThreadID: "thread-b", UploadID: f.landedUpload(t, f.rest.ID, "brief two")})
-	if err != nil || next.Artifact.CurrentVersion != 2 {
-		t.Fatalf("AddArtifactVersion() = %+v, %v", next, err)
-	}
-	if versions := f.versions(t, made.Artifact.ID); versions[0].SavedByAgentID != agent.AgentID || versions[0].SavedByUserID != f.rest.ID {
-		t.Fatalf("newest version = %+v", versions[0])
-	}
-	for _, filter := range []ArtifactFilter{{AgentID: agent.AgentID}} {
-		page, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, filter)
-		if err != nil || len(page.Artifacts) != 1 || page.Artifacts[0].ID != made.Artifact.ID {
-			t.Fatalf("Artifacts(%+v) = %+v, %v", filter, page, err)
-		}
-	}
-	other := createTestSpace(t, f.database, f.ctx, f.stranger.ID, "Elsewhere")
-	if _, err := f.database.CreateArtifact(f.ctx, ArtifactCreateInput{UserID: f.stranger.ID, SpaceID: other.ID, ID: newArtifactID(),
-		Name: "x.md", AgentID: agent.AgentID, UploadID: "upload_none"}); !errors.Is(err, ErrLibraryInvalid) {
-		t.Fatalf("tagging another Space's agent = %v", err)
-	}
-	ids := []string{}
-	for _, found := range f.libAll(t, f.crew.ID) {
-		ids = append(ids, found.ID)
-	}
-	if !slices.Contains(ids, made.Artifact.ID) || len(ids) != 2 {
-		t.Fatalf("all artifacts = %v", ids)
-	}
-	if got := f.libAll(t, f.owner.ID); len(got) != 2 {
-		t.Fatalf("another Space member sees %d artifacts, want 2", len(got))
-	}
-}
-
-func (f artifactsFixture) libAll(t *testing.T, userID string) []Artifact {
-	t.Helper()
-	page, err := f.database.Artifacts(f.ctx, userID, f.space.ID, ArtifactFilter{Limit: MaxArtifactPage})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return page.Artifacts
 }

@@ -66,7 +66,6 @@ type AccountPortableExport struct {
 	Journal       []AccountExportJournal `json:"journal"`
 	Assets        []AccountExportAsset   `json:"assets"`
 	Messages      []AccountExportMessage `json:"authored_messages"`
-	Agents        []AccountExportAgent   `json:"agents"`
 	Connections   []map[string]any       `json:"cloud_connections"`
 }
 
@@ -80,7 +79,6 @@ func (db *Database) AccountPortableExport(
 		Journal:       []AccountExportJournal{},
 		Assets:        []AccountExportAsset{},
 		Messages:      []AccountExportMessage{},
-		Agents:        []AccountExportAgent{},
 		Connections:   []map[string]any{},
 	}
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
@@ -100,9 +98,6 @@ func (db *Database) AccountPortableExport(
 			return err
 		}
 		if err := loadExportMessages(ctx, tx, userID, out); err != nil {
-			return err
-		}
-		if err := appendAccountAgentExport(ctx, tx, userID, out); err != nil {
 			return err
 		}
 		return loadExportConnections(ctx, tx, userID, out)

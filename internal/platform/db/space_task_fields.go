@@ -12,18 +12,18 @@ import (
 )
 
 type taskRow struct {
-	projectID, title, description, status, priority, assigneeUser, assigneeAgent, startOn, dueOn, parent string
+	projectID, title, description, status, priority, assigneeUser, startOn, dueOn, parent string
 }
 
 func taskRowTx(ctx context.Context, tx *sql.Tx, taskID string) (taskRow, error) {
 	var row taskRow
-	err := tx.QueryRowContext(ctx, `SELECT project_id,title,description,status,priority,COALESCE(assignee_user_id,''),assignee_agent_id,
+	err := tx.QueryRowContext(ctx, `SELECT project_id,title,description,status,priority,COALESCE(assignee_user_id,''),
 		COALESCE(to_char(start_on,'YYYY-MM-DD'),''),COALESCE(to_char(due_on,'YYYY-MM-DD'),''),COALESCE(parent_task_id,'') FROM space_tasks WHERE id=$1`, taskID).Scan(
-		&row.projectID, &row.title, &row.description, &row.status, &row.priority, &row.assigneeUser, &row.assigneeAgent, &row.startOn, &row.dueOn, &row.parent)
+		&row.projectID, &row.title, &row.description, &row.status, &row.priority, &row.assigneeUser, &row.startOn, &row.dueOn, &row.parent)
 	return row, err
 }
 
-func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actor taskActor, input SpaceTaskInput, record bool) error {
+func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actorID string, input SpaceTaskInput, record bool) error {
 	before, err := taskRowTx(ctx, tx, taskID)
 	if err != nil {
 		return err
@@ -32,7 +32,7 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 		if !record {
 			return nil
 		}
-		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actor, kind, data)
+		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, kind, data)
 	}
 	set := func(query string, args ...any) error {
 		_, err := tx.ExecContext(ctx, `UPDATE space_tasks SET `+query+` WHERE id=$1`, append([]any{taskID}, args...)...)
@@ -116,7 +116,7 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 			return err
 		}
 		if status == "done" {
-			if err := repeatTaskTx(ctx, tx, spaceID, taskID, actor); err != nil {
+			if err := repeatTaskTx(ctx, tx, spaceID, taskID, actorID); err != nil {
 				return err
 			}
 		}
@@ -135,17 +135,8 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 			return err
 		}
 	}
-	if err := applyTaskAssigneeTx(ctx, tx, spaceID, actor, input, before, set, note); err != nil {
+	if err := applyTaskAssigneeTx(ctx, tx, spaceID, input, before, set, note); err != nil {
 		return err
-	}
-	if input.AgentThreadID != nil {
-		thread := strings.TrimSpace(*input.AgentThreadID)
-		if len(thread) > 200 {
-			return ErrSpaceInvalid
-		}
-		if err := set(`agent_thread_id=$2`, thread); err != nil {
-			return err
-		}
 	}
 	start, due := before.startOn, before.dueOn
 	if input.StartOn != nil {
@@ -217,22 +208,13 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 	return nil
 }
 
-func applyTaskAssigneeTx(ctx context.Context, tx *sql.Tx, spaceID string, actor taskActor, input SpaceTaskInput, before taskRow,
+func applyTaskAssigneeTx(ctx context.Context, tx *sql.Tx, spaceID string, input SpaceTaskInput, before taskRow,
 	set func(string, ...any) error, note func(string, map[string]any) error) error {
-	if input.AssigneeUserID == nil && input.AssigneeAgentID == nil {
+	if input.AssigneeUserID == nil {
 		return nil
 	}
-	user, agent := "", ""
-	if input.AssigneeUserID != nil {
-		user = strings.TrimSpace(*input.AssigneeUserID)
-	}
-	if input.AssigneeAgentID != nil {
-		agent = strings.TrimSpace(*input.AssigneeAgentID)
-	}
-	if user != "" && agent != "" {
-		return ErrSpaceInvalid
-	}
-	if user == before.assigneeUser && agent == before.assigneeAgent {
+	user := strings.TrimSpace(*input.AssigneeUserID)
+	if user == before.assigneeUser {
 		return nil
 	}
 	if user != "" {
@@ -247,19 +229,10 @@ func applyTaskAssigneeTx(ctx context.Context, tx *sql.Tx, spaceID string, actor 
 			return ErrSpaceInvalid
 		}
 	}
-	if agent != "" {
-		visible, err := agentVisibleTx(ctx, tx, actor.userID, spaceID, agent)
-		if err != nil {
-			return err
-		}
-		if !visible {
-			return ErrSpaceInvalid
-		}
-	}
-	if err := set(`assignee_user_id=NULLIF($2,''),assignee_agent_id=$3`, user, agent); err != nil {
+	if err := set(`assignee_user_id=NULLIF($2,'')`, user); err != nil {
 		return err
 	}
-	return note("assignee", map[string]any{"user_id": user, "agent_id": agent})
+	return note("assignee", map[string]any{"user_id": user})
 }
 
 func applyTaskParentTx(ctx context.Context, tx *sql.Tx, taskID, projectID, parentID string, set func(string, ...any) error) error {

@@ -28,9 +28,9 @@ type OperatorAccount struct {
 }
 
 type AccountUse struct {
-	StorageBytes           *int64    `json:"storage_bytes,omitempty"`
-	PeriodStart            time.Time `json:"period_start"`
-	CallSeconds            int64     `json:"call_seconds"`
+	StorageBytes *int64    `json:"storage_bytes,omitempty"`
+	PeriodStart  time.Time `json:"period_start"`
+	CallSeconds  int64     `json:"call_seconds"`
 }
 
 func (db *Database) CreateOperatorAccount(ctx context.Context, email string, limits AccountLimits) (user *User, created bool, err error) {

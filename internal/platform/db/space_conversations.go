@@ -10,9 +10,8 @@ import (
 )
 
 type SpaceActorRef struct {
-	Kind    string `json:"kind"`
-	UserID  string `json:"user_id,omitempty"`
-	AgentID string `json:"agent_id,omitempty"`
+	Kind   string `json:"kind"`
+	UserID string `json:"user_id,omitempty"`
 }
 
 type SpaceConversationParticipant struct {
@@ -23,35 +22,24 @@ type SpaceConversationParticipant struct {
 }
 
 type SpaceConversation struct {
-	ID                      string                         `json:"id"`
-	SpaceID                 string                         `json:"space_id"`
-	Title                   string                         `json:"title"`
-	Kind                    string                         `json:"kind"`
-	Audience                string                         `json:"audience"`
-	AgentID                 *string                        `json:"agent_id"`
-	ProjectID               *string                        `json:"project_id"`
-	ProjectName             string                         `json:"project_name,omitempty"`
-	ProjectMember           *bool                          `json:"project_member,omitempty"`
-	AgentUnavailable        string                         `json:"agent_unavailable,omitempty"`
-	Readable                bool                           `json:"readable"`
-	CreatedByUserID         string                         `json:"created_by_user_id"`
-	VisibleToSpace          bool                           `json:"visible_to_space"`
-	CategoryID              *string                        `json:"category_id"`
-	Position                int                            `json:"position"`
-	Participants            []SpaceConversationParticipant `json:"participants"`
-	Overwrites              []SpaceConversationOverwrite   `json:"overwrites"`
-	Permissions             []string                       `json:"permissions"`
-	UnreadCount             int64                          `json:"unread_count"`
-	LeftUserID              *string                        `json:"left_user_id"`
-	LeftName                string                         `json:"left_name,omitempty"`
-	LeftAt                  *time.Time                     `json:"left_at"`
-	IsOrchestrator          bool                           `json:"is_orchestrator,omitempty"`
-	RepositoryURL           *string                        `json:"repository_url,omitempty"`
-	RepositoryDefaultBranch *string                        `json:"repository_default_branch,omitempty"`
-	RepositoryKey           string                         `json:"repository_key,omitempty"`
-	ArchivedAt              *time.Time                     `json:"archived_at,omitempty"`
-	CreatedAt               time.Time                      `json:"created_at"`
-	UpdatedAt               time.Time                      `json:"updated_at"`
+	ID              string                         `json:"id"`
+	SpaceID         string                         `json:"space_id"`
+	Title           string                         `json:"title"`
+	Kind            string                         `json:"kind"`
+	Audience        string                         `json:"audience"`
+	CreatedByUserID string                         `json:"created_by_user_id"`
+	VisibleToSpace  bool                           `json:"visible_to_space"`
+	CategoryID      *string                        `json:"category_id"`
+	Position        int                            `json:"position"`
+	Participants    []SpaceConversationParticipant `json:"participants"`
+	Overwrites      []SpaceConversationOverwrite   `json:"overwrites"`
+	Permissions     []string                       `json:"permissions"`
+	UnreadCount     int64                          `json:"unread_count"`
+	LeftUserID      *string                        `json:"left_user_id"`
+	LeftName        string                         `json:"left_name,omitempty"`
+	LeftAt          *time.Time                     `json:"left_at"`
+	CreatedAt       time.Time                      `json:"created_at"`
+	UpdatedAt       time.Time                      `json:"updated_at"`
 }
 
 func normalizeConversationTitle(title string) (string, error) {
@@ -133,15 +121,15 @@ func loadAllSpaceConversationParticipantsTx(ctx context.Context, tx *sql.Tx, con
 
 const spaceUnreadCap = 100
 
-const conversationColumns = `c.id,c.space_id,c.title,c.kind,c.audience,c.agent_id,COALESCE(c.created_by_user_id,''),c.visible_to_space,
+const conversationColumns = `c.id,c.space_id,c.title,c.kind,c.audience,COALESCE(c.created_by_user_id,''),c.visible_to_space,
 	CASE WHEN c.audience='space' THEN c.category_id ELSE cm.category_id END,
 	CASE WHEN c.audience='space' THEN c.position ELSE COALESCE(cm.position,0) END,
-	c.left_user_id,COALESCE(lu.username,''),c.left_at,c.is_orchestrator,c.archived_at,c.created_at,c.updated_at`
+	c.left_user_id,COALESCE(lu.username,''),c.left_at,c.created_at,c.updated_at`
 
 func conversationFields(item *SpaceConversation) []any {
-	return []any{&item.ID, &item.SpaceID, &item.Title, &item.Kind, &item.Audience, &item.AgentID, &item.CreatedByUserID,
+	return []any{&item.ID, &item.SpaceID, &item.Title, &item.Kind, &item.Audience, &item.CreatedByUserID,
 		&item.VisibleToSpace, &item.CategoryID, &item.Position, &item.LeftUserID, &item.LeftName, &item.LeftAt,
-		&item.IsOrchestrator, &item.ArchivedAt, &item.CreatedAt, &item.UpdatedAt}
+		&item.CreatedAt, &item.UpdatedAt}
 }
 
 func (db *Database) SpaceConversations(ctx context.Context, userID, spaceID string) ([]SpaceConversation, error) {
@@ -175,7 +163,7 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 			FROM space_conversations c
 			LEFT JOIN space_conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2
 			LEFT JOIN users lu ON lu.id=c.left_user_id
-			WHERE c.space_id=$1 AND (c.audience='space' OR cm.user_id=$2) AND (c.audience<>'direct' OR cm.hidden_at IS NULL)
+			WHERE c.space_id=$1 AND (c.audience='space' OR cm.user_id=$2) AND (c.audience NOT IN ('direct','group') OR cm.hidden_at IS NULL)
 			ORDER BY c.updated_at DESC,c.id`, args...)
 		if err != nil {
 			return err
@@ -202,9 +190,6 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 			}
 			if !slices.Contains(item.Permissions, PermissionMessagesRead) {
 				continue
-			}
-			if err := fillAgentChannelTx(ctx, tx, userID, &item); err != nil {
-				return err
 			}
 			readable = append(readable, item)
 		}

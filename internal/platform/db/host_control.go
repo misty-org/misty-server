@@ -4,8 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-
-	"github.com/lib/pq"
+	"strings"
 )
 
 const (
@@ -31,16 +30,15 @@ type DeviceLeft struct {
 }
 
 type DeviceOnline struct {
-	ReadyHostEngines []string
-	App              bool
-	Host             bool
+	App  bool
+	Host bool
 }
 
 func (db *Database) EnterDevicePresence(ctx context.Context, userID, deviceID, connectionID, role string) (bool, error) {
 	if !ValidDeviceID(deviceID) || connectionID == "" || (role != PresenceHost && role != PresenceApp) {
 		return false, ErrSpaceInvalid
 	}
-	instance := AgentConnectionInstance(connectionID)
+	instance := ConnectionInstance(connectionID)
 	if instance == "" {
 		return false, ErrSpaceInvalid
 	}
@@ -109,7 +107,7 @@ func (db *Database) ClearDeadDevicePresence(ctx context.Context, ownInstance str
 		for _, instance := range instances {
 			var gone bool
 			if err := tx.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtext($1))`,
-				AgentRealtimeInstanceLock(instance)).Scan(&gone); err != nil {
+				RealtimeInstanceLock(instance)).Scan(&gone); err != nil {
 				return err
 			}
 			if !gone {
@@ -195,15 +193,8 @@ func (db *Database) HostControlTarget(ctx context.Context, userID, deviceID stri
 func (db *Database) DevicesOnline(ctx context.Context, userID string) (map[string]DeviceOnline, error) {
 	online := map[string]DeviceOnline{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		// Desktop may advertise the same engine while the background host
-		// is signed out. Only a consenting host can run a phone request.
-		rows, err := tx.QueryContext(ctx, `SELECT p.device_id,bool_or(p.role='app'),bool_or(p.role='host'),
-            COALESCE(array_agg(DISTINCT engine ORDER BY engine) FILTER (WHERE engine IS NOT NULL), '{}'::text[])
-            FROM device_presence p
-            LEFT JOIN account_devices d ON d.user_id=p.user_id AND d.device_id=p.device_id
-            LEFT JOIN LATERAL unnest(p.ready_engines) AS engines(engine)
-                ON p.role='host' AND d.remote_control AND d.platform IN ('macos','windows','linux')
-            WHERE p.user_id=$1 GROUP BY p.device_id`, userID)
+		rows, err := tx.QueryContext(ctx, `SELECT device_id,bool_or(role='app'),bool_or(role='host')
+			FROM device_presence WHERE user_id=$1 GROUP BY device_id`, userID)
 		if err != nil {
 			return err
 		}
@@ -211,7 +202,7 @@ func (db *Database) DevicesOnline(ctx context.Context, userID string) (map[strin
 		for rows.Next() {
 			var device string
 			var state DeviceOnline
-			if err := rows.Scan(&device, &state.App, &state.Host, pq.Array(&state.ReadyHostEngines)); err != nil {
+			if err := rows.Scan(&device, &state.App, &state.Host); err != nil {
 				return err
 			}
 			online[device] = state
@@ -227,4 +218,18 @@ func (db *Database) NotifyHostControl(ctx context.Context, payload []byte) error
 	}
 	_, err := db.Conn.ExecContext(ctx, `SELECT pg_notify($1,$2)`, HostControlChannel, string(payload))
 	return err
+}
+
+const realtimeInstancePrefix = "misty-realtime:"
+
+func ConnectionInstance(connectionID string) string {
+	instance, _, found := strings.Cut(connectionID, ".")
+	if !found {
+		return ""
+	}
+	return instance
+}
+
+func RealtimeInstanceLock(instance string) string {
+	return realtimeInstancePrefix + instance
 }

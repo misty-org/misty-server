@@ -83,14 +83,6 @@ services:
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/database.env
     environment:
       MISTY_ENVIRONMENT: development
-      MISTY_SOCIAL: "1"
-      MISTY_PERSONAL_LIBRARY: "1"
-      MISTY_LIBRARY_LINKS: "1"
-      MISTY_PERSONAL_AGENTS: "1"
-      MISTY_AGENT_ENVIRONMENTS: "1"
-      MISTY_AGENT_INSTALLATIONS: "1"
-      MISTY_AGENT_MENTIONS: "1"
-      MISTY_CALL_AGENTS: "1"
       # misty.conf's [server] settings, loaded into the shell.
       MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
       MISTY_OWNER_EMAIL: ${MISTY_OWNER_EMAIL:?set MISTY_OWNER_EMAIL in misty.conf [server]}

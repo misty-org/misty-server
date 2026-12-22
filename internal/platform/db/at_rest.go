@@ -42,12 +42,3 @@ func (db *Database) openAtRest(table, column, rowID string, sealed []byte) (json
 	}
 	return plain, nil
 }
-
-const atRestOverhead = security.AtRestOverhead
-
-func cleanAgentBody(raw json.RawMessage, limit int) ([]byte, error) {
-	if len(raw) == 0 || len(raw) > limit || !json.Valid(raw) || string(raw) == "null" {
-		return nil, ErrSpaceInvalid
-	}
-	return raw, nil
-}

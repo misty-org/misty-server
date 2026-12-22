@@ -80,21 +80,6 @@ func (db *Database) updateSpaceMessage(ctx context.Context, userID, spaceID, con
 		if err := validateRoleMentionsTx(ctx, tx, userID, spaceID, content, previousSpans); err != nil {
 			return err
 		}
-		mentionedAgents := map[string]bool{}
-		for _, span := range previousSpans {
-			if span.AgentID != "" {
-				mentionedAgents[span.AgentID] = true
-			}
-		}
-		for _, span := range content {
-			if span.AgentID == "" || mentionedAgents[span.AgentID] {
-				continue
-			}
-			if err := requireAgentMentionTx(ctx, tx, userID, spaceID, span.AgentID); err != nil {
-				return err
-			}
-			mentionedAgents[span.AgentID] = true
-		}
 		artifacts, err := requireMessageArtifactsTx(ctx, tx, spaceID, artifactIDs)
 		if err != nil {
 			return err

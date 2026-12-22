@@ -12,36 +12,33 @@ import (
 )
 
 type SpaceTask struct {
-	ID               string            `json:"id"`
-	SpaceID          string            `json:"space_id"`
-	ProjectID        string            `json:"project_id"`
-	Number           int64             `json:"number"`
-	Key              string            `json:"key"`
-	Title            string            `json:"title"`
-	Description      string            `json:"description"`
-	Status           string            `json:"status"`
-	Priority         string            `json:"priority"`
-	Rank             string            `json:"rank"`
-	AssigneeUserID   string            `json:"assignee_user_id,omitempty"`
-	AssigneeAgentID  string            `json:"assignee_agent_id,omitempty"`
-	AgentThreadID    string            `json:"agent_thread_id,omitempty"`
-	ColumnID         string            `json:"column_id,omitempty"`
-	Recurrence       json.RawMessage   `json:"recurrence,omitempty"`
-	Fields           map[string]string `json:"fields"`
-	StartOn          string            `json:"start_on,omitempty"`
-	DueOn            string            `json:"due_on,omitempty"`
-	ParentTaskID     string            `json:"parent_task_id,omitempty"`
-	CreatedByUserID  string            `json:"created_by_user_id,omitempty"`
-	CreatedByAgentID string            `json:"created_by_agent_id,omitempty"`
-	LabelIDs         []string          `json:"label_ids"`
-	SubtaskCount     int               `json:"subtask_count"`
-	SubtasksDone     int               `json:"subtasks_done"`
-	CanManage        bool              `json:"can_manage"`
-	Revision         int64             `json:"revision"`
-	CompletedAt      *time.Time        `json:"completed_at,omitempty"`
-	ArchivedAt       *time.Time        `json:"archived_at,omitempty"`
-	CreatedAt        time.Time         `json:"created_at"`
-	UpdatedAt        time.Time         `json:"updated_at"`
+	ID              string            `json:"id"`
+	SpaceID         string            `json:"space_id"`
+	ProjectID       string            `json:"project_id"`
+	Number          int64             `json:"number"`
+	Key             string            `json:"key"`
+	Title           string            `json:"title"`
+	Description     string            `json:"description"`
+	Status          string            `json:"status"`
+	Priority        string            `json:"priority"`
+	Rank            string            `json:"rank"`
+	AssigneeUserID  string            `json:"assignee_user_id,omitempty"`
+	ColumnID        string            `json:"column_id,omitempty"`
+	Recurrence      json.RawMessage   `json:"recurrence,omitempty"`
+	Fields          map[string]string `json:"fields"`
+	StartOn         string            `json:"start_on,omitempty"`
+	DueOn           string            `json:"due_on,omitempty"`
+	ParentTaskID    string            `json:"parent_task_id,omitempty"`
+	CreatedByUserID string            `json:"created_by_user_id,omitempty"`
+	LabelIDs        []string          `json:"label_ids"`
+	SubtaskCount    int               `json:"subtask_count"`
+	SubtasksDone    int               `json:"subtasks_done"`
+	CanManage       bool              `json:"can_manage"`
+	Revision        int64             `json:"revision"`
+	CompletedAt     *time.Time        `json:"completed_at,omitempty"`
+	ArchivedAt      *time.Time        `json:"archived_at,omitempty"`
+	CreatedAt       time.Time         `json:"created_at"`
+	UpdatedAt       time.Time         `json:"updated_at"`
 }
 
 type SpaceTaskDetail struct {
@@ -74,8 +71,8 @@ var taskPriorities = map[string]bool{"none": true, "low": true, "medium": true, 
 func taskClosed(status string) bool { return status == "done" || status == "canceled" }
 
 const spaceTaskColumns = `t.id,t.space_id,t.project_id,t.number,p.key,t.title,t.description,t.status,t.priority,t.rank,
-	COALESCE(t.assignee_user_id,''),t.assignee_agent_id,t.agent_thread_id,COALESCE(to_char(t.start_on,'YYYY-MM-DD'),''),COALESCE(to_char(t.due_on,'YYYY-MM-DD'),''),
-	COALESCE(t.parent_task_id,''),COALESCE(t.created_by_user_id,''),t.created_by_agent_id,
+	COALESCE(t.assignee_user_id,''),COALESCE(to_char(t.start_on,'YYYY-MM-DD'),''),COALESCE(to_char(t.due_on,'YYYY-MM-DD'),''),
+	COALESCE(t.parent_task_id,''),COALESCE(t.created_by_user_id,''),
 	COALESCE((SELECT array_agg(l.label_id ORDER BY l.label_id) FROM space_task_label_links l WHERE l.task_id=t.id),'{}'),
 	(SELECT count(*) FROM space_tasks s WHERE s.parent_task_id=t.id AND s.archived_at IS NULL AND s.status<>'canceled'),
 	(SELECT count(*) FROM space_tasks s WHERE s.parent_task_id=t.id AND s.archived_at IS NULL AND s.status='done'),
@@ -87,8 +84,8 @@ const spaceTaskJoins = ` FROM space_tasks t JOIN space_projects p ON p.id=t.proj
 func scanSpaceTask(row interface{ Scan(...any) error }, out *SpaceTask) error {
 	var recurrence, fields []byte
 	if err := row.Scan(&out.ID, &out.SpaceID, &out.ProjectID, &out.Number, &out.Key, &out.Title, &out.Description, &out.Status,
-		&out.Priority, &out.Rank, &out.AssigneeUserID, &out.AssigneeAgentID, &out.AgentThreadID, &out.StartOn, &out.DueOn, &out.ParentTaskID,
-		&out.CreatedByUserID, &out.CreatedByAgentID, pq.Array(&out.LabelIDs), &out.SubtaskCount, &out.SubtasksDone,
+		&out.Priority, &out.Rank, &out.AssigneeUserID, &out.StartOn, &out.DueOn, &out.ParentTaskID,
+		&out.CreatedByUserID, pq.Array(&out.LabelIDs), &out.SubtaskCount, &out.SubtasksDone,
 		&out.Revision, &out.CompletedAt, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt, &out.ColumnID, &recurrence, &fields); err != nil {
 		return err
 	}

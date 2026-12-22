@@ -25,6 +25,8 @@ type AccountDevice struct {
 	LastSeenAt    time.Time `json:"last_seen_at"`
 }
 
+var computerPlatforms = map[string]bool{"macos": true, "windows": true, "linux": true}
+
 func ValidAccountDevice(device AccountDevice) bool {
 	return ValidDevice(Device{ID: device.ID, Name: device.Name}) && devicePlatforms[device.Platform]
 }
@@ -122,6 +124,13 @@ func (db *Database) RemoveAccountDevice(ctx context.Context, userID, deviceID st
 		if err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE account_device_keys
+			SET revoked_at = COALESCE(revoked_at, now())
+			WHERE user_id = $1 AND device_id = $2
+		`, userID, deviceID); err != nil {
+			return err
+		}
 		removed.SignedOut, err = signOutAccountSessionTx(ctx, tx, userID, removed.SessionID)
 		return err
 	})
@@ -158,12 +167,35 @@ func (db *Database) SetDeviceRemoteControl(ctx context.Context, userID, deviceID
 		if err != nil {
 			return err
 		}
-		if !enabled {
-			if err = retireDeviceAgentLeasesTx(ctx, tx, userID, deviceID); err != nil {
-				return err
-			}
+		return nil
+	})
+	return stored, err
+}
+
+func (db *Database) SetMainAccountDevice(ctx context.Context, userID, deviceID string) (AccountDevice, error) {
+	var stored AccountDevice
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "devices:"+userID); err != nil {
+			return err
 		}
-		return syncTargetedQueueTx(ctx, tx, userID, deviceID, enabled)
+		var platform string
+		err := tx.QueryRowContext(ctx, `SELECT platform FROM account_devices WHERE user_id=$1 AND device_id=$2`, userID, deviceID).Scan(&platform)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrDeviceNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if !computerPlatforms[platform] {
+			return ErrSpaceInvalid
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE account_devices SET is_main=false WHERE user_id=$1 AND is_main AND device_id<>$2`,
+			userID, deviceID); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, `UPDATE account_devices SET is_main=true WHERE user_id=$1 AND device_id=$2
+			RETURNING device_id,name,platform,remote_control,is_main,created_at,last_seen_at`, userID, deviceID).
+			Scan(&stored.ID, &stored.Name, &stored.Platform, &stored.RemoteControl, &stored.Main, &stored.CreatedAt, &stored.LastSeenAt)
 	})
 	return stored, err
 }

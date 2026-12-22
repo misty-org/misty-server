@@ -8,16 +8,16 @@ import (
 )
 
 type AccountLimits struct {
-	StorageBytes         *int64  `json:"storage_bytes"`
-	Devices              *int64  `json:"devices"`
-	SharedSpaces         *int64  `json:"shared_spaces"`
-	SpaceMembers         *int64  `json:"space_members"`
-	Spaces               *int64  `json:"spaces"`
-	UploadBytes          *int64  `json:"upload_bytes"`
-	IntegrationsPerSpace *int64  `json:"integrations_per_space"`
-	TasksPerSpace        *int64  `json:"tasks_per_space"`
-	CallSeconds          *int64  `json:"call_seconds"`
-	CallVideoHeight      *int64  `json:"call_video_height"`
+	StorageBytes         *int64 `json:"storage_bytes"`
+	Devices              *int64 `json:"devices"`
+	SharedSpaces         *int64 `json:"shared_spaces"`
+	SpaceMembers         *int64 `json:"space_members"`
+	Spaces               *int64 `json:"spaces"`
+	UploadBytes          *int64 `json:"upload_bytes"`
+	IntegrationsPerSpace *int64 `json:"integrations_per_space"`
+	TasksPerSpace        *int64 `json:"tasks_per_space"`
+	CallSeconds          *int64 `json:"call_seconds"`
+	CallVideoHeight      *int64 `json:"call_video_height"`
 }
 
 var (
@@ -92,14 +92,6 @@ func nullableInt(value sql.NullInt64) *int64 {
 		return nil
 	}
 	v := value.Int64
-	return &v
-}
-
-func nullableString(value sql.NullString) *string {
-	if !value.Valid {
-		return nil
-	}
-	v := value.String
 	return &v
 }
 

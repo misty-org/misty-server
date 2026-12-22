@@ -96,11 +96,6 @@ func EnqueuePushTx(ctx context.Context, tx *sql.Tx, userID, exceptSessionHash st
 	return int(rows), err
 }
 
-func clearWaitingPushTx(ctx context.Context, tx *sql.Tx, thread string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM push_outbox WHERE code='turn.waiting' AND collapse='turn:'||$1`, thread)
-	return err
-}
-
 func (db *Database) ClaimDuePushes(ctx context.Context, limit int) ([]DuePush, error) {
 	due := []DuePush{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
@@ -109,18 +104,8 @@ func (db *Database) ClaimDuePushes(ctx context.Context, limit int) ([]DuePush, e
 				WHERE t.id=o.target_id AND s.user_id=t.user_id AND s.expires_at>now()
 					AND s.last_used_at>now()-make_interval(secs => $2)
 					AND (COALESCE(o.body->>'channel','') IN ('','everyone')
-						OR misty_can_read_space_conversation(o.body->>'channel', t.user_id)
-               OR EXISTS (SELECT FROM space_agent_threads a JOIN personal_agent_identities p ON p.id=a.personal_agent_id
-                  WHERE a.id=o.body->>'thread' AND a.channel_id=o.body->>'channel' AND a.space_id=o.body->>'space' AND p.owner_id=t.user_id)
-               OR (o.code='direct' AND o.body->>'space'='global' AND EXISTS(
-                   SELECT FROM global_chat_members gm JOIN global_chats c ON c.id=gm.chat_id
-                   WHERE gm.chat_id=o.body->>'channel' AND gm.user_id=t.user_id AND gm.read_seq<c.last_seq
-                   AND NOT EXISTS(SELECT FROM global_chat_members other JOIN user_blocks b
-                     ON (b.blocker_id=gm.user_id AND b.blocked_id=other.user_id) OR (b.blocker_id=other.user_id AND b.blocked_id=gm.user_id)
-                     WHERE other.chat_id=gm.chat_id))))
-               AND (o.code<>'turn.waiting' OR o.body->>'channel'='everyone' OR EXISTS (
-                 SELECT FROM space_agent_requests r JOIN space_agent_leases l ON l.thread_id=r.thread_id AND l.message_id=r.message_id
-                 WHERE r.thread_id=o.body->>'thread' AND r.actor_id=t.user_id AND r.state='pending' AND r.expires_at>clock_timestamp()))
+						OR misty_can_read_space_conversation(o.body->>'channel', t.user_id))
+               AND (o.code<>'turn.waiting' OR o.body->>'channel'='everyone')
                AND (o.code NOT IN ('turn.waiting','turn.finished','turn.stopped','turn.running','direct','mention','queue.ready') OR NOT EXISTS (
                  SELECT FROM session_push_filters f WHERE f.session_hash=t.session_hash AND
                  (f.spaces='off' OR (o.body->>'space')=ANY(f.muted)

@@ -49,7 +49,7 @@ func TestUpdateSpaceConversationRestrictedToCreator(t *testing.T) {
 		t.Fatalf("updated conversation = %#v, want renamed with everyone in the Space", updated)
 	}
 	everyone, err := database.SpaceConversations(ctx, outsider.ID, space.ID)
-	if err != nil || onlyChannelBesideMain(everyone, conversation.ID) == nil {
+	if err != nil || onlyChannel(everyone, conversation.ID) == nil {
 		t.Fatalf("SpaceConversations(another member) = %#v, %v", everyone, err)
 	}
 }

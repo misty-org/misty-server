@@ -3,34 +3,29 @@ package spaces
 import "math"
 
 const (
-	PermissionMessagesRead         = "messages.read"
-	PermissionMessagesWrite        = "messages.write"
-	PermissionAttachmentUpload     = "attachments.upload"
-	PermissionStorageViewOwn       = "storage.view_own_usage"
-	PermissionStudioView           = "studio.view"
-	PermissionAskRun               = "ask.run"
-	PermissionIntegrationsManage   = "integrations.manage"
-	PermissionArtifactsWrite       = "artifacts.write"
-	PermissionArtifactsManage      = "artifacts.manage"
-	PermissionTasksManage          = "tasks.manage"
-	PermissionAgentsMake           = "agents.make"
-	PermissionProjectsCreate       = "projects.create"
-	PermissionSpaceInvite          = "space.invite"
-	PermissionSpaceRename          = "space.rename"
-	PermissionSpaceTransfer        = "space.transfer"
-	PermissionSpaceDelete          = "space.delete"
-	PermissionSpaceLeave           = "space.leave"
-	PermissionMessagesReact        = "messages.react"
-	PermissionMessagesPin          = "messages.pin"
-	PermissionThreadsCreate        = "threads.create"
-	PermissionVoiceConnect         = "voice.connect"
-	PermissionVoiceSpeak           = "voice.speak"
-	PermissionVoiceVideo           = "voice.video"
-	PermissionVoiceScreen          = "voice.screen"
-	PermissionVoiceMute            = "voice.mute"
-	PermissionChannelsCreateSingle = "channels.create_single"
-	PermissionDirectStart          = "direct.start"
-	PermissionAgentsApprove        = "agents.approve"
+	PermissionMessagesRead       = "messages.read"
+	PermissionMessagesWrite      = "messages.write"
+	PermissionAttachmentUpload   = "attachments.upload"
+	PermissionStorageViewOwn     = "storage.view_own_usage"
+	PermissionIntegrationsManage = "integrations.manage"
+	PermissionArtifactsWrite     = "artifacts.write"
+	PermissionArtifactsManage    = "artifacts.manage"
+	PermissionTasksManage        = "tasks.manage"
+	PermissionProjectsCreate     = "projects.create"
+	PermissionSpaceInvite        = "space.invite"
+	PermissionSpaceRename        = "space.rename"
+	PermissionSpaceTransfer      = "space.transfer"
+	PermissionSpaceDelete        = "space.delete"
+	PermissionSpaceLeave         = "space.leave"
+	PermissionMessagesReact      = "messages.react"
+	PermissionMessagesPin        = "messages.pin"
+	PermissionThreadsCreate      = "threads.create"
+	PermissionVoiceConnect       = "voice.connect"
+	PermissionVoiceSpeak         = "voice.speak"
+	PermissionVoiceVideo         = "voice.video"
+	PermissionVoiceScreen        = "voice.screen"
+	PermissionVoiceMute          = "voice.mute"
+	PermissionDirectStart        = "direct.start"
 
 	PermissionAdministrator  = "administrator"
 	PermissionRolesManage    = "roles.manage"
@@ -43,6 +38,8 @@ var retiredPermissions = map[string]bool{
 	"library.view": true, "library.upload": true, "library.add": true,
 	"library.edit": true, "library.download": true, "library.import": true,
 	"apps.manage": true, "drive.write": true, "drive.purge": true,
+	"studio.view": true, "ask.run": true, "agents.make": true,
+	"agents.approve": true, "channels.create_single": true,
 }
 
 func IsRetiredPermission(permission string) bool { return retiredPermissions[permission] }

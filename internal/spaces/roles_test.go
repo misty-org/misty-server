@@ -41,7 +41,7 @@ func TestChannelPermissionsApplyEveryoneThenDenyThenAllow(t *testing.T) {
 			t.Errorf("outsider holds %s in a private channel", permission)
 		}
 	}
-	if !outsider.Has(PermissionStudioView) {
+	if !outsider.Has(PermissionDirectStart) {
 		t.Error("an overwrite changed a permission that isn't channel-scoped")
 	}
 	crew := ChannelPermissions(base, "everyone", []string{"crew"}, "", private)
@@ -221,7 +221,7 @@ func TestNormalizeRolesAndOverwrites(t *testing.T) {
 		t.Errorf("NormalizeRolePermissions with retired permissions = %v, %v", permissions, ok)
 	}
 	for _, bad := range [][]Overwrite{
-		{{RoleID: "a", Allow: []string{PermissionStudioView}}},
+		{{RoleID: "a", Allow: []string{PermissionDirectStart}}},
 		{{RoleID: "a", Allow: []string{PermissionMessagesRead}, Deny: []string{PermissionMessagesRead}}},
 		{{RoleID: "a", Allow: []string{PermissionMessagesRead}}, {RoleID: "a", Deny: []string{PermissionMessagesWrite}}},
 		{{RoleID: " ", Allow: []string{PermissionMessagesRead}}},

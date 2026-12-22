@@ -13,52 +13,27 @@ import (
 )
 
 type SpaceTaskInput struct {
-	ProjectID       *string            `json:"project_id"`
-	Title           *string            `json:"title"`
-	Description     *string            `json:"description"`
-	Status          *string            `json:"status"`
-	Priority        *string            `json:"priority"`
-	AssigneeUserID  *string            `json:"assignee_user_id"`
-	AssigneeAgentID *string            `json:"assignee_agent_id"`
-	AgentThreadID   *string            `json:"agent_thread_id"`
-	ColumnID        *string            `json:"column_id"`
-	Recurrence      *json.RawMessage   `json:"recurrence"`
-	Fields          *map[string]string `json:"fields"`
-	StartOn         *string            `json:"start_on"`
-	DueOn           *string            `json:"due_on"`
-	ParentTaskID    *string            `json:"parent_task_id"`
-	LabelIDs        *[]string          `json:"label_ids"`
-	After           *string            `json:"after"`
-	Archived        *bool              `json:"archived"`
-	AsAgent         string             `json:"as_agent"`
-	Revision        int64              `json:"revision"`
+	ProjectID      *string            `json:"project_id"`
+	Title          *string            `json:"title"`
+	Description    *string            `json:"description"`
+	Status         *string            `json:"status"`
+	Priority       *string            `json:"priority"`
+	AssigneeUserID *string            `json:"assignee_user_id"`
+	ColumnID       *string            `json:"column_id"`
+	Recurrence     *json.RawMessage   `json:"recurrence"`
+	Fields         *map[string]string `json:"fields"`
+	StartOn        *string            `json:"start_on"`
+	DueOn          *string            `json:"due_on"`
+	ParentTaskID   *string            `json:"parent_task_id"`
+	LabelIDs       *[]string          `json:"label_ids"`
+	After          *string            `json:"after"`
+	Archived       *bool              `json:"archived"`
+	Revision       int64              `json:"revision"`
 }
 
 var ErrSpaceTaskLimit = errors.New("space task limit reached")
 
-type taskActor struct {
-	userID  string
-	agentID string
-}
-
-func taskActorFor(ctx context.Context, tx *sql.Tx, userID, spaceID, asAgent string) (taskActor, error) {
-	actor := taskActor{userID: userID}
-	asAgent = strings.TrimSpace(asAgent)
-	if asAgent == "" {
-		return actor, nil
-	}
-	visible, err := agentVisibleTx(ctx, tx, userID, spaceID, asAgent)
-	if err != nil {
-		return actor, err
-	}
-	if !visible {
-		return actor, ErrSpaceInvalid
-	}
-	actor.agentID = asAgent
-	return actor, nil
-}
-
-func recordTaskActivityTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actor taskActor, kind string, data map[string]any) error {
+func recordTaskActivityTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actorID string, kind string, data map[string]any) error {
 	if data == nil {
 		data = map[string]any{}
 	}
@@ -66,8 +41,8 @@ func recordTaskActivityTx(ctx context.Context, tx *sql.Tx, spaceID, taskID strin
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO space_task_activity(space_id,task_id,actor_user_id,actor_agent_id,kind,data)
-		VALUES($1,$2,NULLIF($3,''),$4,$5,$6)`, spaceID, taskID, actor.userID, actor.agentID, kind, raw)
+	_, err = tx.ExecContext(ctx, `INSERT INTO space_task_activity(space_id,task_id,actor_user_id,kind,data)
+		VALUES($1,$2,NULLIF($3,''),$4,$5)`, spaceID, taskID, actorID, kind, raw)
 	return err
 }
 
@@ -171,10 +146,6 @@ func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string,
 		if err != nil {
 			return err
 		}
-		actor, err := taskActorFor(ctx, tx, userID, spaceID, input.AsAgent)
-		if err != nil {
-			return err
-		}
 		if err := requireProjectVisibleTx(ctx, tx, access, userID, *input.ProjectID); err != nil {
 			return err
 		}
@@ -200,19 +171,19 @@ func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string,
 			now := time.Now()
 			completed = &now
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_tasks(id,space_id,project_id,number,title,status,rank,created_by_user_id,created_by_agent_id,completed_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, id, spaceID, *input.ProjectID, number, title, status, rank, userID, actor.agentID, completed); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_tasks(id,space_id,project_id,number,title,status,rank,created_by_user_id,completed_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, spaceID, *input.ProjectID, number, title, status, rank, userID, completed); err != nil {
 			return err
 		}
 		projectID := *input.ProjectID
 		input.Title, input.Status, input.ProjectID = nil, nil, nil
-		if err := applySpaceTaskInputTx(ctx, tx, spaceID, id, actor, input, false); err != nil {
+		if err := applySpaceTaskInputTx(ctx, tx, spaceID, id, userID, input, false); err != nil {
 			return err
 		}
 		if err := fillRequiredFieldsTx(ctx, tx, projectID, []string{id}); err != nil {
 			return err
 		}
-		if err := recordTaskActivityTx(ctx, tx, spaceID, id, actor, "created", nil); err != nil {
+		if err := recordTaskActivityTx(ctx, tx, spaceID, id, userID, "created", nil); err != nil {
 			return err
 		}
 		if out, err = spaceTaskTx(ctx, tx, access, userID, spaceID, id); err != nil {
@@ -236,10 +207,6 @@ func (db *Database) UpdateSpaceTask(ctx context.Context, userID, spaceID, taskID
 		if err != nil {
 			return err
 		}
-		actor, err := taskActorFor(ctx, tx, userID, spaceID, input.AsAgent)
-		if err != nil {
-			return err
-		}
 		var revision int64
 		var creator string
 		err = tx.QueryRowContext(ctx, `SELECT revision,COALESCE(created_by_user_id,'') FROM space_tasks WHERE space_id=$1 AND id=$2 FOR UPDATE`,
@@ -256,7 +223,7 @@ func (db *Database) UpdateSpaceTask(ctx context.Context, userID, spaceID, taskID
 		if input.Archived != nil && !canManageTaskContent(access, creator, userID) {
 			return ErrSpaceForbidden
 		}
-		if err := applySpaceTaskInputTx(ctx, tx, spaceID, taskID, actor, input, true); err != nil {
+		if err := applySpaceTaskInputTx(ctx, tx, spaceID, taskID, userID, input, true); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_tasks SET revision=revision+1,updated_at=now() WHERE id=$1`, taskID); err != nil {

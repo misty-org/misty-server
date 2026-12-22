@@ -15,15 +15,14 @@ func validVisibility(visibility string) bool {
 	return visibility == VisibilityPublic || visibility == VisibilityPrivate
 }
 
-var visibilityTables = withSpaceItemVisibility(map[string][3]string{
-	"agent": {"space_agents", "private_viewer_id", "agent_id"},
-})
+var visibilityTables = spaceItemVisibility()
 
-func withSpaceItemVisibility(others map[string][3]string) map[string][3]string {
+func spaceItemVisibility() map[string][3]string {
+	tables := map[string][3]string{}
 	for _, kind := range spaceItemKinds {
-		others[kind.Name] = [3]string{kind.Table, kind.OwnerColumn, "id"}
+		tables[kind.Name] = [3]string{kind.Table, kind.OwnerColumn, "id"}
 	}
-	return others
+	return tables
 }
 
 func (db *Database) SetSpaceItemVisibility(ctx context.Context, userID, spaceID, kind, itemID, visibility string) error {
@@ -36,37 +35,7 @@ func (db *Database) SetSpaceItemVisibility(ctx context.Context, userID, spaceID,
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		if kind == "agent" {
-			access, err := memberAccessTx(ctx, tx, spaceID, userID)
-			if err != nil {
-				return err
-			}
-			if !canEditSpaceAgent(access) {
-				return ErrSpaceForbidden
-			}
-			var visible bool
-			if err = tx.QueryRowContext(ctx, `SELECT visibility='public' OR COALESCE(private_viewer_id=$3,FALSE) FROM space_agents WHERE space_id=$1 AND agent_id=$2 FOR UPDATE`, spaceID, itemID, userID).Scan(&visible); err == sql.ErrNoRows || (err == nil && !visible) {
-				return ErrSpaceNotFound
-			}
-			if err != nil {
-				return err
-			}
-		}
-		if kind == "agent" && visibility == VisibilityPrivate {
-			var shared bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_conversations WHERE space_id=$1 AND agent_id=$2
-				AND (audience='space' OR (audience='single' AND created_by_user_id IS DISTINCT FROM $3)))`,
-				spaceID, itemID, userID).Scan(&shared); err != nil {
-				return err
-			}
-			if shared {
-				return ErrSpaceInvalid
-			}
-		}
 		stmt := `UPDATE ` + table[0] + ` SET visibility=$1 WHERE space_id=$2 AND ` + table[2] + `=$3 AND ` + table[1] + `=$4`
-		if kind == "agent" {
-			stmt = `UPDATE space_agents SET visibility=$1,private_viewer_id=CASE WHEN $1='private' THEN $4 ELSE NULL END,revision=revision+1 WHERE space_id=$2 AND agent_id=$3`
-		}
 		result, err := tx.ExecContext(ctx, stmt, visibility, spaceID, itemID, userID)
 		if err != nil {
 			return err

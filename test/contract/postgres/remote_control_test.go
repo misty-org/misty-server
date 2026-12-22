@@ -199,7 +199,7 @@ func TestDevicePresenceSaysWhichServerHoldsEachComputer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Close()
-	if _, err := held.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext($1))`, AgentRealtimeInstanceLock("live")); err != nil {
+	if _, err := held.ExecContext(ctx, `SELECT pg_advisory_lock(hashtext($1))`, RealtimeInstanceLock("live")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := database.EnterDevicePresence(ctx, user.ID, laptop, "stopped.x", PresenceHost); err != nil {

@@ -38,16 +38,6 @@ func (f rolesFixture) withoutEveryone(t *testing.T, permission string) {
 	}
 }
 
-func (f rolesFixture) single(t *testing.T, userID string) *SpaceConversation {
-	t.Helper()
-	channel, created, err := f.database.CreateSpaceChannel(f.ctx, userID, f.space.ID, NewSpaceChannel{
-		Title: "Scout and me", Kind: "agent", Audience: "single", AgentID: threadAgentID})
-	if err != nil || !created || channel.Audience != "single" || channel.VisibleToSpace {
-		t.Fatalf("CreateSpaceChannel(single) = %#v, %v, %v", channel, created, err)
-	}
-	return channel
-}
-
 func (f rolesFixture) direct(t *testing.T, userID, peerID string) (*SpaceConversation, bool) {
 	t.Helper()
 	channel, created, err := f.database.CreateSpaceChannel(f.ctx, userID, f.space.ID, NewSpaceChannel{Audience: "direct", PeerUserID: peerID})
@@ -57,63 +47,11 @@ func (f rolesFixture) direct(t *testing.T, userID, peerID string) (*SpaceConvers
 	return channel, created
 }
 
-func TestEveryoneStartsDirectChatsAndSingleChannels(t *testing.T) {
+func TestEveryoneStartsDirectChats(t *testing.T) {
 	f := newRolesFixture(t, "private-defaults")
 	everyone := f.everyone(t)
-	for _, permission := range []string{spaces.PermissionChannelsCreateSingle, spaces.PermissionDirectStart} {
-		if !slices.Contains(everyone.Permissions, permission) {
-			t.Fatalf("everyone = %v, want %s", everyone.Permissions, permission)
-		}
-	}
-	if slices.Contains(everyone.Permissions, spaces.PermissionAgentsApprove) {
-		t.Fatal("approving another's agent actions isn't everyone's by default")
-	}
-}
-
-func TestSingleChannelsAreTheirMakersAlone(t *testing.T) {
-	f := newAgentFixture(t, "private-single")
-	admins := f.role(t, "Admins", spaces.PermissionAdministrator)
-	if _, err := f.database.SetSpaceMemberRoles(f.ctx, f.owner.ID, f.space.ID, f.rest.ID, []string{admins.ID}); err != nil {
-		t.Fatal(err)
-	}
-	channel := f.single(t, f.crew.ID)
-	if !slices.Contains(channel.Permissions, PermissionChannelsManage) || !slices.Contains(channel.Permissions, spaces.PermissionAgentsApprove) ||
-		slices.Contains(channel.Permissions, PermissionVoiceConnect) {
-		t.Fatalf("the maker's permissions = %v", channel.Permissions)
-	}
-	if listedChannel(t, f, f.crew.ID, channel.ID) == nil || !sqlReads(t, f, channel.ID, f.crew.ID) {
-		t.Fatal("the maker doesn't see their single channel")
-	}
-	for _, other := range []*User{f.owner, f.rest} {
-		if listedChannel(t, f, other.ID, channel.ID) != nil || sqlReads(t, f, channel.ID, other.ID) {
-			t.Fatalf("%s sees another's single channel", other.Email)
-		}
-		if _, err := f.database.AgentThreads(f.ctx, other.ID, f.space.ID, channel.ID); err == nil {
-			t.Fatalf("%s read another's single channel's threads", other.Email)
-		}
-		if err := f.database.DeleteOrClearSpaceConversation(f.ctx, other.ID, f.space.ID, channel.ID); err == nil {
-			t.Fatalf("%s deleted another's single channel", other.Email)
-		}
-	}
-	if threads, err := f.database.AgentThreads(f.ctx, f.crew.ID, f.space.ID, channel.ID); err != nil || len(threads) != 1 || !threads[0].Main {
-		t.Fatalf("the single channel's threads = %#v, %v", threads, err)
-	}
-	if _, err := f.database.SetSpaceConversationOverwrites(f.ctx, f.crew.ID, f.space.ID, channel.ID, nil); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("overrides on a single channel: %v", err)
-	}
-	if renamed, err := f.database.UpdateSpaceConversation(f.ctx, f.crew.ID, f.space.ID, channel.ID, "Scout"); err != nil || renamed.Title != "Scout" {
-		t.Fatalf("the maker renaming = %#v, %v", renamed, err)
-	}
-	if _, _, err := f.database.CreateSpaceChannel(f.ctx, f.crew.ID, f.space.ID, NewSpaceChannel{Title: "x", Audience: "single", AgentID: threadAgentID,
-		Overwrites: []SpaceConversationOverwrite{{RoleID: admins.ID, Allow: []string{"messages.read"}}}}); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a single channel with overrides: %v", err)
-	}
-	f.withoutEveryone(t, spaces.PermissionChannelsCreateSingle)
-	if _, _, err := f.database.CreateSpaceChannel(f.ctx, f.crew.ID, f.space.ID, NewSpaceChannel{Title: "x", Audience: "single", AgentID: threadAgentID}); !errors.Is(err, ErrSpaceForbidden) {
-		t.Fatalf("a single channel without the permission: %v", err)
-	}
-	if err := f.database.DeleteOrClearSpaceConversation(f.ctx, f.crew.ID, f.space.ID, channel.ID); err != nil {
-		t.Fatalf("the maker deleting their single channel: %v", err)
+	if !slices.Contains(everyone.Permissions, spaces.PermissionDirectStart) {
+		t.Fatalf("everyone = %v, want direct chats", everyone.Permissions)
 	}
 }
 

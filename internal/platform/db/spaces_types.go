@@ -90,13 +90,12 @@ type SpaceInvitationPreview struct {
 }
 
 type MessageSpan struct {
-	Type    string `json:"type"`
-	Text    string `json:"text,omitempty"`
-	UserID  string `json:"user_id,omitempty"`
-	AgentID string `json:"agent_id,omitempty"`
-	RoleID  string `json:"role_id,omitempty"`
-	Label   string `json:"label,omitempty"`
-	URL     string `json:"url,omitempty"`
+	Type   string `json:"type"`
+	Text   string `json:"text,omitempty"`
+	UserID string `json:"user_id,omitempty"`
+	RoleID string `json:"role_id,omitempty"`
+	Label  string `json:"label,omitempty"`
+	URL    string `json:"url,omitempty"`
 }
 
 type SpaceMessage struct {
@@ -110,7 +109,6 @@ type SpaceMessage struct {
 	SenderAvatarVersion    int64                  `json:"sender_avatar_version,omitempty"`
 	SenderAvatarDecoration avatars.Decoration     `json:"sender_avatar_decoration"`
 	SenderKind             string                 `json:"sender_kind"`
-	SenderAgentID          string                 `json:"sender_agent_id,omitempty"`
 	Sender                 SpaceMessageSender     `json:"sender"`
 	Content                []MessageSpan          `json:"content"`
 	ArtifactIDs            []string               `json:"-"`
@@ -123,23 +121,10 @@ type SpaceMessage struct {
 	LastReplyAt            *time.Time             `json:"last_reply_at,omitempty"`
 	EditedAt               *time.Time             `json:"edited_at,omitempty"`
 	CreatedAt              time.Time              `json:"created_at"`
-	Agent                  *MessageAgentAuthor    `json:"agent,omitempty"`
-}
-
-type MessageAgentAuthor struct {
-	AgentID string          `json:"agent_id"`
-	Name    string          `json:"name"`
-	Icon    string          `json:"icon,omitempty"`
-	Avatar  json.RawMessage `json:"avatar,omitempty"`
-	Steps   []string        `json:"steps"`
-	Model   string          `json:"model,omitempty"`
 }
 
 type SpaceMessageSender struct {
 	Kind             string             `json:"kind"`
-	AgentID          string             `json:"agent_id,omitempty"`
-	RunByUserID      string             `json:"run_by_user_id,omitempty"`
-	RunByName        string             `json:"run_by_name,omitempty"`
 	UserID           string             `json:"user_id,omitempty"`
 	DisplayName      string             `json:"display_name"`
 	AvatarVersion    int64              `json:"avatar_version,omitempty"`

@@ -314,7 +314,7 @@ func (db *Database) PlaceSpaceChannel(ctx context.Context, userID, spaceID, conv
 		if err := fillConversationAccessTx(ctx, tx, access, out); err != nil {
 			return err
 		}
-		return fillAgentChannelTx(ctx, tx, userID, out)
+		return nil
 	})
 	return out, err
 }

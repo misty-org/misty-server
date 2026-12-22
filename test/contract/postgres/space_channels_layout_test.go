@@ -174,11 +174,11 @@ func TestChannelsMoveBetweenCategoriesAndLandInChannelsWhenTheirCategoryGoes(t *
 		t.Fatal(err)
 	}
 	loose := f.channel(t, "loose")
-	inside, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.owner.ID, f.space.ID, "inside", nil, nil, "text", "", builds.ID)
+	inside, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.owner.ID, f.space.ID, "inside", nil, nil, "text", builds.ID)
 	if err != nil || inside.CategoryID == nil || *inside.CategoryID != builds.ID || inside.Position != 0 {
 		t.Fatalf("CreateSpaceChannelInCategory = %#v, %v", inside, err)
 	}
-	if _, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.owner.ID, f.space.ID, "lost", nil, nil, "text", "", "space_category_other"); !errors.Is(err, ErrSpaceInvalid) {
+	if _, err := f.database.CreateSpaceChannelInCategory(f.ctx, f.owner.ID, f.space.ID, "lost", nil, nil, "text", "space_category_other"); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("a channel in a missing category: %v", err)
 	}
 	placed, err := f.database.PlaceSpaceChannel(f.ctx, f.owner.ID, f.space.ID, loose.ID, builds.ID, inside.ID)

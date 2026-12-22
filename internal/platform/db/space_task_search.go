@@ -72,7 +72,6 @@ type SpaceTaskFeedItem struct {
 	Kind        string           `json:"kind"`
 	Task        SpaceTaskSummary `json:"task"`
 	ActorUserID string           `json:"actor_user_id,omitempty"`
-	ActorAgent  string           `json:"actor_agent_id,omitempty"`
 	Data        json.RawMessage  `json:"data,omitempty"`
 	Body        string           `json:"body,omitempty"`
 	CreatedAt   time.Time        `json:"created_at"`
@@ -98,16 +97,16 @@ func (db *Database) SpaceTaskFeed(ctx context.Context, userID, spaceID string, m
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT * FROM (
-				SELECT 'a'||a.id::text,a.kind,`+taskSummaryColumns+`,COALESCE(a.actor_user_id,''),a.actor_agent_id,a.data::text,'',a.created_at
+				SELECT 'a'||a.id::text,a.kind,`+taskSummaryColumns+`,COALESCE(a.actor_user_id,''),a.data::text,'',a.created_at
 				FROM space_task_activity a JOIN space_tasks t ON t.id=a.task_id JOIN space_projects p ON p.id=t.project_id
 				WHERE a.space_id=$1 AND a.created_at>now()-interval '30 days' AND t.archived_at IS NULL AND NOT (t.project_id=ANY($5))
 				  AND (NOT $2 OR (t.assignee_user_id=$3 AND COALESCE(a.actor_user_id,'')<>$3))
 				UNION ALL
-				SELECT 'c'||c.id,'comment',`+taskSummaryColumns+`,COALESCE(c.author_user_id,''),c.author_agent_id,'{}',left(c.body,500),c.created_at
+				SELECT 'c'||c.id,'comment',`+taskSummaryColumns+`,COALESCE(c.author_user_id,''),'{}',left(c.body,500),c.created_at
 				FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id JOIN space_projects p ON p.id=t.project_id
 				WHERE c.space_id=$1 AND c.created_at>now()-interval '30 days' AND t.archived_at IS NULL AND NOT (t.project_id=ANY($5))
 				  AND (NOT $2 OR (COALESCE(c.author_user_id,'')<>$3 AND (t.assignee_user_id=$3 OR ($4<>'' AND c.body ILIKE $4))))
-			) feed ORDER BY 15 DESC LIMIT 100`, spaceID, mine, userID, pattern, pq.Array(hiddenList(hidden)))
+			) feed ORDER BY 13 DESC LIMIT 100`, spaceID, mine, userID, pattern, pq.Array(hiddenList(hidden)))
 		if err != nil {
 			return err
 		}
@@ -117,7 +116,7 @@ func (db *Database) SpaceTaskFeed(ctx context.Context, userID, spaceID string, m
 			var data string
 			var number int64
 			if err := rows.Scan(&item.ID, &item.Kind, &item.Task.ID, &item.Task.Key, &number, &item.Task.Title, &item.Task.Status, &item.Task.Priority,
-				&item.Task.AssigneeUserID, &item.Task.AssigneeAgentID, &item.ActorUserID, &item.ActorAgent, &data, &item.Body, &item.CreatedAt); err != nil {
+				&item.Task.AssigneeUserID, &item.ActorUserID, &data, &item.Body, &item.CreatedAt); err != nil {
 				return err
 			}
 			item.Task.Key = item.Task.Key + "-" + strconv.FormatInt(number, 10)

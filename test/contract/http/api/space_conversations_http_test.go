@@ -179,9 +179,8 @@ func TestConversationHTTPAccessControl(t *testing.T) {
 		t.Fatalf("GET group chat messages (after joining) status = %d, body = %s", rec.Code, rec.Body)
 	}
 	joined, err := database.SpaceConversations(ctx, outsider.ID, space.ID)
-	if err != nil || len(joined) != 2 ||
-		!(joined[0].ID == group.ID && joined[1].IsOrchestrator || joined[1].ID == group.ID && joined[0].IsOrchestrator) {
-		t.Fatalf("someone who joined later sees %#v, %v, want the group chat and main", joined, err)
+	if err != nil || len(joined) != 1 || joined[0].ID != group.ID {
+		t.Fatalf("someone who joined later sees %#v, %v, want the group chat", joined, err)
 	}
 
 	rec = performConversationRequest(t, router, http.MethodPatch, "/spaces/"+space.ID+"/conversations/"+group.ID, memberToken, editBody)

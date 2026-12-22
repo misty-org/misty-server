@@ -35,10 +35,3 @@ func TestSignInRoutesHaveRateLimits(t *testing.T) {
 		}
 	}
 }
-
-func TestVoiceTokensAreRateLimited(t *testing.T) {
-	policy, ok := NewAPIRateLimiter().RoutePolicies["POST /spaces/{spaceID}/core/voice-token"]
-	if !ok || policy.Limit != 12 {
-		t.Fatalf("voice tokens = %+v, %v; want 12 a minute", policy, ok)
-	}
-}

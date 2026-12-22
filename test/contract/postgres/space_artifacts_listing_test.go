@@ -50,38 +50,10 @@ func TestArtifactsPageNewestFirstWithoutRepeats(t *testing.T) {
 	if err != nil || len(all.Artifacts) != 5 || all.NextCursor != "" {
 		t.Fatalf("the default page = %d artifacts, cursor %q, %v", len(all.Artifacts), all.NextCursor, err)
 	}
-	for _, bad := range []ArtifactFilter{{Limit: -1}, {Limit: MaxArtifactPage + 1}, {Cursor: "!!"}, {Cursor: "bm90LWEtY3Vyc29y"}, {ThreadID: "bad\x00thread"}} {
+	for _, bad := range []ArtifactFilter{{Limit: -1}, {Limit: MaxArtifactPage + 1}, {Cursor: "!!"}, {Cursor: "bm90LWEtY3Vyc29y"}} {
 		if _, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, bad); !errors.Is(err, ErrLibraryInvalid) {
 			t.Fatalf("Artifacts(%+v) = %v", bad, err)
 		}
-	}
-}
-
-func TestArtifactsFilterByTheThreadThatMadeThem(t *testing.T) {
-	f := newArtifactsFixture(t, "threads")
-	input := func(name, thread string) ArtifactCreateInput {
-		in := f.input(t, f.crew.ID, name, name)
-		in.ThreadID = thread
-		return in
-	}
-	one := input("one.md", "thread-1")
-	first, err := f.database.CreateArtifact(f.ctx, one)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Artifact.Name != "one.md" || first.Artifact.MIME != "text/markdown" || first.Artifact.ThreadID != "thread-1" ||
-		first.Artifact.LastVersion != 1 {
-		t.Fatalf("created = %+v", first.Artifact)
-	}
-	if _, err := f.database.CreateArtifact(f.ctx, input("two.md", "thread-2")); err != nil {
-		t.Fatal(err)
-	}
-	page, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, ArtifactFilter{ThreadID: "thread-1"})
-	if err != nil || len(page.Artifacts) != 1 || page.Artifacts[0].ID != first.Artifact.ID || page.Artifacts[0].Name != one.Name {
-		t.Fatalf("thread-1's artifacts = %+v, %v", page, err)
-	}
-	if none, err := f.database.Artifacts(f.ctx, f.rest.ID, f.space.ID, ArtifactFilter{AgentID: "nobody"}); err != nil || len(none.Artifacts) != 0 {
-		t.Fatalf("an agent with no artifacts = %+v, %v", none, err)
 	}
 }
 
@@ -117,8 +89,6 @@ func TestArtifactCreateIsIdempotentAndValidated(t *testing.T) {
 		"a long name":        {ID: newArtifactID(), Name: strings.Repeat("n", 256)},
 		"a bad type":         {ID: newArtifactID(), MIME: "not a type"},
 		"a long path":        {ID: newArtifactID(), Path: strings.Repeat("p", 4097)},
-		"an unknown agent":   {ID: newArtifactID(), AgentID: "no-such-agent"},
-		"a long thread":      {ID: newArtifactID(), ThreadID: strings.Repeat("t", 200)},
 	} {
 		bad.UserID, bad.SpaceID, bad.UploadID = f.crew.ID, f.space.ID, in.UploadID
 		switch bad.Name {

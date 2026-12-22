@@ -45,10 +45,6 @@ func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID s
 		if err != nil {
 			return err
 		}
-		actor, err := taskActorFor(ctx, tx, userID, spaceID, input.AsAgent)
-		if err != nil {
-			return err
-		}
 		var fromProject, fromKey, status, parent string
 		var number int64
 		err = tx.QueryRowContext(ctx, `SELECT t.project_id,p.key,t.number,t.status,COALESCE(t.parent_task_id,'') FROM space_tasks t
@@ -103,7 +99,7 @@ func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID s
 				id, target, next, itemStatus, rank, taskID, taskClosed(itemStatus)); err != nil {
 				return err
 			}
-			if err := recordTaskActivityTx(ctx, tx, spaceID, id, actor, "moved", map[string]any{"from": fromKey + "-" + strconv.FormatInt(itemNumber, 10), "to_project": toName}); err != nil {
+			if err := recordTaskActivityTx(ctx, tx, spaceID, id, userID, "moved", map[string]any{"from": fromKey + "-" + strconv.FormatInt(itemNumber, 10), "to_project": toName}); err != nil {
 				return err
 			}
 		}
@@ -113,7 +109,7 @@ func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID s
 		if err := fillRequiredFieldsTx(ctx, tx, target, family); err != nil {
 			return err
 		}
-		if err := unassignOutsidersTx(ctx, tx, spaceID, target, actor); err != nil {
+		if err := unassignOutsidersTx(ctx, tx, spaceID, target, userID); err != nil {
 			return err
 		}
 		for _, id := range family {
@@ -150,10 +146,6 @@ func (db *Database) DuplicateSpaceTask(ctx context.Context, userID, spaceID, tas
 		if err != nil {
 			return err
 		}
-		actor, err := taskActorFor(ctx, tx, userID, spaceID, input.AsAgent)
-		if err != nil {
-			return err
-		}
 		if err := requireSpaceTaskRoomTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
@@ -181,10 +173,10 @@ func (db *Database) DuplicateSpaceTask(ctx context.Context, userID, spaceID, tas
 		}
 		id := "space_task_" + uuid.NewString()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_tasks(id,space_id,project_id,number,title,description,status,priority,rank,
-				assignee_user_id,assignee_agent_id,start_on,due_on,parent_task_id,created_by_user_id,created_by_agent_id,completed_at,column_id)
-			SELECT $1,space_id,project_id,$2,$3,description,status,priority,$4,assignee_user_id,assignee_agent_id,start_on,due_on,parent_task_id,$5,$6,
-				CASE WHEN status IN ('done','canceled') THEN now() END,column_id FROM space_tasks WHERE id=$7`,
-			id, number, title, rank, userID, actor.agentID, taskID); err != nil {
+				assignee_user_id,start_on,due_on,parent_task_id,created_by_user_id,completed_at,column_id)
+			SELECT $1,space_id,project_id,$2,$3,description,status,priority,$4,assignee_user_id,start_on,due_on,parent_task_id,$5,
+				CASE WHEN status IN ('done','canceled') THEN now() END,column_id FROM space_tasks WHERE id=$6`,
+			id, number, title, rank, userID, taskID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_label_links(space_id,task_id,label_id) SELECT space_id,$1,label_id FROM space_task_label_links WHERE task_id=$2`, id, taskID); err != nil {
@@ -196,7 +188,7 @@ func (db *Database) DuplicateSpaceTask(ctx context.Context, userID, spaceID, tas
 		if err := fillRequiredFieldsTx(ctx, tx, source.ProjectID, []string{id}); err != nil {
 			return err
 		}
-		if err := recordTaskActivityTx(ctx, tx, spaceID, id, actor, "created", map[string]any{"copied_from": source.Key}); err != nil {
+		if err := recordTaskActivityTx(ctx, tx, spaceID, id, userID, "created", map[string]any{"copied_from": source.Key}); err != nil {
 			return err
 		}
 		if out, err = spaceTaskTx(ctx, tx, access, userID, spaceID, id); err != nil {
@@ -208,11 +200,4 @@ func (db *Database) DuplicateSpaceTask(ctx context.Context, userID, spaceID, tas
 		return nil, err
 	}
 	return out, nil
-}
-
-func taskActorUser(actor taskActor) any {
-	if actor.userID == "" {
-		return nil
-	}
-	return actor.userID
 }

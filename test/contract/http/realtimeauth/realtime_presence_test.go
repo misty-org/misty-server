@@ -151,56 +151,6 @@ func TestTypingLeftOpenIsClearedWhenTheConnectionCloses(t *testing.T) {
 	r.boS.until(typingFrom(r.ana.ID, false))
 }
 
-func agentsFrom(userID string) func(message) bool {
-	return func(m message) bool { return m.kind() == "agents" && m.text("user_id") == userID }
-}
-
-func TestAgentStatusReachesMembersCleaned(t *testing.T) {
-	r := sharedTrio(t)
-	r.anaS.send(map[string]any{"type": "agents", "space_id": r.shared, "agents": []map[string]any{
-		{"id": "scout", "name": " Scout ", "state": "working", "doing": "shell", "files": []string{"src/main.go", "../etc/passwd", "/abs", "a//b", "c:d"}},
-		{"id": "", "name": "No id", "state": "working"},
-		{"id": "bad", "name": "Bad", "state": "dancing"},
-		{"id": "odd", "name": "Odd", "state": "working", "doing": "hacking"},
-	}})
-	got, _ := r.boS.until(agentsFrom(r.ana.ID))
-	list, _ := got["agents"].([]any)
-	if len(list) != 1 {
-		t.Fatalf("agents %v", got)
-	}
-	scout, _ := list[0].(map[string]any)
-	files, _ := scout["files"].([]any)
-	if scout["name"] != "Scout" || len(files) != 1 || files[0] != "src/main.go" {
-		t.Fatalf("scout %v", scout)
-	}
-	none(t, r.cS.flush(), func(m message) bool { return m.kind() == "agents" }, "a stranger saw another Space's agents")
-
-	var activity struct {
-		Activity []map[string]any `json:"activity"`
-	}
-	r.bo.Do(http.MethodGet, "/v1/spaces/"+r.shared+"/agent-activity", nil).Want(http.StatusOK).Decode(&activity)
-	if len(activity.Activity) == 0 {
-		t.Fatal("the agent's work left no activity line")
-	}
-	r.cy.Do(http.MethodGet, "/v1/spaces/"+r.shared+"/agent-activity", nil).Want(http.StatusForbidden)
-	r.l.Anonymous().Do(http.MethodGet, "/v1/spaces/"+r.shared+"/agent-activity", nil).Want(http.StatusUnauthorized)
-
-	_ = r.anaS.conn.Close()
-	cleared, _ := r.boS.until(agentsFrom(r.ana.ID))
-	if list, _ := cleared["agents"].([]any); len(list) != 0 {
-		t.Fatalf("closing did not clear the agents: %v", cleared)
-	}
-}
-
-func TestAStrangersAgentStatusReachesNobody(t *testing.T) {
-	r := sharedTrio(t)
-	r.cS.send(map[string]any{"type": "agents", "space_id": r.shared, "agents": []map[string]any{{"id": "x", "name": "X", "state": "working"}}})
-	r.cS.flush()
-	none(t, r.boS.flush(), agentsFrom(r.cy.ID), "a stranger's agents reached the Space")
-	r.cS.send(map[string]any{"type": "agents", "space_id": ""})
-	r.cS.flush()
-}
-
 func TestTypingInAChannelReachesItsReadersAndNoStranger(t *testing.T) {
 	r := sharedTrio(t)
 	room := channel(t, r.ana, r.shared, "pair", false)

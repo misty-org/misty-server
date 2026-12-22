@@ -447,14 +447,7 @@ func (db *Database) DeleteSpaceProject(ctx context.Context, userID, spaceID, pro
 		if err := requireProjectAdminTx(ctx, tx, projectID, userID); err != nil {
 			return err
 		}
-		singles, err := deleteProjectAgentChannelsTx(ctx, tx, spaceID, userID, projectID)
-		if err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_projects WHERE space_id=$1 AND id=$2`, spaceID, projectID); err != nil {
-			return err
-		}
-		if err := announcePrivateChannelsTx(ctx, tx, spaceID, userID, singles); err != nil {
 			return err
 		}
 		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "project.removed", projectID, map[string]any{"project_id": projectID})

@@ -44,7 +44,7 @@ func (s *RealtimeService) routeHost(route hostRoute) error {
 	if len(payload) > db.HostControlLimit {
 		return db.ErrHostControlTooLarge
 	}
-	local := !broadcastHostRoute(route.Kind) && db.AgentConnectionInstance(route.To) == s.instanceID
+	local := !broadcastHostRoute(route.Kind) && db.ConnectionInstance(route.To) == s.instanceID
 	if local || s.hosts.notify == nil {
 		s.receiveHostRoute(route)
 		return nil
@@ -59,7 +59,7 @@ func (s *RealtimeService) receiveHostNotification(payload []byte) {
 	if json.Unmarshal(payload, &route) != nil {
 		return
 	}
-	if !broadcastHostRoute(route.Kind) && db.AgentConnectionInstance(route.To) != s.instanceID {
+	if !broadcastHostRoute(route.Kind) && db.ConnectionInstance(route.To) != s.instanceID {
 		return
 	}
 	s.receiveHostRoute(route)
@@ -201,7 +201,6 @@ func (s *RealtimeService) enterPresence(client *RealtimeClient) {
 		on := true
 		_ = s.routeHost(hostRoute{Kind: hostRoutePresence, User: client.UserID, Device: deviceID, Online: &on})
 	}
-	s.announceQueueTargets(client.UserID, deviceID)
 }
 
 func (s *RealtimeService) leavePresence(connectionID string) {

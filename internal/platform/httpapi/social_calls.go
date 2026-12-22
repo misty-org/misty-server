@@ -20,7 +20,7 @@ func (s *SocialService) CallConfig() http.HandlerFunc {
 		if _, ok := authenticatedUser(w, r, s.database); !ok {
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "agent_text": callAgentEnabled(), "max_people": maxVoicePeople, "url": s.liveKitURL})
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "agent_text": false, "max_people": maxVoicePeople, "url": s.liveKitURL})
 	}
 }
 

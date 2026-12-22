@@ -13,9 +13,8 @@ import (
 )
 
 const (
-	unloadBound   = 30 * time.Second
-	recheckBound  = 15 * time.Second
-	shutdownBound = 20 * time.Second
+	unloadBound  = 30 * time.Second
+	recheckBound = 15 * time.Second
 )
 
 type Config struct {

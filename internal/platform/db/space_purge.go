@@ -63,8 +63,6 @@ func (db *Database) SpacePurgeObjectKeys(ctx context.Context, spaceID string) ([
 			WHERE s.id=$1 AND s.lifecycle_state='pending_deletion'
 			UNION SELECT u.object_key FROM space_library_uploads u JOIN spaces s ON s.id=u.space_id OR s.security_domain_id=u.security_domain_id
 			WHERE s.id=$1 AND s.lifecycle_state='pending_deletion'
-			UNION SELECT c.object_key FROM space_agent_thread_chunks c JOIN spaces s ON s.id=c.space_id
-			WHERE s.id=$1 AND s.lifecycle_state='pending_deletion'
 			UNION SELECT 'avatars/space-'||s.id FROM spaces s
 			WHERE s.id=$1 AND s.lifecycle_state='pending_deletion' AND s.avatar_version>0`, spaceID)
 		return err

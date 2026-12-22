@@ -37,8 +37,6 @@ var retiredPermissions = map[string]bool{
 	"library.view": true, "library.upload": true, "library.add": true,
 	"library.edit": true, "library.download": true, "library.import": true,
 	"apps.manage": true, "drive.write": true, "drive.purge": true,
-	"studio.view": true, "ask.run": true, "agents.make": true,
-	"agents.approve": true, "channels.create_single": true,
 }
 
 func IsRetiredPermission(permission string) bool { return retiredPermissions[permission] }

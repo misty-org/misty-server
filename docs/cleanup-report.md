@@ -2,7 +2,7 @@
 
 **Pass 1 · Server, CLI and cloud · Local branch `cleanup`**
 
-The three repositories built and passed their final suites. The cleanup removed 43 server method-and-path pairs and 9,032 lines across 23 implementation commits. Two add-on callers still need app changes. Cloud VM retirement remains partial because the desktop host picker still uses the service.
+The three repositories built and passed their final suites. The cleanup removed 43 server method-and-path pairs and 9,032 lines across 23 implementation commits. Two add-on callers still need app changes.
 
 ## Scope and results
 
@@ -17,7 +17,7 @@ Counts compare the recorded revisions directly and exclude this report. Nothing 
 
 - **Server** removed bot schedule and delegation copies, task execution tracking, unused owner sync APIs, add-ons, Journal writes and uploads, and unused push, profile and boost endpoints. Old rate policies and obsolete host test launchers were removed.
 - **CLI** removed desktop app catalog sync, standalone SDK repository hooks and the background-host check. All four Go tests invoked by its launcher were already absent. Embedded SDK checks remain in use.
-- **Cloud** removed the public artifact deployment, unused VM lookup and heartbeat endpoints, and unused metrics helpers. VM creation, listing, deletion and expiry remain live.
+- **Cloud** removed the public artifact deployment and unused metrics helpers.
 
 ## App handoff
 
@@ -38,22 +38,12 @@ The caller search found no live requests to Space integration management or the 
 | `GET /v1/spaces/{spaceID}/threads` | `src/features/spaces/api/chat.ts` |
 | `PUT /v1/me/sessions/current/push/activities/{threadID}` | `src/features/settings/mobile_push.ts` registers APNs activities. Session cleanup and sign-out still remove targets. |
 | `GET /.well-known/misty-push-key` | The standalone relay fetches origin keys in `cmd/misty-push-relay/origins.go`. |
-| `GET /v1/spaces/{spaceID}/notes/{noteID}` | Agent runs resolve references in `src/features/agents/runs/local-run/resolved_context.ts`. Realtime presence also requires database access checks for existing notes. |
-| `PUT /v1/spaces/{spaceID}/items/{kind}/{itemID}/visibility` | `packages/sdk/src/api_client.ts` changes artifact visibility. |
-| Cloud GET and POST `/v1/vms`, DELETE `/v1/vms/{id}` and corresponding preflight requests | Desktop `HostPicker.tsx` renders `CloudVmsSection.tsx`, which calls `cloud_vms.ts`. Remove that dependency before retiring the remaining service. |
 
-The LiveKit webhook, bots and mentions, private and published memory, Space messaging and calls, sign-in, 2FA and credential protection remain in place.
+## Lane 5 follow-up
 
-## Migration review
+The original counts above describe the earlier checkpoint. The remaining Journal reader and generic item visibility route have since been removed. Only notes were registered with the visibility service. Canvas uses artifacts, and Tasks imports editor components without calling the notes API. Agent context resolution and the SDK artifact visibility tool need corresponding client changes.
 
-These are candidates for the later schema review. No schema changes were made.
-
-| Status | Tables or columns |
-|---|---|
-| Feature paths removed | `owner_workflows`, `owner_workflow_runs`, `owner_bot_delegations`, `owner_run_requests`, `owner_run_events`, `space_task_executions`, `space_extension_bundles` |
-| Retired features with account cleanup references | `space_personal_item_state` and `space_integrations`. Review `internal/platform/db/account_purge.go` before dropping either. |
-| Columns to review | `account_controls.integrations_per_space`, `space_library_uploads.note_id` and the `owner_workspaces` fields `device_id`, `name`, `metadata_json`, `revision`, `archived_at`, `created_at` and `updated_at`. Check constraints and triggers during the squash. |
-| Still required | Workspace threads and agent sessions use `owner_workspaces.id`, `server_id` and `owner_user_id`. Existing note reads, search, presence, export and retention still use Journal data. Space limits read `space_boosts`. The VM service uses `billing.cloud_vms`. |
+The [fresh database baseline](schema-baseline.md) records the database comparison and retained dependencies. The original verification below predates that change.
 
 ## Verification
 
@@ -148,5 +138,4 @@ PUT /v1/spaces/{spaceID}/notes/{noteID}/content
 ### misty-cloud
 
 - `02ec774` chore: retire public artifact deployment
-- `f795444` refactor: retire unused VM lookup and heartbeat endpoints
 - `1070d77` refactor: prune unused metrics configuration helpers

@@ -3,11 +3,8 @@ package db
 import (
 	"context"
 	"errors"
-	"os"
 	"reflect"
-	"regexp"
 	"slices"
-	"strings"
 	"testing"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
@@ -107,56 +104,6 @@ func TestNewSpaceStartsWithTheEveryoneRoleAndMembersKeepTodaysPermissions(t *tes
 	}
 	if err := f.database.DeleteSpaceRole(f.ctx, f.owner.ID, f.space.ID, everyone.ID); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("deleting everyone error = %v, want ErrSpaceInvalid", err)
-	}
-}
-
-func TestRolesMigrationSeedsTheDefaultEveryoneGrant(t *testing.T) {
-	raw, err := os.ReadFile("../../../internal/platform/db/migrations/20271220000000_space_roles.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	seed := regexp.MustCompile(`(?s)SELECT s\.id, 'everyone', 0, ARRAY\[(.*?)\]::text\[\], true`).FindSubmatch(raw)
-	if seed == nil {
-		t.Fatal("the migration doesn't seed an everyone role per Space")
-	}
-	seeded := []string{}
-	for _, item := range strings.Split(string(seed[1]), ",") {
-		seeded = append(seeded, strings.Trim(strings.TrimSpace(item), "'"))
-	}
-	for _, later := range []string{"20271225000000_space_drive.sql", "20280701000000_space_artifacts.sql", "20280726000000_agents_in_spaces.sql",
-		"20280818000100_member_channel_overwrites.sql", "20280830000000_channel_audiences.sql"} {
-		raw, err := os.ReadFile("../../../internal/platform/db/migrations/" + later)
-		if err != nil {
-			t.Fatal(err)
-		}
-		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-		for _, added := range regexp.MustCompile(`array_append\(permissions, '([a-z_.]+)'\)[^;]*WHERE is_default`).FindAllStringSubmatch(up, -1) {
-			seeded = append(seeded, added[1])
-		}
-	}
-	for _, later := range []string{"20280125000000_remove_library_items.sql", "20280701000200_drop_space_drive.sql",
-		"20281029000000_membership_without_agent_tables.sql"} {
-		raw, err := os.ReadFile("../../../internal/platform/db/migrations/" + later)
-		if err != nil {
-			t.Fatal(err)
-		}
-		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-		removed := map[string]bool{}
-		for _, list := range regexp.MustCompile(`WHERE p NOT IN \(([^)]*)\)`).FindAllStringSubmatch(up, -1) {
-			for _, item := range strings.Split(list[1], ",") {
-				removed[strings.Trim(strings.TrimSpace(item), "'")] = true
-			}
-		}
-		kept := []string{}
-		for _, permission := range seeded {
-			if !removed[permission] {
-				kept = append(kept, permission)
-			}
-		}
-		seeded = kept
-	}
-	if !reflect.DeepEqual(seeded, spaces.DefaultEveryonePermissions()) {
-		t.Fatalf("migration seeds %v, want %v", seeded, spaces.DefaultEveryonePermissions())
 	}
 }
 

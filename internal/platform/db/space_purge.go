@@ -81,9 +81,7 @@ func (db *Database) DeleteSpaceData(ctx context.Context, spaceID string) error {
 			return err
 		}
 		for _, statement := range []string{
-			`DELETE FROM library_exports WHERE security_domain_id=$1`,
 			`DELETE FROM library_legal_holds WHERE security_domain_id=$1`,
-			`DELETE FROM library_recovery_tombstones WHERE security_domain_id=$1`,
 			`DELETE FROM library_derivatives WHERE security_domain_id=$1`,
 			`DELETE FROM library_processing_jobs WHERE security_domain_id=$1`,
 			`DELETE FROM space_library_uploads WHERE security_domain_id=$1`,

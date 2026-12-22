@@ -4,9 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -23,16 +20,6 @@ type adminControlNotice struct {
 
 func adminBulkMembers(t *testing.T, database *Database, spaceID, likeUserID string, n int) []string {
 	t.Helper()
-	// Recreate an oversized pre-ceiling Space rather than bypassing live
-	// admission. Replay both directions inside one isolated test transaction.
-	raw, err := os.ReadFile(filepath.Join(migrationsFolder, "20280929000000_space_member_portraits.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, down, ok := strings.Cut(string(raw), "-- +goose Down")
-	if !ok {
-		t.Fatal("portrait migration missing rollback")
-	}
 	ids := make([]string, n)
 	for index := range ids {
 		ids[index] = uuid.NewString()
@@ -40,15 +27,23 @@ func adminBulkMembers(t *testing.T, database *Database, spaceID, likeUserID stri
 		exec(t, database, `INSERT INTO users(id,email,password_hash,license_id,username)
 			SELECT $1,$2,password_hash,license_id,$3 FROM users WHERE id=$4`, ids[index], name+"@example.com", name, likeUserID)
 	}
-	err = database.SpaceTx(t.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.Exec(down); err != nil {
+	// Model a pre-limit Space. Only the portrait trigger enforces the 64-member ceiling.
+	err := database.SpaceTx(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`ALTER TABLE space_members DISABLE TRIGGER space_member_assign_portrait`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO space_members(space_id,user_id,role)
-			SELECT $1,id,'member' FROM unnest($2::text[]) id`, spaceID, pq.Array(ids)); err != nil {
+		if _, err := tx.Exec(`WITH free AS (
+				SELECT slot, row_number() OVER (ORDER BY slot) AS rank
+				FROM generate_series(0,63) slot
+				WHERE NOT EXISTS (SELECT 1 FROM space_members WHERE space_id=$1 AND portrait_slot=slot)
+			), incoming AS (
+				SELECT id, row_number() OVER (ORDER BY id) AS rank FROM unnest($2::text[]) id
+			)
+			INSERT INTO space_members(space_id,user_id,role,portrait_slot)
+			SELECT $1,id,'member',slot FROM incoming LEFT JOIN free USING(rank)`, spaceID, pq.Array(ids)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(up)
+		_, err := tx.Exec(`ALTER TABLE space_members ENABLE TRIGGER space_member_assign_portrait`)
 		return err
 	})
 	if err != nil {

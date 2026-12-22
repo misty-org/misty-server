@@ -155,7 +155,7 @@ func (db *Database) CompleteAccountDeletion(
 			    provider_subject=NULL,
 			    email_updates_enabled=FALSE,analytics_enabled=FALSE,
 			    error_reporting_enabled=FALSE,avatar_version=0,avatar_decoration='{}'::jsonb,banner_version=0,
-			    lifecycle_state='deleted',anonymized_at=NOW()
+			    lifecycle_state='deleted'
 			WHERE id=$4 AND lifecycle_state='pending_deletion'`,
 			"deleted_"+suffix, "deleted+"+suffix+"@misty.invalid",
 			string(password), userID,

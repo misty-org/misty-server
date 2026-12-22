@@ -119,7 +119,7 @@ func TestCreateForAnEmailBeingDeletedAnswers409(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginAccountDeletion(context.Background(), user.ID, "deletion_leaving", "leaving-token-hash", 30*24*time.Hour); err != nil {
+	if _, err := database.BeginAccountDeletion(context.Background(), user.ID, "deletion_leaving", 30*24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if rec, body := call(t, handler, http.MethodPost, "/operator/v1/accounts", operatorToken, `{"email":"leaving@example.com"}`); rec.Code != http.StatusConflict || body["code"] != "account_pending_deletion" {

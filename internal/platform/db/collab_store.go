@@ -176,7 +176,7 @@ func (s *CollabStore) Close() {
 
 func (s *CollabStore) SetRoomOwner(ctx context.Context, roomID, url string) error {
 	return s.db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE collab_rooms SET owner_url=$2,owner_at=NOW() WHERE id=$1`, roomID, url)
+		_, err := tx.ExecContext(ctx, `UPDATE collab_rooms SET owner_url=$2 WHERE id=$1`, roomID, url)
 		return err
 	})
 }

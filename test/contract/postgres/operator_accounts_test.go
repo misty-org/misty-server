@@ -7,7 +7,6 @@ import (
 	"time"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
-	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
 func operatorEmails(accounts []OperatorAccount) []string {
@@ -39,7 +38,7 @@ func TestOperatorAccountListsShowLimitsUsageAndSuspension(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginAccountDeletion(ctx, leaving.ID, "deletion_listed", security.HashToken("listed"), 0); err != nil {
+	if _, err := database.BeginAccountDeletion(ctx, leaving.ID, "deletion_listed", 0); err != nil {
 		t.Fatal(err)
 	}
 	anchor := time.Now().Add(-40 * 24 * time.Hour).UTC()

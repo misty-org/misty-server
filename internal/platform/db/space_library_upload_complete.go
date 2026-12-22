@@ -60,9 +60,6 @@ func (db *Database) CompleteLibraryUpload(ctx context.Context, userID, spaceID, 
 		if err := tx.QueryRowContext(ctx, `INSERT INTO space_message_attachments(id,space_id,file_id,upload_id,uploader_user_id,display_name) VALUES($1,$2,$3,$4,$5,$6) RETURNING created_at`, attachment.ID, spaceID, file.ID, upload.ID, userID, upload.OriginalFilename).Scan(&attachment.CreatedAt); err != nil {
 			return err
 		}
-		if err := insertDefaultAliasTx(ctx, tx, spaceID, "attachment", attachment.ID, userID); err != nil {
-			return err
-		}
 		result.Attachment = attachment
 		sourceID, sourceKind := attachment.ID, "attachment"
 		contributionID := "contribution_" + uuid.NewString()

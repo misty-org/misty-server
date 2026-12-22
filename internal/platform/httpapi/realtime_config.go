@@ -175,34 +175,14 @@ func (s *RealtimeService) listen() {
 
 func (s *RealtimeService) broadcastControl(payload []byte) {
 	var control struct {
-		Type           string          `json:"type"`
-		Kind           string          `json:"kind"`
-		SessionID      string          `json:"session_id"`
-		SpaceID        string          `json:"space_id"`
-		UserIDs        []string        `json:"user_ids"`
-		KeepConnection bool            `json:"keep_connection"`
-		Event          json.RawMessage `json:"event"`
+		Type           string   `json:"type"`
+		Kind           string   `json:"kind"`
+		SessionID      string   `json:"session_id"`
+		SpaceID        string   `json:"space_id"`
+		UserIDs        []string `json:"user_ids"`
+		KeepConnection bool     `json:"keep_connection"`
 	}
 	if json.Unmarshal(payload, &control) != nil {
-		return
-	}
-	if control.Kind == "personal_agent_event" {
-		if len(control.UserIDs) != 1 || len(control.Event) == 0 {
-			return
-		}
-		payload, err := json.Marshal(map[string]any{"type": "event", "event": control.Event})
-		if err != nil {
-			return
-		}
-		s.Mu.RLock()
-		var targets []*RealtimeClient
-		for client := range s.clientsByUser[control.UserIDs[0]] {
-			targets = append(targets, client)
-		}
-		s.Mu.RUnlock()
-		for _, target := range targets {
-			s.deliver(target, payload)
-		}
 		return
 	}
 	if control.Kind == db.CollabSignalSessionEnded {

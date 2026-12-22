@@ -145,8 +145,8 @@ func (db *Database) inviteToSpace(
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, `INSERT INTO space_invitations
-			(id,space_id,invited_user_id,invited_email,invited_by_user_id,token_hash,delivery_status,expires_at,by_account)
-			VALUES($1,$2,NULLIF($3,''),$4,$5,$6,'pending',$7,$8)
+			(id,space_id,invited_user_id,invited_email,invited_by_user_id,token_hash,expires_at,by_account)
+			VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8)
 			RETURNING created_at`, out.ID, spaceID, out.InvitedUserID, email, ownerID, tokenHash, out.ExpiresAt, byAccount).
 			Scan(&out.CreatedAt); err != nil {
 			return err
@@ -280,7 +280,7 @@ func (db *Database) RefreshSpaceInvitation(
 			}
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE space_invitations i
-			SET token_hash=$1,expires_at=$2,last_sent_at=NULL
+			SET token_hash=$1,expires_at=$2
 			FROM spaces s,users inviter
 			WHERE i.id=$3 AND i.space_id=$4 AND i.space_id=s.id
 			  AND inviter.id=i.invited_by_user_id

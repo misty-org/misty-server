@@ -52,7 +52,7 @@ func (db *Database) DueClosedAccounts(ctx context.Context, limit int) ([]string,
 	return ids, err
 }
 
-func (db *Database) BeginClosedAccountDeletion(ctx context.Context, userID, requestID, statusTokenHash string) (bool, error) {
+func (db *Database) BeginClosedAccountDeletion(ctx context.Context, userID, requestID string) (bool, error) {
 	started := false
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		var due bool
@@ -67,7 +67,7 @@ func (db *Database) BeginClosedAccountDeletion(ctx context.Context, userID, requ
 		if err := handOverSharedSpacesTx(ctx, tx, userID); err != nil {
 			return err
 		}
-		if err := beginAccountDeletionTx(ctx, tx, userID, requestID, statusTokenHash, time.Now().UTC(), false); err != nil {
+		if err := beginAccountDeletionTx(ctx, tx, userID, requestID, time.Now().UTC(), false); err != nil {
 			return err
 		}
 		started = true

@@ -13,10 +13,6 @@ const SessionCookieName = "misty_session"
 
 func sessionUserID(r *http.Request, _ *db.Database) (string, error) { return accounts.SessionUserID(r) }
 
-func BearerTokenFromRequest(r *http.Request) (string, bool) {
-	return accounts.BearerTokenFromRequest(r)
-}
-
 func UpdateUsername(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, database)

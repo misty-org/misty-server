@@ -96,13 +96,39 @@ func TestWorkerNotificationsCommitRollbackIsolationAndReconnect(t *testing.T) {
 func TestWorkerDeadlinesOnEmptyQueues(t *testing.T) {
 	database := testkit.OpenDatabase(t)
 	ctx := context.Background()
-	for _, queue := range []string{"abuse-retention", "account-deletion"} {
+	for _, queue := range []string{"abuse-retention", "account-deletion", "push", "sign-in-keys"} {
 		if _, pending, err := database.NextWorkerDelay(ctx, queue); err != nil || pending {
 			t.Fatal("empty queue", queue, pending, err)
 		}
 	}
 	if _, _, err := database.NextWorkerDelay(ctx, "social"); err == nil {
 		t.Fatal("unknown queue accepted")
+	}
+}
+
+func TestSignInKeysWakeTheirWorkerAndAreForgottenAfterTheirTime(t *testing.T) {
+	database := testkit.OpenDatabase(t)
+	ctx := context.Background()
+	user, err := database.CreateUser("old-device@example.test", "a password here")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wake, stop, err := database.SubscribeWorkerEvents(ctx, "sign-in-keys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	workerExec(t, database, `INSERT INTO account_sign_in_keys(user_id,dpop_jkt,client) VALUES('`+user.ID+`',repeat('a',43),'desktop')`)
+	workerWake(t, wake)
+	if delay, pending, err := database.NextWorkerDelay(ctx, "sign-in-keys"); err != nil || !pending || delay < 179*24*time.Hour {
+		t.Fatalf("a fresh key is due in %v %v %v", delay, pending, err)
+	}
+	workerExec(t, database, `UPDATE account_sign_in_keys SET last_seen_at=now()-interval '181 days'`)
+	if delay, pending, err := database.NextWorkerDelay(ctx, "sign-in-keys"); err != nil || !pending || delay != 0 {
+		t.Fatalf("an old key is due in %v %v %v", delay, pending, err)
+	}
+	if n, err := database.PruneSignInKeys(ctx, 10); err != nil || n != 1 {
+		t.Fatalf("pruned %d %v", n, err)
 	}
 }
 

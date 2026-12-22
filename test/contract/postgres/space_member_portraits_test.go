@@ -71,8 +71,8 @@ func checkPortraitAdmission(t *testing.T, runtimeRole bool) {
 	}
 	// Bypass the Go handlers to exercise SQL writers on old deployments too.
 	exec(t, admin, `WITH people AS (
-		INSERT INTO users(id,email,password_hash,license_id,username)
-		SELECT gen_random_uuid()::text,'slotbulk'||n||'@example.com',u.password_hash,u.license_id,'slotbulk'||n
+		INSERT INTO users(id,email,password_hash,username)
+		SELECT gen_random_uuid()::text,'slotbulk'||n||'@example.com',u.password_hash,'slotbulk'||n
 		FROM users u CROSS JOIN generate_series(1,62) n WHERE u.id=$1 RETURNING id
 	) INSERT INTO space_members(space_id,user_id,role,portrait_slot)
 	SELECT $2,id,'member',0 FROM people`, owner.ID, s.ID)

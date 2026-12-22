@@ -53,9 +53,6 @@ func releaseMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, spaceID string
 
 	var released int64
 	for _, item := range items {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM space_item_aliases WHERE space_id=$1 AND target_kind='attachment' AND target_id=$2`, spaceID, item.id); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_storage_contributions SET state='released',released_at=NOW(),updated_at=NOW()
 			WHERE space_id=$1 AND source_kind='attachment' AND source_id=$2 AND state IN ('active','recovery')`, spaceID, item.id); err != nil {
 			return err

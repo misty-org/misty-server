@@ -68,10 +68,7 @@ func TestAConfirmedAccountTakesAFreeUsernameWhenItsOwnIsTaken(t *testing.T) {
 	if _, err := database.CreateUserWithUsername("confirmed_taken", "first-confirmed@example.test", "a password here"); err != nil {
 		t.Fatal(err)
 	}
-	store := accounts.Store{Transaction: database.WithRLSContext, CreateIdentity: func(tx *sql.Tx, id, user string) error {
-		_, err := tx.ExecContext(context.Background(), `INSERT INTO licenses (id, user_id) VALUES ($1, $2)`, id, user)
-		return err
-	}}
+	store := accounts.Store{Transaction: database.WithRLSContext}
 	hash, _ := bcrypt.GenerateFromPassword([]byte("a password here"), bcrypt.MinCost)
 	user, err := store.CreateConfirmedUser("confirmed_taken", "Second-Confirmed@Example.test", string(hash))
 	if err != nil {

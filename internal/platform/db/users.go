@@ -9,9 +9,7 @@ import (
 )
 
 func (db *Database) accountStore() accounts.Store {
-	return accounts.Store{Transaction: db.WithRLSContext, CreateIdentity: func(tx *sql.Tx, id, user string) error {
-		return createLicenseTx(tx, id, user)
-	}}
+	return accounts.Store{Transaction: db.WithRLSContext}
 }
 
 var ErrInvalidUsername = accounts.ErrInvalidUsername

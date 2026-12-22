@@ -16,6 +16,8 @@ func (db *Database) NextWorkerDelay(ctx context.Context, queue string) (time.Dur
 		deadline = accountDeletionWorkerDeadline
 	case "push":
 		deadline = pushWorkerDeadline
+	case "sign-in-keys":
+		deadline = signInKeyWorkerDeadline
 	default:
 		return 0, false, errors.New("unknown worker queue")
 	}

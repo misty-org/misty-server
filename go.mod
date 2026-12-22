@@ -20,7 +20,6 @@ require (
 	github.com/reearth/ygo v1.57.1
 	golang.org/x/oauth2 v0.36.0
 	golang.org/x/sys v0.48.0
-	lukechampine.com/blake3 v1.5.3
 )
 
 require (

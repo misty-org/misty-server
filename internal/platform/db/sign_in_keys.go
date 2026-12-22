@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"time"
 )
 
@@ -81,6 +82,12 @@ func (db *Database) NotifySecondFactorChanged(ctx context.Context, userID string
 		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicSecondFactorChanged})
 	})
 }
+
+// A key past its time whose session still lives is looked at again a day later.
+var signInKeyWorkerDeadline = fmt.Sprintf(`SELECT min(CASE
+	WHEN EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=k.user_id AND s.dpop_jkt=k.dpop_jkt)
+	THEN GREATEST(k.last_seen_at+make_interval(secs => %[1]d),clock_timestamp()+interval '1 day')
+	ELSE k.last_seen_at+make_interval(secs => %[1]d) END) FROM account_sign_in_keys k`, int64(signInKeyKeep/time.Second))
 
 func (db *Database) PruneSignInKeys(ctx context.Context, limit int) (int, error) {
 	if limit < 1 || limit > 5000 {

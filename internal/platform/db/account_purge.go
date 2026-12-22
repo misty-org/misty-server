@@ -34,15 +34,12 @@ var accountPurgeTables = []struct{ Table, Column string }{
 }
 
 var accountPurgeKept = map[string]string{
-	"security_domains.owner_user_id":             "inactive domains accounting for retired or legally held blobs",
-	"licenses.user_id":                           "the identity the anonymized users row requires",
 	"account_deletion_requests.user_id":          "the record that the deletion ran",
 	"space_messages.sender_user_id":              "messages in Spaces other people still use",
 	"space_message_reactions.user_id":            "reactions on those messages",
 	"space_message_attachments.uploader_user_id": "files attached to those messages",
 	"space_conversations.created_by_user_id":     "chats in those Spaces",
 	"space_conversations.left_user_id":           "who left a direct chat the other person keeps",
-	"space_item_aliases.created_by_user_id":      "links in those Spaces",
 	"space_library_uploads.user_id":              "uploads that became those files",
 	"space_artifacts.created_by":                 "artifacts in those Spaces",
 	"space_artifacts.updated_by":                 "artifacts in those Spaces",
@@ -91,17 +88,5 @@ func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
 			return err
 		}
 	}
-	// Personal items and links have been removed. Retire only unheld objects;
-	// the existing reconciliation job removes their bytes from object storage.
-	ids, err := idsTx(ctx, tx, `SELECT b.id FROM library_blobs b JOIN security_domains d ON d.id=b.security_domain_id
- WHERE d.kind='personal' AND d.owner_user_id=$1 AND b.lifecycle_state='ready' ORDER BY b.id`, userID)
-	if err != nil {
-		return err
-	}
-	if _, err = retireLibraryBlobsIfUnusedTx(ctx, tx, ids); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE security_domains SET lifecycle_state='deleted',version=version+1,updated_at=now()
- WHERE owner_user_id=$1 AND kind='personal'`, userID)
-	return err
+	return nil
 }

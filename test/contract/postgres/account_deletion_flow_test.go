@@ -36,10 +36,10 @@ func TestAccountDeletionWaitsForSharedSpacesToChangeHands(t *testing.T) {
 	if err != nil || len(blockers) != 1 || blockers[0].SpaceID != studio.ID || blockers[0].MemberCount != 2 || blockers[0].Name != "Studio" {
 		t.Fatalf("AccountDeletionBlockers = %#v, %v; want only the shared Studio", blockers, err)
 	}
-	if _, err := database.BeginAccountDeletion(ctx, leaver.ID, "", "hash", 0); !errors.Is(err, ErrAccountDeletionToken) {
-		t.Fatalf("a request with no id error = %v, want ErrAccountDeletionToken", err)
+	if _, err := database.BeginAccountDeletion(ctx, leaver.ID, "", 0); !errors.Is(err, ErrAccountDeletionRequest) {
+		t.Fatalf("a request with no id error = %v, want ErrAccountDeletionRequest", err)
 	}
-	if _, err := database.BeginAccountDeletion(ctx, leaver.ID, "deletion_blocked", security.HashToken("blocked"), 0); !errors.Is(err, ErrAccountDeletionBlocked) {
+	if _, err := database.BeginAccountDeletion(ctx, leaver.ID, "deletion_blocked", 0); !errors.Is(err, ErrAccountDeletionBlocked) {
 		t.Fatalf("deleting while owning a shared Space error = %v, want ErrAccountDeletionBlocked", err)
 	}
 	if err := database.RemoveSpaceMember(ctx, leaver.ID, studio.ID, friend.ID); err != nil {
@@ -51,7 +51,7 @@ func TestAccountDeletionWaitsForSharedSpacesToChangeHands(t *testing.T) {
 	if err := database.CreateSession(security.HashToken("leaver-session"), leaver.ID, testkit.TestThumbprint); err != nil {
 		t.Fatal(err)
 	}
-	request, err := database.BeginAccountDeletion(ctx, leaver.ID, "deletion_ok", security.HashToken("ok"), time.Hour)
+	request, err := database.BeginAccountDeletion(ctx, leaver.ID, "deletion_ok", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestAccountDeletionWaitsForSharedSpacesToChangeHands(t *testing.T) {
 	if found, _, err := database.GetUserByEmail(leaver.Email); err != nil || found != nil {
 		t.Fatalf("GetUserByEmail(deleting) = %#v, %v; want nobody", found, err)
 	}
-	if _, err := database.BeginAccountDeletion(ctx, leaver.ID, "deletion_again", security.HashToken("again"), 0); !errors.Is(err, ErrAccountDeletionBlocked) {
+	if _, err := database.BeginAccountDeletion(ctx, leaver.ID, "deletion_again", 0); !errors.Is(err, ErrAccountDeletionBlocked) {
 		t.Fatalf("asking twice error = %v, want ErrAccountDeletionBlocked", err)
 	}
 }
@@ -76,7 +76,7 @@ func TestAccountDeletionLeavesSpacesThenAnonymizes(t *testing.T) {
 	leaver, host := people[0], people[1]
 	club := createTestSpace(t, database, ctx, host.ID, "Club")
 	join(t, database, ctx, host.ID, club.ID, leaver)
-	if _, err := database.BeginAccountDeletion(ctx, leaver.ID, "deletion_anon", security.HashToken("anon"), 48*time.Hour); err != nil {
+	if _, err := database.BeginAccountDeletion(ctx, leaver.ID, "deletion_anon", 48*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.RecordAccountDeletionFailure(ctx, "deletion_anon", " "); err != nil {
@@ -148,14 +148,14 @@ func TestClosingAnAccountKeepsTheFirstDateAndHandsSpacesOn(t *testing.T) {
 	if err := database.SetAccountPeriodAnchor(ctx, "missing-account", nil); !errors.Is(err, ErrAccountNotFound) {
 		t.Fatalf("anchoring a missing account error = %v, want ErrAccountNotFound", err)
 	}
-	if started, err := database.BeginClosedAccountDeletion(ctx, closer.ID, "deletion_early", security.HashToken("early")); err != nil || started {
+	if started, err := database.BeginClosedAccountDeletion(ctx, closer.ID, "deletion_early"); err != nil || started {
 		t.Fatalf("starting before the date = %v, %v; want not started", started, err)
 	}
-	if started, err := database.BeginClosedAccountDeletion(ctx, early.ID, "deletion_open", security.HashToken("open")); err != nil || started {
+	if started, err := database.BeginClosedAccountDeletion(ctx, early.ID, "deletion_open"); err != nil || started {
 		t.Fatalf("starting for an open account = %v, %v; want not started", started, err)
 	}
 	exec(t, database, `UPDATE account_controls SET delete_at=now()-interval '1 minute' WHERE user_id=$1`, closer.ID)
-	if started, err := database.BeginClosedAccountDeletion(ctx, closer.ID, "deletion_due", security.HashToken("due")); err != nil || !started {
+	if started, err := database.BeginClosedAccountDeletion(ctx, closer.ID, "deletion_due"); err != nil || !started {
 		t.Fatalf("starting when due = %v, %v; want started", started, err)
 	}
 	if owner := text(t, database, `SELECT owner_user_id FROM spaces WHERE id=$1`, studio.ID); owner != early.ID && owner != late.ID {

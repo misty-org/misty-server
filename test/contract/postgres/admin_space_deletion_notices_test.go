@@ -24,8 +24,8 @@ func adminBulkMembers(t *testing.T, database *Database, spaceID, likeUserID stri
 	for index := range ids {
 		ids[index] = uuid.NewString()
 		name := fmt.Sprintf("admin_bulk_%d", index)
-		exec(t, database, `INSERT INTO users(id,email,password_hash,license_id,username)
-			SELECT $1,$2,password_hash,license_id,$3 FROM users WHERE id=$4`, ids[index], name+"@example.com", name, likeUserID)
+		exec(t, database, `INSERT INTO users(id,email,password_hash,username)
+			SELECT $1,$2,password_hash,$3 FROM users WHERE id=$4`, ids[index], name+"@example.com", name, likeUserID)
 	}
 	// Model a pre-limit Space. Only the portrait trigger enforces the 64-member ceiling.
 	err := database.SpaceTx(t.Context(), func(tx *sql.Tx) error {

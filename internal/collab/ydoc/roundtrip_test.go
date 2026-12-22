@@ -43,14 +43,6 @@ func checkCase(t *testing.T, c caseExpect, update []byte) {
 	if !bytes.Equal(sv, unb64(t, c.StateVector)) {
 		t.Errorf("state vector %x, want %x", sv, unb64(t, c.StateVector))
 	}
-	svOf, err := StateVectorOf(update)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(svOf, unb64(t, c.StateVectorFromUpdate)) {
-		t.Errorf("state vector of update %x, want %x", svOf, unb64(t, c.StateVectorFromUpdate))
-	}
-
 	snapshot, err := doc.Snapshot()
 	if err != nil {
 		t.Fatal(err)

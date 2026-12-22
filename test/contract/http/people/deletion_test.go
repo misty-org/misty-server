@@ -57,11 +57,10 @@ func TestADeletedAccountLosesItsPicturesAndCalls(t *testing.T) {
 			ID     string `json:"id"`
 			Status string `json:"status"`
 		} `json:"request"`
-		StatusToken string `json:"status_token"`
 	}
 	ana.Do(http.MethodPost, "/v1/me/deletion", map[string]string{"password": apitest.Password, "confirmation": "DELETE"}).
 		Want(http.StatusAccepted).Decode(&started)
-	if started.Request.ID == "" || started.StatusToken == "" {
+	if started.Request.ID == "" {
 		t.Fatalf("deletion answer %+v", started)
 	}
 	again := ana.Do(http.MethodPost, "/v1/me/deletion", map[string]string{"password": apitest.Password, "confirmation": "DELETE"})

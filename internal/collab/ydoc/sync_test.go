@@ -53,21 +53,6 @@ func TestMerge(t *testing.T) {
 				updates[i] = unb64(t, u)
 			}
 			yjsMerged := unb64(t, c.Merged)
-			merged, err := Merge(updates...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(merged, yjsMerged) {
-				t.Logf("Merge bytes differ from Y.mergeUpdates (%d vs %d): ygo joins adjacent structs differently; the merged state is checked below", len(merged), len(yjsMerged))
-			}
-			sv, err := StateVectorOf(merged)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(sv, unb64(t, c.MergedStateVector)) {
-				t.Errorf("merged state vector %x, want %x", sv, unb64(t, c.MergedStateVector))
-			}
-			checkState(t, "go merge", mustLoad(t, merged, c.GC), c)
 			checkState(t, "yjs merge", mustLoad(t, yjsMerged, c.GC), c)
 			checkRoots(t, "yjs merge in yjs", mustLoad(t, yjsMerged, c.GC), c.MergedRoots)
 
@@ -86,23 +71,8 @@ func TestMerge(t *testing.T) {
 				}
 			}
 			checkState(t, "applied in reverse", reversed, c)
-
-			halves, err := Merge(mustMerge(t, updates[:len(updates)/2]), mustMerge(t, updates[len(updates)/2:]))
-			if err != nil {
-				t.Fatal(err)
-			}
-			checkState(t, "merge of merges", mustLoad(t, halves, c.GC), c)
 		})
 	}
-}
-
-func mustMerge(t *testing.T, updates [][]byte) []byte {
-	t.Helper()
-	merged, err := Merge(updates...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return merged
 }
 
 func TestDiff(t *testing.T) {
@@ -121,19 +91,6 @@ func TestDiff(t *testing.T) {
 			if !bytes.Equal(got, midSV) {
 				t.Errorf("mid state vector %x, want %x", got, midSV)
 			}
-
-			diff, err := Diff(final, midSV)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(diff, yjsDiff) {
-				t.Logf("Diff bytes differ from Y.diffUpdate (%d vs %d): ygo keeps the parentSub bit on items that have an origin, which readers ignore; the applied state is checked below", len(diff), len(yjsDiff))
-			}
-			withGo := mustLoad(t, mid, c.GC)
-			if err := withGo.Apply(diff, nil); err != nil {
-				t.Fatal(err)
-			}
-			checkState(t, "mid + go diff", withGo, c)
 
 			withYjs := mustLoad(t, mid, c.GC)
 			if err := withYjs.Apply(yjsDiff, nil); err != nil {
@@ -158,18 +115,6 @@ func TestDiff(t *testing.T) {
 			}
 			if !bytes.Equal(everything, mustUpdate(t, finalDoc)) {
 				t.Error("UpdateSince(empty state vector) is not the whole update")
-			}
-			nothing, err := Diff(final, unb64(t, c.FinalStateVector))
-			if err != nil {
-				t.Fatal(err)
-			}
-			unchanged := mustLoad(t, final, c.GC)
-			before := mustFingerprint(t, unchanged)
-			if err := unchanged.Apply(nothing, nil); err != nil {
-				t.Fatal(err)
-			}
-			if mustFingerprint(t, unchanged) != before {
-				t.Error("a diff against the full state vector changed the document")
 			}
 		})
 	}

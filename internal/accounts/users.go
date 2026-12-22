@@ -16,7 +16,6 @@ import (
 
 type User struct {
 	ID                  string
-	LicenseID           string
 	Username            string
 	Email               string
 	Provider            string
@@ -90,20 +89,14 @@ func (db Store) createIdentity(username, email, hash, provider, subject string, 
 
 	id := uuid.New().String()
 	now := time.Now()
-	licenseID := uuid.New().String()
 
-	err := db.Transaction(context.Background(), RegistrationScope(id, licenseID, normalizedEmail), func(tx *sql.Tx) error {
+	err := db.Transaction(context.Background(), RegistrationScope(id, normalizedEmail), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(
 			context.Background(),
-			`INSERT INTO users (id, license_id, username, email, password_hash, provider, provider_subject, email_verified_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7,''), CASE WHEN $8 THEN now() END)`,
-			id, licenseID, username, normalizedEmail, hash, provider, subject, verified,
+			`INSERT INTO users (id, username, email, password_hash, provider, provider_subject, email_verified_at)
+			 VALUES ($1, $2, $3, $4, $5, NULLIF($6,''), CASE WHEN $7 THEN now() END)`,
+			id, username, normalizedEmail, hash, provider, subject, verified,
 		)
-		if err != nil {
-			return err
-		}
-
-		err = db.CreateIdentity(tx, licenseID, id)
 		return err
 	})
 	if err != nil {
@@ -118,7 +111,7 @@ func (db Store) createIdentity(username, email, hash, provider, subject string, 
 		return nil, err
 	}
 
-	return &User{ID: id, LicenseID: licenseID, Username: username, Email: normalizedEmail, Provider: provider, ProviderSubject: subject, CreatedAt: now}, nil
+	return &User{ID: id, Username: username, Email: normalizedEmail, Provider: provider, ProviderSubject: subject, CreatedAt: now}, nil
 }
 
 func (db Store) GetUserByEmail(email string) (*User, string, error) {
@@ -129,10 +122,10 @@ func (db Store) GetUserByEmail(email string) (*User, string, error) {
 	err := db.Transaction(context.Background(), AnonymousScope(normalizedEmail), func(tx *sql.Tx) error {
 		return tx.QueryRowContext(
 			context.Background(),
-			`SELECT id, license_id, username, email, password_hash, created_at, provider, COALESCE(provider_subject,'')
+			`SELECT id, username, email, password_hash, created_at, provider, COALESCE(provider_subject,'')
 			 FROM users WHERE LOWER(email)=$1 AND lifecycle_state='active'`,
 			normalizedEmail,
-		).Scan(&u.ID, &u.LicenseID, &u.Username, &u.Email, &hash, &u.CreatedAt, &u.Provider, &u.ProviderSubject)
+		).Scan(&u.ID, &u.Username, &u.Email, &hash, &u.CreatedAt, &u.Provider, &u.ProviderSubject)
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -247,11 +240,11 @@ func (db Store) GetUserByID(id string) (*User, error) {
 	err := db.Transaction(context.Background(), UserScope(id), func(tx *sql.Tx) error {
 		return tx.QueryRowContext(
 			context.Background(),
-			`SELECT id, license_id, username, email, avatar_version, avatar_decoration, banner_version,
+			`SELECT id, username, email, avatar_version, avatar_decoration, banner_version,
 			        email_updates_enabled, created_at, provider, COALESCE(provider_subject,'')
 			 FROM users WHERE id=$1 AND lifecycle_state='active'`,
 			id,
-		).Scan(&u.ID, &u.LicenseID, &u.Username, &u.Email, &u.AvatarVersion, &u.AvatarDecoration, &u.BannerVersion, &u.EmailUpdatesEnabled, &u.CreatedAt, &u.Provider, &u.ProviderSubject)
+		).Scan(&u.ID, &u.Username, &u.Email, &u.AvatarVersion, &u.AvatarDecoration, &u.BannerVersion, &u.EmailUpdatesEnabled, &u.CreatedAt, &u.Provider, &u.ProviderSubject)
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

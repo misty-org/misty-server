@@ -10,18 +10,6 @@ import (
 var invalidGUIDDoc = []byte{1, 1, 1, 0, 9, 1, 1, 'm', 1, 0xff, 0x76, 0, 0}
 
 func TestYgoPanicsBecomeErrors(t *testing.T) {
-	if _, err := Merge(invalidGUIDDoc); !errors.Is(err, ErrPanic) {
-		t.Errorf("Merge: %v, want ErrPanic", err)
-	}
-	if _, err := Merge(readFixture(t, "text_basic_gc.bin"), invalidGUIDDoc); !errors.Is(err, ErrPanic) {
-		t.Errorf("Merge with a good update: %v, want ErrPanic", err)
-	}
-	if _, err := Diff(invalidGUIDDoc, []byte{0}); !errors.Is(err, ErrPanic) {
-		t.Errorf("Diff: %v, want ErrPanic", err)
-	}
-	if _, err := StateVectorOf(invalidGUIDDoc); !errors.Is(err, ErrPanic) {
-		t.Errorf("StateVectorOf: %v, want ErrPanic", err)
-	}
 	if _, err := RootsOf(invalidGUIDDoc); !errors.Is(err, ErrMalformed) {
 		t.Errorf("RootsOf: %v, want ErrMalformed", err)
 	}
@@ -140,10 +128,6 @@ func TestMalformedUpdatesNeverPanic(t *testing.T) {
 		})
 		noPanic(t, label+" RootsOf", func() { _, _ = RootsOf(input) })
 		noPanic(t, label+" UpdateClients", func() { _, _ = UpdateClients(input) })
-		noPanic(t, label+" Merge", func() { _, _ = Merge(input, good) })
-		noPanic(t, label+" Diff", func() { _, _ = Diff(input, []byte{0}) })
-		noPanic(t, label+" Diff sv", func() { _, _ = Diff(good, input) })
-		noPanic(t, label+" StateVectorOf", func() { _, _ = StateVectorOf(input) })
 		noPanic(t, label+" UpdateSince", func() { doc := mustLoad(t, good, true); _, _ = doc.UpdateSince(input); doc.Destroy() })
 		noPanic(t, label+" Restore", func() { doc := mustLoad(t, good, true); _ = doc.Restore(input, nil); doc.Destroy() })
 	}
@@ -156,8 +140,8 @@ func TestMalformedUpdatesNeverPanic(t *testing.T) {
 	if _, err := UpdateClients(good[:len(good)/2]); err == nil {
 		t.Error("UpdateClients accepted a truncated update")
 	}
-	if _, err := Diff(good, []byte{5, 1}); err == nil {
-		t.Error("Diff accepted a truncated state vector")
+	if _, err := mustLoad(t, good, true).UpdateSince([]byte{5, 1}); err == nil {
+		t.Error("UpdateSince accepted a truncated state vector")
 	}
 }
 

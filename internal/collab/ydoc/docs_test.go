@@ -131,18 +131,6 @@ func TestClientZero(t *testing.T) {
 	if !slices.Equal(clients, []uint64{0, 77}) {
 		t.Errorf("UpdateClients = %v, want [0 77]", clients)
 	}
-	merged, err := Merge(zero, readFixture(t, "text_basic_gc.bin"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	clients, err = UpdateClients(merged)
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.Sort(clients)
-	if !slices.Equal(clients, []uint64{0, 1}) {
-		t.Errorf("merged UpdateClients = %v, want [0 1]", clients)
-	}
 	for _, c := range loadCases(t) {
 		if c.Name == "big" || c.Name == "empty" {
 			continue

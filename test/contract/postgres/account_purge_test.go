@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
-	"github.com/misty-org/misty-server/internal/platform/security"
 	"github.com/misty-org/misty-server/test/testkit"
 )
 
@@ -56,7 +55,7 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 		t.Fatalf("due = %v %v", due, err)
 	}
 	requestID := "deletion_" + uuid.NewString()
-	if started, err := database.BeginClosedAccountDeletion(ctx, alice.ID, requestID, security.HashToken(requestID)); err != nil || !started {
+	if started, err := database.BeginClosedAccountDeletion(ctx, alice.ID, requestID); err != nil || !started {
 		t.Fatalf("begin = %v %v", started, err)
 	}
 	if err := database.ScheduleAccountDeletion(ctx, requestID); err != nil {
@@ -136,7 +135,7 @@ func TestOperatorCreateRefusesAnEmailBeingDeleted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginAccountDeletion(ctx, user.ID, "deletion_x", security.HashToken("x"), 30*24*time.Hour); err != nil {
+	if _, err := database.BeginAccountDeletion(ctx, user.ID, "deletion_x", 30*24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := database.CreateOperatorAccount(ctx, "Leaving@example.test", AccountLimits{}); err != ErrAccountPendingDeletion {

@@ -2,15 +2,12 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/misty-org/misty-server/internal/platform/db"
-	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
 const accountDeletionRetention = 30 * 24 * time.Hour
@@ -60,11 +57,9 @@ func (s *SpacesService) BeginAccountDeletion() http.HandlerFunc {
 			return
 		}
 
-		statusToken := randomURLToken(32)
 		requestID := "deletion_" + uuid.NewString()
 		request, err := s.database.BeginAccountDeletion(
-			r.Context(), userID, requestID, security.HashToken(statusToken),
-			accountDeletionRetention,
+			r.Context(), userID, requestID, accountDeletionRetention,
 		)
 		if errors.Is(err, db.ErrAccountDeletionBlocked) {
 			writeJSON(w, http.StatusConflict, map[string]string{
@@ -77,10 +72,7 @@ func (s *SpacesService) BeginAccountDeletion() http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusAccepted, map[string]any{
-			"request":      request,
-			"status_token": statusToken,
-		})
+		writeJSON(w, http.StatusAccepted, map[string]any{"request": request})
 	}
 }
 
@@ -153,10 +145,4 @@ func (s *SpacesService) PurgeDueAccountDeletions(
 		}
 	}
 	return completed, nil
-}
-
-func randomURLToken(size int) string {
-	value := make([]byte, size)
-	_, _ = rand.Read(value)
-	return base64.RawURLEncoding.EncodeToString(value)
 }

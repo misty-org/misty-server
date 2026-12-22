@@ -213,49 +213,6 @@ func (tx *Tx) Map(name string) *Map     { return &Map{m: tx.txn.GetMap(name)} }
 func (tx *Tx) Array(name string) *Array { return &Array{a: tx.txn.GetArray(name)} }
 func (tx *Tx) XML(name string) *XML     { return &XML{f: tx.txn.GetXmlFragment(name)} }
 
-func Merge(updates ...[]byte) ([]byte, error) {
-	var out []byte
-	err := guard(func() error {
-		merged, err := crdt.MergeUpdatesV1(updates...)
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrMalformed, err)
-		}
-		out = merged
-		return nil
-	})
-	return out, err
-}
-
-func Diff(update, stateVector []byte) ([]byte, error) {
-	var out []byte
-	err := guard(func() error {
-		sv, err := crdt.DecodeStateVectorV1(stateVector)
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrMalformed, err)
-		}
-		diff, err := crdt.DiffUpdateV1(update, sv)
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrMalformed, err)
-		}
-		out = diff
-		return nil
-	})
-	return out, err
-}
-
-func StateVectorOf(update []byte) ([]byte, error) {
-	var out []byte
-	err := guard(func() error {
-		sv, err := crdt.EncodeStateVectorFromUpdate(update)
-		if err != nil {
-			return fmt.Errorf("%w: %v", ErrMalformed, err)
-		}
-		out = sv
-		return nil
-	})
-	return out, err
-}
-
 func UpdateClients(update []byte) ([]uint64, error) {
 	var out []uint64
 	err := guard(func() error {

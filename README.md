@@ -45,7 +45,7 @@ You need Go (the version in `go.mod`) and Docker.
 
 ```sh
 make build       # compile every package
-make test-unit   # Go tests; database tests need PostgreSQL on 127.0.0.1:5435
+make test-unit   # Go tests; database tests need PostgreSQL, set with TEST_DB_HOST, TEST_DB_PORT, TEST_DB_USER, TEST_DB_PASSWORD and TEST_DB_NAME
 make help        # every other target
 ```
 

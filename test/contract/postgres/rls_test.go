@@ -17,7 +17,6 @@ func TestTablesHaveRowLevelSecurityEnabled(t *testing.T) {
 
 	tables := []string{
 		"users",
-		"licenses",
 		"sessions",
 		"password_reset_tokens",
 		"owner_storage_usage",

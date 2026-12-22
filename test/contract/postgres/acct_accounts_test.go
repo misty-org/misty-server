@@ -18,7 +18,7 @@ func acctLeaving(t *testing.T, database *Database, ctx context.Context, email st
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.BeginAccountDeletion(ctx, user.ID, "deletion_"+user.ID, security.HashToken("status-"+user.ID), 0); err != nil {
+	if _, err := database.BeginAccountDeletion(ctx, user.ID, "deletion_"+user.ID, 0); err != nil {
 		t.Fatalf("BeginAccountDeletion() error = %v", err)
 	}
 	return user

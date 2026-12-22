@@ -7,15 +7,14 @@ import (
 )
 
 type Store struct {
-	Transaction    func(context.Context, map[string]string, func(*sql.Tx) error) error
-	CreateIdentity func(*sql.Tx, string, string) error
+	Transaction func(context.Context, map[string]string, func(*sql.Tx) error) error
 }
 
 func AnonymousScope(email string) map[string]string {
 	return map[string]string{"app.rls_mode": "anonymous", "app.current_email": NormalizeEmail(email)}
 }
-func RegistrationScope(user, identity, email string) map[string]string {
-	return map[string]string{"app.rls_mode": "registration", "app.current_user_id": strings.TrimSpace(user), "app.current_license_id": strings.TrimSpace(identity), "app.current_email": NormalizeEmail(email)}
+func RegistrationScope(user, email string) map[string]string {
+	return map[string]string{"app.rls_mode": "registration", "app.current_user_id": strings.TrimSpace(user), "app.current_email": NormalizeEmail(email)}
 }
 func UserScope(user string) map[string]string {
 	return map[string]string{"app.rls_mode": "user", "app.current_user_id": strings.TrimSpace(user)}

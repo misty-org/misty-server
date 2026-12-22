@@ -9,7 +9,7 @@ import (
 
 var (
 	ErrAccountDeletionBlocked = errors.New("account deletion requires ownership transfer")
-	ErrAccountDeletionToken   = errors.New("account deletion status token is invalid")
+	ErrAccountDeletionRequest = errors.New("account deletion request is invalid")
 )
 
 type AccountDeletionBlocker struct {
@@ -59,10 +59,10 @@ func (db *Database) AccountDeletionBlockers(
 }
 
 func (db *Database) BeginAccountDeletion(
-	ctx context.Context, userID, requestID, statusTokenHash string, retention time.Duration,
+	ctx context.Context, userID, requestID string, retention time.Duration,
 ) (*AccountDeletionRequest, error) {
-	if userID == "" || requestID == "" || statusTokenHash == "" {
-		return nil, ErrAccountDeletionToken
+	if userID == "" || requestID == "" {
+		return nil, ErrAccountDeletionRequest
 	}
 	if retention < 24*time.Hour {
 		retention = 30 * 24 * time.Hour
@@ -79,7 +79,7 @@ func (db *Database) BeginAccountDeletion(
 		if state != "active" {
 			return ErrAccountDeletionBlocked
 		}
-		if err := beginAccountDeletionTx(ctx, tx, userID, requestID, statusTokenHash, purgeAfter, true); err != nil {
+		if err := beginAccountDeletionTx(ctx, tx, userID, requestID, purgeAfter, true); err != nil {
 			return err
 		}
 		return scanAccountDeletionRequest(tx.QueryRowContext(ctx, `
@@ -91,7 +91,7 @@ func (db *Database) BeginAccountDeletion(
 }
 
 func beginAccountDeletionTx(
-	ctx context.Context, tx *sql.Tx, userID, requestID, statusTokenHash string,
+	ctx context.Context, tx *sql.Tx, userID, requestID string,
 	purgeAfter time.Time, requireNoSharedSpaces bool,
 ) error {
 	if requireNoSharedSpaces {
@@ -109,9 +109,9 @@ func beginAccountDeletionTx(
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO account_deletion_requests(
-		    id,user_id,status_token_hash,purge_after
-		) VALUES($1,$2,$3,$4)`,
-		requestID, userID, statusTokenHash, purgeAfter,
+		    id,user_id,purge_after
+		) VALUES($1,$2,$3)`,
+		requestID, userID, purgeAfter,
 	); err != nil {
 		return err
 	}

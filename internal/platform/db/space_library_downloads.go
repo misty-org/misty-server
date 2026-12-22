@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	"github.com/google/uuid"
 )
@@ -60,13 +59,6 @@ func loadCompletedLibraryUploadTx(ctx context.Context, tx *sql.Tx, upload *Libra
 	}
 	result.Attachment = attachment
 	return nil
-}
-
-func insertDefaultAliasTx(ctx context.Context, tx *sql.Tx, spaceID, kind, targetID, userID string) error {
-	raw := strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
-	alias := strings.TrimSuffix(kind, "_item") + "_" + raw
-	_, err := tx.ExecContext(ctx, `INSERT INTO space_item_aliases(id,space_id,target_kind,target_id,alias,normalized_alias,created_by_user_id) VALUES($1,$2,$3,$4,$5,$5,$6)`, "alias_"+uuid.NewString(), spaceID, kind, targetID, alias, userID)
-	return err
 }
 
 func insertLibraryAuditTx(ctx context.Context, tx *sql.Tx, spaceID, domainID, userID, action, targetKind, targetID, outcome string, details any) error {

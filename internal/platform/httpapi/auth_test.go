@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/misty-org/misty-server/internal/accounts"
 	. "github.com/misty-org/misty-server/internal/platform/httpapi"
 )
 
@@ -31,7 +32,7 @@ func TestBearerTokenFromRequest(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
 	req.Header.Set("Authorization", "Bearer session-token")
 
-	token, ok := BearerTokenFromRequest(req)
+	token, ok := accounts.BearerTokenFromRequest(req)
 	if !ok || token != "session-token" {
 		t.Fatalf("bearerTokenFromRequest() = %q, %v; want session-token, true", token, ok)
 	}
@@ -41,7 +42,7 @@ func TestBearerTokenFromRequestRejectsEmptyToken(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/me", nil)
 	req.Header.Set("Authorization", "Bearer   ")
 
-	if token, ok := BearerTokenFromRequest(req); ok || token != "" {
+	if token, ok := accounts.BearerTokenFromRequest(req); ok || token != "" {
 		t.Fatalf("bearerTokenFromRequest() = %q, %v; want empty, false", token, ok)
 	}
 }

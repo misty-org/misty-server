@@ -185,19 +185,6 @@ $$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE FUNCTION public.misty_drop_empty_personal_domain() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path TO 'public', 'pg_temp'
-    SET "app.rls_mode" TO 'service'
-    AS $$
-BEGIN
- DELETE FROM security_domains WHERE kind='personal' AND owner_user_id=OLD.id;
- RETURN OLD;
-END
-$$;
--- +goose StatementEnd
-
--- +goose StatementBegin
 CREATE FUNCTION public.misty_is_project_member(candidate_project_id text) RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'public'
@@ -271,21 +258,6 @@ $$;
 -- +goose StatementEnd
 
 -- +goose StatementBegin
-CREATE FUNCTION public.misty_personal_domain_on_signup() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path TO 'public', 'pg_temp'
-    SET "app.rls_mode" TO 'service'
-    AS $$
-BEGIN
- INSERT INTO security_domains(id,kind,owner_user_id)
- VALUES ('domain_'||gen_random_uuid()::text,'personal',NEW.id)
- ON CONFLICT(owner_user_id) WHERE kind='personal' DO NOTHING;
- RETURN NEW;
-END
-$$;
--- +goose StatementEnd
-
--- +goose StatementBegin
 CREATE FUNCTION public.misty_release_space_portrait() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public', 'pg_temp'
@@ -313,14 +285,6 @@ CREATE FUNCTION public.misty_rls_is_service() RETURNS boolean
     LANGUAGE sql STABLE
     AS $$
     SELECT misty_rls_mode() = 'service'
-$$;
--- +goose StatementEnd
-
--- +goose StatementBegin
-CREATE FUNCTION public.misty_rls_license_id() RETURNS text
-    LANGUAGE sql STABLE
-    AS $$
-    SELECT NULLIF(current_setting('app.current_license_id', true), '')
 $$;
 -- +goose StatementEnd
 
@@ -565,7 +529,6 @@ CREATE TABLE public.account_deletion_requests (
     id text NOT NULL,
     user_id text NOT NULL,
     status text DEFAULT 'processing'::text NOT NULL,
-    status_token_hash text NOT NULL,
     purge_after timestamp with time zone NOT NULL,
     last_error_code text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
@@ -670,7 +633,6 @@ CREATE TABLE public.collab_rooms (
     purged boolean DEFAULT false NOT NULL,
     generation bigint DEFAULT 0 NOT NULL,
     owner_url text DEFAULT ''::text NOT NULL,
-    owner_at timestamp with time zone,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT collab_rooms_acl_version_check CHECK ((acl_version >= 0)),
     CONSTRAINT collab_rooms_generation_check CHECK ((generation >= 0)),
@@ -826,13 +788,6 @@ CREATE TABLE public.library_files (
 );
 
 ALTER TABLE ONLY public.library_files FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE public.licenses (
-    user_id text NOT NULL,
-    id text NOT NULL
-);
-
-ALTER TABLE ONLY public.licenses FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.login_failures (
     key text NOT NULL,
@@ -1069,8 +1024,8 @@ CREATE TABLE public.security_domains (
     lifecycle_state text DEFAULT 'active'::text NOT NULL,
     version bigint DEFAULT 1 NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT security_domains_check CHECK ((((kind = 'personal'::text) AND (owner_user_id IS NOT NULL) AND (space_id IS NULL)) OR ((kind = 'space'::text) AND (owner_user_id IS NOT NULL) AND (space_id IS NOT NULL)) OR (kind = 'organization'::text))),
-    CONSTRAINT security_domains_kind_check CHECK ((kind = ANY (ARRAY['personal'::text, 'space'::text, 'organization'::text]))),
+    CONSTRAINT security_domains_check CHECK (((owner_user_id IS NOT NULL) AND (space_id IS NOT NULL))),
+    CONSTRAINT security_domains_kind_check CHECK ((kind = 'space'::text)),
     CONSTRAINT security_domains_lifecycle_state_check CHECK ((lifecycle_state = ANY (ARRAY['active'::text, 'suspended'::text, 'deleted'::text])))
 );
 
@@ -1323,32 +1278,14 @@ CREATE TABLE public.space_invitations (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     invited_email text NOT NULL,
     token_hash text NOT NULL,
-    delivery_status text DEFAULT 'pending'::text NOT NULL,
     revoked_at timestamp with time zone,
     consumed_at timestamp with time zone,
-    last_sent_at timestamp with time zone,
     by_account boolean DEFAULT false NOT NULL,
     join_outcome text,
-    CONSTRAINT space_invitations_delivery_status_check CHECK ((delivery_status = ANY (ARRAY['pending'::text, 'sent'::text, 'failed'::text]))),
     CONSTRAINT space_invitations_join_outcome_check CHECK ((join_outcome = ANY (ARRAY['pending'::text, 'joined'::text, 'denied'::text])))
 );
 
 ALTER TABLE ONLY public.space_invitations FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE public.space_item_aliases (
-    id text NOT NULL,
-    space_id text NOT NULL,
-    target_kind text NOT NULL,
-    target_id text NOT NULL,
-    alias text NOT NULL,
-    normalized_alias text NOT NULL,
-    created_by_user_id text NOT NULL,
-    CONSTRAINT space_item_aliases_alias_check CHECK ((alias ~ '^[a-z0-9][a-z0-9_-]{2,63}$'::text)),
-    CONSTRAINT space_item_aliases_check CHECK ((normalized_alias = lower(alias))),
-    CONSTRAINT space_item_aliases_target_kind_check CHECK ((target_kind = ANY (ARRAY['library_item'::text, 'attachment'::text, 'album'::text, 'group'::text, 'person'::text, 'system_collection'::text, 'direct_reference'::text])))
-);
-
-ALTER TABLE ONLY public.space_item_aliases FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.space_join_requests (
     space_id text NOT NULL,
@@ -1487,7 +1424,6 @@ ALTER TABLE ONLY public.space_message_attachments FORCE ROW LEVEL SECURITY;
 CREATE TABLE public.space_message_pins (
     message_id text NOT NULL,
     space_id text NOT NULL,
-    pinned_by text,
     pinned_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
@@ -1895,7 +1831,6 @@ CREATE TABLE public.users (
     email text NOT NULL,
     password_hash text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    license_id text NOT NULL,
     email_updates_enabled boolean DEFAULT false NOT NULL,
     analytics_enabled boolean DEFAULT false NOT NULL,
     error_reporting_enabled boolean DEFAULT false NOT NULL,
@@ -1904,7 +1839,6 @@ CREATE TABLE public.users (
     avatar_updated_at timestamp with time zone,
     lifecycle_state text DEFAULT 'active'::text NOT NULL,
     deletion_requested_at timestamp with time zone,
-    anonymized_at timestamp with time zone,
     avatar_object_key text,
     provider text DEFAULT 'misty'::text NOT NULL,
     provider_subject text,
@@ -1953,9 +1887,6 @@ ALTER TABLE ONLY public.account_controls
 
 ALTER TABLE ONLY public.account_deletion_requests
     ADD CONSTRAINT account_deletion_requests_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.account_deletion_requests
-    ADD CONSTRAINT account_deletion_requests_status_token_hash_key UNIQUE (status_token_hash);
 
 ALTER TABLE ONLY public.account_devices
     ADD CONSTRAINT account_devices_pkey PRIMARY KEY (user_id, device_id);
@@ -2013,12 +1944,6 @@ ALTER TABLE ONLY public.library_blobs
 
 ALTER TABLE ONLY public.library_files
     ADD CONSTRAINT library_files_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.licenses
-    ADD CONSTRAINT licenses_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.licenses
-    ADD CONSTRAINT licenses_user_id_key UNIQUE (user_id);
 
 ALTER TABLE ONLY public.owner_agent_sessions
     ADD CONSTRAINT owner_agent_sessions_pkey PRIMARY KEY (id);
@@ -2130,15 +2055,6 @@ ALTER TABLE ONLY public.space_events
 
 ALTER TABLE ONLY public.space_invitations
     ADD CONSTRAINT space_invitations_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.space_item_aliases
-    ADD CONSTRAINT space_item_aliases_pkey PRIMARY KEY (id);
-
-ALTER TABLE ONLY public.space_item_aliases
-    ADD CONSTRAINT space_item_aliases_space_id_normalized_alias_key UNIQUE (space_id, normalized_alias);
-
-ALTER TABLE ONLY public.space_item_aliases
-    ADD CONSTRAINT space_item_aliases_space_id_target_kind_target_id_key UNIQUE (space_id, target_kind, target_id);
 
 ALTER TABLE ONLY public.space_join_requests
     ADD CONSTRAINT space_join_requests_pkey PRIMARY KEY (space_id, user_id);
@@ -2359,8 +2275,6 @@ CREATE INDEX realtime_tickets_expiry_idx ON public.realtime_tickets USING btree 
 
 CREATE INDEX second_factor_challenges_user ON public.second_factor_challenges USING btree (user_id);
 
-CREATE UNIQUE INDEX security_domains_personal_owner_idx ON public.security_domains USING btree (owner_user_id) WHERE (kind = 'personal'::text);
-
 CREATE UNIQUE INDEX security_domains_space_idx ON public.security_domains USING btree (space_id) WHERE (kind = 'space'::text);
 
 CREATE INDEX session_push_targets_user ON public.session_push_targets USING btree (user_id, kind);
@@ -2543,10 +2457,6 @@ CREATE TRIGGER account_deletion_update_notify AFTER UPDATE OF status, purge_afte
 
 CREATE TRIGGER guard_personal_space BEFORE UPDATE OF is_personal, owner_user_id ON public.spaces FOR EACH ROW EXECUTE FUNCTION public.guard_personal_space();
 
-CREATE TRIGGER misty_drop_empty_domain BEFORE DELETE ON public.users FOR EACH ROW EXECUTE FUNCTION public.misty_drop_empty_personal_domain();
-
-CREATE TRIGGER misty_provision_personal_domain AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION public.misty_personal_domain_on_signup();
-
 CREATE TRIGGER owner_workspaces_immutable_owner BEFORE UPDATE ON public.owner_workspaces FOR EACH ROW EXECUTE FUNCTION public.misty_owner_workspaces_immutable_owner();
 
 CREATE TRIGGER personal_space_invites BEFORE INSERT OR UPDATE OF space_id, expires_at, revoked_at, consumed_at ON public.space_invitations FOR EACH ROW WHEN (((new.revoked_at IS NULL) AND (new.consumed_at IS NULL))) EXECUTE FUNCTION public.guard_personal_space_access();
@@ -2554,6 +2464,8 @@ CREATE TRIGGER personal_space_invites BEFORE INSERT OR UPDATE OF space_id, expir
 CREATE TRIGGER personal_space_joins BEFORE INSERT OR UPDATE OF space_id ON public.space_join_requests FOR EACH ROW EXECUTE FUNCTION public.guard_personal_space_access();
 
 CREATE TRIGGER personal_space_members BEFORE INSERT OR UPDATE OF space_id, user_id, role ON public.space_members FOR EACH ROW EXECUTE FUNCTION public.guard_personal_space_access();
+
+CREATE TRIGGER account_sign_in_key_insert_notify AFTER INSERT ON public.account_sign_in_keys FOR EACH ROW EXECUTE FUNCTION public.misty_notify_worker_queue('sign-in-keys');
 
 CREATE TRIGGER push_outbox_insert_notify AFTER INSERT ON public.push_outbox FOR EACH ROW EXECUTE FUNCTION public.misty_notify_worker_queue('push');
 
@@ -2815,12 +2727,6 @@ ALTER TABLE ONLY public.space_invitations
 ALTER TABLE ONLY public.space_invitations
     ADD CONSTRAINT space_invitations_space_id_fkey FOREIGN KEY (space_id) REFERENCES public.spaces(id) ON DELETE CASCADE;
 
-ALTER TABLE ONLY public.space_item_aliases
-    ADD CONSTRAINT space_item_aliases_created_by_user_id_fkey FOREIGN KEY (created_by_user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY public.space_item_aliases
-    ADD CONSTRAINT space_item_aliases_space_id_fkey FOREIGN KEY (space_id) REFERENCES public.spaces(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY public.space_join_requests
     ADD CONSTRAINT space_join_requests_invited_by_user_id_fkey FOREIGN KEY (invited_by_user_id) REFERENCES public.users(id) ON DELETE SET NULL;
 
@@ -2895,9 +2801,6 @@ ALTER TABLE ONLY public.space_message_attachments
 
 ALTER TABLE ONLY public.space_message_pins
     ADD CONSTRAINT space_message_pins_message_id_fkey FOREIGN KEY (message_id) REFERENCES public.space_messages(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.space_message_pins
-    ADD CONSTRAINT space_message_pins_pinned_by_fkey FOREIGN KEY (pinned_by) REFERENCES public.users(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.space_message_pins
     ADD CONSTRAINT space_message_pins_space_id_fkey FOREIGN KEY (space_id) REFERENCES public.spaces(id) ON DELETE CASCADE;
@@ -3070,9 +2973,6 @@ ALTER TABLE ONLY public.spaces
 ALTER TABLE ONLY public.spaces
     ADD CONSTRAINT spaces_security_domain_fk FOREIGN KEY (security_domain_id) REFERENCES public.security_domains(id) DEFERRABLE INITIALLY DEFERRED;
 
-ALTER TABLE ONLY public.licenses
-    ADD CONSTRAINT subscriptions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
-
 ALTER TABLE ONLY public.user_blocks
     ADD CONSTRAINT user_blocks_blocked_id_fkey FOREIGN KEY (blocked_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
@@ -3084,9 +2984,6 @@ ALTER TABLE ONLY public.user_status
 
 ALTER TABLE ONLY public.user_work_sync
     ADD CONSTRAINT user_work_sync_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
-
-ALTER TABLE ONLY public.users
-    ADD CONSTRAINT users_license_id_fkey FOREIGN KEY (license_id) REFERENCES public.licenses(id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
 
 ALTER TABLE ONLY public.web_handoff_codes
     ADD CONSTRAINT web_handoff_codes_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
@@ -3172,16 +3069,6 @@ CREATE POLICY library_blobs_policy ON public.library_blobs USING ((public.misty_
 ALTER TABLE public.library_files ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY library_files_policy ON public.library_files USING ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id))) WITH CHECK ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id)));
-
-ALTER TABLE public.licenses ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY licenses_delete_policy ON public.licenses FOR DELETE USING (public.misty_rls_is_service());
-
-CREATE POLICY licenses_insert_policy ON public.licenses FOR INSERT WITH CHECK ((public.misty_rls_is_service() OR ((public.misty_rls_mode() = 'registration'::text) AND (user_id = public.misty_rls_user_id()) AND (id = public.misty_rls_license_id()))));
-
-CREATE POLICY licenses_select_policy ON public.licenses FOR SELECT USING ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id())));
-
-CREATE POLICY licenses_update_policy ON public.licenses FOR UPDATE USING ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id()))) WITH CHECK ((public.misty_rls_is_service() OR (user_id = public.misty_rls_user_id())));
 
 ALTER TABLE public.login_failures ENABLE ROW LEVEL SECURITY;
 
@@ -3333,10 +3220,6 @@ CREATE POLICY space_invites_owner_write ON public.space_invitations USING ((publ
 
 CREATE POLICY space_invites_read ON public.space_invitations FOR SELECT USING ((public.misty_rls_is_service() OR (invited_user_id = public.misty_rls_user_id()) OR public.misty_is_space_owner(space_id)));
 
-ALTER TABLE public.space_item_aliases ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY space_item_aliases_policy ON public.space_item_aliases USING ((public.misty_rls_is_service() OR public.misty_is_space_member(space_id))) WITH CHECK ((public.misty_rls_is_service() OR public.misty_is_space_member(space_id)));
-
 ALTER TABLE public.space_join_requests ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY space_join_requests_service ON public.space_join_requests USING (public.misty_rls_is_service()) WITH CHECK (public.misty_rls_is_service());
@@ -3477,7 +3360,7 @@ ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY users_delete_policy ON public.users FOR DELETE USING (public.misty_rls_is_service());
 
-CREATE POLICY users_insert_policy ON public.users FOR INSERT WITH CHECK (((public.misty_rls_mode() = 'registration'::text) AND (id = public.misty_rls_user_id()) AND (license_id = public.misty_rls_license_id()) AND (lower(email) = public.misty_rls_email())));
+CREATE POLICY users_insert_policy ON public.users FOR INSERT WITH CHECK (((public.misty_rls_mode() = 'registration'::text) AND (id = public.misty_rls_user_id()) AND (lower(email) = public.misty_rls_email())));
 
 CREATE POLICY users_select_policy ON public.users FOR SELECT USING ((public.misty_rls_is_service() OR (id = public.misty_rls_user_id()) OR ((public.misty_rls_mode() = 'anonymous'::text) AND (lower(email) = public.misty_rls_email()))));
 

@@ -44,7 +44,7 @@ func (db *Database) SetSpaceMessagePinned(ctx context.Context, userID, spaceID, 
 			if count >= maxPinnedMessages {
 				return ErrSpaceLimit
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_message_pins(message_id,space_id,pinned_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, messageID, spaceID, userID); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO space_message_pins(message_id,space_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, messageID, spaceID); err != nil {
 				return err
 			}
 		} else if _, err := tx.ExecContext(ctx, `DELETE FROM space_message_pins WHERE message_id=$1 AND space_id=$2`, messageID, spaceID); err != nil {

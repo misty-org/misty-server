@@ -46,7 +46,6 @@ func spaceRoutes(space string) []route {
 		{http.MethodDelete, note}, {http.MethodPatch, note + "/metadata"}, {http.MethodPut, note + "/content"},
 		{http.MethodGet, note + "/backlinks"},
 		{http.MethodPut, sp + "/items/note/note_x/visibility"},
-		{http.MethodGet, sp + "/item-state"}, {http.MethodPatch, sp + "/item-state"},
 		{http.MethodGet, "/v1/me/space-people"}, {http.MethodGet, "/v1/search?q=x"},
 		{http.MethodPost, "/v1/space-invitations/some-token"},
 	}

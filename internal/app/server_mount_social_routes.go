@@ -7,7 +7,6 @@ import (
 func (s *Server) mountSocialRoutes(prefix string, social *api.SocialService) {
 	s.Router.Get(prefix+"/people/{userID}/avatar", social.PersonAvatar(s.LibraryStore))
 	s.Router.Get(prefix+"/people/{userID}/banner", social.PersonBanner(s.LibraryStore))
-	s.Router.Get(prefix+"/people/{userID}/shared-spaces", social.SharedSpaces())
 	s.Router.Get(prefix+"/blocks", social.Blocked())
 	s.Router.Put(prefix+"/blocks/{userID}", social.Block())
 	s.Router.Delete(prefix+"/blocks/{userID}", social.Block())

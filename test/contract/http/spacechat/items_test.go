@@ -24,32 +24,6 @@ func TestItemVisibilityNeedsAKnownKindAndValue(t *testing.T) {
 	}
 }
 
-func TestPersonalItemStateIsKeptPerPerson(t *testing.T) {
-	s := apitest.Start(t)
-	ana, ben, eve := s.Person("ana"), s.Person("ben"), s.Person("eve")
-	space := ana.Space("Harbor")
-	ana.Invite(space, ben)
-	path := "/v1/spaces/" + space + "/item-state"
-	favorite := true
-	got := ana.Do(http.MethodPatch, path, map[string]any{"item_key": "note:abc", "favorite": favorite}).Want(http.StatusOK).Map()
-	if got["item_key"] != "note:abc" || got["favorite"] != true {
-		t.Fatalf("item state %v", got)
-	}
-	ana.Do(http.MethodPatch, path, map[string]any{"item_key": "chat:general", "opened": true}).Want(http.StatusOK)
-	var mine, theirs struct {
-		Items []map[string]any `json:"items"`
-	}
-	ana.Do(http.MethodGet, path, nil).Want(http.StatusOK).Decode(&mine)
-	ben.Do(http.MethodGet, path, nil).Want(http.StatusOK).Decode(&theirs)
-	if len(mine.Items) != 2 || len(theirs.Items) != 0 {
-		t.Fatalf("ana has %v, ben has %v", mine.Items, theirs.Items)
-	}
-	ana.Do(http.MethodPatch, path, map[string]any{"item_key": "spaceship:1", "favorite": true}).Want(http.StatusBadRequest)
-	ana.Do(http.MethodPatch, path, map[string]any{"item_key": "note:abc"}).Want(http.StatusBadRequest)
-	refused(t, eve.Do(http.MethodGet, path, nil))
-	refused(t, eve.Do(http.MethodPatch, path, map[string]any{"item_key": "note:abc", "opened": true}))
-}
-
 func TestSearchAcrossSpacesFindsOnlyWhatThePersonCanSee(t *testing.T) {
 	s := apitest.Start(t)
 	ana, eve := s.Person("ana"), s.Person("eve")

@@ -8,24 +8,10 @@ import (
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
-func joinTestSpace(t *testing.T, database *Database, ctx context.Context, owner, guest *User, space *Space) {
-	t.Helper()
-	invite, err := database.TestingInviteToSpace(ctx, owner.ID, space.ID, guest.Email)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.RespondToSpaceInvite(ctx, guest.ID, invite.ID, true); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func requireHidden(t *testing.T, database *Database, ctx context.Context, viewer, other *User, why string) {
 	t.Helper()
 	if _, err := database.PersonBannerReference(ctx, viewer.ID, other.ID); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("%s: banner error = %v, want ErrSpaceNotFound", why, err)
-	}
-	if _, err := database.SharedSpaces(ctx, viewer.ID, other.ID); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("%s: shared Spaces error = %v, want ErrSpaceNotFound", why, err)
 	}
 }
 
@@ -54,9 +40,6 @@ func TestPersonProfileIsPublicToSignedInPeople(t *testing.T) {
 	if banner.Version == 0 || banner.ObjectKey != "banners/"+ben.ID+"-test" {
 		t.Fatalf("a stranger's banner = %#v, want the uploaded one", banner)
 	}
-	if spaces, err := database.SharedSpaces(ctx, ana.ID, ben.ID); err != nil || len(spaces) != 0 {
-		t.Fatalf("SharedSpaces(strangers) = %#v, %v; want none", spaces, err)
-	}
 	if err := database.Block(ctx, ana.ID, ben.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -72,40 +55,6 @@ func TestPersonProfileIsPublicToSignedInPeople(t *testing.T) {
 	}
 	if blocked, err := database.Blocked(ctx, ana.ID); err != nil || len(blocked) != 0 {
 		t.Fatalf("Blocked() after unblocking = %#v, %v; want nobody", blocked, err)
-	}
-}
-
-func TestPersonProfileListsSharedSpacesOnly(t *testing.T) {
-	database := openTestDatabase(t)
-	ctx := context.Background()
-	ana, err := database.CreateUserWithUsername("mutual_ana", "mutual-ana@example.com", "password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ben, err := database.CreateUserWithUsername("mutual_ben", "mutual-ben@example.com", "password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cam, err := database.CreateUserWithUsername("mutual_cam", "mutual-cam@example.com", "password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	both := createTestSpace(t, database, ctx, ana.ID, "Both of us")
-	joinTestSpace(t, database, ctx, ana, ben, both)
-	onlyAna := createTestSpace(t, database, ctx, ana.ID, "Ana alone")
-	joinTestSpace(t, database, ctx, ana, cam, onlyAna)
-	gone := createTestSpace(t, database, ctx, ana.ID, "Gone")
-	joinTestSpace(t, database, ctx, ana, ben, gone)
-	if err := database.DeleteSpace(ctx, ana.ID, gone.ID, gone.Name); err != nil {
-		t.Fatal(err)
-	}
-
-	spaces, err := database.SharedSpaces(ctx, ana.ID, ben.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(spaces) != 1 || spaces[0].ID != both.ID || spaces[0].Name != "Both of us" {
-		t.Fatalf("SharedSpaces(ana, ben) = %#v, want only %q", spaces, both.Name)
 	}
 }
 

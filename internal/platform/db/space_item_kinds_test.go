@@ -55,9 +55,6 @@ func TestSpaceItemKindRegistryIsConsistent(t *testing.T) {
 		if visibilityTables[kind.Name][0] != kind.Table || audienceTables[kind.Name] != kind.Table {
 			t.Errorf("%s is missing from the visibility or audience tables", kind.Name)
 		}
-		if !ValidSpaceItemKey(kind.Name + ":item_1") {
-			t.Errorf("%s has no personal item key", kind.Name)
-		}
 	}
 	if _, ok := SpaceItemKindNamed("note"); !ok {
 		t.Error("note is not registered")

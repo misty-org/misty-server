@@ -59,11 +59,3 @@ func spaceItemKindForTable(table string) (SpaceItemKind, bool) {
 	}
 	return SpaceItemKind{}, false
 }
-
-func spaceItemKeyNames() string {
-	names := make([]string, 0, len(spaceItemKinds))
-	for _, kind := range spaceItemKinds {
-		names = append(names, kind.Name)
-	}
-	return strings.Join(names, "|")
-}

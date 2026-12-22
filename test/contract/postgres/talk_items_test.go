@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"errors"
 	"slices"
 	"testing"
@@ -40,40 +39,6 @@ func TestTalkVisibilityEventsFollowTheItemsAudience(t *testing.T) {
 	}
 	if talkSeesEvent(t, f, f.rest, cursor, "item.visibility_changed", note.ID) {
 		t.Fatal("a member who can't read the channel was told about its note")
-	}
-}
-
-func TestTalkFavoritesStopAtTwoThousand(t *testing.T) {
-	f := newRolesFixture(t, "talk-favorites")
-	if err := f.database.SpaceTx(f.ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(f.ctx, `INSERT INTO space_personal_item_state(user_id,space_id,item_key,favorite)
-			SELECT $1,$2,'note:n'||g,true FROM generate_series(1,2000) g`, f.crew.ID, f.space.ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	favorite := true
-	if _, err := f.database.UpdateSpacePersonalItem(f.ctx, f.crew.ID, f.space.ID, "note:extra", &favorite, false); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a favorite past two thousand: %v", err)
-	}
-	if again, err := f.database.UpdateSpacePersonalItem(f.ctx, f.crew.ID, f.space.ID, "note:n7", &favorite, true); err != nil || !again.Favorite || again.OpenedAt == nil {
-		t.Fatalf("starring a favorite again at the cap = %#v, %v", again, err)
-	}
-	if opened, err := f.database.UpdateSpacePersonalItem(f.ctx, f.crew.ID, f.space.ID, "note:extra", nil, true); err != nil || opened.Favorite {
-		t.Fatalf("opening an item at the cap = %#v, %v", opened, err)
-	}
-	if _, err := f.database.UpdateSpacePersonalItem(f.ctx, f.owner.ID, f.space.ID, "note:extra", &favorite, false); err != nil {
-		t.Fatalf("another member's own favorites are not capped by the crew's: %v", err)
-	}
-	unstar := false
-	if _, err := f.database.UpdateSpacePersonalItem(f.ctx, f.crew.ID, f.space.ID, "note:n1", &unstar, false); err != nil {
-		t.Fatal(err)
-	}
-	if starred, err := f.database.UpdateSpacePersonalItem(f.ctx, f.crew.ID, f.space.ID, "note:extra", &favorite, false); err != nil || !starred.Favorite {
-		t.Fatalf("a favorite after making room = %#v, %v", starred, err)
-	}
-	if n := count(t, f.database, `SELECT count(*) FROM space_personal_item_state WHERE user_id=$1 AND favorite`, f.crew.ID); n != 2000 {
-		t.Fatalf("favorites = %d, want 2000", n)
 	}
 }
 

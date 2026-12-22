@@ -49,26 +49,6 @@ func TestNobodyCanBlockThemselvesOrSomeoneWhoDoesNotExist(t *testing.T) {
 	ana.Do(http.MethodPut, "/v1/blocks/00000000-0000-0000-0000-000000000000", nil).Want(http.StatusNotFound)
 }
 
-func TestSharedSpacesShowOnlyWhatBothHave(t *testing.T) {
-	s := apitest.Start(t)
-	ana, ben := s.Person("ana"), s.Person("ben")
-	space := ana.Space("Harbor")
-	ana.Space("Private")
-	ana.Invite(space, ben)
-	var shared struct {
-		Spaces []struct {
-			ID string `json:"id"`
-		} `json:"spaces"`
-	}
-	ben.Do(http.MethodGet, "/v1/people/"+ana.ID+"/shared-spaces", nil).Want(http.StatusOK).Decode(&shared)
-	if len(shared.Spaces) != 1 || shared.Spaces[0].ID != space {
-		t.Fatalf("shared spaces %+v", shared.Spaces)
-	}
-	ana.Do(http.MethodGet, "/v1/people/"+ana.ID+"/shared-spaces", nil).Want(http.StatusNotFound)
-	ana.Do(http.MethodGet, "/v1/people/00000000-0000-0000-0000-000000000000/shared-spaces", nil).Want(http.StatusNotFound)
-	s.Anonymous().Do(http.MethodGet, "/v1/people/"+ana.ID+"/shared-spaces", nil).Want(http.StatusUnauthorized)
-}
-
 func TestAStatusRoundTripsAndRejectsWhatItCannotHold(t *testing.T) {
 	s := apitest.Start(t)
 	ana := s.Person("ana")

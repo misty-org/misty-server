@@ -71,7 +71,6 @@ GET /v1/me/work-sync
 GET /v1/me/workspaces/{workspaceID}/threads
 GET /v1/people/{userID}/avatar
 GET /v1/people/{userID}/banner
-GET /v1/people/{userID}/shared-spaces
 GET /v1/realtime
 GET /v1/search
 GET /v1/server/alerts
@@ -92,7 +91,6 @@ GET /v1/spaces/{spaceID}/conversations/{conversationID}/pins
 GET /v1/spaces/{spaceID}/extension-bundle
 GET /v1/spaces/{spaceID}/integrations
 GET /v1/spaces/{spaceID}/invitations
-GET /v1/spaces/{spaceID}/item-state
 GET /v1/spaces/{spaceID}/join-requests
 GET /v1/spaces/{spaceID}/library/usage
 GET /v1/spaces/{spaceID}/members
@@ -128,7 +126,6 @@ PATCH /v1/spaces/{spaceID}/artifacts/{artifactID}
 PATCH /v1/spaces/{spaceID}/categories/{categoryID}
 PATCH /v1/spaces/{spaceID}/conversations/{conversationID}
 PATCH /v1/spaces/{spaceID}/integrations/{integrationID}
-PATCH /v1/spaces/{spaceID}/item-state
 PATCH /v1/spaces/{spaceID}/memory-publications/{pubID}
 PATCH /v1/spaces/{spaceID}/notes/{noteID}
 PATCH /v1/spaces/{spaceID}/notes/{noteID}/metadata

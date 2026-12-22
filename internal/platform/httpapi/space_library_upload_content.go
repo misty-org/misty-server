@@ -25,7 +25,7 @@ func (s *SpaceLibraryService) finalizeUpload(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "artifact_required"})
 		return
 	}
-	if !s.transferPurposeEnabled(upload.Purpose) {
+	if !s.UploadPurposeEnabled(upload.Purpose) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "library_uploads_disabled"})
 		return
 	}
@@ -73,14 +73,6 @@ func (s *SpaceLibraryService) finalizeUpload(w http.ResponseWriter, r *http.Requ
 		log.Print(string(event))
 		s.rejectAndDelete(r.Context(), upload, tokenHash, "invalid", "object_missing_or_mismatched")
 		writeLibraryError(w, db.ErrLibraryUploadMismatch)
-		return
-	}
-	if IsJournalAssetPurpose(upload.Purpose) &&
-		!SupportedNoteAssetMIME(upload.ClientDeclaredMIMEType) {
-		s.rejectAndDelete(
-			r.Context(), upload, tokenHash, "invalid", "unsupported_journal_asset_mime",
-		)
-		writeLibraryError(w, db.ErrLibraryInvalid)
 		return
 	}
 	deduplicationKey, deduplicationErr := s.database.LibraryUploadDeduplicationObjectKey(r.Context(), userID, spaceID, uploadID)

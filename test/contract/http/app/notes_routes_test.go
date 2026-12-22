@@ -20,29 +20,17 @@ func noteRouteTestServer(t *testing.T) *Server {
 func TestNoteRoutesRequireAuthentication(t *testing.T) {
 	server := noteRouteTestServer(t)
 
-	cases := []struct{ method, path string }{
-		{http.MethodGet, "/v1/spaces/space-1/notes"},
-		{http.MethodPost, "/v1/spaces/space-1/notes"},
-		{http.MethodGet, "/v1/spaces/space-1/notes/note-1"},
-		{http.MethodDelete, "/v1/spaces/space-1/notes/note-1"},
-		{http.MethodPatch, "/v1/spaces/space-1/notes/note-1/metadata"},
-		{http.MethodPatch, "/v1/spaces/space-1/notes/note-1"},
-	}
-
-	for _, testCase := range cases {
-		request := httptest.NewRequest(testCase.method, testCase.path, nil)
-		recorder := httptest.NewRecorder()
-		server.Router.ServeHTTP(recorder, request)
-		if recorder.Code != http.StatusUnauthorized {
-			t.Fatalf("%s %s status = %d, want 401", testCase.method, testCase.path, recorder.Code)
-		}
+	recorder := httptest.NewRecorder()
+	server.Router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/spaces/space-1/notes/note-1", nil))
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("note status = %d, want 401", recorder.Code)
 	}
 }
 
 func TestNoteRoutesAreMountedOnlyUnderV1(t *testing.T) {
 	server := noteRouteTestServer(t)
 
-	for _, path := range []string{"/spaces/space-1/notes", "/api/spaces/space-1/notes"} {
+	for _, path := range []string{"/spaces/space-1/notes/note-1", "/api/spaces/space-1/notes/note-1"} {
 		recorder := httptest.NewRecorder()
 		server.Router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 		if recorder.Code != http.StatusNotFound {
@@ -50,7 +38,7 @@ func TestNoteRoutesAreMountedOnlyUnderV1(t *testing.T) {
 		}
 	}
 	for _, path := range []string{
-		"/v1/spaces/space-1/notes",
+		"/v1/spaces/space-1/notes/note-1",
 	} {
 		request := httptest.NewRequest(http.MethodGet, path, nil)
 		recorder := httptest.NewRecorder()

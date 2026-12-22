@@ -7,30 +7,6 @@ import (
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
-func TestLibANotesOldTextCountIsGivenBackOnItsNextEdit(t *testing.T) {
-	fixture := newNoteFixture(t, "lib-note-bytes")
-	exec(t, fixture.database, `INSERT INTO space_storage_contributions(id,space_id,user_id,source_kind,source_id,logical_bytes,state)
-		VALUES('contribution_lib_note',$1,$2,'item_content',$3,500,'active')`, fixture.spaceID, fixture.creator, fixture.note.ID)
-	exec(t, fixture.database, `INSERT INTO space_storage_usage(space_id,used_bytes) VALUES($1,500)
-		ON CONFLICT(space_id) DO UPDATE SET used_bytes=space_storage_usage.used_bytes+500`, fixture.spaceID)
-	before := count(t, fixture.database, `SELECT used_bytes FROM space_storage_usage WHERE space_id=$1`, fixture.spaceID)
-	if _, err := fixture.database.UpdateSpaceNoteContent(fixture.ctx, fixture.member, fixture.note.ID, "Beta launch checklist", "- ship it"); err != nil {
-		t.Fatal(err)
-	}
-	if state := text(t, fixture.database, `SELECT state FROM space_storage_contributions WHERE id='contribution_lib_note'`); state != "released" {
-		t.Fatalf("the note's old count = %s, want released", state)
-	}
-	if after := count(t, fixture.database, `SELECT used_bytes FROM space_storage_usage WHERE space_id=$1`, fixture.spaceID); after != before-500 {
-		t.Fatalf("used = %d, want %d", after, before-500)
-	}
-	if _, err := fixture.database.UpdateSpaceNoteContent(fixture.ctx, fixture.member, fixture.note.ID, "Beta launch checklist", "- ship it twice"); err != nil {
-		t.Fatal(err)
-	}
-	if after := count(t, fixture.database, `SELECT used_bytes FROM space_storage_usage WHERE space_id=$1`, fixture.spaceID); after != before-500 {
-		t.Fatalf("a second edit moved used again: %d", after)
-	}
-}
-
 func TestLibOwnersWithASharedSpaceAllowanceShareUpToIt(t *testing.T) {
 	f := newChannelsFixture(t, "lib-shared-allowance")
 	one := int64(1)

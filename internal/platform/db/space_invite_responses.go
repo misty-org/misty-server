@@ -94,9 +94,6 @@ func (db *Database) respondToSpaceInvite(ctx context.Context, userID, inviteID, 
 		if err := addSpaceMembershipTx(ctx, tx, spaceID, userID, "member"); err != nil {
 			return err
 		}
-		if err := handleNoteMembershipRestoreTx(ctx, tx, spaceID, userID); err != nil {
-			return err
-		}
 		_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "member.joined", userID, map[string]any{})
 		return err
 	})
@@ -177,7 +174,7 @@ func (db *Database) RemoveSpaceMember(ctx context.Context, ownerID, spaceID, mem
 			return ErrSpaceNotFound
 		}
 
-		if err := handleNoteMembershipLossTx(ctx, tx, spaceID, memberID); err != nil {
+		if err := revokeNoteAccessForSpaceTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
 		if _, err = recordSpaceEventTx(ctx, tx, spaceID, ownerID, "member.removed", memberID, map[string]any{}); err != nil {
@@ -209,7 +206,7 @@ func (db *Database) LeaveSpace(ctx context.Context, userID, spaceID string) erro
 			return err
 		}
 
-		if err := handleNoteMembershipLossTx(ctx, tx, spaceID, userID); err != nil {
+		if err := revokeNoteAccessForSpaceTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "member.left", userID, map[string]any{}); err != nil {

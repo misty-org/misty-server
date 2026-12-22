@@ -3,41 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"strings"
 )
-
-func (db *Database) UpdateSpaceNoteContent(ctx context.Context, userID, noteID, title, markdown string) (*SpaceNote, error) {
-	title = strings.TrimSpace(title)
-	markdown = strings.TrimSpace(markdown)
-	if title == "" || len([]rune(title)) > 500 || len([]rune(markdown)) > 100_000 {
-		return nil, ErrSpaceInvalid
-	}
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := noteAccessForTx(ctx, tx, userID, noteID)
-		if err != nil {
-			return err
-		}
-		if !access.CanEdit {
-			return ErrSpaceNotFound
-		}
-		var spaceID, creatorUserID string
-		if err := tx.QueryRowContext(ctx,
-			`SELECT space_id,creator_user_id FROM space_notes WHERE id=$1 AND lifecycle_state='active' FOR UPDATE`, noteID).
-			Scan(&spaceID, &creatorUserID); err != nil {
-			return err
-		}
-		if err := writeNoteContentTx(ctx, tx, noteID, creatorUserID, spaceID, title, markdown); err != nil {
-			return err
-		}
-		return recordNoteEventTx(ctx, tx, spaceID, userID, "note.projection.updated", noteID, nil)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return db.SpaceNoteByID(ctx, userID, noteID)
-}
 
 func (db *Database) SpaceNoteByID(ctx context.Context, userID, noteID string) (*SpaceNote, error) {
 	note := &SpaceNote{}
@@ -68,40 +35,6 @@ func (db *Database) SpaceNoteByID(ctx context.Context, userID, noteID string) (*
 		return nil, err
 	}
 	return note, nil
-}
-
-func (db *Database) UpdateNoteSharedTags(ctx context.Context, userID, noteID string, tags []string) error {
-	if tags == nil {
-		tags = []string{}
-	}
-	if len(tags) > 50 {
-		return ErrSpaceInvalid
-	}
-	for _, tag := range tags {
-		if tag == "" || len(tag) > 80 {
-			return ErrSpaceInvalid
-		}
-	}
-	raw, err := json.Marshal(tags)
-	if err != nil {
-		return err
-	}
-	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := noteAccessForTx(ctx, tx, userID, noteID)
-		if err != nil {
-			return err
-		}
-		if !access.CanEdit {
-			return ErrSpaceNotFound
-		}
-		var spaceID string
-		if err := tx.QueryRowContext(ctx,
-			`UPDATE space_notes SET shared_tags=$1,updated_at=NOW() WHERE id=$2 RETURNING space_id`,
-			raw, noteID).Scan(&spaceID); err != nil {
-			return err
-		}
-		return recordNoteEventTx(ctx, tx, spaceID, userID, "note.projection.updated", noteID, nil)
-	})
 }
 
 func (db *Database) SetSpaceNoteArchived(ctx context.Context, userID, noteID string, archived bool) error {

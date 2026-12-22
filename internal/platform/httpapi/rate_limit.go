@@ -53,55 +53,42 @@ func NewSlidingWindowLimiter(limit int, window time.Duration) *SlidingWindowLimi
 
 const defaultLimiterMaxKeys = 20000
 
-const collaborationTicketLimit = 120
-
 func NewAPIRateLimiter() *APIRateLimiter {
 	limiter := &APIRateLimiter{
 		Now:          time.Now,
 		defaultGET:   RateLimitPolicy{Limit: 120, Window: time.Minute},
 		defaultWrite: RateLimitPolicy{Limit: 30, Window: time.Minute},
 		RoutePolicies: map[string]RateLimitPolicy{
-			"POST /register":                                         {Limit: 10, Window: time.Minute},
-			"POST /login":                                            {Limit: 20, Window: time.Minute},
-			"POST /auth/second-factor":                               {Limit: 10, Window: time.Minute},
-			"POST /me/second-factor/confirm":                         {Limit: 10, Window: time.Minute},
-			"POST /auth/confirm-email":                               {Limit: 20, Window: time.Minute},
-			"POST /auth/confirm-email/sign-in":                       {Limit: 20, Window: time.Minute},
-			"POST /setup-keys/redeem":                                {Limit: 20, Window: time.Minute},
-			"GET /operator/v1/accounts":                              {Limit: 600, Window: time.Minute},
-			"POST /operator/v1/accounts":                             {Limit: 600, Window: time.Minute},
-			"GET /operator/v1/accounts/{id}":                         {Limit: 600, Window: time.Minute},
-			"PATCH /operator/v1/accounts/{id}":                       {Limit: 600, Window: time.Minute},
-			"POST /operator/v1/accounts/{id}/suspend":                {Limit: 600, Window: time.Minute},
-			"POST /operator/v1/accounts/{id}/resume":                 {Limit: 600, Window: time.Minute},
-			"POST /operator/v1/accounts/{id}/setup-key":              {Limit: 60, Window: time.Minute},
-			"POST /operator/v1/accounts/{id}/export":                 {Limit: 20, Window: time.Hour},
-			"POST /auth/google":                                      {Limit: 10, Window: time.Minute},
-			"GET /auth/google/start":                                 {Limit: 20, Window: time.Minute},
-			"GET /auth/google/callback":                              {Limit: 20, Window: time.Minute},
-			"POST /auth/google/complete":                             {Limit: 60, Window: time.Minute},
-			"POST /me/account-proof":                                 {Limit: 20, Window: time.Minute},
-			"POST /me/web-handoff":                                   {Limit: 10, Window: time.Minute},
-			"POST /auth/web-handoff":                                 {Limit: 20, Window: time.Minute},
-			"GET /invites/{code}":                                    {Limit: 30, Window: time.Minute},
-			"GET /me/avatar":                                         {Limit: avatarReadLimit, Window: time.Minute},
-			"GET /people/{userID}/avatar":                            {Limit: avatarReadLimit, Window: time.Minute},
-			"GET /spaces/{spaceID}/avatar":                           {Limit: avatarReadLimit, Window: time.Minute},
-			"GET /spaces/{spaceID}/members/{id}/avatar":              {Limit: avatarReadLimit, Window: time.Minute},
-			"POST /me/export":                                        {Limit: 3, Window: time.Hour},
-			"POST /me/deletion":                                      {Limit: 3, Window: time.Hour},
-			"POST /spaces/{spaceID}/dictation/token":                 {Limit: 24, Window: time.Minute},
-			"POST /spaces/{spaceID}/invitations":                     {Limit: 10, Window: time.Minute},
-			"POST /spaces/{spaceID}/notes/{id}/collaboration-ticket": {Limit: collaborationTicketLimit, Window: time.Minute},
-			"POST /spaces/{spaceID}/apps/{id}/rooms/{id}/collaboration-ticket": {
-				Limit: collaborationTicketLimit, Window: time.Minute,
-			},
-			"POST /spaces/{spaceID}/notes/{id}/history/{id}/restore": {Limit: 10, Window: time.Minute},
-			"GET /spaces/{spaceID}/notes/{id}/history/{id}":          {Limit: 60, Window: time.Minute},
-			"POST /spaces/{spaceID}/notes/{id}/assets/uploads":       {Limit: 20, Window: time.Minute},
-			"POST /spaces/{spaceID}/notes/{id}/assets/uploads/{id}/finalize": {
-				Limit: 30, Window: time.Minute,
-			},
+			"POST /register":                            {Limit: 10, Window: time.Minute},
+			"POST /login":                               {Limit: 20, Window: time.Minute},
+			"POST /auth/second-factor":                  {Limit: 10, Window: time.Minute},
+			"POST /me/second-factor/confirm":            {Limit: 10, Window: time.Minute},
+			"POST /auth/confirm-email":                  {Limit: 20, Window: time.Minute},
+			"POST /auth/confirm-email/sign-in":          {Limit: 20, Window: time.Minute},
+			"POST /setup-keys/redeem":                   {Limit: 20, Window: time.Minute},
+			"GET /operator/v1/accounts":                 {Limit: 600, Window: time.Minute},
+			"POST /operator/v1/accounts":                {Limit: 600, Window: time.Minute},
+			"GET /operator/v1/accounts/{id}":            {Limit: 600, Window: time.Minute},
+			"PATCH /operator/v1/accounts/{id}":          {Limit: 600, Window: time.Minute},
+			"POST /operator/v1/accounts/{id}/suspend":   {Limit: 600, Window: time.Minute},
+			"POST /operator/v1/accounts/{id}/resume":    {Limit: 600, Window: time.Minute},
+			"POST /operator/v1/accounts/{id}/setup-key": {Limit: 60, Window: time.Minute},
+			"POST /operator/v1/accounts/{id}/export":    {Limit: 20, Window: time.Hour},
+			"POST /auth/google":                         {Limit: 10, Window: time.Minute},
+			"GET /auth/google/start":                    {Limit: 20, Window: time.Minute},
+			"GET /auth/google/callback":                 {Limit: 20, Window: time.Minute},
+			"POST /auth/google/complete":                {Limit: 60, Window: time.Minute},
+			"POST /me/account-proof":                    {Limit: 20, Window: time.Minute},
+			"POST /me/web-handoff":                      {Limit: 10, Window: time.Minute},
+			"POST /auth/web-handoff":                    {Limit: 20, Window: time.Minute},
+			"GET /invites/{code}":                       {Limit: 30, Window: time.Minute},
+			"GET /me/avatar":                            {Limit: avatarReadLimit, Window: time.Minute},
+			"GET /people/{userID}/avatar":               {Limit: avatarReadLimit, Window: time.Minute},
+			"GET /spaces/{spaceID}/avatar":              {Limit: avatarReadLimit, Window: time.Minute},
+			"GET /spaces/{spaceID}/members/{id}/avatar": {Limit: avatarReadLimit, Window: time.Minute},
+			"POST /me/export":                           {Limit: 3, Window: time.Hour},
+			"POST /me/deletion":                         {Limit: 3, Window: time.Hour},
+			"POST /spaces/{spaceID}/invitations":        {Limit: 10, Window: time.Minute},
 		},
 		Limiters: make(map[string]*SlidingWindowLimiter),
 	}
@@ -167,9 +154,7 @@ func (l *APIRateLimiter) Middleware(next http.Handler) http.Handler {
 		policy := l.policyFor(r.Method, path)
 		limiter := l.limiterFor(r.Method, path, policy)
 		key := ClientIPFromRequest(r)
-		if accountKeyedRoutes[path] {
-			key = AuthenticatedRateLimitIdentity(r)
-		} else if costBearingRoutes[path] {
+		if costBearingRoutes[path] {
 			key = RateLimitIdentity(r)
 		}
 		allowed, retryAfter := limiter.Allow(key, l.Now())

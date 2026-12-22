@@ -33,10 +33,6 @@ type finalized struct {
 	Attachment *struct {
 		ID string `json:"id"`
 	} `json:"attachment"`
-	NoteAsset *struct {
-		ID     string `json:"id"`
-		NoteID string `json:"note_id"`
-	} `json:"note_asset"`
 }
 
 type download struct {

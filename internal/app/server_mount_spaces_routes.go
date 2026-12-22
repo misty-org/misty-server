@@ -72,7 +72,7 @@ func (s *Server) mountSpacesRoutes(prefix string, spaces *api.SpacesService, rea
 	s.Router.Get(prefix+"/spaces/{spaceID}/threads", spaces.Threads())
 	s.Router.Get(prefix+"/spaces/{spaceID}/messages/{messageID}/replies", spaces.ThreadReplies())
 	s.Router.Post(prefix+"/spaces/{spaceID}/messages/{messageID}/thread/read", spaces.ThreadRead())
-	s.mountNoteRoutes(prefix, spaces)
+	s.Router.Get(prefix+"/spaces/{spaceID}/notes/{noteID}", spaces.SpaceNote())
 	s.Router.MethodFunc(http.MethodPut, prefix+"/spaces/{spaceID}/messages/{messageID}", spaces.Message())
 	s.Router.MethodFunc(http.MethodDelete, prefix+"/spaces/{spaceID}/messages/{messageID}", spaces.Message())
 	s.Router.MethodFunc(http.MethodPut, prefix+"/spaces/{spaceID}/messages/{messageID}/reactions/{emoji}", spaces.MessageReaction())

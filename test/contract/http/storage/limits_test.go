@@ -28,14 +28,6 @@ func TestDownloadsStopAtTheDailyLimitForEachPerson(t *testing.T) {
 	}
 	ben.Do(http.MethodGet, download, nil).Want(http.StatusOK)
 
-	note := newNote(ana, space, "Moodboard")
-	picture := pngBytes()
-	started := startUpload(ana, "/v1/spaces/"+space+"/notes/"+note+"/assets/uploads", noteAssetBody("sky.png", "image/png", picture))
-	ana.Do(http.MethodPut, pathOf(t, started.Transfer.URL), picture).Want(http.StatusOK)
-	var done finalized
-	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/notes/"+note+"/assets/uploads/"+started.Upload.ID+"/finalize", nil, started.token()).
-		Want(http.StatusOK).Decode(&done)
-	ana.Do(http.MethodGet, "/v1/spaces/"+space+"/notes/"+note+"/assets/"+done.NoteAsset.ID+"/download", nil).Want(http.StatusTooManyRequests)
 }
 
 func TestDownloadsStopForEveryoneAtTheServersDailyLimit(t *testing.T) {

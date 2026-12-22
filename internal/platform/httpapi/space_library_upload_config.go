@@ -24,7 +24,6 @@ type SpaceLibraryService struct {
 	egress               *EgressGuard
 	AttachmentsEnabled   bool
 	UploadLimits         UploadLimits
-	NoteAssetsEnabled    bool
 	Transfers            TransferTTLs
 	Presigner            LibraryObjectPresigner
 	reconciliationMu     sync.Mutex
@@ -112,18 +111,5 @@ func (s *SpaceLibraryService) SetAttachmentsEnabled(enabled bool) {
 }
 
 func (s *SpaceLibraryService) UploadPurposeEnabled(purpose UploadPurpose) bool {
-	switch purpose {
-	case UploadPurposeChatAttachment:
-		return s.AttachmentsEnabled
-	case UploadPurposeNoteAttachment:
-		return false
-	case UploadPurposeArtifact:
-		return false
-	default:
-		return false
-	}
-}
-
-func (s *SpaceLibraryService) SetNoteAssetsEnabled(enabled bool) {
-	s.NoteAssetsEnabled = enabled
+	return purpose == UploadPurposeChatAttachment && s.AttachmentsEnabled
 }

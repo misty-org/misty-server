@@ -14,7 +14,7 @@ func TestSpacesToolsRemainMountedAndAuthenticated(t *testing.T) {
 			{"GET", "/spaces/example"}, {"GET", "/spaces/example/members"},
 			{"GET", "/spaces/example/messages"}, {"POST", "/spaces/example/messages"},
 			{"GET", "/spaces/example/conversations"},
-			{"GET", "/spaces/example/notes"},
+			{"GET", "/spaces/example/notes/sample"},
 			{"GET", "/spaces/example/library/usage"},
 		} {
 			t.Run(endpoint.method+prefix+endpoint.path, func(t *testing.T) {

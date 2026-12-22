@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+
 	"github.com/misty-org/misty-server/internal/platform/email"
 
 	"github.com/misty-org/misty-server/internal/platform/db"
@@ -60,7 +61,6 @@ func CreateServerWithStore(store api.LibraryObjectStore) (*Server, error) {
 		return nil, fmt.Errorf("configure Space uploads: %w", err)
 	}
 	s.Library.SetAttachmentsEnabled(true)
-	s.Library.SetNoteAssetsEnabled(true)
 	spaceKey, err := spaceLinkEncryptionKeyFromEnv()
 	if err != nil {
 		return nil, err

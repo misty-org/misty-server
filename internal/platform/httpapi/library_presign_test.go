@@ -294,7 +294,6 @@ func TestUploadLimitsRejectValuesAboveDatabaseCeiling(t *testing.T) {
 func TestUploadPurposeEnabledRejectsJournalAssetsOnGenericEndpoint(t *testing.T) {
 	service := &SpaceLibraryService{
 		AttachmentsEnabled: true,
-		NoteAssetsEnabled:  true,
 	}
 
 	if service.UploadPurposeEnabled(UploadPurposeNoteAttachment) {
@@ -308,36 +307,5 @@ func TestUploadPurposeEnabledRejectsJournalAssetsOnGenericEndpoint(t *testing.T)
 	}
 	if service.UploadPurposeEnabled("avatar") {
 		t.Fatal("unknown purpose accepted")
-	}
-}
-
-func TestNoteAssetMIMEAllowlistRejectsActiveAndGenericContent(t *testing.T) {
-	for _, allowed := range []string{"image/png", "image/jpeg", "IMAGE/WEBP"} {
-		if !SupportedNoteAssetMIME(allowed) {
-			t.Fatalf("safe note MIME %q was rejected", allowed)
-		}
-	}
-	for _, rejected := range []string{
-		"image/svg+xml",
-		"text/html",
-		"application/octet-stream",
-	} {
-		if SupportedNoteAssetMIME(rejected) {
-			t.Fatalf("unsafe note MIME %q was accepted", rejected)
-		}
-	}
-}
-
-func TestJournalAssetMIMEAllowlistIsRasterOnly(t *testing.T) {
-	for _, rejected := range []string{
-		"image/svg+xml",
-		"text/html",
-		"application/pdf",
-		"application/octet-stream",
-		"video/mp4",
-	} {
-		if SupportedNoteAssetMIME(rejected) {
-			t.Fatalf("active or non-image Journal MIME %q was accepted", rejected)
-		}
 	}
 }

@@ -101,12 +101,6 @@ func (s *Session) Closed() {
 	}
 }
 
-func (s *Session) closed() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.state == sessionClosed
-}
-
 func (s *Session) refuse(code int, reason string) {
 	s.mu.Lock()
 	if s.state == sessionClosed {

@@ -5,20 +5,12 @@ import (
 	"database/sql"
 )
 
-func handleNoteMembershipLossTx(ctx context.Context, tx *sql.Tx, spaceID, _ string) error {
-	return revokeNoteAccessForSpaceTx(ctx, tx, spaceID)
-}
-
 func revokeNoteAccessForSpaceTx(ctx context.Context, tx *sql.Tx, spaceID string) error {
 	_, err := tx.ExecContext(ctx,
 		`UPDATE space_notes SET acl_version=acl_version+1
 		 WHERE space_id=$1 AND lifecycle_state IN ($2,$3)`,
 		spaceID, NoteLifecycleActive, NoteLifecycleArchived)
 	return err
-}
-
-func handleNoteMembershipRestoreTx(_ context.Context, _ *sql.Tx, _, _ string) error {
-	return nil
 }
 
 func (db *Database) PurgeExpiredNotes(ctx context.Context, limit int) (int64, error) {

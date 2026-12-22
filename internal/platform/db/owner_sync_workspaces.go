@@ -1,16 +1,12 @@
 package db
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 )
-
-const MaxOwnerSyncJSONBytes = 65536
 
 var (
 	ErrOwnerSyncInvalid   = errors.New("invalid owner sync payload")
@@ -47,28 +43,6 @@ type PutOwnerAgentSessionInput struct {
 	ActiveRunID      *string
 	Archived         *bool
 	ExpectedRevision int64
-}
-
-func compactOwnerJSONObject(raw json.RawMessage) (json.RawMessage, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return json.RawMessage("{}"), nil
-	}
-	if len(trimmed) > MaxOwnerSyncJSONBytes {
-		return nil, ErrOwnerSyncInvalid
-	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(trimmed, &obj); err != nil || obj == nil {
-		return nil, ErrOwnerSyncInvalid
-	}
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, trimmed); err != nil {
-		return nil, ErrOwnerSyncInvalid
-	}
-	if buf.Len() > MaxOwnerSyncJSONBytes {
-		return nil, ErrOwnerSyncInvalid
-	}
-	return json.RawMessage(buf.Bytes()), nil
 }
 
 func scanOwnerAgentSession(scanner interface{ Scan(...any) error }) (*OwnerAgentSession, error) {

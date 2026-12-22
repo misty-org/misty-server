@@ -186,8 +186,7 @@ func TestAttackAnotherAccountsSpaceIsUnreachable(t *testing.T) {
 		body         any
 	}{
 		{http.MethodGet, "/v1/spaces/" + escaped, nil},
-		{http.MethodGet, "/v1/spaces/" + escaped + "/notes", nil},
-		{http.MethodPost, "/v1/spaces/" + escaped + "/notes", map[string]string{"title": "planted"}},
+		{http.MethodGet, "/v1/spaces/" + escaped + "/notes/note-1", nil},
 		{http.MethodGet, "/v1/spaces/" + escaped + "/members", nil},
 		{http.MethodGet, "/v1/spaces/" + escaped + "/messages", nil},
 		{http.MethodPost, "/v1/spaces/" + escaped + "/invitations", map[string]string{"email": attackEmail("space_attacker")}},
@@ -242,7 +241,7 @@ func TestAttackInjectionPayloadsAreInert(t *testing.T) {
 	for _, payload := range payloads {
 		for _, path := range []string{
 			"/v1/spaces/" + url.PathEscape(payload),
-			"/v1/spaces/" + url.PathEscape(payload) + "/notes?q=" + url.QueryEscape(payload),
+			"/v1/spaces/" + url.PathEscape(payload) + "/notes/note-1?q=" + url.QueryEscape(payload),
 			"/v1/search/spaces?q=" + url.QueryEscape(payload),
 		} {
 			response := user.do(http.MethodGet, path, nil, nil)

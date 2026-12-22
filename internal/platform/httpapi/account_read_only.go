@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"regexp"
 	"strings"
@@ -13,8 +12,6 @@ var readOnlyPosts = []*regexp.Regexp{
 	regexp.MustCompile(`^/auth/(refresh|google|google/complete|confirm-email|confirm-email/sign-in|web-handoff)$`),
 	regexp.MustCompile(`^/me/(export|deletion|account-proof|web-handoff)$`),
 	regexp.MustCompile(`^/realtime/tickets?$`),
-	regexp.MustCompile(`^/spaces/[^/]+/notes/[^/]+/collaboration-ticket$`),
-	regexp.MustCompile(`^/spaces/[^/]+/apps/[^/]+/rooms/[^/]+/collaboration-ticket$`),
 	regexp.MustCompile(`^/spaces/[^/]+/(conversations/[^/]+/)?read$`),
 }
 
@@ -48,11 +45,4 @@ func writeAccountClosing(w http.ResponseWriter, deleteAt time.Time) {
 		"message":   AccountClosingMessage(deleteAt),
 		"delete_at": deleteAt.UTC().Format(time.RFC3339),
 	})
-}
-
-func collaborationRole(userID, role string) string {
-	if _, closing := suspensions.Closing(context.Background(), userID); closing {
-		return "viewer"
-	}
-	return role
 }

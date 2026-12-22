@@ -11,7 +11,11 @@ func TestItemVisibilityNeedsAKnownKindAndValue(t *testing.T) {
 	s := apitest.Start(t)
 	ana, eve := s.Person("ana"), s.Person("eve")
 	space := ana.Space("Harbor")
-	created := newNote(ana, space, map[string]any{"title": "Log"})
+	created, err := s.Database.CreateSpaceNote(t.Context(), ana.ID, space, "Log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ana.Do(http.MethodGet, "/v1/spaces/"+space+"/notes/"+created.ID, nil).Want(http.StatusOK)
 	path := "/v1/spaces/" + space + "/items/note/" + created.ID + "/visibility"
 	ana.Do(http.MethodPut, path, map[string]string{"visibility": "secret"}).Want(http.StatusBadRequest)
 	ana.Do(http.MethodPut, "/v1/spaces/"+space+"/items/spaceship/"+created.ID+"/visibility", map[string]string{"visibility": "public"}).
@@ -29,7 +33,9 @@ func TestSearchAcrossSpacesFindsOnlyWhatThePersonCanSee(t *testing.T) {
 	ana, eve := s.Person("ana"), s.Person("eve")
 	space := ana.Space("Harbor")
 	postSpaceMessage(ana, space, "the lantern is lit")
-	newNote(ana, space, map[string]any{"title": "Lantern care", "markdown": "Trim the lantern wick."})
+	if _, err := s.Database.CreateSpaceNote(t.Context(), ana.ID, space, "Lantern care"); err != nil {
+		t.Fatal(err)
+	}
 	var found struct {
 		Results []struct {
 			Kind    string `json:"kind"`

@@ -29,18 +29,8 @@ func (l *APIRateLimiter) limiterFor(method, path string, policy RateLimitPolicy)
 
 const overflowRouteKey = "{overflow}"
 
-var accountKeyedRoutes = map[string]bool{
-	"/spaces/{spaceID}/notes/{id}/collaboration-ticket":           true,
-	"/spaces/{spaceID}/code-sessions/{id}/collaboration-ticket":   true,
-	"/spaces/{spaceID}/apps/{id}/rooms/{id}/collaboration-ticket": true,
-	"/spaces/{spaceID}/core/voice-token":                          true,
-	"/spaces/{spaceID}/dictation/token":                           true,
-}
-
 var costBearingRoutes = map[string]bool{
-	"/spaces/{spaceID}/attachments/{id}/download":               true,
-	"/spaces/{spaceID}/notes/{id}/assets/uploads":               true,
-	"/spaces/{spaceID}/notes/{id}/assets/uploads/{id}/finalize": true,
+	"/spaces/{spaceID}/attachments/{id}/download": true,
 }
 
 func NormalizeRateLimitPath(path string) string {
@@ -58,7 +48,7 @@ func NormalizeRateLimitPath(path string) string {
 	if parts[0] == "spaces" && len(parts) >= 2 {
 		parts[1] = "{spaceID}"
 		for index := 2; index < len(parts); index++ {
-			if namedRatePathIdentifier(parts, index) || looksLikeRatePathIdentifier(parts[index]) {
+			if looksLikeRatePathIdentifier(parts[index]) {
 				parts[index] = "{id}"
 			}
 		}
@@ -79,9 +69,6 @@ func NormalizeRateLimitPath(path string) string {
 }
 
 func looksLikeRatePathIdentifier(segment string) bool {
-	if fixedRatePathSegments[segment] {
-		return false
-	}
 	if len(segment) < 16 {
 		return false
 	}
@@ -97,23 +84,6 @@ func looksLikeRatePathIdentifier(segment string) bool {
 		}
 	}
 	return true
-}
-
-func namedRatePathIdentifier(parts []string, index int) bool {
-	if fixedRatePathSegments[parts[index]] || parts[2] != "apps" {
-		return false
-	}
-	switch index {
-	case 3:
-		return true
-	case 5:
-		return parts[4] == "rooms"
-	}
-	return false
-}
-
-var fixedRatePathSegments = map[string]bool{
-	"collaboration-ticket": true,
 }
 
 func retryAfterSeconds(duration time.Duration) int {

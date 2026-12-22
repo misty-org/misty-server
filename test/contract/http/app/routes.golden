@@ -24,8 +24,6 @@ DELETE /v1/spaces/{spaceID}/memory-publications/{pubID}
 DELETE /v1/spaces/{spaceID}/messages/{messageID}
 DELETE /v1/spaces/{spaceID}/messages/{messageID}/pin
 DELETE /v1/spaces/{spaceID}/messages/{messageID}/reactions/{emoji}
-DELETE /v1/spaces/{spaceID}/notes/{noteID}
-DELETE /v1/spaces/{spaceID}/notes/{noteID}/assets/{assetID}
 DELETE /v1/spaces/{spaceID}/projects/{projectID}
 DELETE /v1/spaces/{spaceID}/projects/{projectID}/members/{userID}
 DELETE /v1/spaces/{spaceID}/roles/{roleID}
@@ -96,11 +94,7 @@ GET /v1/spaces/{spaceID}/messages
 GET /v1/spaces/{spaceID}/messages/search
 GET /v1/spaces/{spaceID}/messages/{messageID}/around
 GET /v1/spaces/{spaceID}/messages/{messageID}/replies
-GET /v1/spaces/{spaceID}/notes
 GET /v1/spaces/{spaceID}/notes/{noteID}
-GET /v1/spaces/{spaceID}/notes/{noteID}/assets
-GET /v1/spaces/{spaceID}/notes/{noteID}/assets/{assetID}/download
-GET /v1/spaces/{spaceID}/notes/{noteID}/backlinks
 GET /v1/spaces/{spaceID}/pins
 GET /v1/spaces/{spaceID}/project-setups
 GET /v1/spaces/{spaceID}/projects
@@ -122,8 +116,6 @@ PATCH /v1/spaces/{spaceID}/artifacts/{artifactID}
 PATCH /v1/spaces/{spaceID}/categories/{categoryID}
 PATCH /v1/spaces/{spaceID}/conversations/{conversationID}
 PATCH /v1/spaces/{spaceID}/memory-publications/{pubID}
-PATCH /v1/spaces/{spaceID}/notes/{noteID}
-PATCH /v1/spaces/{spaceID}/notes/{noteID}/metadata
 PATCH /v1/spaces/{spaceID}/projects/{projectID}
 PATCH /v1/spaces/{spaceID}/projects/{projectID}/members/{userID}
 PATCH /v1/spaces/{spaceID}/projects/{projectID}/setup
@@ -194,9 +186,6 @@ POST /v1/spaces/{spaceID}/memory-publications
 POST /v1/spaces/{spaceID}/messages
 POST /v1/spaces/{spaceID}/messages/{messageID}/bot-mentions
 POST /v1/spaces/{spaceID}/messages/{messageID}/thread/read
-POST /v1/spaces/{spaceID}/notes
-POST /v1/spaces/{spaceID}/notes/{noteID}/assets/uploads
-POST /v1/spaces/{spaceID}/notes/{noteID}/assets/uploads/{uploadID}/finalize
 POST /v1/spaces/{spaceID}/projects
 POST /v1/spaces/{spaceID}/projects/{projectID}/members
 POST /v1/spaces/{spaceID}/read
@@ -238,7 +227,6 @@ PUT /v1/spaces/{spaceID}/members/{userID}/roles
 PUT /v1/spaces/{spaceID}/messages/{messageID}
 PUT /v1/spaces/{spaceID}/messages/{messageID}/pin
 PUT /v1/spaces/{spaceID}/messages/{messageID}/reactions/{emoji}
-PUT /v1/spaces/{spaceID}/notes/{noteID}/content
 PUT /v1/spaces/{spaceID}/project-order
 PUT /v1/spaces/{spaceID}/roles/order
 PUT /v1/spaces/{spaceID}/security

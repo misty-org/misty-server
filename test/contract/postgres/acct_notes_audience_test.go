@@ -52,9 +52,6 @@ func TestAcctNoteInAPrivateChannelOpensOnlyToItsReaders(t *testing.T) {
 	if _, err := f.database.RequireNoteView(f.ctx, f.rest.ID, note.ID); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("RequireNoteView(rest) error = %v, want ErrSpaceNotFound", err)
 	}
-	if _, err := f.database.UpdateSpaceNoteContent(f.ctx, f.rest.ID, note.ID, "Taken over", "nothing"); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("UpdateSpaceNoteContent(rest) error = %v, want ErrSpaceNotFound", err)
-	}
 	if err := f.database.DeleteSpaceNote(f.ctx, f.rest.ID, note.ID); !errors.Is(err, ErrSpaceNotFound) {
 		t.Fatalf("DeleteSpaceNote(rest) error = %v, want ErrSpaceNotFound", err)
 	}

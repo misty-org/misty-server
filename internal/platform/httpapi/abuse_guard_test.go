@@ -63,7 +63,7 @@ func TestCostRoutesAreChargedPerAccountNotPerAddress(t *testing.T) {
 
 	allowed := 0
 	for i := 0; i < 200; i++ {
-		request := httptest.NewRequest(http.MethodPost, "/spaces/space-1/notes/note_0123456789abcdef/assets/uploads", nil)
+		request := httptest.NewRequest(http.MethodGet, "/spaces/space-1/attachments/attachment_0123456789abcdef/download", nil)
 		request.RemoteAddr = fmt.Sprintf("203.0.113.%d:1234", i%256)
 		request.Header.Set("Authorization", "Bearer stolen-session-token")
 		recorder := httptest.NewRecorder()
@@ -72,8 +72,8 @@ func TestCostRoutesAreChargedPerAccountNotPerAddress(t *testing.T) {
 			allowed++
 		}
 	}
-	if allowed > 20 {
-		t.Fatalf("one credential across many IPs got %d uploads, want the 20/min account budget", allowed)
+	if allowed > 120 {
+		t.Fatalf("one credential across many IPs got %d downloads, want the 120/min account budget", allowed)
 	}
 }
 
@@ -82,14 +82,14 @@ func TestDistinctAccountsKeepIndependentBudgets(t *testing.T) {
 	handler := hardeningHandler(limiter)
 
 	call := func(token string) int {
-		request := httptest.NewRequest(http.MethodPost, "/spaces/space-1/notes/note_0123456789abcdef/assets/uploads", nil)
+		request := httptest.NewRequest(http.MethodGet, "/spaces/space-1/attachments/attachment_0123456789abcdef/download", nil)
 		request.RemoteAddr = "203.0.113.7:1234"
 		request.Header.Set("Authorization", "Bearer "+token)
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, request)
 		return recorder.Code
 	}
-	for i := 0; i < 20; i++ {
+	for i := 0; i < 120; i++ {
 		call("account-one")
 	}
 	if code := call("account-two"); code != http.StatusOK {
@@ -98,7 +98,7 @@ func TestDistinctAccountsKeepIndependentBudgets(t *testing.T) {
 }
 
 func TestUnauthenticatedTrafficStillKeysOnAddress(t *testing.T) {
-	request := httptest.NewRequest(http.MethodPost, "/spaces/space-1/notes/note_0123456789abcdef/assets/uploads", nil)
+	request := httptest.NewRequest(http.MethodGet, "/spaces/space-1/attachments/attachment_0123456789abcdef/download", nil)
 	request.RemoteAddr = "203.0.113.7:1234"
 	if got := RateLimitIdentity(request); got != "ip:203.0.113.7" {
 		t.Fatalf("rateLimitIdentity() = %q, want the address for anonymous traffic", got)
@@ -106,7 +106,7 @@ func TestUnauthenticatedTrafficStillKeysOnAddress(t *testing.T) {
 }
 
 func TestIdentityKeyDoesNotLeakTheCredential(t *testing.T) {
-	request := httptest.NewRequest(http.MethodPost, "/spaces/space-1/notes/note_0123456789abcdef/assets/uploads", nil)
+	request := httptest.NewRequest(http.MethodGet, "/spaces/space-1/attachments/attachment_0123456789abcdef/download", nil)
 	request.Header.Set("Authorization", "Bearer super-secret-session-token")
 	key := RateLimitIdentity(request)
 	if strings.Contains(key, "super-secret-session-token") {
@@ -118,10 +118,10 @@ func TestIdentityKeyDoesNotLeakTheCredential(t *testing.T) {
 }
 
 func TestBearerAndCookieCredentialsAreBothRecognised(t *testing.T) {
-	bearer := httptest.NewRequest(http.MethodPost, "/spaces/space-1/notes/note_0123456789abcdef/assets/uploads", nil)
+	bearer := httptest.NewRequest(http.MethodGet, "/spaces/space-1/attachments/attachment_0123456789abcdef/download", nil)
 	bearer.Header.Set("Authorization", "Bearer token-value")
 
-	cookie := httptest.NewRequest(http.MethodPost, "/spaces/space-1/notes/note_0123456789abcdef/assets/uploads", nil)
+	cookie := httptest.NewRequest(http.MethodGet, "/spaces/space-1/attachments/attachment_0123456789abcdef/download", nil)
 	cookie.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "token-value"})
 
 	if RateLimitIdentity(bearer) != RateLimitIdentity(cookie) {

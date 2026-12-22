@@ -2,18 +2,16 @@ package api
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
-	"github.com/misty-org/misty-server/internal/accounts"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/misty-org/misty-server/internal/accounts"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/platform/db"
@@ -79,9 +77,6 @@ func newSpaceRouteFixture(t *testing.T) *spaceRouteFixture {
 	f.router = chi.NewRouter()
 	f.router.Use(accounts.SessionMiddleware)
 	f.router.Get("/search", service.Search())
-	f.router.Get("/spaces/{spaceID}/notes", service.SpaceNotes())
-	f.router.Post("/spaces/{spaceID}/notes", service.SpaceNotes())
-	f.router.Put("/spaces/{spaceID}/notes/{noteID}/content", service.SpaceNoteContent())
 	f.router.Get("/spaces/{spaceID}/messages/search", service.SearchMessages())
 	return f
 }
@@ -218,20 +213,6 @@ func TestSpaceSearchRoutesShowOnlyWhatThePersonCanSeePostgres(t *testing.T) {
 	private := send(f.owner, between.ID, "keep the budget between us")
 	send(f.owner, "", "nothing to see")
 
-	notes := "/spaces/" + f.space.ID + "/notes?q="
-	if got := f.ids(f.do(f.owner, "GET", notes+"budget", nil), "notes"); !sameIDs(got, public, titled, secret) {
-		t.Fatalf("owner notes = %v", got)
-	}
-	if got := f.ids(f.do(f.other, "GET", notes+"BUDG", nil), "notes"); !sameIDs(got, public, titled) {
-		t.Fatalf("a member must not find someone else's private note, by word start: %v", got)
-	}
-	if got := f.ids(f.do(f.other, "GET", notes+"budget+friday", nil), "notes"); !sameIDs(got, public) {
-		t.Fatalf("every word has to match: %v", got)
-	}
-	if got := f.do(f.stranger, "GET", notes+"budget", nil); got.Code == http.StatusOK {
-		t.Fatalf("a stranger searched a Space's notes: %s", got.Body.String())
-	}
-
 	messages := "/spaces/" + f.space.ID + "/messages/search?q="
 	if got := f.ids(f.do(f.member, "GET", messages+"budget", nil), "messages"); !sameIDs(got, chat, private) {
 		t.Fatalf("member messages = %v", got)
@@ -280,67 +261,5 @@ func TestSpaceSearchRoutesShowOnlyWhatThePersonCanSeePostgres(t *testing.T) {
 		if hit.Results[0][field] != value {
 			t.Errorf("hit %s = %q, want %q", field, hit.Results[0][field], value)
 		}
-	}
-}
-
-func TestSpaceNoteContentRouteSavesTheNotePostgres(t *testing.T) {
-	f := newSpaceRouteFixture(t)
-	ctx := t.Context()
-	path := "/spaces/" + f.space.ID + "/notes"
-	long := strings.Repeat("A long line of the note. ", 1000)
-	created := f.do(f.member, "POST", path, map[string]string{"title": "Launch", "markdown": long})
-	if created.Code != http.StatusCreated {
-		t.Fatalf("create = %d %s", created.Code, created.Body.String())
-	}
-	var note struct {
-		ID      string `json:"id"`
-		Title   string `json:"title"`
-		Receipt struct {
-			Operation  string `json:"operation"`
-			SHA256     string `json:"markdown_sha256"`
-			Characters int    `json:"markdown_characters"`
-			State      string `json:"state"`
-		} `json:"content_receipt"`
-	}
-	if err := json.Unmarshal(created.Body.Bytes(), &note); err != nil {
-		t.Fatal(err)
-	}
-	digest := func(text string) string {
-		sum := sha256.Sum256([]byte(text))
-		return hex.EncodeToString(sum[:])
-	}
-	if note.Title != "Launch" || note.Receipt.Operation != "create" || note.Receipt.SHA256 != digest(long) || note.Receipt.State != "saved" {
-		t.Fatalf("create answered %s", created.Body.String())
-	}
-	if plain := f.do(f.member, "POST", path, map[string]string{"title": "Empty"}); plain.Code != http.StatusCreated || strings.Contains(plain.Body.String(), "content_receipt") {
-		t.Fatalf("a note made by hand changed: %d %s", plain.Code, plain.Body.String())
-	}
-
-	content := path + "/" + note.ID + "/content"
-	if replaced := f.do(f.member, "PUT", content, map[string]string{"markdown": "# Ready"}); replaced.Code != http.StatusOK || !strings.Contains(replaced.Body.String(), digest("# Ready")) {
-		t.Fatalf("replace = %d %s", replaced.Code, replaced.Body.String())
-	}
-	saved, err := f.database.SpaceNoteByID(ctx, f.member, note.ID)
-	if err != nil || saved.MarkdownProjection != "# Ready" || saved.PlainTextProjection != "Ready" {
-		t.Fatalf("saved note = %+v, %v", saved, err)
-	}
-	if added := f.do(f.member, "PUT", content, map[string]string{"append": "Another line"}); added.Code != http.StatusOK || !strings.Contains(added.Body.String(), digest("# Ready\n\nAnother line")) {
-		t.Fatalf("append = %d %s", added.Code, added.Body.String())
-	}
-	if renamed := f.do(f.member, "PUT", content, map[string]string{"title": "New title"}); renamed.Code != http.StatusOK || !strings.Contains(renamed.Body.String(), digest("# Ready\n\nAnother line")) {
-		t.Fatalf("a new title must keep the body: %d %s", renamed.Code, renamed.Body.String())
-	}
-	if both := f.do(f.member, "PUT", content, map[string]string{"markdown": "x", "append": "y"}); both.Code != http.StatusBadRequest {
-		t.Fatalf("markdown and append = %d", both.Code)
-	}
-	if stranger := f.do(f.stranger, "PUT", content, map[string]string{"markdown": "x"}); stranger.Code != http.StatusNotFound {
-		t.Fatalf("stranger = %d", stranger.Code)
-	}
-	elsewhere, err := f.database.TestingCreateSpace(ctx, f.member, "Elsewhere")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if wrong := f.do(f.member, "PUT", "/spaces/"+elsewhere.ID+"/notes/"+note.ID+"/content", map[string]string{"markdown": "x"}); wrong.Code != http.StatusNotFound {
-		t.Fatalf("wrong Space = %d", wrong.Code)
 	}
 }

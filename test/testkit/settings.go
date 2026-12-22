@@ -78,15 +78,6 @@ func init() {
 	}
 }
 
-func TestSetting(name string) string {
-	for _, setting := range testSettings {
-		if setting[0] == name {
-			return setting[1]
-		}
-	}
-	return ""
-}
-
 func ApplySettings(t testing.TB) {
 	t.Helper()
 	for _, setting := range testSettings {

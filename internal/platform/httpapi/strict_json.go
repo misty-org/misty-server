@@ -2,24 +2,8 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
-	"io"
-	"net/http"
 	"strings"
 )
-
-func decodeStrictJSONWithLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
-	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil {
-		return errInvalidJSON
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return errInvalidJSON
-	}
-	return nil
-}
 
 func mustRawJSON(value any) json.RawMessage { raw, _ := json.Marshal(value); return raw }
 

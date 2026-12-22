@@ -98,19 +98,3 @@ func TestPhonesRegisterPushForTheirOwnSessionOnly(t *testing.T) {
 		t.Fatalf("a signed-out phone kept %d push targets", n)
 	}
 }
-
-func TestTheVAPIDKeyIsPublic(t *testing.T) {
-	s := apitest.Start(t)
-	response := s.Anonymous().Do(http.MethodGet, "/v1/push/vapid", nil).Want(http.StatusOK)
-	var body struct {
-		Key string `json:"key"`
-	}
-	response.Decode(&body)
-	raw, err := base64.RawURLEncoding.DecodeString(body.Key)
-	if err != nil || len(raw) != 65 || raw[0] != 4 {
-		t.Fatalf("key %q %v", body.Key, err)
-	}
-	if !strings.Contains(response.Header().Get("Cache-Control"), "public") {
-		t.Fatalf("cache %q", response.Header().Get("Cache-Control"))
-	}
-}

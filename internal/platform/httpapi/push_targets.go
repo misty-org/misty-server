@@ -159,18 +159,3 @@ func RemovePushTargets(database *db.Database) http.HandlerFunc {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
-
-func PushVAPIDKey() http.HandlerFunc {
-	public := ""
-	if cfg, err := push.ConfigFromEnv(); err == nil && cfg.VAPID != nil {
-		public, _ = push.VAPIDPublicKey(cfg.VAPID)
-	}
-	return func(w http.ResponseWriter, _ *http.Request) {
-		if public == "" {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "push_unavailable"})
-			return
-		}
-		w.Header().Set("Cache-Control", "public, max-age=3600")
-		writeJSON(w, http.StatusOK, map[string]string{"key": public})
-	}
-}

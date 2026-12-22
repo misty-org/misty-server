@@ -26,8 +26,6 @@ func (s *Server) mountSignInRoutes(prefix string) {
 	s.Router.Put(prefix+"/me/sessions/current/push/filter", s.liveSession(api.SetPushFilter(s.Database)))
 	s.Router.Put(prefix+"/me/sessions/current/push/activities/{threadID}", s.liveSession(api.SetPushActivity(s.Database)))
 	s.Router.Delete(prefix+"/me/sessions/current/push/activities/{threadID}", s.liveSession(api.RemovePushActivity(s.Database)))
-	s.Router.Get(prefix+"/push/vapid", api.PushVAPIDKey())
-	s.Router.Post(prefix+"/server/push-relay/link", s.liveSession(api.LinkPushRelay(s.Database)))
 	s.Router.Get(push.RelayKeyPath, api.PushRelayKey())
 	s.Router.Post(prefix+"/rooms/tickets", s.liveSession(api.RoomTicket(s.Database)))
 	s.Router.Get(prefix+"/me/devices", api.ListDevices(s.Database, s.Realtime))

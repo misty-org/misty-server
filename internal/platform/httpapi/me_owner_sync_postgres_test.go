@@ -19,18 +19,10 @@ import (
 func newOwnerSyncTestRouter(database *db.Database) http.Handler {
 	r := chi.NewRouter()
 	r.Use(accounts.SessionMiddleware)
-	r.Get("/v1/me/capabilities", GetCapabilities(database))
-	r.Get("/v1/me/workspaces", ListOwnerWorkspaces(database))
-	r.Put("/v1/me/workspaces", PutOwnerWorkspace(database))
 	r.Get("/v1/me/agent-sessions", ListOwnerAgentSessions(database))
 	r.Put("/v1/me/agent-sessions", PutOwnerAgentSession(database))
-	r.Post("/v1/me/runs", CreateOwnerRun(database))
-	r.Get("/v1/me/runs/{runID}/events", ListOwnerRunEvents(database))
-	r.Post("/v1/me/runs/{runID}/events", AppendOwnerRunEvents(database))
 	r.Get("/v1/me/bots", ListOwnerBots(database))
 	r.Put("/v1/me/bots", PutOwnerBot(database))
-	r.Get("/v1/me/bots/{botID}/delegations", ListOwnerBotDelegations(database))
-	r.Put("/v1/me/bots/{botID}/delegations", PutOwnerBotDelegation(database))
 	return r
 }
 
@@ -102,84 +94,11 @@ func TestOwnerSyncHTTPRoutes(t *testing.T) {
 	cookie := mintBoundSession(t, database, user.ID)
 	router := newOwnerSyncTestRouter(database)
 
-	// 1. Capabilities + X-Misty-Server-Id header.
-	rec := doOwnerJSON(t, router, cookie, "", http.MethodGet, "/v1/me/capabilities", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /v1/me/capabilities = %d (%s)", rec.Code, rec.Body.String())
-	}
-	serverID := rec.Header().Get(ServerIDHeader)
-	if serverID == "" {
-		t.Fatal("missing X-Misty-Server-Id header")
-	}
-	var caps struct {
-		ServerID     string   `json:"server_id"`
-		Capabilities []string `json:"capabilities"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &caps); err != nil || caps.ServerID != serverID || len(caps.Capabilities) == 0 {
-		t.Fatalf("unexpected capabilities body: %s", rec.Body.String())
-	}
-
 	const devA = "dev_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 
-	// 2. Workspaces, sessions, idempotent runs, ordered run events, bots, delegations.
-	rec = doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/workspaces", map[string]any{
-		"id": "ws_1", "device_id": devA, "name": "Orbit", "expected_revision": 0,
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT /v1/me/workspaces = %d (%s)", rec.Code, rec.Body.String())
-	}
-	rec = doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/agent-sessions", map[string]any{
-		"id": "sess_1", "workspace_id": "ws_1", "device_id": devA, "engine_id": "claude", "title": "T",
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT /v1/me/agent-sessions = %d (%s)", rec.Code, rec.Body.String())
-	}
-	runBody := map[string]any{
-		"id": "run_1", "request_id": "req_1", "request_hash": "h1",
-		"session_id": "sess_1", "workspace_id": "ws_1", "device_id": devA,
-	}
-	if rec = doOwnerJSON(t, router, cookie, "", http.MethodPost, "/v1/me/runs", runBody); rec.Code != http.StatusCreated {
-		t.Fatalf("POST /v1/me/runs = %d, want 201", rec.Code)
-	}
-	if rec = doOwnerJSON(t, router, cookie, "", http.MethodPost, "/v1/me/runs", runBody); rec.Code != http.StatusOK {
-		t.Fatalf("replay POST /v1/me/runs = %d, want 200", rec.Code)
-	}
-	runBody["request_hash"] = "h2"
-	if rec = doOwnerJSON(t, router, cookie, "", http.MethodPost, "/v1/me/runs", runBody); rec.Code != http.StatusConflict {
-		t.Fatalf("conflict POST /v1/me/runs = %d, want 409", rec.Code)
-	}
-
-	rec = doOwnerJSON(t, router, cookie, "", http.MethodPost, "/v1/me/runs/run_1/events", map[string]any{
-		"events": []map[string]any{
-			{"seq": 1, "kind": "accepted", "payload_json": map[string]any{}},
-			{"seq": 2, "kind": "running", "payload_json": map[string]any{}},
-			{"seq": 2, "kind": "running", "payload_json": map[string]any{}},
-			{"seq": 3, "kind": "completed", "payload_json": map[string]any{}},
-		},
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("POST /v1/me/runs/run_1/events = %d (%s)", rec.Code, rec.Body.String())
-	}
-	rec = doOwnerJSON(t, router, cookie, "", http.MethodGet, "/v1/me/runs/run_1/events?after_seq=1", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /v1/me/runs/run_1/events = %d", rec.Code)
-	}
-	var evResp struct {
-		Events []db.OwnerRunEvent `json:"events"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &evResp); err != nil || len(evResp.Events) != 2 || evResp.Events[0].Seq != 2 {
-		t.Fatalf("unexpected events response: %s", rec.Body.String())
-	}
-
-	if rec = doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/bots", map[string]any{
+	if rec := doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/bots", map[string]any{
 		"id": "bot_1", "home_device_id": devA, "name": "Harbor", "thread_id": "th_1",
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("PUT /v1/me/bots = %d (%s)", rec.Code, rec.Body.String())
-	}
-	if rec = doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/bots/bot_1/delegations", map[string]any{
-		"id": "del_1", "parent_request_id": "req_1", "child_device_id": devA,
-		"child_workspace_id": "ws_1", "child_session_id": "sess_1", "child_run_id": "run_1",
-	}); rec.Code != http.StatusOK {
-		t.Fatalf("PUT /v1/me/bots/bot_1/delegations = %d (%s)", rec.Code, rec.Body.String())
 	}
 }

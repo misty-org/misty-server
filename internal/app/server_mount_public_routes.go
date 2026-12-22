@@ -85,6 +85,5 @@ func (s *Server) mountOperatorRoutes() {
 		r.Use(api.RequireOperator(token))
 		operator.Mount(r)
 		r.Post("/accounts/{id}/export", s.Spaces.OperatorAccountExport())
-		r.Post("/push-relay/link", api.OperatorLinkPushRelay(s.Database))
 	})
 }

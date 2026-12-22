@@ -135,16 +135,8 @@ func (db *Database) UpsertOwnerAgentSession(ctx context.Context, userID string, 
 		if err != nil {
 			return err
 		}
-		var wsOwner, wsServer string
-		wsErr := tx.QueryRowContext(ctx, `SELECT owner_user_id, server_id FROM owner_workspaces WHERE id = $1`, wsID).Scan(&wsOwner, &wsServer)
-		if errors.Is(wsErr, sql.ErrNoRows) {
-			return ErrOwnerSyncNotFound
-		}
-		if wsErr != nil {
-			return wsErr
-		}
-		if wsOwner != userID || wsServer != serverID {
-			return ErrOwnerSyncForbidden
+		if err := claimOwnerWorkspaceTx(ctx, tx, serverID, userID, wsID); err != nil {
+			return err
 		}
 		if threadArg == nil && in.ExpectedRevision == 0 {
 			defThread, tErr := ensureDefaultWorkspaceThreadTx(ctx, tx, serverID, userID, wsID)

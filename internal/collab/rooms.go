@@ -68,14 +68,6 @@ func (rs *Rooms) Open(conn Conn, credential admit.Credential) *Session {
 	return session
 }
 
-func (rs *Rooms) Identify(credential admit.Credential) (string, error) {
-	who, err := rs.gate.Identify(credential)
-	if err != nil {
-		return "", err
-	}
-	return who.Kind + ":" + who.ID, nil
-}
-
 func (rs *Rooms) HandBack() {
 	for _, room := range rs.loaded() {
 		room.Do(func() { room.dropAll(wire.CloseMoved, rs.public) })
@@ -108,7 +100,7 @@ func (rs *Rooms) countRefusal(code int) {
 	}
 }
 
-func (rs *Rooms) authorize(ctx context.Context, credential admit.Credential, spaceID, key string, rawOptions json.RawMessage, create bool) (Record, admit.Grant, error) {
+func (rs *Rooms) authorize(ctx context.Context, credential admit.Credential, spaceID, key string, rawOptions json.RawMessage) (Record, admit.Grant, error) {
 	who, err := rs.gate.Identify(credential)
 	if err != nil {
 		return Record{}, admit.Grant{}, err
@@ -137,9 +129,6 @@ func (rs *Rooms) authorize(ctx context.Context, credential admit.Credential, spa
 		return Record{}, admit.Grant{}, err
 	}
 	if !found {
-		if !create {
-			return Record{}, admit.Grant{}, ErrNoRoom
-		}
 		if rec, err = rs.store.CreateRoom(ctx, spaceID, key, requested.New()); err != nil {
 			return Record{}, admit.Grant{}, err
 		}
@@ -166,7 +155,7 @@ func (rs *Rooms) check(ctx context.Context, who admit.Who, spaceID, key string, 
 }
 
 func (rs *Rooms) enter(ctx context.Context, credential admit.Credential, spaceID, key string, rawOptions json.RawMessage) (*Room, admit.Grant, int64, error) {
-	rec, grant, err := rs.authorize(ctx, credential, spaceID, key, rawOptions, true)
+	rec, grant, err := rs.authorize(ctx, credential, spaceID, key, rawOptions)
 	if err != nil {
 		return nil, admit.Grant{}, 0, err
 	}

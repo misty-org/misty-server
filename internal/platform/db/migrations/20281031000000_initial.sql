@@ -827,21 +827,6 @@ CREATE TABLE public.library_files (
 
 ALTER TABLE ONLY public.library_files FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE public.library_legal_holds (
-    id text NOT NULL,
-    security_domain_id text NOT NULL,
-    space_id text,
-    target_kind text NOT NULL,
-    target_id text NOT NULL,
-    reason_code text NOT NULL,
-    created_by_user_id text,
-    active boolean DEFAULT true NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    released_at timestamp with time zone
-);
-
-ALTER TABLE ONLY public.library_legal_holds FORCE ROW LEVEL SECURITY;
-
 CREATE TABLE public.licenses (
     user_id text NOT NULL,
     id text NOT NULL
@@ -2032,9 +2017,6 @@ ALTER TABLE ONLY public.library_blobs
 ALTER TABLE ONLY public.library_files
     ADD CONSTRAINT library_files_pkey PRIMARY KEY (id);
 
-ALTER TABLE ONLY public.library_legal_holds
-    ADD CONSTRAINT library_legal_holds_pkey PRIMARY KEY (id);
-
 ALTER TABLE ONLY public.licenses
     ADD CONSTRAINT licenses_pkey PRIMARY KEY (id);
 
@@ -2345,8 +2327,6 @@ CREATE UNIQUE INDEX library_blobs_domain_digest_idx ON public.library_blobs USIN
 CREATE INDEX library_files_blob_idx ON public.library_files USING btree (blob_id);
 
 CREATE INDEX library_files_domain_idx ON public.library_files USING btree (security_domain_id, created_at DESC);
-
-CREATE INDEX library_legal_holds_target_idx ON public.library_legal_holds USING btree (target_kind, target_id) WHERE active;
 
 CREATE INDEX login_failures_failed_at_idx ON public.login_failures USING btree (failed_at);
 
@@ -2665,15 +2645,6 @@ ALTER TABLE ONLY public.library_files
 
 ALTER TABLE ONLY public.library_files
     ADD CONSTRAINT library_files_uploader_user_id_fkey FOREIGN KEY (uploader_user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY public.library_legal_holds
-    ADD CONSTRAINT library_legal_holds_created_by_user_id_fkey FOREIGN KEY (created_by_user_id) REFERENCES public.users(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY public.library_legal_holds
-    ADD CONSTRAINT library_legal_holds_security_domain_id_fkey FOREIGN KEY (security_domain_id) REFERENCES public.security_domains(id) ON DELETE RESTRICT;
-
-ALTER TABLE ONLY public.library_legal_holds
-    ADD CONSTRAINT library_legal_holds_space_id_fkey FOREIGN KEY (space_id) REFERENCES public.spaces(id) ON DELETE SET NULL;
 
 ALTER TABLE ONLY public.owner_agent_sessions
     ADD CONSTRAINT owner_agent_sessions_owner_user_id_fkey FOREIGN KEY (owner_user_id) REFERENCES public.users(id) ON DELETE CASCADE;
@@ -3199,8 +3170,6 @@ ALTER TABLE public.invite_codes ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY invite_codes_service ON public.invite_codes USING (public.misty_rls_is_service()) WITH CHECK (public.misty_rls_is_service());
 
-CREATE POLICY legal_holds_service_policy ON public.library_legal_holds USING (public.misty_rls_is_service()) WITH CHECK (public.misty_rls_is_service());
-
 ALTER TABLE public.library_blobs ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY library_blobs_policy ON public.library_blobs USING ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id))) WITH CHECK ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id)));
@@ -3208,8 +3177,6 @@ CREATE POLICY library_blobs_policy ON public.library_blobs USING ((public.misty_
 ALTER TABLE public.library_files ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY library_files_policy ON public.library_files USING ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id))) WITH CHECK ((public.misty_rls_is_service() OR public.misty_can_access_security_domain(security_domain_id)));
-
-ALTER TABLE public.library_legal_holds ENABLE ROW LEVEL SECURITY;
 
 ALTER TABLE public.licenses ENABLE ROW LEVEL SECURITY;
 

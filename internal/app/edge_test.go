@@ -16,7 +16,7 @@ func TestTheEdgeSendsEachPathToItsOwnService(t *testing.T) {
 	edge := edgeHandler(answering("api"), answering("rooms"), answering("livekit"))
 	cases := map[string]string{
 		"/v1/collab":             "rooms",
-		"/v1/collab/rooms/x":     "rooms",
+		"/v1/collab/x":           "rooms",
 		"/v1/collabs":            "api",
 		"/v1/calls/rtc/validate": "livekit",
 		"/v1/calls/config":       "api",
@@ -60,7 +60,7 @@ func TestOnlyStreamsAndTransfersKeepTheirConnectionsOpen(t *testing.T) {
 func TestTheWriteDeadlineMiddlewarePassesEveryRequestOn(t *testing.T) {
 	server := httptest.NewServer(WriteDeadlineMiddleware(answering("api")))
 	defer server.Close()
-	for _, path := range []string{"/v1/spaces", "/v1/x/content", "/v1/collab/room"} {
+	for _, path := range []string{"/v1/spaces", "/v1/x/content", "/v1/collab"} {
 		response, err := http.Get(server.URL + path)
 		if err != nil {
 			t.Fatal(err)

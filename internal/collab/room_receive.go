@@ -88,12 +88,12 @@ func (r *Room) receiveSync(s *Session, payload []byte) {
 		}
 		return
 	}
-	if code, reason := r.edit(s, data, s); code != 0 {
+	if code, reason := r.edit(s, data); code != 0 {
 		r.drop(s, code, reason)
 	}
 }
 
-func (r *Room) edit(s *Session, update []byte, origin any) (int, string) {
+func (r *Room) edit(s *Session, update []byte) (int, string) {
 	clients, err := ydoc.UpdateClients(update)
 	if err != nil {
 		return wire.CloseBadFrame, "the update could not be read"
@@ -109,21 +109,14 @@ func (r *Room) edit(s *Session, update []byte, origin any) (int, string) {
 		}
 	}
 	if gate := r.gate.check(update); gate != nil {
-		if s != nil {
-			r.Send(s, statusFrame(gate.status, gate.projectedBytes, ""))
-		}
+		r.Send(s, statusFrame(gate.status, gate.projectedBytes, ""))
 		if gate.status == "blocked" {
 			r.log("document_limit_blocked", map[string]any{"projected_bytes": gate.projectedBytes})
-			if s == nil {
-				return wire.CloseTooLarge, "the document would pass max_bytes"
-			}
 			return 0, ""
 		}
 	}
-	if s != nil {
-		r.lastEditor = s.Actor()
-	}
-	if err := r.doc.Apply(update, origin); err != nil {
+	r.lastEditor = s.Actor()
+	if err := r.doc.Apply(update, s); err != nil {
 		if errors.Is(err, ydoc.ErrPanic) {
 			r.fail(err)
 			return 0, ""

@@ -64,6 +64,25 @@ func scanOwnerWorkspaceThread(scanner interface{ Scan(...any) error }) (*OwnerWo
 	return &t, nil
 }
 
+// claimOwnerWorkspaceTx records a workspace for the first person to use its ID, and refuses anyone else.
+func claimOwnerWorkspaceTx(ctx context.Context, tx *sql.Tx, serverID, userID, workspaceID string) error {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO owner_workspaces (id, server_id, owner_user_id)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (id) DO NOTHING
+	`, workspaceID, serverID, userID); err != nil {
+		return err
+	}
+	var owner, server string
+	if err := tx.QueryRowContext(ctx, `SELECT owner_user_id, server_id FROM owner_workspaces WHERE id = $1`, workspaceID).Scan(&owner, &server); err != nil {
+		return err
+	}
+	if owner != userID || server != serverID {
+		return ErrOwnerSyncForbidden
+	}
+	return nil
+}
+
 func ensureDefaultWorkspaceThreadTx(ctx context.Context, tx *sql.Tx, serverID, userID, workspaceID string) (*OwnerWorkspaceThread, error) {
 	existing, err := scanOwnerWorkspaceThread(tx.QueryRowContext(ctx, `
 		SELECT id, server_id, owner_user_id, workspace_id, name, git_branch, worktree_path, is_default, revision, archived_at, created_at, updated_at
@@ -102,7 +121,7 @@ func ensureDefaultWorkspaceThreadTx(ctx context.Context, tx *sql.Tx, serverID, u
 
 func (db *Database) ListOwnerWorkspaceThreads(ctx context.Context, userID, workspaceID string, includeArchived bool) ([]OwnerWorkspaceThread, error) {
 	wsID := strings.TrimSpace(workspaceID)
-	if wsID == "" {
+	if wsID == "" || len(wsID) > 128 {
 		return nil, ErrOwnerSyncInvalid
 	}
 	out := []OwnerWorkspaceThread{}
@@ -111,16 +130,8 @@ func (db *Database) ListOwnerWorkspaceThreads(ctx context.Context, userID, works
 		if err != nil {
 			return err
 		}
-		var wsOwner, wsServer string
-		wErr := tx.QueryRowContext(ctx, `SELECT owner_user_id, server_id FROM owner_workspaces WHERE id = $1`, wsID).Scan(&wsOwner, &wsServer)
-		if errors.Is(wErr, sql.ErrNoRows) {
-			return ErrOwnerSyncNotFound
-		}
-		if wErr != nil {
-			return wErr
-		}
-		if wsOwner != userID || wsServer != serverID {
-			return ErrOwnerSyncForbidden
+		if err := claimOwnerWorkspaceTx(ctx, tx, serverID, userID, wsID); err != nil {
+			return err
 		}
 		if _, err := ensureDefaultWorkspaceThreadTx(ctx, tx, serverID, userID, wsID); err != nil {
 			return err
@@ -175,16 +186,8 @@ func (db *Database) UpsertOwnerWorkspaceThread(ctx context.Context, userID, work
 		if err != nil {
 			return err
 		}
-		var wsOwner, wsServer string
-		wErr := tx.QueryRowContext(ctx, `SELECT owner_user_id, server_id FROM owner_workspaces WHERE id = $1`, wsID).Scan(&wsOwner, &wsServer)
-		if errors.Is(wErr, sql.ErrNoRows) {
-			return ErrOwnerSyncNotFound
-		}
-		if wErr != nil {
-			return wErr
-		}
-		if wsOwner != userID || wsServer != serverID {
-			return ErrOwnerSyncForbidden
+		if err := claimOwnerWorkspaceTx(ctx, tx, serverID, userID, wsID); err != nil {
+			return err
 		}
 		var archivedArg any
 		if in.Archived != nil && *in.Archived {

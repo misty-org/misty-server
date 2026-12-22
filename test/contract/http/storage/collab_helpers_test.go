@@ -1,9 +1,7 @@
 package storage
 
 import (
-	"bytes"
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -34,24 +32,9 @@ func startCollabAt(t *testing.T, s *apitest.Server, self string) *app.CollabServ
 	return service
 }
 
-func roomPath(spaceID, key string) string {
-	return "/v1/collab/rooms/" + spaceID + "/" + key
-}
-
-func collabCall(service *app.CollabService, method, path, token, contentType string, body []byte) *httptest.ResponseRecorder {
-	var reader io.Reader = http.NoBody
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	request := httptest.NewRequest(method, path, reader)
-	if token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
-	if contentType != "" {
-		request.Header.Set("Content-Type", contentType)
-	}
+func collabCall(service *app.CollabService, method, path string) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
-	service.Router.ServeHTTP(recorder, request)
+	service.Router.ServeHTTP(recorder, httptest.NewRequest(method, path, http.NoBody))
 	return recorder
 }
 
@@ -67,50 +50,4 @@ func textUpdate(t *testing.T, name, text string) []byte {
 		t.Fatal(err)
 	}
 	return update
-}
-
-func fileTextUpdate(t *testing.T, loadedFrom float64, text string) []byte {
-	t.Helper()
-	doc := ydoc.New(true)
-	defer doc.Destroy()
-	if err := doc.Change(nil, func(tx *ydoc.Tx) {
-		tx.Map("misty:file").Set(tx, "loaded", loadedFrom)
-		tx.Text("text").Insert(tx, 0, text, nil)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	update, err := doc.Update()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return update
-}
-
-func roomText(t *testing.T, service *app.CollabService, token, spaceID, key, name string) string {
-	t.Helper()
-	response := collabCall(service, http.MethodGet, roomPath(spaceID, key), token, "", nil)
-	if response.Code != http.StatusOK {
-		t.Fatalf("read room = %d %s", response.Code, response.Body.String())
-	}
-	doc, err := ydoc.Load(response.Body.Bytes(), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer doc.Destroy()
-	text, err := doc.Text(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return text.String()
-}
-
-func eventually(t *testing.T, what string, check func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for !check() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(400 * time.Millisecond)
-	}
 }

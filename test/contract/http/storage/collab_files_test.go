@@ -2,15 +2,8 @@ package storage
 
 import (
 	"bytes"
-	"encoding/json"
-	"errors"
-	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"testing"
-	"time"
-
-	"github.com/gorilla/websocket"
 
 	"github.com/misty-org/misty-server/internal/collab/wire"
 	"github.com/misty-org/misty-server/test/testkit/apitest"
@@ -19,25 +12,8 @@ import (
 func refusedFileRoom(t *testing.T, server *httptest.Server, p *apitest.Person, space, key string, options map[string]any, want int) {
 	t.Helper()
 	conn := dialRoom(t, server, accessToken(t, p))
-	raw, _ := json.Marshal(map[string]any{"type": "open", "v": 1, "space": space, "key": key, "options": options})
-	if err := conn.WriteMessage(websocket.TextMessage, raw); err != nil {
-		t.Fatal(err)
-	}
-	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	for {
-		kind, data, err := conn.ReadMessage()
-		if err == nil {
-			message := map[string]any{}
-			if kind == websocket.TextMessage && json.Unmarshal(data, &message) == nil && message["type"] == "opened" {
-				t.Fatalf("a refused file room opened: %v", message)
-			}
-			continue
-		}
-		var closed *websocket.CloseError
-		if !errors.As(err, &closed) || closed.Code != want {
-			t.Fatalf("the refused file room closed with %v, want %d", err, want)
-		}
-		return
+	if code, _ := refusedRoom(t, conn, map[string]any{"space": space, "key": key, "options": options}); code != want {
+		t.Fatalf("the refused file room closed with %d, want %d", code, want)
 	}
 }
 
@@ -51,16 +27,7 @@ func TestAPlainFileRoomOverAnArtifactOpensOnlyForWhoeverCanReadIt(t *testing.T) 
 	content := []byte("first words")
 	created := createArtifact(t, ana, space, "notes.md", content)
 	key := "file:" + created.ID
-	options := "?options=" + url.QueryEscape(`{"file":"`+created.ID+`"}`)
-	token := accessToken(t, ana)
-	if got := collabCall(service, http.MethodPost, roomPath(space, key)+options, token, "application/octet-stream", fileTextUpdate(t, 1, "changed over HTTP")); got.Code != http.StatusNoContent {
-		t.Fatalf("changing a file room over HTTP = %d %s", got.Code, got.Body.String())
-	}
-	if got := collabCall(service, http.MethodPost, roomPath(space, key)+options, accessToken(t, eve), "application/octet-stream", fileTextUpdate(t, 2, "a stranger's words")); got.Code != http.StatusForbidden {
-		t.Fatalf("a stranger changing a file room = %d %s", got.Code, got.Body.String())
-	}
-
-	conn := dialRoom(t, server, token)
+	conn := dialRoom(t, server, accessToken(t, ana))
 	opened := openRoom(t, conn, map[string]any{"space": space, "key": key, "options": map[string]any{"file": created.ID}})
 	if roomOptions, _ := opened["options"].(map[string]any); opened["role"] != "edit" || roomOptions["file"] != created.ID || roomOptions["sealed"] == true {
 		t.Fatalf("the maker opened %v", opened)

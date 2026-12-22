@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { closedWith, storedDoc, textIs } from "../harness/helpers.js";
 import { startCollab, startEdge, stopAll, type Edge, type Instance } from "../harness/collab.js";
-import { client, CLOSE_CODES, direct, type Client } from "../harness/runtime.js";
+import { client, CLOSE_CODES, type Client } from "../harness/runtime.js";
 import { onDoc, until } from "../harness/wait.js";
 import { closeDatabase, database, unique, world, type World } from "../harness/world.js";
 import type { Person } from "../harness/global_setup.js";
@@ -37,8 +37,8 @@ describe("two instances", () => {
     return made;
   };
 
-  test("a connection that reaches an instance that doesn't own the room is sent to the owner, and so is a one-shot request", async () => {
-    const { ada, ben, cyd } = drive.people;
+  test("a connection that reaches an instance that doesn't own the room is sent to the owner", async () => {
+    const { ada, ben } = drive.people;
     const key = unique("moved");
     const a = await open(ada, key, first.url);
     await a.room.synced;
@@ -52,11 +52,8 @@ describe("two instances", () => {
     expect(b.opens.items).toEqual([first.url]);
     await textIs(b, "content", "owned by the first");
 
-    const misty = direct({ url: second.url, space: drive.space, token: (await drive.token(cyd)).token });
-    expect(await misty.readJson(key)).toMatchObject({ content: "owned by the first" });
-    await misty.change(key, (doc) => doc.getText("content").insert(0, "> "));
+    b.doc.getText("content").insert(0, "> ");
     await textIs(a, "content", "> owned by the first");
-    await textIs(b, "content", "> owned by the first");
   });
 
   test("an instance that stops hands its rooms back: everyone moves to the other one and nothing saved or typed is lost", async () => {

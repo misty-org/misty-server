@@ -3,11 +3,9 @@ package collab
 import (
 	"bytes"
 	"context"
-	"errors"
 	"testing"
 	"time"
 
-	"github.com/misty-org/misty-server/internal/collab/admit"
 	"github.com/misty-org/misty-server/internal/collab/wire"
 )
 
@@ -121,63 +119,6 @@ func TestSyncStepOneIsAnsweredWithWhatTheAskerLacks(t *testing.T) {
 		case <-deadline:
 			t.Fatal("sync step one was never answered with the room's content")
 		}
-	}
-}
-
-func TestReadingARoomNobodyHoldsLoadsItsSavedDocument(t *testing.T) {
-	w := newWorld(t)
-	ctx := context.Background()
-	if err := w.rooms.Change(ctx, admit.TokenCredential("person-ana"), "sp_one", "stored", textUpdate(t, "kept"), nil); err != nil {
-		t.Fatal(err)
-	}
-	rec, _ := w.store.FindRoom(ctx, "sp_one", "stored")
-	for start := time.Now(); ; time.Sleep(10 * time.Millisecond) {
-		w.rooms.mu.Lock()
-		held := w.rooms.rooms[rec.ID] != nil
-		w.rooms.mu.Unlock()
-		if !held {
-			break
-		}
-		if time.Since(start) > 5*time.Second {
-			t.Fatal("the room never unloaded")
-		}
-	}
-	content, err := w.rooms.Read(ctx, admit.TokenCredential("person-sam"), "sp_one", "stored", false)
-	if err != nil || len(content.Update) == 0 {
-		t.Fatalf("read %d bytes, %v", len(content.Update), err)
-	}
-	if _, err := w.rooms.Read(ctx, admit.TokenCredential("person-eve"), "sp_one", "stored", true); admit.CodeOf(err) != wire.CloseForbidden {
-		t.Fatalf("a stranger read the room: %v", err)
-	}
-	w.store.refuse = true
-	_ = w.store.SetRoomOwner(ctx, rec.ID, "https://owner.example")
-	var moved *Moved
-	if _, err := w.rooms.Read(ctx, admit.TokenCredential("person-sam"), "sp_one", "stored", true); !errors.As(err, &moved) || moved.URL != "https://owner.example" {
-		t.Fatalf("a room held elsewhere was read here: %v", err)
-	}
-}
-
-func TestOnlyAnEditorChangesARoomAndOnlyWithinTheFrameLimit(t *testing.T) {
-	w := newWorld(t)
-	ctx := context.Background()
-	if err := w.rooms.Change(ctx, admit.TokenCredential("person-ana"), "sp_one", "file", textUpdate(t, "x"), []byte(`{"project":"prj_a"}`)); admit.CodeOf(err) != wire.CloseBadOpen {
-		t.Fatalf("an invalid project room was changed: %v", err)
-	}
-	if err := w.rooms.Change(ctx, admit.TokenCredential("person-ana"), "sp_one", "big", make([]byte, wire.MaxFrameBytes+1), nil); admit.CodeOf(err) != wire.CloseTooLarge {
-		t.Fatalf("an oversized change was taken: %v", err)
-	}
-	if err := w.rooms.Change(ctx, admit.TokenCredential("person-ana"), "sp_one", "garbled", []byte{1, 2, 3}, nil); admit.CodeOf(err) != wire.CloseBadFrame {
-		t.Fatalf("a garbled change was taken: %v", err)
-	}
-}
-
-func TestIdentifyNamesOnlyAKnownToken(t *testing.T) {
-	w := newWorld(t)
-	if who, err := w.rooms.Identify(admit.TokenCredential("person-ana")); err != nil || who != "person:ana" {
-		t.Fatalf("identify %q %v", who, err)
-	}
-	if _, err := w.rooms.Identify(admit.TokenCredential("forged")); admit.CodeOf(err) != wire.CloseUnauthorized {
-		t.Fatalf("a forged token was identified: %v", err)
 	}
 }
 

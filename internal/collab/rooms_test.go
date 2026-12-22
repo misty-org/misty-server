@@ -26,6 +26,28 @@ func textUpdate(t *testing.T, text string) []byte {
 	return update
 }
 
+func (w *testWorld) savedText(t *testing.T, key, want string) {
+	t.Helper()
+	rec, err := w.store.FindRoom(context.Background(), "sp_one", key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for start := time.Now(); time.Since(start) < 10*time.Second; time.Sleep(20 * time.Millisecond) {
+		saved, ok := w.store.document(rec.ID)
+		if !ok {
+			continue
+		}
+		doc, err := ydoc.Load(saved.State, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text, _ := doc.Text("content"); text.String() == want {
+			return
+		}
+	}
+	t.Fatalf("%q was never saved as %q", key, want)
+}
+
 func syncUpdate(update []byte) wire.Frame { return wire.UpdateFrame(update) }
 
 func TestOpenAnswersOpenedThenSyncStepOne(t *testing.T) {
@@ -136,15 +158,8 @@ func TestEarlyFramesApplyAfterAdmission(t *testing.T) {
 	session.Receive(syncUpdate(textUpdate(t, "hello")))
 	close(w.hold)
 	writer.text(t, "opened")
-	w.hold = nil
-	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(20 * time.Millisecond) {
-		content, err := w.rooms.Read(context.Background(), admit.TokenCredential("person-sam"), "sp_one", "early-apply", true)
-		if err == nil && content.JSON["content"] == "hello" {
-			session.Closed()
-			return
-		}
-	}
-	t.Fatal("the frame sent before admission was not applied")
+	w.savedText(t, "early-apply", "hello")
+	session.Closed()
 }
 
 func TestViewersAreToldOnceAndClientZeroIsRefused(t *testing.T) {
@@ -191,21 +206,7 @@ func TestEditsReachOthersAndAreSavedWhenTheLastLeaves(t *testing.T) {
 	}
 	firstSession.Closed()
 	secondSession.Closed()
-	rec, _ := w.store.FindRoom(context.Background(), "sp_one", "shared")
-	for start := time.Now(); time.Since(start) < 5*time.Second; time.Sleep(20 * time.Millisecond) {
-		if saved, ok := w.store.document(rec.ID); ok {
-			doc, err := ydoc.Load(saved.State, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			text, _ := doc.Text("content")
-			if text.String() != "hello" {
-				t.Fatalf("saved %q", text.String())
-			}
-			return
-		}
-	}
-	t.Fatal("the room was not saved when the last connection left")
+	w.savedText(t, "shared", "hello")
 }
 
 func TestControlClosesConnections(t *testing.T) {
@@ -253,23 +254,5 @@ func TestShutdownHandsRoomsBack(t *testing.T) {
 	late, _ := w.join(t, "late", "person-ana", "handback", nil)
 	if code := late.waitClosed(t); code != wire.CloseMoved {
 		t.Fatalf("a connection after shutdown closed with %d", code)
-	}
-}
-
-func TestRequestReadAndChange(t *testing.T) {
-	w := newWorld(t)
-	ctx := context.Background()
-	if _, err := w.rooms.Read(ctx, admit.TokenCredential("person-ana"), "sp_one", "never", false); err != ErrNoRoom {
-		t.Fatalf("reading a room that was never opened: %v", err)
-	}
-	if err := w.rooms.Change(ctx, admit.TokenCredential("person-ana"), "sp_one", "scripted", textUpdate(t, "from a script"), nil); err != nil {
-		t.Fatal(err)
-	}
-	content, err := w.rooms.Read(ctx, admit.TokenCredential("person-sam"), "sp_one", "scripted", true)
-	if err != nil || content.JSON["content"] != "from a script" {
-		t.Fatalf("read %v %v", content.JSON, err)
-	}
-	if err := w.rooms.Change(ctx, admit.TokenCredential("nobody"), "sp_one", "scripted", textUpdate(t, "x"), nil); admit.CodeOf(err) != wire.CloseUnauthorized {
-		t.Fatalf("an unknown token changed the room: %v", err)
 	}
 }

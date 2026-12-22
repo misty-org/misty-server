@@ -131,6 +131,24 @@ func update(t *testing.T, base *ydoc.Doc, text string) []byte {
 	return out
 }
 
+func (s *store) savedTitle(t *testing.T, want string) {
+	t.Helper()
+	for start := time.Now(); time.Since(start) < 10*time.Second; time.Sleep(20 * time.Millisecond) {
+		saved, err := s.LoadDocument(context.Background(), "")
+		if err != nil {
+			continue
+		}
+		doc, err := ydoc.Load(saved.State, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if title, _ := doc.Text("title"); title.String() == want {
+			return
+		}
+	}
+	t.Fatalf("the title was never saved as %q", want)
+}
+
 func TestHistoryKeepsListsReadsAndRestoresVersions(t *testing.T) {
 	memory := &store{versions: map[string]history.Version{}, states: map[string][]byte{}}
 	gate := admit.Gate{
@@ -146,13 +164,10 @@ func TestHistoryKeepsListsReadsAndRestoresVersions(t *testing.T) {
 	session.Receive(wire.TextFrame(map[string]any{"type": "open", "v": 1, "space": "sp", "key": "notes", "options": map[string]any{"history": true}}))
 	<-session.Opened()
 	local := ydoc.New(true)
-	ctx := context.Background()
-	if err := rooms.Change(ctx, admit.TokenCredential("token"), "sp", "notes", update(t, local, "First"), nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := rooms.Change(ctx, admit.TokenCredential("token"), "sp", "notes", update(t, local, "Second"), nil); err != nil {
-		t.Fatal(err)
-	}
+	session.Receive(wire.UpdateFrame(update(t, local, "First")))
+	memory.savedTitle(t, "First")
+	session.Receive(wire.UpdateFrame(update(t, local, "Second")))
+	memory.savedTitle(t, "Second")
 	session.Receive(wire.TextFrame(map[string]any{"option": "history", "type": "list", "request": 1}))
 	listed := client.option(t, "list")
 	versions, _ := listed["versions"].([]any)
@@ -172,9 +187,6 @@ func TestHistoryKeepsListsReadsAndRestoresVersions(t *testing.T) {
 	if restored := client.option(t, "restored"); restored["version"] != id {
 		t.Fatalf("restored %v", restored)
 	}
-	content, err := rooms.Read(ctx, admit.TokenCredential("token"), "sp", "notes", true)
-	if err != nil || content.JSON["title"] != "First" {
-		t.Fatalf("after restore %v %v", content.JSON, err)
-	}
+	memory.savedTitle(t, "First")
 	session.Closed()
 }

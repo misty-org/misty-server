@@ -51,7 +51,6 @@ var accountPurgeKept = map[string]string{
 	"space_storage_contributions.user_id":        "the storage those items count against",
 	"space_upload_reservations.user_id":          "reservations in those Spaces",
 	"library_files.uploader_user_id":             "those attachments' files",
-	"library_legal_holds.created_by_user_id":     "holds on those Spaces",
 	"space_events.actor_user_id":                 "activity in those Spaces, kept seven days",
 	"space_library_audit_events.actor_user_id":   "the Library audit trail of those Spaces",
 	"space_projects.created_by_user_id":          "projects in those Spaces",

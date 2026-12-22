@@ -1,7 +1,6 @@
 import * as Y from "yjs";
 import {
   openRoomClient,
-  requestTransport,
   webSocketTransport,
   type TokenSource,
   type Transport,
@@ -31,8 +30,7 @@ export interface Watched {
 }
 
 export function transportFor(url: string, token: TokenLike): Watched {
-  const source = sourceOf(token);
-  const live = webSocketTransport({ url, token: source });
+  const live = webSocketTransport({ url, token: sourceOf(token) });
   const closes = new Recorder<Closes>();
   const opens = new Recorder<string>();
   const frames = new Recorder<string>();
@@ -57,7 +55,6 @@ export function transportFor(url: string, token: TokenLike): Watched {
         },
       });
     },
-    request: requestTransport({ url, token: source }),
   };
   return { transport, closes, opens, frames };
 }
@@ -106,33 +103,5 @@ export function client(options: ClientOptions): Client {
     frames: watched.frames,
     problems,
     close: () => room.close(),
-  };
-}
-
-export interface Direct {
-  read(key: string): Promise<Y.Doc | null>;
-  readJson(key: string): Promise<Record<string, unknown> | null>;
-  change(key: string, edit: (doc: Y.Doc) => void, options?: RoomWireOptions): Promise<void>;
-}
-
-/** One-shot reads and changes over HTTP, without joining the room. */
-export function direct({ url, space, token }: { url: string; space: string; token: TokenLike }): Direct {
-  const requests = requestTransport({ url, token: sourceOf(token) });
-  const read = async (key: string) => {
-    const update = (await requests.read({ space, key, as: "update" })) as Uint8Array | null;
-    if (!update) return null;
-    const doc = new Y.Doc();
-    Y.applyUpdate(doc, update);
-    return doc;
-  };
-  return {
-    read,
-    readJson: async (key) => (await requests.read({ space, key, as: "json" })) as Record<string, unknown> | null,
-    async change(key, edit, options) {
-      const doc = (await read(key)) ?? new Y.Doc();
-      const before = Y.encodeStateVector(doc);
-      edit(doc);
-      await requests.write({ space, key, update: Y.encodeStateAsUpdate(doc, before), ...(options ? { options } : {}) });
-    },
   };
 }

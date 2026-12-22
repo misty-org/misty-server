@@ -1,9 +1,7 @@
 package storage
 
 import (
-	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/gorilla/websocket"
@@ -22,14 +20,11 @@ func TestARoomHeldByAnotherServerIsRedirectedThere(t *testing.T) {
 	space := ana.Space("Studio")
 	conn := dialRoom(t, server, accessToken(t, ana))
 	openRoom(t, conn, map[string]any{"space": space, "key": "board:held"})
-	path := roomPath(space, "board:held") + "?as=json"
-	read := collabCall(second, http.MethodGet, path, accessToken(t, ana), "", nil)
-	if read.Code != http.StatusTemporaryRedirect || read.Header().Get("Location") != "https://collab-a.test"+path {
-		t.Fatalf("read on the other server = %d %v", read.Code, read.Header())
-	}
-	change := collabCall(second, http.MethodPost, roomPath(space, "board:held"), accessToken(t, ana), "application/octet-stream", textUpdate(t, "content", "x"))
-	if change.Code != http.StatusTemporaryRedirect || !strings.HasPrefix(change.Header().Get("Location"), "https://collab-a.test/") {
-		t.Fatalf("change on the other server = %d %v", change.Code, change.Header())
+	other := httptest.NewServer(second.Router)
+	defer other.Close()
+	code, said := refusedRoom(t, dialRoom(t, other, accessToken(t, ana)), map[string]any{"space": space, "key": "board:held"})
+	if code != wire.CloseMoved || said["type"] != "moved" || said["url"] != "wss://collab-a.test" {
+		t.Fatalf("opening on the other server closed with %d after %v", code, said)
 	}
 	closeRoom(conn)
 }

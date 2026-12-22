@@ -171,9 +171,7 @@ func TestRestoringKeepsTheCurrentDocumentAsAVersionFirst(t *testing.T) {
 	w.seed(time.Now().Add(-time.Hour), "v_first", "First")
 	client, session := w.open(t, "person")
 	ctx := context.Background()
-	if err := w.rooms.Change(ctx, admit.TokenCredential("person"), "sp", "notes", update(t, ydoc.New(true), "Now"), nil); err != nil {
-		t.Fatal(err)
-	}
+	session.Receive(wire.UpdateFrame(update(t, ydoc.New(true), "Now")))
 	ask(session, "restore", 1, "v_first")
 	client.option(t, "restored")
 	versions, _ := w.memory.store.Versions(ctx, "")
@@ -188,9 +186,6 @@ func TestRestoringKeepsTheCurrentDocumentAsAVersionFirst(t *testing.T) {
 	if title, _ := doc.Text("title"); title.String() != "Now" {
 		t.Fatalf("the kept version holds %q", title.String())
 	}
-	content, err := w.rooms.Read(ctx, admit.TokenCredential("person"), "sp", "notes", true)
-	if err != nil || content.JSON["title"] != "First" {
-		t.Fatalf("after restore %v %v", content.JSON, err)
-	}
+	w.memory.savedTitle(t, "First")
 	session.Closed()
 }

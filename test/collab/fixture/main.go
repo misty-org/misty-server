@@ -21,7 +21,6 @@ import (
 
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
-	"github.com/misty-org/misty-server/internal/spaces"
 )
 
 const fixtureThumbprint = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -48,18 +47,14 @@ func main() {
 	f := &fixture{database: database, signer: signer}
 	mux := http.NewServeMux()
 	for path, h := range map[string]handler{
-		"/users":               f.user,
-		"/spaces":              f.space,
-		"/spaces/delete":       f.deleteSpace,
-		"/members/remove":      f.removeMember,
-		"/files":               f.file,
-		"/projects/remove":     f.removeProjectMember,
-		"/tokens/person":       f.personToken,
-		"/tokens/integration":  f.integrationToken,
-		"/integrations":        f.integration,
-		"/integrations/rename": f.renameIntegration,
-		"/signals/session":     f.sessionEnded,
-		"/signals/integration": f.integrationEnded,
+		"/users":           f.user,
+		"/spaces":          f.space,
+		"/spaces/delete":   f.deleteSpace,
+		"/members/remove":  f.removeMember,
+		"/files":           f.file,
+		"/projects/remove": f.removeProjectMember,
+		"/tokens/person":   f.personToken,
+		"/signals/session": f.sessionEnded,
 	} {
 		mux.Handle(path, serve(h))
 	}
@@ -260,69 +255,6 @@ func (f *fixture) personToken(_ context.Context, body json.RawMessage) (any, err
 	return map[string]string{"token": token, "session": in.Session, "public_session": security.SessionPublicID(in.Session)}, nil
 }
 
-func (f *fixture) integration(ctx context.Context, body json.RawMessage) (any, error) {
-	in, err := read[struct {
-		Owner     string   `json:"owner"`
-		Space     string   `json:"space"`
-		Name      string   `json:"name"`
-		Access    []string `json:"access"`
-		KeyPrefix string   `json:"key_prefix"`
-	}](body)
-	if err != nil {
-		return nil, err
-	}
-	_, hash, err := spaces.NewIntegrationToken()
-	if err != nil {
-		return nil, err
-	}
-	created, err := f.database.CreateSpaceIntegration(ctx, in.Owner, in.Space, db.SpaceIntegrationInput{Name: in.Name,
-		Avatar: json.RawMessage(`{"emoji":"🤖"}`), Access: in.Access, KeyPrefix: in.KeyPrefix}, hash)
-	if err != nil {
-		return nil, err
-	}
-	return created, nil
-}
-
-func (f *fixture) integrationToken(ctx context.Context, body json.RawMessage) (any, error) {
-	in, err := read[struct {
-		Owner string `json:"owner"`
-		Space string `json:"space"`
-		ID    string `json:"id"`
-	}](body)
-	if err != nil {
-		return nil, err
-	}
-	listed, err := f.database.SpaceIntegrations(ctx, in.Owner, in.Space)
-	if err != nil {
-		return nil, err
-	}
-	for _, integration := range listed {
-		if integration.ID != in.ID {
-			continue
-		}
-		token, err := f.signer.MintIntegration(security.IntegrationClaims{Subject: integration.ID, SpaceID: in.Space,
-			Access: integration.Access, KeyPrefix: integration.KeyPrefix, Name: integration.Name}, time.Now().Add(time.Hour))
-		if err != nil {
-			return nil, err
-		}
-		return map[string]string{"token": token, "name": integration.Name}, nil
-	}
-	return nil, errors.New("no such integration")
-}
-
-func (f *fixture) renameIntegration(ctx context.Context, body json.RawMessage) (any, error) {
-	in, err := read[struct {
-		Owner string `json:"owner"`
-		Space string `json:"space"`
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-	}](body)
-	if err != nil {
-		return nil, err
-	}
-	return f.database.UpdateSpaceIntegration(ctx, in.Owner, in.Space, in.ID, db.SpaceIntegrationPatch{Name: &in.Name})
-}
-
 func (f *fixture) sessionEnded(ctx context.Context, body json.RawMessage) (any, error) {
 	in, err := read[struct {
 		Session string `json:"session"`
@@ -331,16 +263,4 @@ func (f *fixture) sessionEnded(ctx context.Context, body json.RawMessage) (any, 
 		return nil, err
 	}
 	return map[string]bool{"ok": true}, f.database.SignalCollabSessionEnded(ctx, security.SessionPublicID(in.Session))
-}
-
-func (f *fixture) integrationEnded(ctx context.Context, body json.RawMessage) (any, error) {
-	in, err := read[struct {
-		Owner string `json:"owner"`
-		Space string `json:"space"`
-		ID    string `json:"id"`
-	}](body)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]bool{"ok": true}, f.database.RemoveSpaceIntegration(ctx, in.Owner, in.Space, in.ID)
 }

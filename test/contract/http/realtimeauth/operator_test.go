@@ -141,17 +141,12 @@ func TestClosingAnAccountSchedulesItsDeletion(t *testing.T) {
 	operator.Do(http.MethodPost, "/operator/v1/accounts/"+ana.ID+"/resume", nil).Want(http.StatusOK)
 }
 
-func TestTheOperatorReadsASpaceAndSetsItsBoosts(t *testing.T) {
+func TestTheOperatorReadsASpace(t *testing.T) {
 	s, operator := operatorServer(t)
 	ana := s.Person("ana")
 	space := ana.Space("Boosted")
 	operator.Do(http.MethodGet, "/operator/v1/spaces/"+space, nil).Want(http.StatusOK)
 	operator.Do(http.MethodGet, "/operator/v1/spaces/00000000-0000-4000-8000-000000000000", nil).Want(http.StatusNotFound)
-	boosts := "/operator/v1/spaces/" + space + "/boosts/" + ana.ID
-	operator.Do(http.MethodPut, boosts, map[string]any{"boosts": 2}).Want(http.StatusOK)
-	operator.Do(http.MethodPut, boosts, map[string]any{}).Want(http.StatusBadRequest)
-	operator.Do(http.MethodPut, boosts, map[string]any{"boosts": 5000}).Want(http.StatusBadRequest)
-	operator.Do(http.MethodPut, "/operator/v1/spaces/00000000-0000-4000-8000-000000000000/boosts/"+ana.ID, map[string]any{"boosts": 1}).Want(http.StatusNotFound)
 }
 
 func TestTheOperatorExportNeedsTheToken(t *testing.T) {
@@ -175,16 +170,4 @@ func TestAnAccountProofLetsTheOperatorFindOnlyThatAccount(t *testing.T) {
 	for _, forged := range []string{"!!.!!", payload + ".!!", payload + "." + strings.Repeat("A", len(signature)), "e30." + signature} {
 		operator.Do(http.MethodPost, "/operator/v1/accounts/proof", map[string]string{"proof": forged}).Want(http.StatusBadRequest)
 	}
-}
-
-func TestASpacesBoostsAreReadOnlyByItsMembers(t *testing.T) {
-	s, operator := operatorServer(t)
-	ana, cy := s.Person("ana"), s.Person("cy")
-	space := ana.Space("Boosted")
-	operator.Do(http.MethodPut, "/operator/v1/spaces/"+space+"/boosts/"+ana.ID, map[string]any{"boosts": 3}).Want(http.StatusOK)
-	ana.Do(http.MethodGet, "/v1/spaces/"+space+"/boosts", nil).Want(http.StatusOK)
-	if got := cy.Do(http.MethodGet, "/v1/spaces/"+space+"/boosts", nil); got.Code != http.StatusForbidden && got.Code != http.StatusNotFound {
-		t.Fatalf("a stranger read the boosts: %d", got.Code)
-	}
-	s.Anonymous().Do(http.MethodGet, "/v1/spaces/"+space+"/boosts", nil).Want(http.StatusUnauthorized)
 }

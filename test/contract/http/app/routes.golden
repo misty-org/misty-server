@@ -18,7 +18,6 @@ DELETE /v1/spaces/{spaceID}/conversations/{conversationID}
 DELETE /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}
 DELETE /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/pin
 DELETE /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/reactions/{emoji}
-DELETE /v1/spaces/{spaceID}/integrations/{integrationID}
 DELETE /v1/spaces/{spaceID}/invitations/{inviteID}
 DELETE /v1/spaces/{spaceID}/members/{userID}
 DELETE /v1/spaces/{spaceID}/memory-publications/{pubID}
@@ -84,12 +83,9 @@ GET /v1/spaces/{spaceID}/artifacts/{artifactID}/content
 GET /v1/spaces/{spaceID}/artifacts/{artifactID}/versions
 GET /v1/spaces/{spaceID}/attachments/{attachmentID}/download
 GET /v1/spaces/{spaceID}/avatar
-GET /v1/spaces/{spaceID}/boosts
 GET /v1/spaces/{spaceID}/conversations
 GET /v1/spaces/{spaceID}/conversations/{conversationID}/messages
 GET /v1/spaces/{spaceID}/conversations/{conversationID}/pins
-GET /v1/spaces/{spaceID}/extension-bundle
-GET /v1/spaces/{spaceID}/integrations
 GET /v1/spaces/{spaceID}/invitations
 GET /v1/spaces/{spaceID}/join-requests
 GET /v1/spaces/{spaceID}/library/usage
@@ -125,7 +121,6 @@ PATCH /v1/spaces/{spaceID}
 PATCH /v1/spaces/{spaceID}/artifacts/{artifactID}
 PATCH /v1/spaces/{spaceID}/categories/{categoryID}
 PATCH /v1/spaces/{spaceID}/conversations/{conversationID}
-PATCH /v1/spaces/{spaceID}/integrations/{integrationID}
 PATCH /v1/spaces/{spaceID}/memory-publications/{pubID}
 PATCH /v1/spaces/{spaceID}/notes/{noteID}
 PATCH /v1/spaces/{spaceID}/notes/{noteID}/metadata
@@ -150,7 +145,6 @@ POST /v1/auth/device/approve
 POST /v1/auth/device/refuse
 POST /v1/auth/google
 POST /v1/auth/google/complete
-POST /v1/auth/integration
 POST /v1/auth/refresh
 POST /v1/auth/second-factor
 POST /v1/auth/web-handoff
@@ -189,8 +183,6 @@ POST /v1/spaces/{spaceID}/conversations
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/hide
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/messages
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/read
-POST /v1/spaces/{spaceID}/integrations
-POST /v1/spaces/{spaceID}/integrations/{integrationID}/token
 POST /v1/spaces/{spaceID}/invitations
 POST /v1/spaces/{spaceID}/invitations/{inviteID}/resend
 POST /v1/spaces/{spaceID}/join-requests/{userID}
@@ -218,7 +210,6 @@ POST /v1/spaces/{spaceID}/tasks/{taskID}/links
 POST /v1/spaces/{spaceID}/tasks/{taskID}/move
 POST /v1/spaces/{spaceID}/tasks/{taskID}/relations
 POST /v1/spaces/{spaceID}/transfer
-PUT /operator/v1/spaces/{spaceID}/boosts/{id}
 PUT /v1/blocks/{userID}
 PUT /v1/me/agent-sessions
 PUT /v1/me/avatar
@@ -242,7 +233,6 @@ PUT /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/pin
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/reactions/{emoji}
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/overwrites
 PUT /v1/spaces/{spaceID}/conversations/{conversationID}/place
-PUT /v1/spaces/{spaceID}/extension-bundle
 PUT /v1/spaces/{spaceID}/items/{kind}/{itemID}/visibility
 PUT /v1/spaces/{spaceID}/members/{userID}/roles
 PUT /v1/spaces/{spaceID}/messages/{messageID}

@@ -29,7 +29,7 @@ func TestAdminANonReaderCannotDeleteOrPinAPrivateChannelsMessages(t *testing.T) 
 	}
 }
 
-func TestAdminAccountsOnTheirWayOutNeitherBoostNorGetInvited(t *testing.T) {
+func TestAdminAccountsOnTheirWayOutCannotBeInvited(t *testing.T) {
 	f := newRolesFixture(t, "admin-leaving-account")
 	friend, err := f.database.CreateUserWithUsername("admin_leaving_friend", "admin-leaving-friend@example.com", "password123")
 	if err != nil {
@@ -41,33 +41,6 @@ func TestAdminAccountsOnTheirWayOutNeitherBoostNorGetInvited(t *testing.T) {
 	}
 	if got := count(t, f.database, `SELECT count(*) FROM space_invitations WHERE space_id=$1 AND by_account`, f.space.ID); got != 0 {
 		t.Fatalf("invitations by account = %d, want none", got)
-	}
-	exec(t, f.database, `UPDATE users SET lifecycle_state='pending_deletion',deletion_requested_at=NOW() WHERE id=$1`, f.crew.ID)
-	if err := f.database.SetSpaceBoosts(f.ctx, f.space.ID, f.crew.ID, 3); !errors.Is(err, ErrAccountNotFound) {
-		t.Fatalf("a closing account boosting = %v, want ErrAccountNotFound", err)
-	}
-	if got := count(t, f.database, `SELECT count(*) FROM space_boosts WHERE space_id=$1`, f.space.ID); got != 0 {
-		t.Fatalf("boosts = %d, want none", got)
-	}
-}
-
-func TestAdminAStrangerSeesNoSpacesIntegrations(t *testing.T) {
-	f := newRolesFixture(t, "admin-integration-stranger")
-	_, hash := newIntegrationToken(t)
-	if _, err := f.database.CreateSpaceIntegration(f.ctx, f.owner.ID, f.space.ID,
-		SpaceIntegrationInput{Name: "Board bot", Access: []string{"rooms.read"}}, hash); err != nil {
-		t.Fatal(err)
-	}
-	stranger, err := f.database.CreateUser("admin-integration-stranger-out@example.com", "password123")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if listed, err := f.database.SpaceMemberIntegrations(f.ctx, stranger.ID, f.space.ID); !errors.Is(err, ErrSpaceForbidden) || len(listed) != 0 {
-		t.Fatalf("a stranger's view = %#v, %v, want ErrSpaceForbidden", listed, err)
-	}
-	listed, err := f.database.SpaceMemberIntegrations(f.ctx, f.rest.ID, f.space.ID)
-	if err != nil || len(listed) != 1 || listed[0].Name != "Board bot" {
-		t.Fatalf("a member's view = %#v, %v", listed, err)
 	}
 }
 

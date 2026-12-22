@@ -2,7 +2,6 @@ package spacechat
 
 import (
 	"bytes"
-	"context"
 	"net/http"
 	"testing"
 
@@ -76,29 +75,6 @@ func TestOwnershipIsTransferredToAMember(t *testing.T) {
 	refused(t, ana.Do(http.MethodDelete, "/v1/spaces/"+space, map[string]string{"confirmation": "Harbor"}))
 	ana.Do(http.MethodPost, "/v1/spaces/"+space+"/leave", nil).Want(http.StatusNoContent)
 	ben.Do(http.MethodDelete, "/v1/spaces/"+space, map[string]string{"confirmation": "Harbor"}).Want(http.StatusNoContent)
-}
-
-func TestBoostsAreReadByMembersOnly(t *testing.T) {
-	s := apitest.Start(t)
-	ana, ben, eve := s.Person("ana"), s.Person("ben"), s.Person("eve")
-	space := ana.Space("Harbor")
-	ana.Invite(space, ben)
-	if err := s.Database.SetSpaceBoosts(context.Background(), space, ben.ID, 3); err != nil {
-		t.Fatal(err)
-	}
-	var state struct {
-		SpaceID  string `json:"space_id"`
-		Boosters []struct {
-			UserID string `json:"user_id"`
-			Boosts int64  `json:"boosts"`
-		} `json:"boosters"`
-	}
-	ana.Do(http.MethodGet, "/v1/spaces/"+space+"/boosts", nil).Want(http.StatusOK).Decode(&state)
-	if state.SpaceID != space || len(state.Boosters) != 1 || state.Boosters[0].UserID != ben.ID || state.Boosters[0].Boosts != 3 {
-		t.Fatalf("boosts %+v", state)
-	}
-	refused(t, eve.Do(http.MethodGet, "/v1/spaces/"+space+"/boosts", nil))
-	s.Anonymous().Do(http.MethodGet, "/v1/spaces/"+space+"/boosts", nil).Want(http.StatusUnauthorized)
 }
 
 func TestASpacePictureIsUploadedServedAndRemoved(t *testing.T) {

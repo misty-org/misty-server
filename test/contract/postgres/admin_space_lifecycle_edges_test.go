@@ -2,10 +2,8 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
-	"time"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
@@ -78,28 +76,5 @@ func TestAdminExpiredSpaceDataPurgesAThousandAtATimeByDefault(t *testing.T) {
 	}
 	if got := count(t, database, `SELECT count(*) FROM realtime_tickets WHERE user_id=$1`, user.ID); got != 1 {
 		t.Fatalf("tickets left = %d, want the live one", got)
-	}
-}
-
-func TestAdminSwappingAnIntegrationsAccessSignalsItsRooms(t *testing.T) {
-	f := newRolesFixture(t, "admin-integration-swap")
-	_, hash := newIntegrationToken(t)
-	if _, err := f.database.CreateSpaceIntegration(f.ctx, f.owner.ID, f.space.ID,
-		SpaceIntegrationInput{Name: "Bot", Avatar: json.RawMessage(`{"emoji":{"nested":true}}`), Access: []string{"rooms.read"}}, hash); !errors.Is(err, ErrSpaceInvalid) {
-		t.Fatalf("a nested avatar = %v, want ErrSpaceInvalid", err)
-	}
-	created, err := f.database.CreateSpaceIntegration(f.ctx, f.owner.ID, f.space.ID,
-		SpaceIntegrationInput{Name: "Bot", Access: []string{"rooms.read"}}, hash)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signals := controlSignals(t, f.database.DSN)
-	swapped, err := f.database.UpdateSpaceIntegration(f.ctx, f.owner.ID, f.space.ID, created.ID,
-		SpaceIntegrationPatch{Access: []string{"rooms.write"}, SetAccess: true})
-	if err != nil || len(swapped.Access) != 1 || swapped.Access[0] != "rooms.write" {
-		t.Fatalf("swapped integration = %#v, %v", swapped, err)
-	}
-	if got := signals(time.Second); len(got) != 1 || got[0] != CollabSignalIntegrationChanged {
-		t.Fatalf("swapping read for write signalled %v, want one change", got)
 	}
 }

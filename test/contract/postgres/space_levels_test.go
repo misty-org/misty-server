@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -38,8 +39,8 @@ func TestSpaceLevelsRiseWithMembersBoosts(t *testing.T) {
 	}
 	level := func() *SpaceLevel {
 		t.Helper()
-		state, err := database.SpaceBoosts(ctx, owner.ID, space.ID)
-		if err != nil || !state.Enabled {
+		state, err := database.OperatorSpaceByID(ctx, space.ID)
+		if err != nil || state.Level == nil {
 			t.Fatalf("boosts = %+v %v", state, err)
 		}
 		return state.Level
@@ -59,16 +60,16 @@ func TestSpaceLevelsRiseWithMembersBoosts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := database.SetSpaceBoosts(ctx, space.ID, outsider.ID, 5); err != nil {
+	if err := seedBoosts(database, ctx, space.ID, outsider.ID, 5); err != nil {
 		t.Fatal(err)
 	}
 	if got := level(); got.Level != 0 {
 		t.Fatalf("outsider's boosts counted: %+v", got)
 	}
-	if err := database.SetSpaceBoosts(ctx, space.ID, owner.ID, 1); err != nil {
+	if err := seedBoosts(database, ctx, space.ID, owner.ID, 1); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.SetSpaceBoosts(ctx, space.ID, friend.ID, 2); err != nil {
+	if err := seedBoosts(database, ctx, space.ID, friend.ID, 2); err != nil {
 		t.Fatal(err)
 	}
 	got := level()
@@ -80,13 +81,6 @@ func TestSpaceLevelsRiseWithMembersBoosts(t *testing.T) {
 	}
 	if _, err := database.TestingInviteToSpace(ctx, owner.ID, space.ID, "third@example.com"); err != nil {
 		t.Fatalf("third person at level 1 = %v", err)
-	}
-	state, err := database.SpaceBoosts(ctx, friend.ID, space.ID)
-	if err != nil || len(state.Boosters) != 2 || state.Boosters[0].UserID != friend.ID {
-		t.Fatalf("boosters = %+v %v", state, err)
-	}
-	if _, err := database.SpaceBoosts(ctx, outsider.ID, space.ID); err == nil {
-		t.Fatal("an outsider read the Space's boosts")
 	}
 
 	upload := func(size int64) error {
@@ -118,7 +112,7 @@ func TestSpaceLevelsRiseWithMembersBoosts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := database.SetSpaceBoosts(ctx, space.ID, friend.ID, 0); err != nil {
+	if err := seedBoosts(database, ctx, space.ID, friend.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := level(); got.Level != 0 || got.Boosts != 1 {
@@ -127,9 +121,6 @@ func TestSpaceLevelsRiseWithMembersBoosts(t *testing.T) {
 	members, err := database.SpaceMembers(ctx, owner.ID, space.ID)
 	if err != nil || len(members) != 2 {
 		t.Fatalf("members after lapse = %d %v", len(members), err)
-	}
-	if err := database.SetSpaceBoosts(ctx, "space_missing", owner.ID, 1); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("missing Space = %v", err)
 	}
 }
 
@@ -145,8 +136,20 @@ func TestWithoutSpaceLevelsEverySpaceIsUnlimited(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err := database.SpaceBoosts(ctx, owner.ID, space.ID)
-	if err != nil || state.Enabled || state.Level != nil {
+	state, err := database.OperatorSpaceByID(ctx, space.ID)
+	if err != nil || state.Level != nil {
 		t.Fatalf("self-hosted = %+v %v", state, err)
 	}
+}
+
+func seedBoosts(database *Database, ctx context.Context, spaceID, userID string, boosts int64) error {
+	return database.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
+		if boosts == 0 {
+			_, err := tx.ExecContext(ctx, `DELETE FROM space_boosts WHERE space_id=$1 AND user_id=$2`, spaceID, userID)
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO space_boosts(space_id,user_id,boosts) VALUES ($1,$2,$3)
+ ON CONFLICT(space_id,user_id) DO UPDATE SET boosts=EXCLUDED.boosts`, spaceID, userID, boosts)
+		return err
+	})
 }

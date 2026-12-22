@@ -8,9 +8,7 @@ import (
 )
 
 const (
-	CollabSignalSessionEnded       = "collab.session_ended"
-	CollabSignalIntegrationEnded   = "collab.integration_ended"
-	CollabSignalIntegrationChanged = "collab.integration_changed"
+	CollabSignalSessionEnded = "collab.session_ended"
 )
 
 func (db *Database) SignalCollabSessionEnded(ctx context.Context, sessionID string) error {
@@ -24,14 +22,6 @@ func (db *Database) SignalCollabSessionEnded(ctx context.Context, sessionID stri
 
 func signalCollabSessionEndedTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
 	return emitCollabSignalTx(ctx, tx, map[string]string{"kind": CollabSignalSessionEnded, "session_id": sessionID})
-}
-
-func signalCollabIntegrationChangedTx(ctx context.Context, tx *sql.Tx, integrationID string) error {
-	return emitCollabSignalTx(ctx, tx, map[string]string{"kind": CollabSignalIntegrationChanged, "integration_id": integrationID})
-}
-
-func signalCollabIntegrationEndedTx(ctx context.Context, tx *sql.Tx, integrationID string) error {
-	return emitCollabSignalTx(ctx, tx, map[string]string{"kind": CollabSignalIntegrationEnded, "integration_id": integrationID})
 }
 
 func emitCollabSignalTx(ctx context.Context, tx *sql.Tx, payload map[string]string) error {

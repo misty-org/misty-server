@@ -66,7 +66,7 @@ func TestLibABoostedSpaceCountsEveryCopyAgainstItsStorage(t *testing.T) {
 	content := strings.Repeat("c", 16)
 	made := f.create(t, f.crew.ID, "first.md", content)
 	for _, booster := range []string{f.owner.ID, f.crew.ID} {
-		if err := f.database.SetSpaceBoosts(f.ctx, f.space.ID, booster, 1); err != nil {
+		if err := seedBoosts(f.database, f.ctx, f.space.ID, booster, 1); err != nil {
 			t.Fatal(err)
 		}
 	}

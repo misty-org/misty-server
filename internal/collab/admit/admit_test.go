@@ -7,34 +7,6 @@ import (
 	"github.com/misty-org/misty-server/internal/collab/wire"
 )
 
-func TestIntegrationsGetRoomsOnly(t *testing.T) {
-	gate := Gate{SpaceExists: func(context.Context, string) (bool, error) { return true, nil }}
-	who := Who{Kind: KindIntegration, ID: "int_1", Integration: IntegrationToken{ID: "int_1", SpaceID: "sp", Access: []string{AccessRoomsRead}, KeyPrefix: "bot:"}}
-	if grant, err := gate.Check(context.Background(), who, "sp", "bot:board"); err != nil || grant.Role != RoleView {
-		t.Fatalf("read-only integration %+v %v", grant, err)
-	}
-	for _, c := range []struct{ space, key string }{{"other", "bot:board"}, {"sp", "board"}} {
-		if _, err := gate.Check(context.Background(), who, c.space, c.key); CodeOf(err) != wire.CloseForbidden {
-			t.Errorf("%+v gave %v", c, err)
-		}
-	}
-	gate.File = func(context.Context, string, string, string) (FileAccess, error) {
-		return FileAccess{Read: true, Write: true}, nil
-	}
-	for _, prefix := range []string{"bot:", "file:", ""} {
-		who.Integration.KeyPrefix = prefix
-		who.Integration.Access = []string{AccessRoomsRead, AccessRoomsWrite}
-		if _, err := gate.CheckFile(context.Background(), who, "sp", "art_a"); CodeOf(err) != wire.CloseForbidden {
-			t.Fatalf("an integration with key prefix %q opened a file room: %v", prefix, err)
-		}
-	}
-	who.Integration.KeyPrefix = "bot:"
-	who.Integration.Access = []string{"other"}
-	if _, err := gate.Check(context.Background(), who, "sp", "bot:board"); CodeOf(err) != wire.CloseForbidden {
-		t.Fatalf("an integration without room access got in: %v", err)
-	}
-}
-
 func TestPeopleAndFiles(t *testing.T) {
 	gate := Gate{
 		Member: func(_ context.Context, spaceID, userID string) (Member, error) {

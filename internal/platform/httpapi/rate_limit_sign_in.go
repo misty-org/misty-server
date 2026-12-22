@@ -11,7 +11,6 @@ var signInRoutePolicies = map[string]RateLimitPolicy{
 	"GET /auth/device/lookup":             {Limit: 10, Window: time.Minute},
 	"POST /auth/device/approve":           {Limit: 10, Window: time.Minute},
 	"POST /auth/device/refuse":            {Limit: 10, Window: time.Minute},
-	"POST /auth/integration":              {Limit: 60, Window: time.Minute},
 	"DELETE /me/sessions/{id}":            {Limit: 30, Window: time.Minute},
 	"POST /me/sessions/{id}":              {Limit: 10, Window: time.Minute},
 	"POST /auth/refresh":                  {Limit: 60, Window: time.Minute},

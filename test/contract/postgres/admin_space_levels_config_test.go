@@ -52,13 +52,13 @@ func TestAdminTheTopLevelCanLeaveAStoragesSizeOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	space := createTestSpace(t, database, ctx, owner.ID, "Open storage")
-	if err := database.SetSpaceBoosts(ctx, space.ID, owner.ID, 1); err != nil {
+	if err := seedBoosts(database, ctx, space.ID, owner.ID, 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := adminUpload(ctx, database, owner.ID, space.ID, 1000); !errors.Is(err, ErrSpaceStorageLimit) {
 		t.Fatalf("1000 bytes at level 1 = %v, want ErrSpaceStorageLimit", err)
 	}
-	if err := database.SetSpaceBoosts(ctx, space.ID, owner.ID, 2); err != nil {
+	if err := seedBoosts(database, ctx, space.ID, owner.ID, 2); err != nil {
 		t.Fatal(err)
 	}
 	if err := adminUpload(ctx, database, owner.ID, space.ID, 1_000_000); err != nil {
@@ -79,7 +79,7 @@ func TestAdminBoostedSpacesKeepTheirFilesOffTheUploadersOwnStorage(t *testing.T)
 	if err := database.SetAccountLimits(ctx, owner.ID, AccountLimits{StorageBytes: limit(1000)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.SetSpaceBoosts(ctx, boosted.ID, owner.ID, 1); err != nil {
+	if err := seedBoosts(database, ctx, boosted.ID, owner.ID, 1); err != nil {
 		t.Fatal(err)
 	}
 	if err := adminUpload(ctx, database, owner.ID, boosted.ID, 900); err != nil {

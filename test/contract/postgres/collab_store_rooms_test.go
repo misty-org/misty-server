@@ -50,14 +50,8 @@ func TestCollabRoomsAreOnePerKeyInALiveSpace(t *testing.T) {
 	if err := f.database.DeleteSpace(f.ctx, f.owner.ID, other.ID, other.Name); err != nil {
 		t.Fatalf("DeleteSpace() error = %v", err)
 	}
-	if exists, err := f.database.CollabSpaceExists(f.ctx, other.ID); err != nil || exists {
-		t.Fatalf("a deleted Space still hosts rooms: %v, %v", exists, err)
-	}
 	if _, err := store.CreateRoom(f.ctx, other.ID, "artifact:late", options); !errors.Is(err, collab.ErrNoRoom) {
 		t.Fatalf("a room opened in a deleted Space: %v", err)
-	}
-	if exists, err := f.database.CollabSpaceExists(f.ctx, f.space.ID); err != nil || !exists {
-		t.Fatalf("a live Space doesn't host rooms: %v, %v", exists, err)
 	}
 }
 

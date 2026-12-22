@@ -20,16 +20,6 @@ func collabSpaceActiveTx(ctx context.Context, tx *sql.Tx, spaceID string) (bool,
 	return err == nil, err
 }
 
-func (db *Database) CollabSpaceExists(ctx context.Context, spaceID string) (bool, error) {
-	exists := false
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		exists, err = collabSpaceActiveTx(ctx, tx, spaceID)
-		return err
-	})
-	return exists, err
-}
-
 func (db *Database) CollabMember(ctx context.Context, spaceID, userID string) (CollabMember, error) {
 	var member CollabMember
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {

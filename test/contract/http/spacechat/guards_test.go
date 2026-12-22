@@ -14,7 +14,6 @@ func spaceRoutes(space string) []route {
 	sp := "/v1/spaces/" + space
 	conv := sp + "/conversations/space_conversation_x"
 	note := sp + "/notes/note_x"
-	integration := sp + "/integrations/int_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	return []route{
 		{http.MethodGet, "/v1/spaces"}, {http.MethodPost, "/v1/spaces"},
 		{http.MethodGet, sp}, {http.MethodPatch, sp}, {http.MethodDelete, sp},
@@ -26,8 +25,6 @@ func spaceRoutes(space string) []route {
 		{http.MethodPost, "/v1/spaces/invitations/invite_x/accept"},
 		{http.MethodGet, sp + "/roles"}, {http.MethodPost, sp + "/roles"}, {http.MethodPut, sp + "/roles/order"},
 		{http.MethodPatch, sp + "/roles/role_x"}, {http.MethodDelete, sp + "/roles/role_x"},
-		{http.MethodGet, sp + "/integrations"}, {http.MethodPost, sp + "/integrations"},
-		{http.MethodPatch, integration}, {http.MethodDelete, integration}, {http.MethodPost, integration + "/token"},
 		{http.MethodGet, sp + "/conversations"}, {http.MethodPost, sp + "/conversations"},
 		{http.MethodPatch, conv}, {http.MethodDelete, conv}, {http.MethodPut, conv + "/overwrites"}, {http.MethodPut, conv + "/place"},
 		{http.MethodGet, conv + "/messages"}, {http.MethodPost, conv + "/messages"},
@@ -41,7 +38,6 @@ func spaceRoutes(space string) []route {
 		{http.MethodGet, sp + "/pins"}, {http.MethodPost, sp + "/read"},
 		{http.MethodGet, sp + "/threads"}, {http.MethodGet, sp + "/messages/msg_x/replies"}, {http.MethodPost, sp + "/messages/msg_x/thread/read"},
 		{http.MethodGet, sp + "/avatar"}, {http.MethodPut, sp + "/avatar"}, {http.MethodPut, sp + "/avatar/decoration"},
-		{http.MethodGet, sp + "/boosts"},
 		{http.MethodGet, sp + "/notes"}, {http.MethodPost, sp + "/notes"}, {http.MethodGet, note}, {http.MethodPatch, note},
 		{http.MethodDelete, note}, {http.MethodPatch, note + "/metadata"}, {http.MethodPut, note + "/content"},
 		{http.MethodGet, note + "/backlinks"},

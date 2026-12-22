@@ -116,19 +116,9 @@ describe("room lifecycle", () => {
     expect(read.getText("content").toString()).toBe("first draft");
     await expect(b.room.history.read("no-such-version")).rejects.toMatchObject({ code: "not_found" });
 
-    const made = await call<{ id: string }>("/integrations", {
-      owner: ada.id, space: s.world.space, name: "History reader", access: ["rooms.read"], key_prefix: "",
-    });
-    const token = (await call<{ token: string }>("/tokens/integration", { owner: ada.id, space: s.world.space, id: made.id })).token;
-    const reader = await s.open(ada, key, { token, person: undefined });
-    await reader.room.synced;
-    expect(await reader.room.history.list()).toHaveLength(1);
-    await expect(reader.room.history.restore(version?.id ?? "")).rejects.toMatchObject({ code: "permission_denied" });
-
     await b.room.history.restore(version?.id ?? "");
     await textIs(a, "content", "first draft");
     await textIs(b, "content", "first draft");
-    await textIs(reader, "content", "first draft");
   });
 
   test("a room opened without history has none to list", async () => {

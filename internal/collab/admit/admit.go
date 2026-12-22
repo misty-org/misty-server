@@ -12,11 +12,7 @@ const (
 	RoleEdit = "edit"
 	RoleView = "view"
 
-	KindPerson      = "person"
-	KindIntegration = "integration"
-
-	AccessRoomsRead  = "rooms.read"
-	AccessRoomsWrite = "rooms.write"
+	KindPerson = "person"
 )
 
 var (
@@ -33,14 +29,6 @@ type PersonToken struct {
 	JKT       string
 }
 
-type IntegrationToken struct {
-	ID        string
-	SpaceID   string
-	Access    []string
-	KeyPrefix string
-	Name      string
-}
-
 type Member struct {
 	Name   string
 	Avatar string
@@ -53,19 +41,16 @@ type FileAccess struct {
 }
 
 type Gate struct {
-	VerifyPerson      func(token string) (PersonToken, error)
-	VerifyIntegration func(token string) (IntegrationToken, error)
-	Member            func(ctx context.Context, spaceID, userID string) (Member, error)
-	SpaceExists       func(ctx context.Context, spaceID string) (bool, error)
-	File              func(ctx context.Context, spaceID, fileID, userID string) (FileAccess, error)
+	VerifyPerson func(token string) (PersonToken, error)
+	Member       func(ctx context.Context, spaceID, userID string) (Member, error)
+	File         func(ctx context.Context, spaceID, fileID, userID string) (FileAccess, error)
 }
 
 type Who struct {
-	Kind        string
-	ID          string
-	SessionID   string
-	Integration IntegrationToken
-	Identity    wire.Identity
+	Kind      string
+	ID        string
+	SessionID string
+	Identity  wire.Identity
 }
 
 type Grant struct {
@@ -137,12 +122,6 @@ func (g Gate) authenticate(token, proof string) (Who, error) {
 				Identity: wire.Identity{Kind: KindPerson, ID: person.UserID}}, nil
 		}
 	}
-	if g.VerifyIntegration != nil {
-		if integration, err := g.VerifyIntegration(token); err == nil && integration.ID != "" {
-			return Who{Kind: KindIntegration, ID: integration.ID, Integration: integration,
-				Identity: wire.Identity{Kind: KindIntegration, ID: integration.ID, Name: integration.Name}}, nil
-		}
-	}
 	return Who{}, Refuse(wire.CloseUnauthorized, "the token is missing, expired or not recognized")
 }
 
@@ -155,31 +134,6 @@ func (g Gate) Check(ctx context.Context, who Who, spaceID, key string) (Grant, e
 			return Grant{}, spaceRefusal(err)
 		}
 		grant.Who.Identity.Name, grant.Who.Identity.Avatar, grant.Who.Identity.Tone = member.Name, member.Avatar, member.Tone
-	case KindIntegration:
-		integration := who.Integration
-		if integration.SpaceID != spaceID || !strings.HasPrefix(key, integration.KeyPrefix) {
-			return Grant{}, Refuse(wire.CloseForbidden, "this integration has no access to this room")
-		}
-		reads, writes := false, false
-		for _, access := range integration.Access {
-			reads = reads || access == AccessRoomsRead
-			writes = writes || access == AccessRoomsWrite
-		}
-		if !reads && !writes {
-			return Grant{}, Refuse(wire.CloseForbidden, "this integration has no room access")
-		}
-		if g.SpaceExists != nil {
-			exists, err := g.SpaceExists(ctx, spaceID)
-			if err != nil {
-				return Grant{}, err
-			}
-			if !exists {
-				return Grant{}, Refuse(wire.CloseNotFound, "the Space does not exist")
-			}
-		}
-		if !writes {
-			grant.Role = RoleView
-		}
 	default:
 		return Grant{}, Refuse(wire.CloseUnauthorized, "the token is not recognized")
 	}

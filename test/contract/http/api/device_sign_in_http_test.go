@@ -15,8 +15,6 @@ import (
 	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	. "github.com/misty-org/misty-server/internal/platform/httpapi"
-	"github.com/misty-org/misty-server/internal/platform/security"
-	"github.com/misty-org/misty-server/internal/spaces"
 	"github.com/misty-org/misty-server/test/testkit"
 )
 
@@ -29,7 +27,6 @@ func deviceSignInServer(database *db.Database) *httptest.Server {
 	router.Post("/v1/auth/device/refuse", RefuseDeviceSignIn(database))
 	router.Get("/v1/auth/device/{deviceID}", WaitDeviceSignIn(database))
 	router.Post("/v1/auth/refresh", RefreshSession(database))
-	router.Post("/v1/auth/integration", ExchangeIntegrationToken(database))
 	router.Get("/v1/me/sessions", ListSessions(database))
 	return httptest.NewServer(router)
 }
@@ -232,66 +229,6 @@ func TestDeviceSignInRefusedEndsTheWait(t *testing.T) {
 	missing.Body.Close()
 	if missing.StatusCode != http.StatusNotFound {
 		t.Fatalf("unknown device request = %d", missing.StatusCode)
-	}
-}
-
-func TestIntegrationTokenExchangesForAnIntegrationAccessToken(t *testing.T) {
-	fixture := newBoundFixture(t)
-	server := deviceSignInServer(fixture.database)
-	defer server.Close()
-	ctx := context.Background()
-	space, err := fixture.database.TestingCreateSpace(ctx, fixture.userID, "Bots")
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, hash, err := spaces.NewIntegrationToken()
-	if err != nil {
-		t.Fatal(err)
-	}
-	created, err := fixture.database.CreateSpaceIntegration(ctx, fixture.userID, space.ID,
-		db.SpaceIntegrationInput{Name: "Deploy bot", Access: []string{"rooms.write"}, KeyPrefix: "app:board:"}, hash)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response := postJSON(t, server.URL+"/v1/auth/integration", "", `{"token":"`+token+`"}`, nil)
-	var exchanged struct {
-		AccessToken string            `json:"access_token"`
-		ExpiresIn   int               `json:"expires_in"`
-		Integration map[string]string `json:"integration"`
-	}
-	if err := json.NewDecoder(response.Body).Decode(&exchanged); err != nil || response.StatusCode != http.StatusOK {
-		t.Fatalf("exchange = %d, %v", response.StatusCode, err)
-	}
-	response.Body.Close()
-	if exchanged.ExpiresIn != 300 || exchanged.Integration["id"] != created.ID || exchanged.Integration["space_id"] != space.ID ||
-		exchanged.Integration["name"] != "Deploy bot" {
-		t.Fatalf("exchanged = %#v", exchanged)
-	}
-	signer, err := security.SessionSignerFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	claims, err := signer.VerifyIntegration(exchanged.AccessToken)
-	if err != nil || claims.Subject != created.ID || claims.SpaceID != space.ID || claims.KeyPrefix != "app:board:" {
-		t.Fatalf("claims = %#v, %v", claims, err)
-	}
-	request, err := http.NewRequest(http.MethodGet, server.URL+"/v1/me/sessions", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Header.Set("Authorization", "Bearer "+exchanged.AccessToken)
-	asPerson, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	asPerson.Body.Close()
-	if asPerson.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("an integration reached a person's endpoint: %d", asPerson.StatusCode)
-	}
-	bad := postJSON(t, server.URL+"/v1/auth/integration", "", `{"token":"misty_int_`+strings.Repeat("0", 43)+`"}`, nil)
-	bad.Body.Close()
-	if bad.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("an unknown token exchanged: %d", bad.StatusCode)
 	}
 }
 

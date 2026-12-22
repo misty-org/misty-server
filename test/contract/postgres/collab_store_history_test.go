@@ -89,7 +89,7 @@ func TestCollabHistoryDaysFollowTheSpacesLevel(t *testing.T) {
 	if days, err := store.HistoryDays(f.ctx, f.space.ID); err != nil || days != 7 {
 		t.Fatalf("history days at the base level = %d, %v", days, err)
 	}
-	if err := f.database.SetSpaceBoosts(f.ctx, f.space.ID, f.crew.ID, 2); err != nil {
+	if err := seedBoosts(f.database, f.ctx, f.space.ID, f.crew.ID, 2); err != nil {
 		t.Fatal(err)
 	}
 	if days, err := store.HistoryDays(f.ctx, f.space.ID); err != nil || days != 30 {

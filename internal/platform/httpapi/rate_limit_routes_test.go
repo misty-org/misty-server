@@ -16,7 +16,6 @@ func TestRateLimitRoutesFoldIntoOneKeyPerRoute(t *testing.T) {
 		{"/v1/auth/device", "/auth/device"},
 		{"/v1/me/sessions/ses_0123456789abcdef0123456789abcdef", "/me/sessions/{id}"},
 		{"/v1/me/sessions", "/me/sessions"},
-		{"/v1/spaces/space_abcdefabcdefabcdef/integrations/int_abcdefghijklmnopqrstuvwxyz/token", "/spaces/{spaceID}/integrations/{id}/token"},
 		{"/v1/spaces/space_abcdefabcdefabcdef/notes/note_abcdefabcdefabcdef/collaboration-ticket", "/spaces/{spaceID}/notes/{id}/collaboration-ticket"},
 		{"/v1/spaces/space_abcdefabcdefabcdef/invitations", "/spaces/{spaceID}/invitations"},
 	}

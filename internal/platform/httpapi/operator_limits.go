@@ -26,7 +26,7 @@ func (l *operatorLimits) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, &l.fields)
 }
 
-const knownLimitNames = "storage_bytes, devices, shared_spaces, space_members, spaces, upload_bytes, integrations_per_space, tasks_per_space, " +
+const knownLimitNames = "storage_bytes, devices, shared_spaces, space_members, spaces, upload_bytes, tasks_per_space, " +
 	"call_seconds and call_video_height"
 
 func (l operatorLimits) apply(base db.AccountLimits) (db.AccountLimits, error) {
@@ -34,10 +34,9 @@ func (l operatorLimits) apply(base db.AccountLimits) (db.AccountLimits, error) {
 		"storage_bytes": &base.StorageBytes, "devices": &base.Devices,
 		"shared_spaces": &base.SharedSpaces, "space_members": &base.SpaceMembers,
 		"spaces": &base.Spaces, "upload_bytes": &base.UploadBytes,
-		"integrations_per_space": &base.IntegrationsPerSpace,
-		"tasks_per_space":        &base.TasksPerSpace,
-		"call_seconds":           &base.CallSeconds,
-		"call_video_height":      &base.CallVideoHeight,
+		"tasks_per_space":   &base.TasksPerSpace,
+		"call_seconds":      &base.CallSeconds,
+		"call_video_height": &base.CallVideoHeight,
 	}
 	for name, raw := range l.fields {
 		if retiredLimits[name] {

@@ -207,21 +207,6 @@ func newWorld(t *testing.T) *testWorld {
 			}
 			return admit.PersonToken{UserID: user, SessionID: "ses_" + user}, nil
 		},
-		VerifyIntegration: func(token string) (admit.IntegrationToken, error) {
-			id, ok := strings.CutPrefix(token, "integration-")
-			if !ok {
-				return admit.IntegrationToken{}, admit.ErrUnauthorized
-			}
-			access := admit.AccessRoomsWrite
-			if id == "reader" {
-				access = admit.AccessRoomsRead
-			}
-			prefix := "bot:"
-			if id == "anykey" {
-				prefix = ""
-			}
-			return admit.IntegrationToken{ID: id, SpaceID: "sp_one", Access: []string{access}, KeyPrefix: prefix}, nil
-		},
 		Member: func(ctx context.Context, spaceID, userID string) (admit.Member, error) {
 			if w.hold != nil {
 				<-w.hold
@@ -234,12 +219,11 @@ func newWorld(t *testing.T) *testWorld {
 			}
 			return admit.Member{Name: userID}, nil
 		},
-		SpaceExists: func(ctx context.Context, spaceID string) (bool, error) { return spaceID == "sp_one", nil },
 		File: func(ctx context.Context, spaceID, fileID, userID string) (admit.FileAccess, error) {
 			if !w.members[userID] {
 				return admit.FileAccess{}, admit.ErrNotMember
 			}
-			return admit.FileAccess{Read: true, Write: true}, nil
+			return admit.FileAccess{Read: true, Write: fileID != "art_view"}, nil
 		},
 	}
 	w.rooms = New(Config{Store: w.store, Gate: gate, SelfURL: "https://self.example", PublicURL: "https://public.example",

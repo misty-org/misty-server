@@ -64,9 +64,6 @@ func TestRefusals(t *testing.T) {
 		{"nobody", "board", nil, wire.CloseUnauthorized},
 		{"person-eve", "board", nil, wire.CloseForbidden},
 		{"person-ana", "", nil, wire.CloseBadOpen},
-		{"integration-one", "board", nil, wire.CloseForbidden},
-		{"integration-anykey", "file:art_a", map[string]any{"file": "art_a"}, wire.CloseForbidden},
-		{"integration-anykey", "notes", map[string]any{"file": "art_a"}, wire.CloseForbidden},
 		{"person-ana", "file", map[string]any{"project": "prj_a"}, wire.CloseBadOpen},
 		{"person-ana", "mode", map[string]any{"mode": "invalid"}, wire.CloseBadOpen},
 		{"person-ana", "sealed", map[string]any{"file": "art_a", "project": "prj_a", "sealed": true}, wire.CloseBadOpen},
@@ -87,12 +84,6 @@ func TestRefusals(t *testing.T) {
 	same.text(t, "opened")
 	owner, _ := w.join(t, "file-owner", "person-ana", "file:art_b", map[string]any{"file": "art_b"})
 	owner.text(t, "opened")
-	later, _ := w.join(t, "file-later", "integration-anykey", "file:art_b", nil)
-	if code := later.waitClosed(t); code != wire.CloseForbidden {
-		t.Fatalf("an integration joined an open file room, closed with %d", code)
-	}
-	bot, _ := w.join(t, "bot-room", "integration-anykey", "bot:board", nil)
-	bot.text(t, "opened")
 }
 
 func TestAllSeatsTaken(t *testing.T) {
@@ -158,7 +149,7 @@ func TestEarlyFramesApplyAfterAdmission(t *testing.T) {
 
 func TestViewersAreToldOnceAndClientZeroIsRefused(t *testing.T) {
 	w := newWorld(t)
-	viewer, session := w.join(t, "viewer", "integration-reader", "bot:view", nil)
+	viewer, session := w.join(t, "viewer", "person-ana", "file:art_view", map[string]any{"file": "art_view"})
 	if opened := viewer.text(t, "opened"); opened["role"] != admit.RoleView {
 		t.Fatalf("role %v", opened["role"])
 	}
@@ -223,8 +214,6 @@ func TestControlClosesConnections(t *testing.T) {
 	removed.text(t, "opened")
 	signedOut, _ := w.join(t, "signed-out", "person-sam", "control", nil)
 	signedOut.text(t, "opened")
-	bot, _ := w.join(t, "bot", "integration-one", "bot:control", nil)
-	bot.text(t, "opened")
 	w.rooms.Control([]byte(`{"type":"member.removed","space_id":"sp_one","user_ids":["ana"]}`))
 	if code := removed.waitClosed(t); code != wire.CloseAccessChanged {
 		t.Fatalf("member removed closed with %d", code)
@@ -232,10 +221,6 @@ func TestControlClosesConnections(t *testing.T) {
 	w.rooms.Control([]byte(`{"kind":"collab.session_ended","session_id":"ses_sam"}`))
 	if code := signedOut.waitClosed(t); code != wire.CloseSignedOut {
 		t.Fatalf("session ended closed with %d", code)
-	}
-	w.rooms.Control([]byte(`{"kind":"collab.integration_changed","integration_id":"one"}`))
-	if code := bot.waitClosed(t); code != wire.CloseReauth {
-		t.Fatalf("integration changed closed with %d", code)
 	}
 	again, _ := w.join(t, "again", "person-sam", "control", nil)
 	again.text(t, "opened")

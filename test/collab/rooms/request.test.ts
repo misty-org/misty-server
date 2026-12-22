@@ -3,13 +3,12 @@ import * as Y from "yjs";
 import { saved, storedDoc, textIs } from "../harness/helpers.js";
 import { connect, direct, VIAS, type MistyClient } from "../harness/sdk.js";
 import { suite } from "../harness/suite.js";
-import { call } from "../harness/world.js";
 
 describe.each(VIAS)("one-shot reads and changes beside %s rooms", (via) => {
   const s = suite(via, "Requests");
 
-  const as = async (person = s.world.people.ada, token?: string) =>
-    direct({ via, url: s.instance.url, space: s.world.space, token: token ?? (await s.world.token(person)).token, person });
+  const as = async (person = s.world.people.ada) =>
+    direct({ via, url: s.instance.url, space: s.world.space, token: (await s.world.token(person)).token, person });
 
   test("a room that was never opened reads as nothing", async () => {
     const misty = await as();
@@ -69,24 +68,6 @@ describe.each(VIAS)("one-shot reads and changes beside %s rooms", (via) => {
     }
   });
 
-  test("a read-only integration reads a room but its change is refused", async () => {
-    const { ada } = s.world.people;
-    const key = s.key("integration");
-    const writer = await as(ada);
-    await writer.change(key, (doc) => doc.getText("content").insert(0, "for bots"));
-    writer.close();
-    const made = await call<{ id: string }>("/integrations", {
-      owner: ada.id, space: s.world.space, name: "Webhook", access: ["rooms.read"], key_prefix: "",
-    });
-    const token = (await call<{ token: string }>("/tokens/integration", { owner: ada.id, space: s.world.space, id: made.id })).token;
-    const bot = await as(ada, token);
-    try {
-      expect(await bot.read(key, { as: "json" })).toMatchObject({ content: "for bots" });
-      await expect(bot.change(key, (doc) => doc.getText("content").insert(0, "x"))).rejects.toMatchObject({ code: "permission_denied" });
-    } finally {
-      bot.close();
-    }
-  });
 
   test("someone outside the Space can neither read nor change its rooms", async () => {
     const { eve } = s.world.people;

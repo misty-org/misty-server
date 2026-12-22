@@ -57,16 +57,13 @@ func newHistoryWorld(t *testing.T, days int) *historyWorld {
 	w := &historyWorld{memory: &unreliable{store: &store{versions: map[string]history.Version{}, states: map[string][]byte{}}}, days: days}
 	gate := admit.Gate{
 		VerifyPerson: func(token string) (admit.PersonToken, error) {
-			if token != "person" {
+			if token != "person" && token != "reader" {
 				return admit.PersonToken{}, admit.ErrUnauthorized
 			}
-			return admit.PersonToken{UserID: "ana", SessionID: "s"}, nil
+			return admit.PersonToken{UserID: token, SessionID: "s"}, nil
 		},
-		VerifyIntegration: func(token string) (admit.IntegrationToken, error) {
-			if token != "reader" {
-				return admit.IntegrationToken{}, admit.ErrUnauthorized
-			}
-			return admit.IntegrationToken{ID: "bot", SpaceID: "sp", Access: []string{admit.AccessRoomsRead}}, nil
+		File: func(_ context.Context, _, _, user string) (admit.FileAccess, error) {
+			return admit.FileAccess{Read: true, Write: user != "reader"}, nil
 		},
 		Member: func(context.Context, string, string) (admit.Member, error) { return admit.Member{Name: "Ana"}, nil },
 	}
@@ -80,7 +77,12 @@ func (w *historyWorld) open(t *testing.T, token string) (*conn, *collab.Session)
 	t.Helper()
 	client := &conn{frames: make(chan wire.Frame, 1024)}
 	session := w.rooms.Open(client, admit.TokenCredential(token))
-	session.Receive(wire.TextFrame(map[string]any{"type": "open", "v": 1, "space": "sp", "key": "notes", "options": map[string]any{"history": true}}))
+	key, options := "notes", map[string]any{"history": true}
+	if token == "reader" {
+		key = "file:art_read"
+		options["file"] = "art_read"
+	}
+	session.Receive(wire.TextFrame(map[string]any{"type": "open", "v": 1, "space": "sp", "key": key, "options": options}))
 	select {
 	case <-session.Opened():
 	case <-time.After(5 * time.Second):

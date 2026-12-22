@@ -56,19 +56,6 @@ func TestTheSharedSpacesLimitStopsSharingAnotherSpace(t *testing.T) {
 	}
 }
 
-func TestTheIntegrationLimitStopsAnotherIntegration(t *testing.T) {
-	s := apitest.Start(t)
-	ana := s.Person("ana")
-	space := ana.Space("Harbor")
-	limit(t, s, ana, db.AccountLimits{IntegrationsPerSpace: count(1)})
-	newIntegration(ana, space, "First")
-	got := ana.Do(http.MethodPost, "/v1/spaces/"+space+"/integrations", map[string]any{"name": "Second", "access": []string{"rooms.read"}}).
-		Want(http.StatusConflict).Map()
-	if got["code"] != "space_integration_limit_reached" {
-		t.Fatalf("limit gave %v", got)
-	}
-}
-
 func TestAChatHoldsAtMostFiftyPins(t *testing.T) {
 	s := apitest.Start(t)
 	ana := s.Person("ana")

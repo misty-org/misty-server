@@ -78,14 +78,6 @@ func collabGate(database *db.Database, signer *security.SessionSigner, apiOrigin
 			}
 			return admit.PersonToken{UserID: claims.Subject, SessionID: claims.SessionID, JKT: claims.JKT()}, nil
 		},
-		VerifyIntegration: func(token string) (admit.IntegrationToken, error) {
-			claims, err := signer.VerifyIntegration(token)
-			if err != nil {
-				return admit.IntegrationToken{}, admit.ErrUnauthorized
-			}
-			return admit.IntegrationToken{ID: claims.Subject, SpaceID: claims.SpaceID, Access: claims.Access,
-				KeyPrefix: claims.KeyPrefix, Name: claims.Name}, nil
-		},
 		Member: func(ctx context.Context, spaceID, userID string) (admit.Member, error) {
 			member, err := database.CollabMember(ctx, spaceID, userID)
 			if err != nil {
@@ -97,7 +89,6 @@ func collabGate(database *db.Database, signer *security.SessionSigner, apiOrigin
 			}
 			return out, nil
 		},
-		SpaceExists: database.CollabSpaceExists,
 		File: func(ctx context.Context, spaceID, artifactID, userID string) (admit.FileAccess, error) {
 			read, write, err := database.CollabFileAccess(ctx, spaceID, artifactID, userID)
 			if err != nil {

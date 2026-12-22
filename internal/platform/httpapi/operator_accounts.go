@@ -88,7 +88,6 @@ func (o *OperatorAccounts) Mount(r chi.Router) {
 	r.Post("/accounts/{id}/setup-key", o.newSetupKey)
 	r.Get("/accounts/{id}/usage", o.usage)
 	r.Get("/spaces/{spaceID}", o.space)
-	r.Put("/spaces/{spaceID}/boosts/{id}", o.setSpaceBoosts)
 }
 
 func (o *OperatorAccounts) list(w http.ResponseWriter, r *http.Request) {

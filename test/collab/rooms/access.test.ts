@@ -112,51 +112,7 @@ describe("access rules", () => {
     await until(() => stays.room.connected, [stays.closes.source], 2_000, "the other session to stay");
   });
 
-  test("an integration whose name changes signs in again with a fresh token and comes back; one that is removed is signed out", async () => {
-    const { ada } = s.world.people;
-    const key = s.key("reauth");
-    const made = await call<{ id: string }>("/integrations", {
-      owner: ada.id, space: s.world.space, name: "Deploy bot", access: ["rooms.read", "rooms.write"], key_prefix: "",
-    });
-    const asked: boolean[] = [];
-    const token = async (options?: { fresh?: boolean }) => {
-      asked.push(options?.fresh === true);
-      return (await call<{ token: string }>("/tokens/integration", { owner: ada.id, space: s.world.space, id: made.id })).token;
-    };
-    const bot = await s.open(ada, key, { token, person: undefined });
-    await bot.room.synced;
-    expect(bot.room.latest?.identity).toMatchObject({ kind: "integration", id: made.id, name: "Deploy bot" });
-    await call("/integrations/rename", { owner: ada.id, space: s.world.space, id: made.id, name: "Release bot" });
-    const before = asked.length;
-    await closedWith(bot, CLOSE_CODES.reauth);
-    await until(() => bot.opens.items.length === 2, [bot.opens.source], 15_000, "the integration to come back");
-    expect(asked.slice(0, before)).not.toContain(true);
-    expect(asked.slice(before)).toContain(true);
-    expect(bot.room.latest?.identity.name).toBe("Release bot");
-    await call("/signals/integration", { owner: ada.id, space: s.world.space, id: made.id });
-    await closedWith(bot, CLOSE_CODES.signed_out);
-    expect(bot.room.lost?.code).toBe("permission_denied");
-  });
 
-  test("a read-only integration sees the room but its edits are dropped with read_only", async () => {
-    const { ada } = s.world.people;
-    const key = s.key("read-only");
-    const editor = await s.open(ada, key);
-    await editor.room.synced;
-    editor.doc.getText("content").insert(0, "visible");
-    const made = await call<{ id: string }>("/integrations", {
-      owner: ada.id, space: s.world.space, name: "Reader", access: ["rooms.read"], key_prefix: "",
-    });
-    const token = (await call<{ token: string }>("/tokens/integration", { owner: ada.id, space: s.world.space, id: made.id })).token;
-    const reader = await s.open(ada, key, { token, person: undefined });
-    await reader.room.synced;
-    await textIs(reader, "content", "visible");
-    expect(reader.room.latest?.role).toBe("view");
-    reader.doc.getText("content").insert(0, "nope ");
-    await until(() => reader.problems.some((problem) => problem.code === "read_only"), [reader.problems.source], 5_000, "read_only");
-    await pause(300);
-    expect(editor.doc.getText("content").toString()).toBe("visible");
-  });
 
   test("a file room over an artifact opens for the Space's members, who edit it as one document", async () => {
     const { ada, ben } = s.world.people;

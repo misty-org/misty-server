@@ -160,9 +160,6 @@ func TestReadingARoomNobodyHoldsLoadsItsSavedDocument(t *testing.T) {
 func TestOnlyAnEditorChangesARoomAndOnlyWithinTheFrameLimit(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	if err := w.rooms.Change(ctx, admit.TokenCredential("integration-reader"), "sp_one", "bot:view", textUpdate(t, "x"), nil); admit.CodeOf(err) != wire.CloseForbidden {
-		t.Fatalf("a viewer changed a room: %v", err)
-	}
 	if err := w.rooms.Change(ctx, admit.TokenCredential("person-ana"), "sp_one", "file", textUpdate(t, "x"), []byte(`{"project":"prj_a"}`)); admit.CodeOf(err) != wire.CloseBadOpen {
 		t.Fatalf("an invalid project room was changed: %v", err)
 	}
@@ -177,9 +174,6 @@ func TestOnlyAnEditorChangesARoomAndOnlyWithinTheFrameLimit(t *testing.T) {
 func TestIdentifyNamesOnlyAKnownToken(t *testing.T) {
 	w := newWorld(t)
 	if who, err := w.rooms.Identify(admit.TokenCredential("person-ana")); err != nil || who != "person:ana" {
-		t.Fatalf("identify %q %v", who, err)
-	}
-	if who, err := w.rooms.Identify(admit.TokenCredential("integration-one")); err != nil || who != "integration:one" {
 		t.Fatalf("identify %q %v", who, err)
 	}
 	if _, err := w.rooms.Identify(admit.TokenCredential("forged")); admit.CodeOf(err) != wire.CloseUnauthorized {

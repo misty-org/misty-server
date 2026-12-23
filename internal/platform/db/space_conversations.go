@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/misty-org/misty-server/internal/wordfilter"
 )
 
 type SpaceActorRef struct {
@@ -46,6 +48,9 @@ func normalizeConversationTitle(title string) (string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" || utf8.RuneCountInString(title) > 80 {
 		return "", ErrSpaceInvalid
+	}
+	if !wordfilter.Allows(title) {
+		return "", ErrContentNotAllowed
 	}
 	return title, nil
 }

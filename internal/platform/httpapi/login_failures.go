@@ -31,11 +31,19 @@ func failureKey(kind, value string) string {
 }
 
 func passwordFailureCaps(r *http.Request, email string) []db.LoginFailureCap {
+	return addressFailureCaps(r, "password", email)
+}
+
+func addressFailureCaps(r *http.Request, kind, email string) []db.LoginFailureCap {
 	address := accounts.NormalizeEmail(email)
 	return []db.LoginFailureCap{
-		{Key: failureKey("password-from", address+"\n"+ClientIPFromRequest(r)), Limit: loginFailureLimit},
-		{Key: failureKey("password", address), Limit: loginFailureAccountLimit},
+		{Key: failureKey(kind+"-from", address+"\n"+ClientIPFromRequest(r)), Limit: loginFailureLimit},
+		{Key: failureKey(kind, address), Limit: loginFailureAccountLimit},
 	}
+}
+
+func passwordResetTokenCaps(r *http.Request) []db.LoginFailureCap {
+	return []db.LoginFailureCap{{Key: failureKey("password-reset-token", ClientIPFromRequest(r)), Limit: loginFailureLimit}}
 }
 
 func setupKeyFailureCaps(r *http.Request) []db.LoginFailureCap {

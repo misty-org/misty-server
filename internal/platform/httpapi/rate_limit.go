@@ -65,6 +65,8 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"POST /me/second-factor/confirm":            {Limit: 10, Window: time.Minute},
 			"POST /auth/confirm-email":                  {Limit: 20, Window: time.Minute},
 			"POST /auth/confirm-email/sign-in":          {Limit: 20, Window: time.Minute},
+			"POST /auth/forgot-password":                {Limit: 10, Window: time.Minute},
+			"POST /auth/reset-password":                 {Limit: 20, Window: time.Minute},
 			"POST /setup-keys/redeem":                   {Limit: 20, Window: time.Minute},
 			"GET /operator/v1/accounts":                 {Limit: 600, Window: time.Minute},
 			"POST /operator/v1/accounts":                {Limit: 600, Window: time.Minute},
@@ -89,6 +91,7 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"POST /me/export":                           {Limit: 3, Window: time.Hour},
 			"POST /me/deletion":                         {Limit: 3, Window: time.Hour},
 			"POST /spaces/{spaceID}/invitations":        {Limit: 10, Window: time.Minute},
+			"POST /spaces/{spaceID}/reports":            {Limit: 10, Window: time.Minute},
 		},
 		Limiters: make(map[string]*SlidingWindowLimiter),
 	}

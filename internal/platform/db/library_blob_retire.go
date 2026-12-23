@@ -35,6 +35,7 @@ func retireLibraryBlobsIfUnusedTx(ctx context.Context, tx *sql.Tx, blobIDs []str
 			WHERE b.id=$1 AND b.lifecycle_state='ready'
 			AND NOT EXISTS(SELECT 1 FROM library_files f WHERE f.blob_id=b.id AND f.lifecycle_state NOT IN ('purging','deleted'))
 			AND NOT EXISTS(SELECT 1 FROM space_artifact_versions av WHERE av.blob_key=b.r2_object_key)
+			AND NOT EXISTS(SELECT 1 FROM space_report_files rf WHERE rf.blob_id=b.id)
 			RETURNING b.r2_object_key`, blobID).Scan(&key)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue

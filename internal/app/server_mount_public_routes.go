@@ -22,6 +22,8 @@ func (s *Server) mountPublicAuthRoutes(prefix string, deps *mountDeps) {
 	s.Router.Post(prefix+"/setup-keys/redeem", deps.redeemSetupKey)
 	s.Router.Post(prefix+"/auth/confirm-email", api.ConfirmEmail(s.Database))
 	s.Router.Post(prefix+"/auth/confirm-email/sign-in", api.ConfirmEmailSignIn(s.Database))
+	s.Router.Post(prefix+"/auth/forgot-password", api.ForgotPassword(s.Database))
+	s.Router.Post(prefix+"/auth/reset-password", api.ResetForgottenPassword(s.Database))
 	s.Router.Get(prefix+"/auth/google", deps.googleSignIn.Available())
 	s.Router.Post(prefix+"/auth/google", deps.googleSignIn.Begin())
 	s.Router.Get(prefix+"/auth/google/start", deps.googleSignIn.Start())
@@ -84,6 +86,7 @@ func (s *Server) mountOperatorRoutes() {
 	s.Router.Route("/operator/v1", func(r chi.Router) {
 		r.Use(api.RequireOperator(token))
 		operator.Mount(r)
+		api.NewOperatorReports(s.Database, s.Library).Mount(r)
 		r.Post("/accounts/{id}/export", s.Spaces.OperatorAccountExport())
 	})
 }

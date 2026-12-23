@@ -1,6 +1,7 @@
 package email
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,26 @@ func TestConfirmEmailCarriesItsLink(t *testing.T) {
 	}
 	if _, ok := messageFor(db.OutgoingEmail{ID: "1", Kind: db.EmailConfirm, Recipient: "a@example.com"}); ok {
 		t.Fatal("an email with no link went out")
+	}
+}
+
+func TestPasswordResetEmailsSayWhatToDo(t *testing.T) {
+	link := "https://mistysys.com/reset-password#server=api.mistysys.com&token=abc"
+	message, ok := messageFor(db.OutgoingEmail{ID: "1", Kind: db.EmailPasswordReset, Recipient: "a@example.com", Link: link})
+	if !ok || message.Subject != "Reset your Misty password" || !strings.Contains(message.HTML, "token=abc") {
+		t.Fatalf("reset email = %+v, %v", message, ok)
+	}
+	for _, want := range []string{link, "expires in " + strconv.Itoa(int(db.PasswordResetTTL.Minutes())) + " minutes", "signs you out everywhere", "your password stays the same"} {
+		if !strings.Contains(message.Text, want) {
+			t.Fatalf("reset email lacks %q:\n%s", want, message.Text)
+		}
+	}
+	if _, ok := messageFor(db.OutgoingEmail{ID: "1", Kind: db.EmailPasswordReset, Recipient: "a@example.com"}); ok {
+		t.Fatal("a reset email with no link went out")
+	}
+	message, ok = messageFor(db.OutgoingEmail{ID: "1", Kind: db.EmailPasswordResetGoogle, Recipient: "a@example.com"})
+	if !ok || !strings.Contains(message.Text, "Continue with Google") || strings.Contains(message.HTML, "<a href") {
+		t.Fatalf("Google email = %+v, %v", message, ok)
 	}
 }
 

@@ -19,6 +19,8 @@ func TestCookieCSRFProtection(t *testing.T) {
 		{"Google completion untrusted origin", "/v1/auth/google/complete", "https://evil.test", "1", false, false, 403},
 		{"Google native completion", "/v1/auth/google/complete", "", "1", false, false, 204},
 		{"login untrusted origin", "/v1/login", "https://evil.test", "1", false, false, 403},
+		{"forgotten password missing header", "/v1/auth/forgot-password", "https://misty.test", "", false, false, 403},
+		{"password reset form", "/v1/auth/reset-password", "https://mistysys.com", "", true, false, 204},
 		{"cookie missing header", "/v1/spaces", "https://misty.test", "", true, false, 403},
 		{"cookie trusted origin", "/v1/spaces", "https://misty.test", "1", true, false, 204},
 		{"native explicit header", "/v1/login", "", "1", false, false, 204},

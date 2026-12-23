@@ -36,6 +36,7 @@ func spaceRoutes(space string) []route {
 		{http.MethodPut, sp + "/messages/msg_x/reactions/x"}, {http.MethodPut, sp + "/messages/msg_x/pin"},
 		{http.MethodGet, sp + "/pins"}, {http.MethodPost, sp + "/read"},
 		{http.MethodGet, sp + "/threads"}, {http.MethodGet, sp + "/messages/msg_x/replies"}, {http.MethodPost, sp + "/messages/msg_x/thread/read"},
+		{http.MethodPost, sp + "/reports"}, {http.MethodGet, sp + "/reports"}, {http.MethodPatch, sp + "/reports/report_x"},
 		{http.MethodGet, sp + "/avatar"}, {http.MethodPut, sp + "/avatar"}, {http.MethodPut, sp + "/avatar/decoration"},
 		{http.MethodGet, "/v1/me/space-people"}, {http.MethodGet, "/v1/search?q=x"},
 		{http.MethodPost, "/v1/space-invitations/some-token"},

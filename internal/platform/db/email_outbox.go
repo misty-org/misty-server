@@ -18,6 +18,9 @@ const (
 	EmailNewSignIn       = "new_sign_in"
 	EmailSessionRevoked  = "session_revoked"
 
+	EmailPasswordReset       = "password_reset"
+	EmailPasswordResetGoogle = "password_reset_google"
+
 	emailWarnBefore = 3 * 24 * time.Hour
 	emailLease      = 5 * time.Minute
 )
@@ -36,6 +39,9 @@ type EmailDetail struct {
 	Name     string `json:"name"`
 	Platform string `json:"platform"`
 	At       string `json:"at"`
+
+	OpenReports    int `json:"open_reports,omitempty"`
+	PrivateReports int `json:"private_reports,omitempty"`
 }
 
 func queueKeyEmailTx(ctx context.Context, tx *sql.Tx, userID string, email KeyEmail) error {
@@ -100,13 +106,18 @@ func (db *Database) ClaimDueEmails(ctx context.Context, limit int) ([]OutgoingEm
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE email_outbox SET state='cancelled',cancel_reason='expired',setup_key=NULL,link=NULL,updated_at=now()
 			WHERE state='pending' AND ((kind IN ('setup','sign_in','invitation') AND created_at<now()-interval '7 days')
-				OR (kind IN ('confirm_email','new_sign_in','session_revoked') AND created_at<now()-interval '1 day') OR delete_at<=now())`); err != nil {
+				OR (kind IN ('confirm_email','new_sign_in','session_revoked') AND created_at<now()-interval '1 day')
+				OR (kind IN ('password_reset','password_reset_google') AND created_at<now()-$1*interval '1 second') OR delete_at<=now())`,
+			PasswordResetTTL.Seconds()); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE email_outbox w SET state='cancelled',cancel_reason='notice_late',updated_at=now()
 			FROM email_outbox n WHERE w.kind='deletion_warning' AND w.state='pending' AND n.kind='closed'
 			AND n.user_id=w.user_id AND n.delete_at=w.delete_at
 			AND (n.state='cancelled' OR (n.state='sent' AND n.sent_at>=w.delete_at-$1*interval '1 second'))`, emailWarnBefore.Seconds()); err != nil {
+			return err
+		}
+		if err := queueReportsEmailTx(ctx, tx); err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `UPDATE email_outbox SET send_after=now()+$1*interval '1 second',updated_at=now()

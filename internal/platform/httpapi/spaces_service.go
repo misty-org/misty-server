@@ -108,6 +108,8 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
 	case errors.Is(err, db.ErrSpaceInviteExpired):
 		writeJSON(w, http.StatusGone, map[string]string{"code": "invite_expired"})
+	case errors.Is(err, db.ErrContentNotAllowed):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": "content_not_allowed"})
 	case errors.Is(err, db.ErrSpaceInvalid), errors.Is(err, db.ErrLibraryInvalid):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
 	case errors.Is(err, context.Canceled):

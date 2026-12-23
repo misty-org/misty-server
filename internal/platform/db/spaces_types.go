@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/misty-org/misty-server/internal/avatars"
+	"github.com/misty-org/misty-server/internal/wordfilter"
 )
 
 const (
@@ -29,6 +30,7 @@ var (
 	ErrSpaceInviteeNotFound = errors.New("no misty account found for invitee email")
 	ErrSpaceInviteExpired   = errors.New("space invitation expired")
 	ErrSpaceInvalid         = errors.New("invalid space data")
+	ErrContentNotAllowed    = errors.New("content not allowed")
 	ErrUserNotFound         = errors.New("user not found")
 )
 
@@ -157,6 +159,9 @@ func normalizeSpaceName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if len([]rune(name)) < 1 || len([]rune(name)) > maxSpaceNameRunes {
 		return "", ErrSpaceInvalid
+	}
+	if !wordfilter.Allows(name) {
+		return "", ErrContentNotAllowed
 	}
 	return name, nil
 }

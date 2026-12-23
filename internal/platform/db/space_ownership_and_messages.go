@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/misty-org/misty-server/internal/wordfilter"
 )
 
 func (db *Database) TransferSpaceOwnership(ctx context.Context, ownerID, spaceID, memberID string) error {
@@ -95,6 +97,21 @@ func validateMessageWithReferences(content []MessageSpan, referenceCount int) er
 	}
 	if chars > MaxMessageChars || chars < 1 && referenceCount == 0 {
 		return ErrSpaceInvalid
+	}
+	return requireAllowedWords(content)
+}
+
+func requireAllowedWords(content []MessageSpan) error {
+	var whole strings.Builder
+	for _, span := range content {
+		text := span.Text + span.Label
+		if !wordfilter.Allows(text) {
+			return ErrContentNotAllowed
+		}
+		whole.WriteString(text)
+	}
+	if !wordfilter.Allows(whole.String()) {
+		return ErrContentNotAllowed
 	}
 	return nil
 }

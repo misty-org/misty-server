@@ -31,6 +31,8 @@ func TestReadOnlyRequestsAreReadsTheListedPostsAndThePassword(t *testing.T) {
 		{http.MethodPut, "/v1/me/password", true},
 		{http.MethodPut, "/v1/me/settings", false},
 		{http.MethodPost, "/v1/auth/forgot", false},
+		{http.MethodPost, "/v1/auth/forgot-password", true},
+		{http.MethodPost, "/v1/auth/reset-password", true},
 		{http.MethodDelete, "/v1/spaces/s1/messages/m1", false},
 	} {
 		if got := readOnlyRequest(httptest.NewRequest(tc.method, tc.path, nil)); got != tc.allowed {

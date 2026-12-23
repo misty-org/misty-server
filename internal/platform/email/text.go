@@ -32,11 +32,23 @@ func messageFor(row db.OutgoingEmail) (Message, bool) {
 			return m, false
 		}
 		m.Subject, m.Text, m.HTML = confirmEmail(row.Link)
+	case db.EmailPasswordReset:
+		if row.Link == "" {
+			return m, false
+		}
+		m.Subject, m.Text, m.HTML = passwordResetEmail(row.Link)
+	case db.EmailPasswordResetGoogle:
+		m.Subject, m.Text, m.HTML = passwordResetGoogleEmail()
 	case db.EmailNewSignIn, db.EmailSessionRevoked:
 		if row.Link == "" {
 			return m, false
 		}
 		m.Subject, m.Text, m.HTML = securityEmail(row.Kind == db.EmailSessionRevoked, row.Detail, row.Link)
+	case db.EmailNewReports:
+		if row.Detail.OpenReports < 1 {
+			return m, false
+		}
+		m.Subject, m.Text, m.HTML = newReportsEmail(row.Detail)
 	default:
 		return m, false
 	}
@@ -131,6 +143,27 @@ func confirmEmail(link string) (subject, text, htmlBody string) {
 		`<p style="margin:0 0 16px;word-break:break-all;color:#555">` + html.EscapeString(link) + `</p>` +
 		paragraph(closing) + htmlEnd
 	return subject, text, htmlBody
+}
+
+func passwordResetEmail(link string) (subject, text, htmlBody string) {
+	subject = "Reset your Misty password"
+	opening := "Someone asked to reset the password of your Misty account. To choose a new one, open this link:"
+	closing := "The link works once and expires in 30 minutes. A new password signs you out everywhere. If you didn't ask for this, ignore this email; your password stays the same."
+	text = strings.Join([]string{opening, link, closing}, "\n\n") + "\n"
+	htmlBody = htmlStart + paragraph(opening) +
+		`<p style="margin:0 0 16px"><a href="` + html.EscapeString(link) + `" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;text-decoration:none;border-radius:6px">Choose a new password</a></p>` +
+		`<p style="margin:0 0 16px;word-break:break-all;color:#555">` + html.EscapeString(link) + `</p>` +
+		paragraph(closing) + htmlEnd
+	return subject, text, htmlBody
+}
+
+func passwordResetGoogleEmail() (subject, text, htmlBody string) {
+	subject = "Sign in to Misty with Google"
+	opening := "Someone asked to reset the password of your Misty account. It has no password, because you sign in with Google."
+	advice := "To sign in, choose Continue with Google in Misty."
+	closing := "If you didn't ask for this, ignore this email; nothing has changed."
+	text = strings.Join([]string{opening, advice, closing}, "\n\n") + "\n"
+	return subject, text, htmlStart + paragraph(opening) + paragraph(advice) + paragraph(closing) + htmlEnd
 }
 
 var platformNames = map[string]string{"macos": "Mac", "windows": "Windows", "linux": "Linux", "ios": "iPhone or iPad",

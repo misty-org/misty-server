@@ -7,10 +7,19 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/misty-org/misty-server/internal/wordfilter"
 )
 
 var ErrInvalidUsername = errors.New("username must be 3-30 lowercase letters, numbers, or underscores")
 var ErrInvalidPassword = errors.New("password must be at least 8 characters and at most 72 bytes, with a lowercase letter and a special character")
+
+// refusedUsername is an ErrInvalidUsername with its own message.
+type refusedUsername struct{}
+
+func (refusedUsername) Error() string { return "that username is not allowed" }
+
+func (refusedUsername) Is(target error) bool { return target == ErrInvalidUsername }
 
 func ValidateNewPassword(password string) error {
 	if utf8.RuneCountInString(password) < 8 || len(password) > 72 {
@@ -43,6 +52,9 @@ func NormalizeUsername(username string) (string, error) {
 			return "", ErrInvalidUsername
 		}
 	}
+	if !wordfilter.Allows(username) {
+		return "", refusedUsername{}
+	}
 	return username, nil
 }
 
@@ -64,7 +76,7 @@ func DefaultUsernameForEmail(email string) string {
 		}
 	}
 	result := strings.Trim(username.String(), "_")
-	if len(result) < 3 {
+	if len(result) < 3 || !wordfilter.Allows(result) {
 		return "user_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
 	}
 	return result

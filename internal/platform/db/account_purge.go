@@ -83,6 +83,9 @@ func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
 			return err
 		}
 	}
+	if err := purgeAccountReportsTx(ctx, tx, userID); err != nil {
+		return err
+	}
 	for _, target := range accountPurgeTables {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+target.Table+` WHERE `+target.Column+`=$1`, userID); err != nil {
 			return err

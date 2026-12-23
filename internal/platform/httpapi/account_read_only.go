@@ -9,7 +9,7 @@ import (
 
 var readOnlyPosts = []*regexp.Regexp{
 	regexp.MustCompile(`^/(login|register|logout|setup-keys/redeem)$`),
-	regexp.MustCompile(`^/auth/(refresh|google|google/complete|confirm-email|confirm-email/sign-in|web-handoff)$`),
+	regexp.MustCompile(`^/auth/(refresh|google|google/complete|confirm-email|confirm-email/sign-in|forgot-password|reset-password|web-handoff)$`),
 	regexp.MustCompile(`^/me/(export|deletion|account-proof|web-handoff)$`),
 	regexp.MustCompile(`^/realtime/tickets?$`),
 	regexp.MustCompile(`^/spaces/[^/]+/(conversations/[^/]+/)?read$`),

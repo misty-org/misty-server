@@ -52,7 +52,8 @@ func routeProblem(path string) string {
 	normalized = "/" + strings.TrimLeft(normalized, "/")
 	// /me/agent-sessions is typed owner-scoped session sync metadata (no server-side model execution).
 	// /me/memory and /me/memory/{memoryID} are encrypted personal vault memory index endpoints (no plaintext or model execution).
-	if normalized == "/me/agent-sessions" || normalized == "/me/agent-sessions/{sessionID}" || normalized == "/me/memory" || normalized == "/me/memory/{memoryID}" {
+	// /me/agent-sessions/{sessionID}/turns holds the owner's finished and running turns, written by the computer that ran them.
+	if normalized == "/me/agent-sessions/{sessionID}/turns" || normalized == "/me/agent-sessions" || normalized == "/me/agent-sessions/{sessionID}" || normalized == "/me/memory" || normalized == "/me/memory/{memoryID}" {
 		return ""
 	}
 	for _, prefix := range removedRoutePrefixes {

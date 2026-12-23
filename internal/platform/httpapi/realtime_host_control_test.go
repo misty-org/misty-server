@@ -222,10 +222,11 @@ func TestARequestIsCheckedBeforeItLeavesTheServer(t *testing.T) {
 			w.send(t, w.phone, id, hostTestLaptop, "status.get", `{}`, w.key.proof(t, id, hostTestLaptop, "status.get", []byte(`{}`), time.Now().Add(-2*time.Minute)))
 			return id
 		}, "invalid_proof"},
-		{"an op the server doesn't relay", func() string { return w.request(t, w.phone, "files.delete", `{}`) }, "op_not_allowed"},
+		{"an op the server doesn't relay", func() string { return w.request(t, w.phone, "shell.run", `{}`) }, "op_not_allowed"},
+		{"a file op with a wrong name", func() string { return w.request(t, w.phone, "files.Delete", `{}`) }, "op_not_allowed"},
 		{"args that aren't an object", func() string { return w.request(t, w.phone, "status.get", `[1]`) }, "invalid"},
 		{"args too long", func() string {
-			return w.request(t, w.phone, "terminal.input", `{"text":"`+strings.Repeat("a", 7<<10)+`"}`)
+			return w.request(t, w.phone, "terminal.input", `{"text":"`+strings.Repeat("a", hostArgsLimit)+`"}`)
 		}, "invalid"},
 		{"a computer of another account", func() string {
 			id := hostTestID("req")
@@ -399,6 +400,16 @@ func TestAnAnswerTooLargeToRelayIsRefusedNotLost(t *testing.T) {
 	w.answer(map[string]any{"request_id": requestID, "ok": true, "result": strings.Repeat("y", db.HostControlLimit)})
 	if got := hostTestRefusal(t, w.phone, requestID); got != "too_large" {
 		t.Fatalf("an oversized answer arrived as %q", got)
+	}
+}
+
+func TestALongRequestReachesAnotherServerWhole(t *testing.T) {
+	w := newHostTestWorld(t)
+	text := strings.Repeat("é", 5<<10)
+	w.request(t, w.phone, "terminal.input", `{"text":"`+text+`"}`)
+	got := hostTestFrame(t, w.host)
+	if args, _ := got["args"].(map[string]any); args["text"] != text {
+		t.Fatalf("a long request arrived as %v", got["type"])
 	}
 }
 

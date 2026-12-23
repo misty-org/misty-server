@@ -70,10 +70,6 @@ func EnqueuePushTx(ctx context.Context, tx *sql.Tx, userID, exceptSessionHash st
 			SELECT t.id FROM session_push_targets t JOIN sessions s ON s.token_hash=t.session_hash
 			WHERE t.user_id=$1 AND s.user_id=$1 AND t.session_hash<>$2 AND t.kind=ANY($3)
 				AND s.expires_at>now() AND s.last_used_at>now()-make_interval(secs => $7)
-				AND ($5 NOT IN ('direct','mention') OR NOT EXISTS (
-					SELECT 1 FROM session_push_filters f WHERE f.session_hash=t.session_hash AND
-					(f.spaces='off' OR ($6::jsonb->>'space')=ANY(f.muted)
-					OR (($6::jsonb->>'space')||'/'||($6::jsonb->>'channel'))=ANY(f.muted))))
 		), replaced AS (
 			DELETE FROM push_outbox o USING targets WHERE o.target_id=targets.id AND o.collapse=$4
 				AND (o.lease_until IS NULL OR o.lease_until<now())
@@ -98,7 +94,9 @@ func (db *Database) ClaimDuePushes(ctx context.Context, limit int) ([]DuePush, e
 					AND s.last_used_at>now()-make_interval(secs => $2)
 					AND (COALESCE(o.body->>'channel','') IN ('','everyone')
 						OR misty_can_read_space_conversation(o.body->>'channel', t.user_id))
-					AND (o.code NOT IN ('direct','mention') OR NOT EXISTS (
+					AND (o.code<>'agents' OR NOT EXISTS (
+						SELECT FROM session_push_filters f WHERE f.session_hash=t.session_hash AND f.agents='off'))
+					AND (o.code<>'chat' OR NOT EXISTS (
 						SELECT FROM session_push_filters f WHERE f.session_hash=t.session_hash AND
 						(f.spaces='off' OR (o.body->>'space')=ANY(f.muted)
 						OR ((o.body->>'space')||'/'||(o.body->>'channel'))=ANY(f.muted)))))`,

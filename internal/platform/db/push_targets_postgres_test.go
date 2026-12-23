@@ -143,11 +143,11 @@ func TestNoticesQueueForEachTargetAndTheLatestWins(t *testing.T) {
 	ctx := context.Background()
 	f.register(t)
 	for range 2 {
-		if n, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Mention)); err != nil || n != 2 {
+		if n, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Chat)); err != nil || n != 2 {
 			t.Fatalf("a mention queued %d: %v", n, err)
 		}
 	}
-	if n := f.count(t, `SELECT count(*) FROM push_outbox WHERE code='mention'`); n != 2 {
+	if n := f.count(t, `SELECT count(*) FROM push_outbox WHERE code='chat'`); n != 2 {
 		t.Fatalf("a newer mention did not replace the unsent one: %d", n)
 	}
 	security := notice(t, push.NewSignIn)
@@ -168,7 +168,7 @@ func TestNoticesQueueForEachTargetAndTheLatestWins(t *testing.T) {
 			t.Fatalf("stored body %s: %v", row.Body, err)
 		}
 	}
-	if kinds["apns:mention"].Token != appleToken || kinds["webpush:security.new_sign_in"].Endpoint != webEndpoint ||
+	if kinds["apns:chat"].Token != appleToken || kinds["webpush:security.new_sign_in"].Endpoint != webEndpoint ||
 		kinds["webpush:security.new_sign_in"].P256DH != webP256DH {
 		t.Fatalf("claimed %v", kinds)
 	}
@@ -210,7 +210,7 @@ func TestAnEndedSessionTakesItsTargetsFilterAndPushesWithIt(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Mention)); err != nil {
+	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Chat)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.database.DeleteSession(f.iphone); err != nil {
@@ -239,7 +239,7 @@ func TestPushesExpireAndSkipChannelsThePersonCannotRead(t *testing.T) {
 	f := newPushFixture(t)
 	ctx := context.Background()
 	f.register(t)
-	mention, err := push.New(push.Mention, push.Fields{Space: "spc_1", Channel: "chn_gone", Who: "Ana"})
+	mention, err := push.New(push.Chat, push.Fields{Space: "spc_1", Channel: "chn_gone", Who: "Ana"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestThePushQueueWakesItsWorker(t *testing.T) {
 	if _, pending, err := f.database.NextWorkerDelay(ctx, "push"); err != nil || pending {
 		t.Fatalf("an empty outbox is pending: %v", err)
 	}
-	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Mention)); err != nil {
+	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Chat)); err != nil {
 		t.Fatal(err)
 	}
 	workerWake(t, wake)

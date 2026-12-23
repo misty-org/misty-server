@@ -15,6 +15,8 @@ func writeOwnerSyncError(w http.ResponseWriter, err error, current any) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
 	case errors.Is(err, db.ErrOwnerSyncNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
+	case errors.Is(err, db.ErrOwnerSyncFull):
+		writeJSON(w, http.StatusInsufficientStorage, map[string]string{"code": "conversations_full"})
 	case errors.Is(err, db.ErrOwnerSyncConflict):
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error":   "conflict",

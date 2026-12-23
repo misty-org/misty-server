@@ -42,6 +42,10 @@ type Store interface {
 	PushSent(ctx context.Context, id int64) error
 	PushRetry(ctx context.Context, id int64, after time.Duration) error
 	RemovePushTarget(ctx context.Context, targetID string) error
+	ChatPushDigest(ctx context.Context, targetID, collapse, spaceID, conversationID string) (db.ChatPushDigest, error)
+	AgentsPushDigest(ctx context.Context, targetID string) (db.AgentsPushDigest, error)
+	PushBadge(ctx context.Context, targetID, joining string) (int, error)
+	PushShown(ctx context.Context, targetID, collapse string) error
 }
 
 func (s Senders) senderFor(kind string) Sender {
@@ -98,11 +102,23 @@ func deliverOne(ctx context.Context, store Store, senders Senders, push db.DuePu
 	if sender == nil {
 		return store.PushSent(ctx, push.ID)
 	}
+	notice, worthIt, err := tell(ctx, store, push.TargetID, notice)
+	if err != nil {
+		return err
+	}
+	if !worthIt {
+		return store.PushSent(ctx, push.ID)
+	}
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 	outcome := sender.Send(sendCtx, push, notice)
 	cancel()
 	switch outcome.Kind {
 	case Sent:
+		if notice.batched() {
+			if err := store.PushShown(ctx, push.TargetID, notice.PushCollapse()); err != nil {
+				log.Printf("push target %s: remember the notice: %v", push.TargetID, err)
+			}
+		}
 		return store.PushSent(ctx, push.ID)
 	case Gone:
 		log.Printf("push target %s is gone (%s); removed", push.TargetID, outcome.Reason)

@@ -18,6 +18,8 @@ const (
 	hostRouteClose       = "close"
 	hostRoutePresence    = "presence"
 	hostRouteMain        = "main"
+	hostRouteQueue       = "queue"
+	hostRoutePart        = "part"
 )
 
 func broadcastHostRoute(kind string) bool {
@@ -34,14 +36,18 @@ type hostRoute struct {
 	Online        *bool           `json:"on,omitempty"`
 	RemoteControl *bool           `json:"rc,omitempty"`
 	Frame         json.RawMessage `json:"f,omitempty"`
+	Part          int             `json:"p,omitempty"`
+	Of            int             `json:"n,omitempty"`
+	Bytes         []byte          `json:"b,omitempty"`
 }
 
 func (s *RealtimeService) routeHost(route hostRoute) error {
-	payload, err := json.Marshal(route)
+	payload, err := relayJSON(route)
 	if err != nil {
 		return err
 	}
-	if len(payload) > db.HostControlLimit {
+	long := len(payload) > db.HostControlLimit
+	if long && (route.Kind != hostRouteAsk || len(payload) > hostPartBytes*hostPartsMost) {
 		return db.ErrHostControlTooLarge
 	}
 	local := !broadcastHostRoute(route.Kind) && db.ConnectionInstance(route.To) == s.instanceID
@@ -51,6 +57,9 @@ func (s *RealtimeService) routeHost(route hostRoute) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if long {
+		return s.routeInParts(ctx, route, payload)
+	}
 	return s.hosts.notify(ctx, payload)
 }
 
@@ -61,6 +70,13 @@ func (s *RealtimeService) receiveHostNotification(payload []byte) {
 	}
 	if !broadcastHostRoute(route.Kind) && db.ConnectionInstance(route.To) != s.instanceID {
 		return
+	}
+	if route.Kind == hostRoutePart {
+		whole, ok := s.hosts.join(route)
+		if !ok {
+			return
+		}
+		route = whole
 	}
 	s.receiveHostRoute(route)
 }
@@ -79,6 +95,10 @@ func (s *RealtimeService) receiveHostRoute(route hostRoute) {
 	case hostRouteMain:
 		s.deliverMain(route)
 		return
+	case hostRouteQueue:
+		if host := s.localConnection(route.To); host != nil && s.isHostConnection(host) {
+			s.deliver(host, route.Frame)
+		}
 	case hostRouteAsk:
 		host := s.localConnection(route.To)
 		if host == nil || !s.isHostConnection(host) {
@@ -259,18 +279,6 @@ func (s *RealtimeService) hostControlGone(client *RealtimeClient, present bool) 
 	for _, item := range readers {
 		_ = s.routeHost(hostRoute{Kind: hostRouteClose, To: item.other, From: client.ConnectionID, ID: item.id,
 			Frame: hostStreamClosed(item.id, "gone")})
-	}
-	s.Mu.RLock()
-	sessionLeft := true
-	for other := range s.clientsByUser[client.UserID] {
-		if other.SessionID == client.SessionID {
-			sessionLeft = false
-			break
-		}
-	}
-	s.Mu.RUnlock()
-	if sessionLeft {
-		s.hosts.forgetSession(client.SessionID)
 	}
 	if present {
 		s.leavePresence(client.ConnectionID)

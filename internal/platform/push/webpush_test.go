@@ -155,7 +155,7 @@ func (s *pushServer) clientFor() *http.Client {
 
 func mentionNotice(t *testing.T) Notice {
 	t.Helper()
-	notice, err := New(Mention, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", Who: "Ana", Title: "general"})
+	notice, err := New(Chat, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1", Who: "Ana", Title: "general"})
 	if err != nil {
 		t.Fatal(err)
 	}

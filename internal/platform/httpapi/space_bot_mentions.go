@@ -93,6 +93,9 @@ func UpdateOwnerBotMention(database *db.Database) http.HandlerFunc {
 			writeOwnerSyncError(w, err, mention)
 			return
 		}
+		if mention.Status == "draft_ready" {
+			tellAgents(r.Context(), database, userID, true)
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		setServerIDHeader(w, mention.ServerID)
 		writeJSON(w, http.StatusOK, mention)
@@ -154,6 +157,7 @@ func PublishOwnerBotMention(database *db.Database) http.HandlerFunc {
 			writeSpaceError(w, err)
 			return
 		}
+		tellChat(r.Context(), database, msg)
 		updated, err := database.MarkOwnerBotMentionPublished(r.Context(), userID, botID, mentionID, msg.ID)
 		if err != nil {
 			writeOwnerSyncError(w, err, nil)

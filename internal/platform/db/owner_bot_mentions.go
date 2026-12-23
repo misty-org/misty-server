@@ -99,14 +99,14 @@ func (db *Database) CreateOwnerBotMention(ctx context.Context, userID string, in
 			err = tx.QueryRowContext(ctx, `
 				SELECT EXISTS (
 					SELECT 1 FROM space_messages
-					WHERE id = $1 AND space_id = $2 AND conversation_id = $3 AND deleted_at IS NULL
+					WHERE id = $1 AND space_id = $2 AND conversation_id = $3
 				)
 			`, srcMsgID, spaceID, convID).Scan(&msgExists)
 		} else {
 			err = tx.QueryRowContext(ctx, `
 				SELECT EXISTS (
 					SELECT 1 FROM space_messages
-					WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
+					WHERE id = $1 AND space_id = $2
 				)
 			`, srcMsgID, spaceID).Scan(&msgExists)
 		}

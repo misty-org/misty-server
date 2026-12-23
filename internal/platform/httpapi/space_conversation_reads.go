@@ -25,6 +25,7 @@ func (s *SpacesService) MarkConversationRead() http.HandlerFunc {
 			writeSpaceError(w, err)
 			return
 		}
+		clearChat(r, s.database, userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "conversationID"))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

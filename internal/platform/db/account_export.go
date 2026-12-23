@@ -46,6 +46,15 @@ type AccountExportMessage struct {
 	UpdatedAt time.Time       `json:"updated_at"`
 }
 
+type AccountExportConversation struct {
+	ID          string            `json:"id"`
+	WorkspaceID string            `json:"workspace_id"`
+	Title       string            `json:"title"`
+	EngineID    string            `json:"engine_id"`
+	CreatedAt   time.Time         `json:"created_at"`
+	Turns       []json.RawMessage `json:"turns"`
+}
+
 type AccountPortableExport struct {
 	FormatVersion int                    `json:"format_version"`
 	ExportedAt    time.Time              `json:"exported_at"`
@@ -54,6 +63,8 @@ type AccountPortableExport struct {
 	Spaces        []AccountExportSpace   `json:"spaces"`
 	Assets        []AccountExportAsset   `json:"assets"`
 	Messages      []AccountExportMessage `json:"authored_messages"`
+	// Conversations are the account's own agent conversations, oldest turn first.
+	Conversations []AccountExportConversation `json:"conversations"`
 }
 
 func (db *Database) AccountPortableExport(
@@ -65,6 +76,7 @@ func (db *Database) AccountPortableExport(
 		Spaces:        []AccountExportSpace{},
 		Assets:        []AccountExportAsset{},
 		Messages:      []AccountExportMessage{},
+		Conversations: []AccountExportConversation{},
 	}
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		if err := loadExportAccountProfile(ctx, tx, userID, out); err != nil {
@@ -79,7 +91,10 @@ func (db *Database) AccountPortableExport(
 		if err := loadExportAssets(ctx, tx, userID, out); err != nil {
 			return err
 		}
-		return loadExportMessages(ctx, tx, userID, out)
+		if err := loadExportMessages(ctx, tx, userID, out); err != nil {
+			return err
+		}
+		return loadExportConversations(ctx, tx, userID, out)
 	})
 	return out, err
 }

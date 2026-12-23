@@ -17,11 +17,16 @@ import (
 var hostRequestTTL = 60 * time.Second
 
 const (
-	hostArgsLimit            = 6 << 10
+	hostArgsLimit            = 12 << 10
 	hostAskedPerConnection   = 64
 	hostStreamsPerConnection = 32
 	hostRequestBurst         = 20
 	hostRequestRefill        = 200.0 / 60
+	hostFileRequestBurst     = 100
+	hostFileRequestRefill    = 20
+	// A file near the largest size takes about 300 parts, and they are sent as fast as this allows.
+	hostProjectRequestBurst  = 240
+	hostProjectRequestRefill = 40
 	hostStreamBurst          = 1 << 20
 	hostStreamRefill         = 512 << 10
 	hostErrorMessageLimit    = 500
@@ -30,14 +35,39 @@ const (
 var (
 	hostIDPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 	hostErrorCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
-	hostPlatforms        = map[string]bool{"macos": true, "windows": true, "linux": true}
-	hostTwoFactorOps     = map[string]bool{
+	// The Files of the app on that computer answers everything under this name, and checks each one itself.
+	hostFilesOpPattern = regexp.MustCompile(`^files\.[a-z][a-z_]{0,39}$`)
+	// What the Editor does in a project on another computer. The computer decides which folders are open to it.
+	hostProjectOps = map[string]bool{
+		"project.folders": true, "project.part": true, "project.call": true, "project.subscribe": true,
+		"project.lsp.status": true, "project.lsp.start": true, "project.lsp.send": true, "project.lsp.stop": true, "project.lsp.install": true,
+	}
+	hostPlatforms    = map[string]bool{"macos": true, "windows": true, "linux": true}
+	hostTwoFactorOps = map[string]bool{
 		"terminal.list": true, "terminal.open": true, "terminal.attach": true,
 		"terminal.input": true, "terminal.resize": true, "terminal.close": true,
 		"folder.list": true, "folder.read": true, "turn.steer": true,
 		"context.handoff.offer": true, "context.handoff.chunk": true, "context.handoff.ack": true,
 		"projection.sync":   true,
-		"environment.apply": true, "remote.turn.start": true, "remote.turn.answer": true,
+		"environment.apply": true, "remote.turn.start": true, "remote.turn.answer": true, "changes.get": true,
+		"bot.delegation.dispatch": true, "bot.delegation.event": true, "bot.delegation.answer": true, "bot.delegation.cancel": true,
+		"bot.schedule.upsert": true, "bot.schedule.set_enabled": true, "bot.schedule.delete": true, "bot.schedule.run": true, "bot.folder.set": true,
+		"agents.list": true, "agents.options": true, "agents.commands": true, "agents.speed": true, "workspace.terminal": true, "workspace.files.find": true,
+		"workspace.files.list": true, "workspace.files.read": true, "workspace.files.save": true, "workspace.files.search": true,
+		"workspace.files.change": true,
+		"app.wait":               true, "git.changes": true, "git.diff": true, "git.commits": true, "git.stage": true, "git.discard": true,
+		"git.commit": true, "git.push": true, "git.pull": true, "git.conflict": true, "git.conflict.resolve": true,
+		"git.branches": true, "git.switch": true,
+		"workspaces.list": true, "workspaces.folders": true, "workspaces.add": true, "workspaces.clone": true,
+		"workspaces.worktree": true, "workspaces.worktree.defaults": true, "workspaces.setup": true, "workspaces.change": true,
+		"extensions.list": true, "extensions.change": true, "extensions.repo.scan": true, "extensions.repo.save": true, "extensions.repo.remove": true, "usage.limits": true, "usage.history": true,
+		"pulls.list": true, "pulls.get": true, "pulls.create": true, "pulls.comment": true, "pulls.review": true,
+		"pulls.change": true, "pulls.merge": true, "pulls.merge.options": true, "pulls.checkout": true,
+		"pulls.threads": true, "pulls.thread": true,
+		"pulls.reviewers": true, "pulls.reviewer": true, "pulls.check": true, "pulls.check.rerun": true, "issues.list": true,
+		"issues.get": true, "issues.templates": true, "issues.create": true, "issues.comment": true, "issues.comment.change": true,
+		"issues.state": true, "issues.reactions": true, "issues.react": true, "items.details": true, "items.update": true,
+		"items.fields": true, "items.field": true,
 	}
 	hostOps = map[string]bool{
 		"status.get": true, "host.subscribe": true, "runs.list": true,
@@ -48,9 +78,37 @@ var (
 		"context.handoff.offer": true, "context.handoff.chunk": true, "context.handoff.ack": true,
 		"projection.sync": true,
 		"providers.probe": true, "environment.get": true, "environment.apply": true,
-		"remote.turn.start": true, "remote.turn.answer": true,
+		"remote.turn.start": true, "remote.turn.answer": true, "bot.state.get": true,
+		"bot.delegation.dispatch": true, "bot.delegation.event": true, "bot.delegation.answer": true, "bot.delegation.cancel": true,
+		"bot.schedule.upsert": true, "bot.schedule.set_enabled": true, "bot.schedule.delete": true, "bot.schedule.run": true, "bot.folder.set": true,
+		"agents.list": true, "agents.options": true, "agents.commands": true, "agents.speed": true, "workspace.terminal": true, "workspace.files.find": true,
+		"workspace.files.list": true, "workspace.files.read": true, "workspace.files.save": true, "workspace.files.search": true,
+		"workspace.files.change": true,
+		"app.wait":               true, "git.changes": true, "git.diff": true, "git.commits": true, "git.stage": true, "git.discard": true,
+		"git.commit": true, "git.push": true, "git.pull": true, "git.conflict": true, "git.conflict.resolve": true,
+		"git.branches": true, "git.switch": true,
+		"workspaces.list": true, "workspaces.folders": true, "workspaces.add": true, "workspaces.clone": true,
+		"workspaces.worktree": true, "workspaces.worktree.defaults": true, "workspaces.setup": true, "workspaces.change": true,
+		"extensions.list": true, "extensions.change": true, "extensions.repo.scan": true, "extensions.repo.save": true, "extensions.repo.remove": true, "usage.limits": true, "usage.history": true,
+		"pulls.list": true, "pulls.get": true, "pulls.create": true, "pulls.comment": true, "pulls.review": true,
+		"pulls.change": true, "pulls.merge": true, "pulls.merge.options": true, "pulls.checkout": true,
+		"pulls.threads": true, "pulls.thread": true,
+		"pulls.reviewers": true, "pulls.reviewer": true, "pulls.check": true, "pulls.check.rerun": true, "issues.list": true,
+		"issues.get": true, "issues.templates": true, "issues.create": true, "issues.comment": true, "issues.comment.change": true,
+		"issues.state": true, "issues.reactions": true, "issues.react": true, "items.details": true, "items.update": true,
+		"items.fields": true, "items.field": true,
 	}
 )
+
+// hostOpAllowed tells whether the server passes op on. Every operation on the owner's files is passed on, and the
+// computer decides which of them another device may use.
+func hostOpAllowed(op string) bool {
+	return hostOps[op] || hostProjectOps[op] || hostFilesOpPattern.MatchString(op)
+}
+
+func hostOpNeedsTwoFactor(op string) bool {
+	return hostTwoFactorOps[op] || hostProjectOps[op] || hostFilesOpPattern.MatchString(op)
+}
 
 type hostFrame struct {
 	Type          string          `json:"type"`
@@ -65,6 +123,7 @@ type hostFrame struct {
 	StreamID      string          `json:"stream_id"`
 	Seq           *uint64         `json:"seq"`
 	Data          json.RawMessage `json:"data"`
+	Reason        string          `json:"reason"`
 	Name          string          `json:"name"`
 	Platform      string          `json:"platform"`
 	RemoteControl *bool           `json:"remote_control"`
@@ -134,8 +193,12 @@ func (s *RealtimeService) hostHello(client *RealtimeClient, frame hostFrame) {
 }
 
 func (s *RealtimeService) refuseHostRequest(client *RealtimeClient, requestID, code string) {
+	refusal := hostError{Code: code}
+	if code == "rate_limited" {
+		refusal.Message = "Too many requests at once. Try again in a moment."
+	}
 	out, err := json.Marshal(map[string]any{"type": "host.answer", "request_id": requestID, "ok": false,
-		"error": hostError{Code: code}})
+		"error": refusal})
 	if err == nil {
 		s.deliver(client, out)
 	}
@@ -146,6 +209,16 @@ func (s *RealtimeService) hostUnavailable(client *RealtimeClient, requestID, rea
 	if err == nil {
 		s.deliver(client, out)
 	}
+}
+
+// relayJSON leaves <, > and & as they are. json.Marshal makes six characters of each, and arguments within their
+// limit could then be too large to pass on.
+func relayJSON(value any) ([]byte, error) {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	err := encoder.Encode(value)
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), err
 }
 
 func hostArgs(raw json.RawMessage) ([]byte, bool) {
@@ -170,7 +243,7 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 		s.refuseHostRequest(client, frame.RequestID, "invalid")
 		return
 	}
-	if !s.hosts.allowRequest(client.SessionID) {
+	if !s.hosts.allowRequest(client.SessionID, frame.Op) {
 		s.refuseHostRequest(client, frame.RequestID, "rate_limited")
 		return
 	}
@@ -178,7 +251,7 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 		s.refuseHostRequest(client, frame.RequestID, "no_device")
 		return
 	}
-	if !hostOps[frame.Op] {
+	if !hostOpAllowed(frame.Op) {
 		s.refuseHostRequest(client, frame.RequestID, "op_not_allowed")
 		return
 	}
@@ -200,14 +273,14 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	twoFactorVerified := fromDevice == target
-	if fromDevice != target && hostTwoFactorOps[frame.Op] && s.database != nil {
-		sf, found, sfErr := s.database.SecondFactor(ctx, client.UserID)
-		if sfErr != nil {
+	if fromDevice != target && hostOpNeedsTwoFactor(frame.Op) && s.hosts.secondFactor != nil {
+		on, err := s.hosts.secondFactor(ctx, client.UserID)
+		if err != nil {
 			s.hosts.forgetAsked(client.ConnectionID, frame.RequestID)
 			s.refuseHostRequest(client, frame.RequestID, "internal_error")
 			return
 		}
-		if !found || !sf.Confirmed {
+		if !on {
 			s.hosts.forgetAsked(client.ConnectionID, frame.RequestID)
 			s.refuseHostRequest(client, frame.RequestID, "two_factor_required")
 			return
@@ -242,7 +315,7 @@ func (s *RealtimeService) hostRequest(client *RealtimeClient, frame hostFrame) {
 		s.hostUnavailable(client, frame.RequestID, reason)
 		return
 	}
-	forwarded, err := json.Marshal(map[string]any{
+	forwarded, err := relayJSON(map[string]any{
 		"type": "host.request", "request_id": frame.RequestID, "from_device_id": fromDevice,
 		"from_session_id": client.SessionID, "from_jkt": client.jkt, "op": frame.Op,
 		"args": json.RawMessage(args), "proof": strings.TrimSpace(frame.Proof), "sent_at": time.Now().UTC().Format(time.RFC3339Nano),

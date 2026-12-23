@@ -54,6 +54,17 @@ func NormalizeRateLimitPath(path string) string {
 		}
 		return "/" + strings.Join(parts, "/")
 	}
+	if parts[0] == "me" && len(parts) == 4 && parts[1] == "computers" && parts[3] == "requests" {
+		return "/me/computers/{id}/requests"
+	}
+	if parts[0] == "me" && len(parts) >= 4 && parts[1] == "files" && parts[2] == "transfers" {
+		if len(parts) == 4 {
+			return "/me/files/transfers/{id}"
+		}
+		if len(parts) == 6 && parts[4] == "parts" {
+			return "/me/files/transfers/{id}/parts/{part}"
+		}
+	}
 	if parts[0] == "people" && len(parts) >= 2 {
 		parts[1] = "{userID}"
 		return "/" + strings.Join(parts, "/")

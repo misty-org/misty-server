@@ -19,8 +19,8 @@ const (
 	SecondFactorChanged Code = "security.second_factor_changed"
 	Sync                Code = "sync"
 	Read                Code = "read"
-	Mention             Code = "mention"
-	Direct              Code = "direct"
+	Chat                Code = db.PushCodeChat
+	Agents              Code = db.PushCodeAgents
 )
 
 const (
@@ -33,7 +33,7 @@ const (
 
 var ErrInvalidNotice = errors.New("push notice invalid")
 
-var Codes = []Code{NewSignIn, SessionRevoked, SecondFactorChanged, Sync, Read, Mention, Direct}
+var Codes = []Code{NewSignIn, SessionRevoked, SecondFactorChanged, Sync, Read, Chat, Agents}
 
 type Notice struct {
 	V       int    `json:"v"`
@@ -45,6 +45,14 @@ type Notice struct {
 	Title   string `json:"title,omitempty"`
 	Who     string `json:"who,omitempty"`
 	At      int64  `json:"at"`
+	// What a chat's or the agents' notice says. It is worked out as the notice is sent, and never waits in the outbox.
+	Messages     int    `json:"messages,omitempty"`
+	Mentions     int    `json:"mentions,omitempty"`
+	NeedsYou     int    `json:"needs_you,omitempty"`
+	Finished     int    `json:"finished,omitempty"`
+	Conversation string `json:"conversation,omitempty"`
+	Badge        int    `json:"badge,omitempty"`
+	Quiet        bool   `json:"quiet,omitempty"`
 }
 
 type Fields struct {
@@ -81,8 +89,8 @@ var codeSpecs = map[Code]codeSpec{
 	SecondFactorChanged: {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: "security.second_factor_changed", expiry: 24 * time.Hour, place: noPlace},
 	Sync:                {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: "sync", expiry: 15 * time.Minute, place: anyPlace},
 	Read:                {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: "read", expiry: time.Hour, place: channelPlace},
-	Mention:             {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: "mention", expiry: 24 * time.Hour, place: channelPlace},
-	Direct:              {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: "direct", expiry: 24 * time.Hour, place: channelPlace},
+	Chat:                {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: "chat", expiry: 24 * time.Hour, place: channelPlace},
+	Agents:              {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: db.PushCodeAgents, expiry: 12 * time.Hour, place: noPlace},
 }
 
 func New(code Code, fields Fields) (Notice, error) {
@@ -214,20 +222,10 @@ func (n Notice) alert() (title, body string) {
 		return "A session was signed out", n.Who
 	case SecondFactorChanged:
 		return "Two-factor sign-in changed", ""
-	case Mention:
-		if n.Title != "" {
-			return n.whoName() + " mentioned you in #" + n.Title, ""
-		}
-		return n.whoName() + " mentioned you", ""
-	case Direct:
-		return n.whoName() + " sent you a message", ""
+	case Chat:
+		return n.Title, chatWords(n.Messages, n.Mentions, n.Who)
+	case Agents:
+		return agentWords(n.NeedsYou, n.Finished)
 	}
 	return "Misty", ""
-}
-
-func (n Notice) whoName() string {
-	if n.Who != "" {
-		return n.Who
-	}
-	return "Someone"
 }

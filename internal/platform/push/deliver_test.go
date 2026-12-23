@@ -16,6 +16,26 @@ type fakeStore struct {
 	sent    []int64
 	retried map[int64]time.Duration
 	removed []string
+	shown   []string
+	chat    db.ChatPushDigest
+	agents  db.AgentsPushDigest
+}
+
+func (f *fakeStore) ChatPushDigest(context.Context, string, string, string, string) (db.ChatPushDigest, error) {
+	return f.chat, nil
+}
+
+func (f *fakeStore) AgentsPushDigest(context.Context, string) (db.AgentsPushDigest, error) {
+	return f.agents, nil
+}
+
+func (f *fakeStore) PushBadge(context.Context, string, string) (int, error) { return 1, nil }
+
+func (f *fakeStore) PushShown(_ context.Context, target, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shown = append(f.shown, target)
+	return nil
 }
 
 func (f *fakeStore) ClaimDuePushes(context.Context, int) ([]db.DuePush, error) {
@@ -67,10 +87,10 @@ func TestDeliveryFollowsEachOutcome(t *testing.T) {
 	row := func(id int64, kind string, attempts int) db.DuePush {
 		return db.DuePush{ID: id, TargetID: "spt_" + string(rune('a'+id)), Kind: kind, Code: string(notice.Code), Attempts: attempts, Body: body}
 	}
-	store := &fakeStore{due: []db.DuePush{
+	store := &fakeStore{chat: db.ChatPushDigest{Space: "Harbor", Chat: "general", Audience: "space", Messages: 1, From: []string{"Ana"}}, due: []db.DuePush{
 		row(1, db.PushKindWebPush, 1), row(2, db.PushKindWebPush, 1), row(3, db.PushKindWebPush, 3), row(4, db.PushKindWebPush, 1),
 		row(5, db.PushKindAPNs, 1), row(6, db.PushKindWebPush, db.MaxPushAttempts),
-		{ID: 7, TargetID: "spt_x", Kind: db.PushKindWebPush, Code: "mention", Body: json.RawMessage(`{"v":1,"code":"mention","text":"secret"}`)},
+		{ID: 7, TargetID: "spt_x", Kind: db.PushKindWebPush, Code: "chat", Body: json.RawMessage(`{"v":1,"code":"chat","text":"secret"}`)},
 		{ID: 8, TargetID: "spt_y", Kind: db.PushKindWebPush, Code: "sync", Body: body},
 	}}
 	web := &scriptedSender{outcomes: map[int64]Outcome{
@@ -94,6 +114,9 @@ func TestDeliveryFollowsEachOutcome(t *testing.T) {
 	}
 	if store.retried[3] != 2*time.Minute || len(store.retried) != 1 {
 		t.Errorf("retried %v", store.retried)
+	}
+	if len(store.shown) != 1 || store.shown[0] != row(1, "", 0).TargetID {
+		t.Errorf("remembered as shown: %v", store.shown)
 	}
 	for _, id := range web.seen {
 		if id == 5 || id == 7 || id == 8 {

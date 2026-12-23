@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,9 +35,24 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := database.UpsertOwnerAgentSession(ctx, alice.ID, PutOwnerAgentSessionInput{
+		ID: "sess_alice", WorkspaceID: "w1", DeviceID: "dev_1", EngineID: "claude", Title: "Private work",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.PutOwnerAgentTurns(ctx, alice.ID, "sess_alice", []PutOwnerAgentTurnInput{
+		{ID: "run_1", State: "completed", Document: []byte(`{"text":"private"}`), StartedAt: time.Now()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.PutQueuedAttachment(ctx, alice.ID, "att_0000000000000001", strings.Repeat("a", 64), []byte("photo")); err != nil {
+		t.Fatal(err)
+	}
 
 	before := map[string][]any{
-		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`: {home.SecurityDomainID},
+		`SELECT count(*) FROM owner_queued_attachments WHERE owner_user_id=$1`: {alice.ID},
+		`SELECT count(*) FROM owner_agent_turns WHERE owner_user_id=$1`:        {alice.ID},
+		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`:       {home.SecurityDomainID},
 	}
 	for query, args := range before {
 		if n := count(t, database, query, args...); n == 0 {

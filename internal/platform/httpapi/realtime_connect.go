@@ -136,7 +136,13 @@ func (s *RealtimeService) Register(client *RealtimeClient) {
 	go s.PublishStatus(client.UserID)
 }
 
+func (c *RealtimeClient) end() { c.once.Do(func() { close(c.Done) }) }
+
 func (s *RealtimeService) Unregister(client *RealtimeClient) {
+	if client.asker {
+		client.end()
+		return
+	}
 	s.Mu.Lock()
 	if _, ok := s.clients[client]; ok {
 		delete(s.clients, client)
@@ -144,7 +150,7 @@ func (s *RealtimeService) Unregister(client *RealtimeClient) {
 		if len(s.clientsByUser[client.UserID]) == 0 {
 			delete(s.clientsByUser, client.UserID)
 		}
-		client.once.Do(func() { close(client.Done) })
+		client.end()
 	}
 	if s.connections[client.ConnectionID] == client {
 		delete(s.connections, client.ConnectionID)

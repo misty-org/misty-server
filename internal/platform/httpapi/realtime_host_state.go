@@ -34,28 +34,71 @@ func (b *hostBucket) take(cost, burst, refill float64, now time.Time) bool {
 	return true
 }
 
+// hostBuckets limits each of many sessions or people on its own. The count outlives their connections, because a
+// request over HTTP is a connection of its own.
+type hostBuckets struct {
+	burst, refill float64
+	buckets       map[string]*hostBucket
+	swept         time.Time
+}
+
+// refilled is how long one has to be quiet until its limit is as good as new.
+func (b *hostBuckets) refilled() time.Duration {
+	return time.Duration(b.burst / b.refill * float64(time.Second))
+}
+
+func (b *hostBuckets) take(id string, now time.Time) bool {
+	if now.Sub(b.swept) > time.Minute {
+		b.swept = now
+		for other, bucket := range b.buckets {
+			if now.Sub(bucket.at) > b.refilled() {
+				delete(b.buckets, other)
+			}
+		}
+	}
+	bucket := b.buckets[id]
+	if bucket == nil {
+		if b.buckets == nil {
+			b.buckets = map[string]*hostBucket{}
+		}
+		bucket = &hostBucket{}
+		b.buckets[id] = bucket
+	}
+	return bucket.take(1, b.burst, b.refill, now)
+}
+
 type hostControl struct {
 	mu      sync.Mutex
 	asked   map[string]*time.Timer
 	given   map[string]string
 	readers map[string]string
 	writers map[string]string
-	limits  map[string]*hostBucket
 	flows   map[string]*hostBucket
+	parts   map[string]*hostParts
 	replay  *security.ReplayCache
 	target  func(context.Context, string, string) (db.HostTarget, error)
 	notify  func(context.Context, []byte) error
+	// secondFactor tells whether a person has two-factor authentication on.
+	secondFactor func(context.Context, string) (bool, error)
+	// requests, fileRequests and projectRequests limit what a session asks computers for.
+	requests, fileRequests, projectRequests hostBuckets
 }
 
 func newHostControl(database *db.Database) *hostControl {
 	hosts := &hostControl{
 		asked: map[string]*time.Timer{}, given: map[string]string{}, readers: map[string]string{},
-		writers: map[string]string{}, limits: map[string]*hostBucket{}, flows: map[string]*hostBucket{},
-		replay: security.NewReplayCache(hostReplayKeep),
+		writers: map[string]string{}, flows: map[string]*hostBucket{}, parts: map[string]*hostParts{},
+		replay:          security.NewReplayCache(hostReplayKeep),
+		requests:        hostBuckets{burst: hostRequestBurst, refill: hostRequestRefill},
+		fileRequests:    hostBuckets{burst: hostFileRequestBurst, refill: hostFileRequestRefill},
+		projectRequests: hostBuckets{burst: hostProjectRequestBurst, refill: hostProjectRequestRefill},
 	}
 	if database != nil {
 		hosts.target = database.HostControlTarget
 		hosts.notify = database.NotifyHostControl
+		hosts.secondFactor = func(ctx context.Context, userID string) (bool, error) {
+			return secondFactorOn(ctx, database, userID)
+		}
 	}
 	return hosts
 }
@@ -72,15 +115,18 @@ func (h *hostControl) countLocked(entries map[string]string, connectionID string
 	return count
 }
 
-func (h *hostControl) allowRequest(sessionID string) bool {
+// allowRequest counts Files and the Editor apart from the rest. A folder full of pictures asks for each of them, and
+// typing sends every change. Neither must keep the person from stopping an agent.
+func (h *hostControl) allowRequest(sessionID, op string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	bucket := h.limits[sessionID]
-	if bucket == nil {
-		bucket = &hostBucket{}
-		h.limits[sessionID] = bucket
+	if hostFilesOpPattern.MatchString(op) {
+		return h.fileRequests.take(sessionID, time.Now())
 	}
-	return bucket.take(1, hostRequestBurst, hostRequestRefill, time.Now())
+	if hostProjectOps[op] {
+		return h.projectRequests.take(sessionID, time.Now())
+	}
+	return h.requests.take(sessionID, time.Now())
 }
 
 func (h *hostControl) allowStreamBytes(connectionID string, size int) bool {
@@ -243,10 +289,4 @@ func (h *hostControl) dropConnection(connectionID string) (given, writers, reade
 	given, writers, readers = take(h.given), take(h.writers), take(h.readers)
 	delete(h.flows, connectionID)
 	return given, writers, readers
-}
-
-func (h *hostControl) forgetSession(sessionID string) {
-	h.mu.Lock()
-	delete(h.limits, sessionID)
-	h.mu.Unlock()
 }

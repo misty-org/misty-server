@@ -98,6 +98,7 @@ func TestOwnerSyncHTTPRoutes(t *testing.T) {
 
 	if rec := doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/bots", map[string]any{
 		"id": "bot_1", "home_device_id": devA, "name": "Harbor", "thread_id": "th_1",
+		"provider": "claude", "model": "opus", "instructions": "Watch the harbor.",
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("PUT /v1/me/bots = %d (%s)", rec.Code, rec.Body.String())
 	}

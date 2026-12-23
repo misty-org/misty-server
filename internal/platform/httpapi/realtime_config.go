@@ -55,6 +55,8 @@ type RealtimeClient struct {
 	jkt            string
 	presenceRole   string
 	presence       bool
+	// asker marks one HTTP request that asks a computer for something. Only its connection ID leads to it.
+	asker bool
 }
 
 type RealtimeService struct {
@@ -72,6 +74,10 @@ type RealtimeService struct {
 	instanceLock  *sql.Conn
 	connections   map[string]*RealtimeClient
 	hosts         *hostControl
+	askers        map[string]int
+	stopping      chan struct{}
+	stopOnce      sync.Once
+	transfers     *fileTransfers
 }
 
 func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
@@ -86,6 +92,9 @@ func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
 		instanceID:    newRealtimeInstanceID(),
 		connections:   map[string]*RealtimeClient{},
 		hosts:         newHostControl(database),
+		askers:        map[string]int{},
+		stopping:      make(chan struct{}),
+		transfers:     newFileTransfers(),
 	}
 }
 
@@ -114,7 +123,16 @@ func (s *RealtimeService) Start() error {
 	return nil
 }
 
+// StopWaiting answers every request that waits for a device, so that the server can stop without waiting for them.
+func (s *RealtimeService) StopWaiting() {
+	s.stopOnce.Do(func() {
+		close(s.stopping)
+		s.transfers.stopAll()
+	})
+}
+
 func (s *RealtimeService) Close() error {
+	s.StopWaiting()
 	var err error
 	s.closeOnce.Do(func() {
 		close(s.closed)
@@ -235,7 +253,15 @@ func (s *RealtimeService) closeSession(sessionID string) {
 			clients = append(clients, client)
 		}
 	}
+	if s.askers[sessionID] > 0 {
+		for _, client := range s.connections {
+			if client.asker && client.SessionID == sessionID {
+				client.end()
+			}
+		}
+	}
 	s.Mu.RUnlock()
+	s.transfers.endSession(sessionID)
 	for _, client := range clients {
 		_ = client.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "Signed out"), time.Now().Add(time.Second))
 		_ = client.conn.Close()

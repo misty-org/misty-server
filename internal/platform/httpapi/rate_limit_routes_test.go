@@ -17,6 +17,10 @@ func TestRateLimitRoutesFoldIntoOneKeyPerRoute(t *testing.T) {
 		{"/v1/me/sessions/ses_0123456789abcdef0123456789abcdef", "/me/sessions/{id}"},
 		{"/v1/me/sessions", "/me/sessions"},
 		{"/v1/spaces/space_abcdefabcdefabcdef/invitations", "/spaces/{spaceID}/invitations"},
+		{"/v1/me/computers/dev_00000001-0000-4000-8000-000000000000/requests", "/me/computers/{id}/requests"},
+		{"/v1/me/files/transfers", "/me/files/transfers"},
+		{"/v1/me/files/transfers/abc", "/me/files/transfers/{id}"},
+		{"/v1/me/files/transfers/abc/parts/12", "/me/files/transfers/{id}/parts/{part}"},
 	}
 	for _, c := range cases {
 		if got := normalizeSignInRateLimitPath(NormalizeRateLimitPath(c.path)); got != c.want {

@@ -76,6 +76,7 @@ func TestAPNsSendsOverHTTP2WithAFreshProviderToken(t *testing.T) {
 	sender.Hosts = map[string]string{db.PushEnvironmentSandbox: server.URL, db.PushEnvironmentProduction: server.URL}
 	sender.Now = func() time.Time { return clock }
 	notice := mentionNotice(t)
+	notice.Title, notice.Who, notice.Messages, notice.Mentions, notice.Badge = "#general · Harbor", "Ana", 1, 1, 2
 	token := strings.Repeat("ab", 32)
 	due := db.DuePush{ID: 1, TargetID: "spt_1", Kind: db.PushKindAPNs, Environment: db.PushEnvironmentSandbox, Code: string(notice.Code),
 		Token: token, ExpiresAt: clock.Add(time.Hour)}
@@ -94,8 +95,8 @@ func TestAPNsSendsOverHTTP2WithAFreshProviderToken(t *testing.T) {
 	verifyProviderToken(t, first, key)
 	aps := server.payload["aps"].(map[string]any)
 	alert := aps["alert"].(map[string]any)
-	if alert["title"] != "Ana mentioned you in #general" || alert["body"] != nil || aps["interruption-level"] != "active" ||
-		aps["thread-id"] != "thr_1" {
+	if alert["title"] != "#general · Harbor" || alert["body"] != "Ana mentioned you" || aps["badge"] != float64(2) || aps["interruption-level"] != "active" ||
+		aps["thread-id"] != "spc_1" {
 		t.Fatalf("aps %v", aps)
 	}
 	clock = clock.Add(10 * time.Minute)
@@ -149,13 +150,22 @@ func TestAppleRequestsForEachDelivery(t *testing.T) {
 		}
 		return request, body["aps"].(map[string]any)
 	}
-	mention, _ := New(Mention, Fields{Space: "spc_1", Channel: "chn_1", Who: "Ana"})
+	mention, _ := New(Chat, Fields{Space: "spc_1", Channel: "chn_1", Who: "Ana"})
 	if request, aps := payload(mention); request.PushType != "alert" || request.Priority != 10 || aps["alert"] == nil ||
-		aps["sound"] != "default" || aps["thread-id"] != "spc_1/chn_1" {
+		aps["sound"] != "default" || aps["thread-id"] != "spc_1" {
 		t.Fatalf("mention %s %s", request.PushType, request.Payload)
 	}
 	read, _ := New(Read, Fields{Space: "spc_1", Channel: "chn_1", Thread: "thr_1"})
 	if request, aps := payload(read); request.PushType != "background" || request.Priority != 5 || aps["content-available"] != float64(1) || aps["alert"] != nil {
 		t.Fatalf("read %s %s", request.PushType, request.Payload)
+	}
+	mention.Quiet = true
+	if _, aps := payload(mention); aps["interruption-level"] != "passive" || aps["sound"] != nil {
+		t.Fatalf("a quiet notice makes a sound: %v", aps)
+	}
+	agents, _ := New(Agents, Fields{})
+	agents.NeedsYou = 2
+	if _, aps := payload(agents); aps["thread-id"] != "agents" || aps["badge"] == nil {
+		t.Fatalf("agents %v", aps)
 	}
 }

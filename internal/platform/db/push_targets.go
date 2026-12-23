@@ -50,6 +50,7 @@ type pushSecret struct {
 type PushFilter struct {
 	Spaces string   `json:"spaces"`
 	Muted  []string `json:"muted"`
+	Agents string   `json:"agents"`
 }
 
 func (t PushTarget) check(platform string) error {
@@ -165,6 +166,13 @@ func (f PushFilter) clean() (PushFilter, error) {
 	default:
 		return PushFilter{}, ErrPushTargetInvalid
 	}
+	switch f.Agents {
+	case "":
+		f.Agents = "all"
+	case "all", "needs_you", "off":
+	default:
+		return PushFilter{}, ErrPushTargetInvalid
+	}
 	if len(f.Muted) > maxPushMuted {
 		return PushFilter{}, ErrPushTargetInvalid
 	}
@@ -179,7 +187,7 @@ func (f PushFilter) clean() (PushFilter, error) {
 			muted = append(muted, id)
 		}
 	}
-	return PushFilter{Spaces: f.Spaces, Muted: muted}, nil
+	return PushFilter{Spaces: f.Spaces, Muted: muted, Agents: f.Agents}, nil
 }
 
 func (db *Database) SetPushFilter(ctx context.Context, userID, sessionHash string, filter PushFilter) error {
@@ -195,21 +203,21 @@ func (db *Database) SetPushFilter(ctx context.Context, userID, sessionHash strin
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO session_push_filters(session_hash,user_id,spaces,muted)
-			VALUES($1,$2,$3,ARRAY(SELECT jsonb_array_elements_text($4::jsonb)))
-			ON CONFLICT(session_hash) DO UPDATE SET spaces=EXCLUDED.spaces,muted=EXCLUDED.muted,updated_at=now()`,
-			sessionHash, userID, filter.Spaces, string(muted))
+		_, err = tx.ExecContext(ctx, `INSERT INTO session_push_filters(session_hash,user_id,spaces,muted,agents)
+			VALUES($1,$2,$3,ARRAY(SELECT jsonb_array_elements_text($4::jsonb)),$5)
+			ON CONFLICT(session_hash) DO UPDATE SET spaces=EXCLUDED.spaces,muted=EXCLUDED.muted,agents=EXCLUDED.agents,updated_at=now()`,
+			sessionHash, userID, filter.Spaces, string(muted), filter.Agents)
 		return err
 	})
 }
 
 func (db *Database) SessionPushFilter(ctx context.Context, sessionHash string) (PushFilter, bool, error) {
-	filter := PushFilter{Spaces: "mentions", Muted: []string{}}
+	filter := PushFilter{Spaces: "mentions", Muted: []string{}, Agents: "all"}
 	found := false
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		var muted []byte
-		err := tx.QueryRowContext(ctx, `SELECT spaces,to_jsonb(muted) FROM session_push_filters WHERE session_hash=$1`, sessionHash).
-			Scan(&filter.Spaces, &muted)
+		err := tx.QueryRowContext(ctx, `SELECT spaces,to_jsonb(muted),agents FROM session_push_filters WHERE session_hash=$1`, sessionHash).
+			Scan(&filter.Spaces, &muted, &filter.Agents)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

@@ -16,6 +16,9 @@ type OwnerBot struct {
 	Name         string     `json:"name"`
 	Avatar       string     `json:"avatar"`
 	ThreadID     string     `json:"thread_id"`
+	Provider     string     `json:"provider"`
+	Model        string     `json:"model"`
+	Instructions string     `json:"instructions"`
 	Revision     int64      `json:"revision"`
 	ArchivedAt   *time.Time `json:"archived_at,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
@@ -28,9 +31,21 @@ type PutOwnerBotInput struct {
 	Name             string
 	Avatar           string
 	ThreadID         string
+	Provider         string
+	Model            string
+	Instructions     string
 	ExpectedRevision int64
 	Archived         *bool
 }
+
+const (
+	// AccountTopicBot says that one of the owner's Bots changed. Its ID is the Bot's.
+	AccountTopicBot = "bot"
+
+	maxOwnerBotInstructions = 32 << 10
+
+	ownerBotColumns = `id, server_id, owner_user_id, home_device_id, name, avatar, thread_id, provider, model, instructions, revision, archived_at, created_at, updated_at`
+)
 
 func scanOwnerBot(scanner interface{ Scan(...any) error }) (*OwnerBot, error) {
 	var (
@@ -39,7 +54,7 @@ func scanOwnerBot(scanner interface{ Scan(...any) error }) (*OwnerBot, error) {
 	)
 	if err := scanner.Scan(
 		&b.ID, &b.ServerID, &b.OwnerUserID, &b.HomeDeviceID, &b.Name, &b.Avatar,
-		&b.ThreadID, &b.Revision, &archivedAt, &b.CreatedAt, &b.UpdatedAt,
+		&b.ThreadID, &b.Provider, &b.Model, &b.Instructions, &b.Revision, &archivedAt, &b.CreatedAt, &b.UpdatedAt,
 	); err != nil {
 		return nil, err
 	}
@@ -58,7 +73,7 @@ func (db *Database) ListOwnerBots(ctx context.Context, userID string) ([]OwnerBo
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, server_id, owner_user_id, home_device_id, name, avatar, thread_id, revision, archived_at, created_at, updated_at
+			SELECT `+ownerBotColumns+`
 			FROM owner_bots
 			WHERE owner_user_id = $1 AND server_id = $2
 			ORDER BY updated_at DESC, id ASC
@@ -84,8 +99,12 @@ func (db *Database) UpsertOwnerBot(ctx context.Context, userID string, in PutOwn
 	homeDevice := strings.TrimSpace(in.HomeDeviceID)
 	name := strings.TrimSpace(in.Name)
 	threadID := strings.TrimSpace(in.ThreadID)
+	provider := strings.ToLower(strings.TrimSpace(in.Provider))
+	model := strings.TrimSpace(in.Model)
+	instructions := strings.TrimSpace(in.Instructions)
 	if id == "" || len(id) > 128 || homeDevice == "" || len(homeDevice) > 128 ||
-		name == "" || len(name) > 256 || threadID == "" || len(threadID) > 128 || in.ExpectedRevision < 0 {
+		name == "" || len(name) > 256 || threadID == "" || len(threadID) > 128 || in.ExpectedRevision < 0 ||
+		provider == "" || len(provider) > 64 || len(model) > 256 || len(instructions) > maxOwnerBotInstructions {
 		return nil, ErrOwnerSyncInvalid
 	}
 	var out *OwnerBot
@@ -101,11 +120,11 @@ func (db *Database) UpsertOwnerBot(ctx context.Context, userID string, in PutOwn
 		var row *sql.Row
 		if in.ExpectedRevision == 0 {
 			row = tx.QueryRowContext(ctx, `
-				INSERT INTO owner_bots (id, server_id, owner_user_id, home_device_id, name, avatar, thread_id, revision, archived_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8)
+				INSERT INTO owner_bots (id, server_id, owner_user_id, home_device_id, name, avatar, thread_id, provider, model, instructions, revision, archived_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11)
 				ON CONFLICT (id) DO NOTHING
-				RETURNING id, server_id, owner_user_id, home_device_id, name, avatar, thread_id, revision, archived_at, created_at, updated_at
-			`, id, serverID, userID, homeDevice, name, in.Avatar, threadID, archivedArg)
+				RETURNING `+ownerBotColumns+`
+			`, id, serverID, userID, homeDevice, name, in.Avatar, threadID, provider, model, instructions, archivedArg)
 		} else {
 			setArchived := in.Archived != nil
 			archiveVal := setArchived && *in.Archived
@@ -115,6 +134,9 @@ func (db *Database) UpsertOwnerBot(ctx context.Context, userID string, in PutOwn
 					name = $5,
 					avatar = $6,
 					thread_id = $7,
+					provider = $11,
+					model = $12,
+					instructions = $13,
 					revision = revision + 1,
 					archived_at = CASE
 						WHEN $9 = false THEN archived_at
@@ -123,13 +145,13 @@ func (db *Database) UpsertOwnerBot(ctx context.Context, userID string, in PutOwn
 					END,
 					updated_at = now()
 				WHERE id = $1 AND owner_user_id = $2 AND server_id = $3 AND revision = $8
-				RETURNING id, server_id, owner_user_id, home_device_id, name, avatar, thread_id, revision, archived_at, created_at, updated_at
-			`, id, userID, serverID, homeDevice, name, in.Avatar, threadID, in.ExpectedRevision, setArchived, archiveVal)
+				RETURNING `+ownerBotColumns+`
+			`, id, userID, serverID, homeDevice, name, in.Avatar, threadID, in.ExpectedRevision, setArchived, archiveVal, provider, model, instructions)
 		}
 		b, scanErr := scanOwnerBot(row)
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			cur, curErr := scanOwnerBot(tx.QueryRowContext(ctx, `
-				SELECT id, server_id, owner_user_id, home_device_id, name, avatar, thread_id, revision, archived_at, created_at, updated_at
+				SELECT `+ownerBotColumns+`
 				FROM owner_bots WHERE id = $1
 			`, id))
 			if errors.Is(curErr, sql.ErrNoRows) {
@@ -148,7 +170,7 @@ func (db *Database) UpsertOwnerBot(ctx context.Context, userID string, in PutOwn
 			return scanErr
 		}
 		out = b
-		return nil
+		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBot, ID: id})
 	})
 	return out, err
 }

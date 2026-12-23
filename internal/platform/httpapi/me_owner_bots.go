@@ -34,6 +34,9 @@ func PutOwnerBot(database *db.Database) http.HandlerFunc {
 			Name             string `json:"name"`
 			Avatar           string `json:"avatar"`
 			ThreadID         string `json:"thread_id"`
+			Provider         string `json:"provider"`
+			Model            string `json:"model"`
+			Instructions     string `json:"instructions"`
 			ExpectedRevision int64  `json:"expected_revision"`
 			Archived         *bool  `json:"archived"`
 		}
@@ -46,6 +49,9 @@ func PutOwnerBot(database *db.Database) http.HandlerFunc {
 			Name:             body.Name,
 			Avatar:           body.Avatar,
 			ThreadID:         body.ThreadID,
+			Provider:         body.Provider,
+			Model:            body.Model,
+			Instructions:     body.Instructions,
 			ExpectedRevision: body.ExpectedRevision,
 			Archived:         body.Archived,
 		})

@@ -23,6 +23,7 @@ type pushTargetRequest struct {
 type pushFilterRequest struct {
 	Spaces string   `json:"spaces"`
 	Muted  []string `json:"muted"`
+	Agents string   `json:"agents"`
 }
 
 func pushSession(w http.ResponseWriter, r *http.Request) (string, string, bool) {
@@ -97,7 +98,7 @@ func SetPushFilter(database *db.Database) http.HandlerFunc {
 		if decodeJSONUpTo(w, r, &body, maxPushBodyBytes) != nil {
 			return
 		}
-		if err := database.SetPushFilter(r.Context(), userID, session, db.PushFilter{Spaces: body.Spaces, Muted: body.Muted}); err != nil {
+		if err := database.SetPushFilter(r.Context(), userID, session, db.PushFilter{Spaces: body.Spaces, Muted: body.Muted, Agents: body.Agents}); err != nil {
 			writePushError(w, err)
 			return
 		}
@@ -112,6 +113,21 @@ func RemovePushTargets(database *db.Database) http.HandlerFunc {
 			return
 		}
 		if err := database.RemovePushTargets(r.Context(), userID, session); err != nil {
+			writePushError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// SeePush is sent as Misty opens on a phone.
+func SeePush(database *db.Database) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, session, ok := pushSession(w, r)
+		if !ok {
+			return
+		}
+		if err := database.SeeAgentsPush(r.Context(), userID, session); err != nil {
 			writePushError(w, err)
 			return
 		}

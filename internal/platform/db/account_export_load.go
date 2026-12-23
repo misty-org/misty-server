@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 )
 
 func loadExportAccountProfile(
@@ -114,6 +115,31 @@ func loadExportMessages(
 			return err
 		}
 		out.Messages = append(out.Messages, item)
+		return nil
+	})
+}
+
+func loadExportConversations(
+	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
+) error {
+	return scanExportQuery(ctx, tx, `
+			SELECT s.id,s.workspace_id,s.title,s.engine_id,s.created_at,t.document
+			FROM owner_agent_sessions s LEFT JOIN owner_agent_turns t ON t.session_id=s.id
+			WHERE s.owner_user_id=$1
+			ORDER BY s.created_at,s.id,t.started_at,t.id`, userID, func(rows *sql.Rows) error {
+		var item AccountExportConversation
+		var turn []byte
+		if err := rows.Scan(&item.ID, &item.WorkspaceID, &item.Title, &item.EngineID, &item.CreatedAt, &turn); err != nil {
+			return err
+		}
+		if last := len(out.Conversations) - 1; last < 0 || out.Conversations[last].ID != item.ID {
+			item.Turns = []json.RawMessage{}
+			out.Conversations = append(out.Conversations, item)
+		}
+		if turn != nil {
+			last := &out.Conversations[len(out.Conversations)-1]
+			last.Turns = append(last.Turns, json.RawMessage(turn))
+		}
 		return nil
 	})
 }

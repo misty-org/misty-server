@@ -12,7 +12,8 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
-var allowedKeys = []string{"v", "code", "route", "space", "channel", "thread", "title", "who", "at"}
+var allowedKeys = []string{"v", "code", "route", "space", "channel", "thread", "title", "who", "at",
+	"messages", "mentions", "needs_you", "finished", "conversation", "badge", "quiet"}
 
 func fieldsFor(code Code) Fields {
 	switch codeSpecs[code].place {
@@ -88,7 +89,7 @@ func TestNoMessageTurnOrFileFieldCanBeSet(t *testing.T) {
 		t.Fatalf("Notice has %d fields, the contract %d", reflect.TypeOf(Notice{}).NumField(), len(allowedKeys))
 	}
 	for _, extra := range []string{`"text":"hello"`, `"message":"hi"`, `"body":"x"`, `"files":[]`} {
-		raw := `{"v":1,"code":"mention","route":"space/s/c/c/t/t","space":"s","channel":"c","thread":"t","at":1,` + extra + `}`
+		raw := `{"v":1,"code":"chat","route":"space/s/c/c/t/t","space":"s","channel":"c","thread":"t","at":1,` + extra + `}`
 		if _, err := ParseNotice([]byte(raw)); err == nil {
 			t.Errorf("a notice with %s was read", extra)
 		}
@@ -97,7 +98,7 @@ func TestNoMessageTurnOrFileFieldCanBeSet(t *testing.T) {
 
 func TestNamesAreClippedAndPlacesChecked(t *testing.T) {
 	long := strings.Repeat("ā", 300)
-	notice, err := New(Mention, Fields{Space: "s", Channel: "c", Thread: "t", Title: long + "\n\tmore", Who: long})
+	notice, err := New(Chat, Fields{Space: "s", Channel: "c", Thread: "t", Title: long + "\n\tmore", Who: long})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,8 +118,8 @@ func TestNamesAreClippedAndPlacesChecked(t *testing.T) {
 		fields Fields
 	}{
 		"security with a place":    {NewSignIn, Fields{Space: "s"}},
-		"mention without channel":  {Mention, Fields{Space: "s"}},
-		"an id with a slash":       {Mention, Fields{Space: "s/x", Channel: "c", Thread: "t"}},
+		"a chat without a channel": {Chat, Fields{Space: "s"}},
+		"an id with a slash":       {Chat, Fields{Space: "s/x", Channel: "c", Thread: "t"}},
 		"a thread with no channel": {Sync, Fields{Space: "s", Thread: "t"}},
 		"an unknown code":          {Code("turn.text"), Fields{Space: "s", Channel: "c", Thread: "t"}},
 	} {
@@ -133,11 +134,11 @@ func TestNamesAreClippedAndPlacesChecked(t *testing.T) {
 }
 
 func TestTheLatestNoticeOfAChannelReplacesTheLast(t *testing.T) {
-	first, _ := New(Mention, Fields{Space: "spc_1", Channel: "chn_1", Who: "Ana"})
-	second, _ := New(Mention, Fields{Space: "spc_1", Channel: "chn_1", Who: "Ben"})
-	other, _ := New(Mention, Fields{Space: "spc_1", Channel: "chn_2", Who: "Ana"})
+	first, _ := New(Chat, Fields{Space: "spc_1", Channel: "chn_1", Who: "Ana"})
+	second, _ := New(Chat, Fields{Space: "spc_1", Channel: "chn_1", Who: "Ben"})
+	other, _ := New(Chat, Fields{Space: "spc_1", Channel: "chn_2", Who: "Ana"})
 	if first.PushCollapse() != second.PushCollapse() {
-		t.Fatal("a channel's mentions do not share a collapse key")
+		t.Fatal("a channel's notices do not share a collapse key")
 	}
 	if first.PushCollapse() == other.PushCollapse() {
 		t.Fatal("two channels share a collapse key")

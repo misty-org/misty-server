@@ -61,7 +61,11 @@ func Run() {
 
 	log.Printf("Misty server running on :%s", config.Port())
 	handler := edgeHandler(server.Router, rooms.Router, liveKit)
-	if err := runHTTPServer(NewHTTPServer(":"+config.Port(), handler), stopWorkers, rooms.Stop); err != nil {
+	beforeShutdown := func(ctx context.Context) {
+		server.Realtime.StopWaiting()
+		rooms.Stop(ctx)
+	}
+	if err := runHTTPServer(NewHTTPServer(":"+config.Port(), handler), stopWorkers, beforeShutdown); err != nil {
 		panic(err)
 	}
 	log.Println("Misty server stopped")

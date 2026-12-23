@@ -1,6 +1,7 @@
 package api
 
 import (
+	"maps"
 	"net/http"
 	"strconv"
 	"sync"
@@ -96,6 +97,7 @@ func NewAPIRateLimiter() *APIRateLimiter {
 		Limiters: make(map[string]*SlidingWindowLimiter),
 	}
 	addSignInRoutePolicies(limiter.RoutePolicies)
+	maps.Copy(limiter.RoutePolicies, filesRoutePolicies)
 	return limiter
 }
 
@@ -163,7 +165,7 @@ func (l *APIRateLimiter) Middleware(next http.Handler) http.Handler {
 		allowed, retryAfter := limiter.Allow(key, l.Now())
 		if !allowed {
 			w.Header().Set("X-Misty-RateLimit-Scope", "route")
-			if l.abuse != nil {
+			if l.abuse != nil && !isFilesRequest(r) {
 				l.abuse.RecordRejection(key)
 			}
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(retryAfter)))

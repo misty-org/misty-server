@@ -203,6 +203,10 @@ func (g *AbuseGuard) Middleware(next http.Handler) http.Handler {
 			writeAbuseRejection(w, retryAfter, "temporarily blocked")
 			return
 		}
+		if isFilesRequest(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if allowed, retryAfter := g.AllowTotal(key); !allowed {
 			g.RecordRejection(key)
 			writeAbuseRejection(w, retryAfter, "too many requests")

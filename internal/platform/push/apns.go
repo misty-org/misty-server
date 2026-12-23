@@ -104,6 +104,9 @@ func BuildAppleRequest(bundleID string, notice Notice) (AppleRequest, error) {
 	case deliverSilent:
 		request.PushType, request.Priority = "background", 5
 		aps["content-available"] = 1
+		if notice.Code == Read {
+			aps["badge"] = notice.Badge
+		}
 	default:
 		request.PushType, request.Priority = "alert", 10
 		title, body := notice.alert()
@@ -112,12 +115,21 @@ func BuildAppleRequest(bundleID string, notice Notice) (AppleRequest, error) {
 			alert["body"] = body
 		}
 		aps["alert"] = alert
-		aps["interruption-level"] = "active"
-		aps["sound"] = "default"
-		if notice.Thread != "" {
-			aps["thread-id"] = notice.Thread
-		} else if notice.Channel != "" {
-			aps["thread-id"] = notice.Space + "/" + notice.Channel
+		// A notice that only updates the one already there does it without a sound or a banner.
+		if notice.Quiet {
+			aps["interruption-level"] = "passive"
+		} else {
+			aps["interruption-level"] = "active"
+			aps["sound"] = "default"
+		}
+		if notice.batched() {
+			aps["badge"] = notice.Badge
+		}
+		// iOS stacks a Space's chats together, and everything about agents.
+		if notice.Space != "" {
+			aps["thread-id"] = notice.Space
+		} else if notice.Code == Agents {
+			aps["thread-id"] = string(Agents)
 		}
 	}
 	payload, err := json.Marshal(map[string]any{"aps": aps, "misty": notice})

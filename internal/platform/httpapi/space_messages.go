@@ -51,6 +51,7 @@ func (s *SpacesService) Messages() http.HandlerFunc {
 			writeSpaceError(w, err)
 			return
 		}
+		tellChat(r.Context(), s.database, message)
 		writeJSON(w, http.StatusCreated, map[string]any{"message": message})
 	}
 }
@@ -128,6 +129,7 @@ func (s *SpacesService) MarkRead() http.HandlerFunc {
 			writeSpaceError(w, err)
 			return
 		}
+		clearChat(r, s.database, userID, chi.URLParam(r, "spaceID"), "")
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"strings"
@@ -120,7 +121,9 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 		}
 		columns = append(columns, item)
 	}
-	rows.Close()
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+		t.Fatal(err)
+	}
 	if len(columns) < 50 {
 		t.Fatalf("only %d columns reference users", len(columns))
 	}

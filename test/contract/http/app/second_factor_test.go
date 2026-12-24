@@ -28,7 +28,7 @@ func TestTurningOnASecondFactorSignsOutTheOtherSessions(t *testing.T) {
 	var started struct {
 		Secret string `json:"secret"`
 	}
-	ana.Do(http.MethodPost, "/v1/me/second-factor", nil).Want(http.StatusOK).Decode(&started)
+	ana.Do(http.MethodPost, "/v1/me/second-factor", map[string]string{"password": apitest.Password}).Want(http.StatusOK).Decode(&started)
 	now := time.Now()
 	confirmed := ana.Do(http.MethodPost, "/v1/me/second-factor/confirm", map[string]string{"code": totpCode(t, started.Secret, now)}).
 		Want(http.StatusOK).Map()
@@ -67,7 +67,7 @@ func TestRegeneratingBackupCodesReplacesTheOldOnes(t *testing.T) {
 	var started struct {
 		Secret string `json:"secret"`
 	}
-	ana.Do(http.MethodPost, "/v1/me/second-factor", nil).Want(http.StatusOK).Decode(&started)
+	ana.Do(http.MethodPost, "/v1/me/second-factor", map[string]string{"password": apitest.Password}).Want(http.StatusOK).Decode(&started)
 	now := time.Now()
 	var first struct {
 		BackupCodes []string `json:"backup_codes"`
@@ -95,6 +95,6 @@ func TestRegeneratingBackupCodesReplacesTheOldOnes(t *testing.T) {
 	if len(third.BackupCodes) != 10 {
 		t.Fatalf("codes after a backup code = %v", third.BackupCodes)
 	}
-	ana.Do(http.MethodDelete, "/v1/me/second-factor", map[string]string{"code": second.BackupCodes[1]}).Want(http.StatusBadRequest)
-	ana.Do(http.MethodDelete, "/v1/me/second-factor", map[string]string{"code": third.BackupCodes[0]}).Want(http.StatusNoContent)
+	ana.Do(http.MethodDelete, "/v1/me/second-factor", map[string]string{"code": second.BackupCodes[1], "password": apitest.Password}).Want(http.StatusBadRequest)
+	ana.Do(http.MethodDelete, "/v1/me/second-factor", map[string]string{"code": third.BackupCodes[0], "password": apitest.Password}).Want(http.StatusNoContent)
 }

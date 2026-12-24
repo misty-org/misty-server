@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,6 +14,17 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/security"
 	"golang.org/x/crypto/bcrypt"
 )
+
+type loginDeviceContextKey struct{}
+
+func withLoginDeviceInput(r *http.Request, input db.DeviceKeyPairInput) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), loginDeviceContextKey{}, input))
+}
+
+func loginDeviceInputFromContext(r *http.Request) (db.DeviceKeyPairInput, bool) {
+	v, ok := r.Context().Value(loginDeviceContextKey{}).(db.DeviceKeyPairInput)
+	return v, ok
+}
 
 func Register(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -116,9 +129,16 @@ func writeUseGoogle(w http.ResponseWriter) {
 func Login(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
-			Waiting  bool   `json:"waiting"`
+			Email          string          `json:"email"`
+			Password       string          `json:"password"`
+			Waiting        bool            `json:"waiting"`
+			DeviceID       string          `json:"device_id"`
+			DeviceName     string          `json:"device_name"`
+			Platform       string          `json:"platform"`
+			UserPresentJKT string          `json:"user_present_jkt"`
+			UserPresentJWK json.RawMessage `json:"user_present_jwk"`
+			BackgroundJKT  string          `json:"background_jkt"`
+			BackgroundJWK  json.RawMessage `json:"background_jwk"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
@@ -161,6 +181,17 @@ func Login(database *db.Database) http.HandlerFunc {
 		if body.Waiting {
 			writeJSON(w, http.StatusOK, map[string]string{"status": "confirmed"})
 			return
+		}
+		if body.DeviceID != "" || body.UserPresentJKT != "" || len(body.UserPresentJWK) > 0 || body.BackgroundJKT != "" {
+			r = withLoginDeviceInput(r, db.DeviceKeyPairInput{
+				DeviceID:       body.DeviceID,
+				Name:           body.DeviceName,
+				Platform:       body.Platform,
+				UserPresentJKT: body.UserPresentJKT,
+				UserPresentJWK: body.UserPresentJWK,
+				BackgroundJKT:  body.BackgroundJKT,
+				BackgroundJWK:  body.BackgroundJWK,
+			})
 		}
 		writeAuthSession(w, r, database, user, http.StatusOK)
 	}
@@ -222,11 +253,19 @@ func writeVerifiedSession(
 		writeSuspendedSignIn(w, user.ID)
 		return
 	}
-	if err := issueSession(w, r, database, user.ID, binding); err != nil {
+	trust, err := issueSession(w, r, database, user.ID, binding)
+	if err != nil {
 		if errors.Is(err, db.ErrDeviceMismatch) {
 			writeJSON(w, http.StatusConflict, map[string]string{
 				"code":    "device_mismatch",
 				"message": "This device's sign-in key doesn't match an existing session on this account. Sign out the old session or remove the stale device and try again.",
+			})
+			return
+		}
+		if errors.Is(err, db.ErrDeviceRevoked) {
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"code":    "device_revoked",
+				"message": "This device was removed from the account and cannot sign in again.",
 			})
 			return
 		}
@@ -239,6 +278,13 @@ func writeVerifiedSession(
 		"username": user.Username,
 		"email":    user.Email,
 		"provider": user.Provider,
+	}
+	if !trust.Confirmed {
+		body["device_confirmation_required"] = true
+		if trust.Confirmation != nil {
+			body["device_confirmation"] = trust.Confirmation
+			body["short_code"] = trust.ShortCode
+		}
 	}
 	for key, value := range extra {
 		body[key] = value

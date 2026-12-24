@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -51,7 +52,7 @@ func (db *Database) SpaceEventForUsers(ctx context.Context, eventID int64, users
 			}
 			members = append(members, user)
 		}
-		if err := rows.Close(); err != nil {
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		for _, user := range members {

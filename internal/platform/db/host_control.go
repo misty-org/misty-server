@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -101,7 +102,7 @@ func (db *Database) ClearDeadDevicePresence(ctx context.Context, ownInstance str
 			}
 			instances = append(instances, instance)
 		}
-		if err := rows.Close(); err != nil {
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		for _, instance := range instances {
@@ -138,7 +139,7 @@ func clearInstancePresenceTx(ctx context.Context, tx *sql.Tx, instance string) (
 		}
 		removed = append(removed, left)
 	}
-	if err := rows.Close(); err != nil {
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}

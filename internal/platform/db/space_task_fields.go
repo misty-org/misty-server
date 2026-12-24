@@ -135,7 +135,7 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 			return err
 		}
 	}
-	if err := applyTaskAssigneeTx(ctx, tx, spaceID, input, before, set, note); err != nil {
+	if err := applyTaskAssigneeTx(ctx, tx, spaceID, taskID, actorID, input, before, set, note); err != nil {
 		return err
 	}
 	start, due := before.startOn, before.dueOn
@@ -208,7 +208,7 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 	return nil
 }
 
-func applyTaskAssigneeTx(ctx context.Context, tx *sql.Tx, spaceID string, input SpaceTaskInput, before taskRow,
+func applyTaskAssigneeTx(ctx context.Context, tx *sql.Tx, spaceID, taskID, actorID string, input SpaceTaskInput, before taskRow,
 	set func(string, ...any) error, note func(string, map[string]any) error) error {
 	if input.AssigneeUserID == nil {
 		return nil
@@ -231,6 +231,11 @@ func applyTaskAssigneeTx(ctx context.Context, tx *sql.Tx, spaceID string, input 
 	}
 	if err := set(`assignee_user_id=NULLIF($2,'')`, user); err != nil {
 		return err
+	}
+	if user != "" && user != actorID {
+		if err := addTaskNewsTx(ctx, tx, []taskNews{{user, taskID, spaceID, "assigned", ""}}); err != nil {
+			return err
+		}
 	}
 	return note("assignee", map[string]any{"user_id": user})
 }

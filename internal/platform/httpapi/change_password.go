@@ -12,7 +12,7 @@ import (
 
 func ChangePassword(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := accounts.AuthenticatedUser(w, r)
+		userID, ok := requireHumanOwner(w, r, database)
 		if !ok {
 			return
 		}

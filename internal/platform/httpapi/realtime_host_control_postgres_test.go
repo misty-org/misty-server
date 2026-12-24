@@ -87,7 +87,7 @@ func TestARequestCrossesServersThroughPostgres(t *testing.T) {
 		t.Fatalf("presence after hello = %v", presence)
 	}
 	peers, err := phoneServer.DevicePeers(ctx, user.ID)
-	if err != nil || len(peers) != 1 || !peers[0].HostOnline || !peers[0].RemoteControl || !peers[0].Main {
+	if err != nil || len(peers) != 1 || !peers[0].HostOnline || !peers[0].RemoteControl || peers[0].Main {
 		t.Fatalf("peers = %+v, %v", peers, err)
 	}
 

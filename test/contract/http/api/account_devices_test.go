@@ -200,8 +200,17 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	router.Use(accounts.SessionMiddleware)
 	router.Get("/v1/me/devices", ListDevices(database, service))
 	router.Delete("/v1/me/devices/{deviceID}", RemoveDevice(database, service))
-	call := func(method, path string, session *testkit.BoundSession) *httptest.ResponseRecorder {
-		request := httptest.NewRequest(method, path, nil)
+	call := func(method, path string, session *testkit.BoundSession, bodyText ...string) *httptest.ResponseRecorder {
+		var bodyReader *strings.Reader
+		if len(bodyText) > 0 {
+			bodyReader = strings.NewReader(bodyText[0])
+		} else {
+			bodyReader = strings.NewReader("")
+		}
+		request := httptest.NewRequest(method, path, bodyReader)
+		if len(bodyText) > 0 {
+			request.Header.Set("Content-Type", "application/json")
+		}
 		if session != nil {
 			request.AddCookie(&http.Cookie{Name: SessionCookieName, Value: session.Access})
 			request.Header.Set("DPoP", session.Key.Proof(method, path, ""))
@@ -228,10 +237,13 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 		t.Fatalf("another account sees this account's computers: %s", strangerList.Body.String())
 	}
 
-	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), &strangerAccess); recorder.Code != http.StatusNotFound {
+	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), &desktopAccess); recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("removing without password should require reauthentication: %d", recorder.Code)
+	}
+	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), &strangerAccess, `{"password":"password123"}`); recorder.Code != http.StatusNotFound {
 		t.Fatalf("another account removing this account's computer: %d", recorder.Code)
 	}
-	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), &desktopAccess); recorder.Code != http.StatusNoContent {
+	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), &desktopAccess, `{"password":"password123"}`); recorder.Code != http.StatusOK {
 		t.Fatalf("remove: %d %s", recorder.Code, recorder.Body.String())
 	}
 	if removed := waitForDeviceMessage(t, laptop, "device.removed"); removed.DeviceID != deviceTestID(1) {
@@ -253,7 +265,7 @@ func TestDevicesListAndRemoveOverHTTP(t *testing.T) {
 	if len(sessions) != 1 {
 		t.Fatalf("removing one computer signed out others: %#v", sessions)
 	}
-	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), &desktopAccess); recorder.Code != http.StatusNotFound {
+	if recorder := call(http.MethodDelete, "/v1/me/devices/"+deviceTestID(1), &desktopAccess, `{"password":"password123"}`); recorder.Code != http.StatusNotFound {
 		t.Fatalf("removing twice: %d", recorder.Code)
 	}
 }

@@ -21,13 +21,16 @@ type pushTargetRequest struct {
 }
 
 type pushFilterRequest struct {
-	Spaces string   `json:"spaces"`
-	Muted  []string `json:"muted"`
-	Agents string   `json:"agents"`
+	Spaces   string   `json:"spaces"`
+	Muted    []string `json:"muted"`
+	Agents   string   `json:"agents"`
+	Tasks    string   `json:"tasks"`
+	Due      string   `json:"due"`
+	Timezone string   `json:"timezone"`
 }
 
-func pushSession(w http.ResponseWriter, r *http.Request) (string, string, bool) {
-	userID, ok := authenticatedUser(w, r, nil)
+func pushSession(w http.ResponseWriter, r *http.Request, database *db.Database) (string, string, bool) {
+	userID, ok := authenticatedUser(w, r, database)
 	if !ok {
 		return "", "", false
 	}
@@ -55,7 +58,7 @@ func writePushError(w http.ResponseWriter, err error) {
 
 func SetPushTarget(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, session, ok := pushSession(w, r)
+		userID, session, ok := pushSession(w, r, database)
 		if !ok {
 			return
 		}
@@ -90,7 +93,7 @@ func SetPushTarget(database *db.Database) http.HandlerFunc {
 
 func SetPushFilter(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, session, ok := pushSession(w, r)
+		userID, session, ok := pushSession(w, r, database)
 		if !ok {
 			return
 		}
@@ -98,7 +101,7 @@ func SetPushFilter(database *db.Database) http.HandlerFunc {
 		if decodeJSONUpTo(w, r, &body, maxPushBodyBytes) != nil {
 			return
 		}
-		if err := database.SetPushFilter(r.Context(), userID, session, db.PushFilter{Spaces: body.Spaces, Muted: body.Muted, Agents: body.Agents}); err != nil {
+		if err := database.SetPushFilter(r.Context(), userID, session, db.PushFilter(body)); err != nil {
 			writePushError(w, err)
 			return
 		}
@@ -108,7 +111,7 @@ func SetPushFilter(database *db.Database) http.HandlerFunc {
 
 func RemovePushTargets(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, session, ok := pushSession(w, r)
+		userID, session, ok := pushSession(w, r, database)
 		if !ok {
 			return
 		}
@@ -120,14 +123,34 @@ func RemovePushTargets(database *db.Database) http.HandlerFunc {
 	}
 }
 
+// PushKey answers the key an Android phone subscribes with, so only this server can send to it.
+func PushKey(database *db.Database) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := pushSession(w, r, database); !ok {
+			return
+		}
+		cfg, err := push.ConfigFromEnv()
+		if err != nil || cfg.VAPID == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"code": "push_unavailable"})
+			return
+		}
+		key, err := push.VAPIDPublicKey(cfg.VAPID)
+		if err != nil {
+			writePushError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"key": key})
+	}
+}
+
 // SeePush is sent as Misty opens on a phone.
 func SeePush(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, session, ok := pushSession(w, r)
+		userID, session, ok := pushSession(w, r, database)
 		if !ok {
 			return
 		}
-		if err := database.SeeAgentsPush(r.Context(), userID, session); err != nil {
+		if err := database.SeePush(r.Context(), userID, session); err != nil {
 			writePushError(w, err)
 			return
 		}

@@ -19,6 +19,9 @@ var (
 	ErrWorkSyncInvalid  = errors.New("invalid work sync payload")
 )
 
+// AccountTopicWorkspaces says that the list of workspaces changed on one of the account's devices.
+const AccountTopicWorkspaces = "workspaces"
+
 type WorkSyncSnapshot struct {
 	Revision   int64           `json:"revision"`
 	Workspaces json.RawMessage `json:"workspaces"`
@@ -153,7 +156,7 @@ func (db *Database) PutWorkSync(
 			return scanErr
 		}
 		out = snap
-		return nil
+		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicWorkspaces})
 	})
 	return out, err
 }

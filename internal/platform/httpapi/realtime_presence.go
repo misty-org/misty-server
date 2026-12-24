@@ -28,16 +28,17 @@ func (s *RealtimeService) HandleClientMessage(client *RealtimeClient, payload []
 	if json.Unmarshal(payload, &msg) != nil {
 		return
 	}
-	if msg.Type == "ping" {
+	switch msg.Type {
+	case "ping":
 		pong, _ := json.Marshal(map[string]any{"type": "pong"})
 		s.deliver(client, pong)
-	} else if msg.Type == "viewing" {
+	case "viewing":
 		s.SetViewingPlace(client, msg.SpaceID, msg.Active, msg.Place, msg.ItemID)
-	} else if msg.Type == "typing" {
+	case "typing":
 		s.broadcastTyping(client, msg.SpaceID, msg.ConversationID, msg.Active)
-	} else if msg.Type == "activity" {
+	case "activity":
 		s.setIdle(client, msg.Idle)
-	} else if msg.Type == "device.hello" {
+	case "device.hello":
 		s.helloDevice(client, payload)
 	}
 }

@@ -25,6 +25,8 @@ type SpaceTaskComment struct {
 type SpaceTaskActivity struct {
 	ID          int64           `json:"id"`
 	ActorUserID string          `json:"actor_user_id,omitempty"`
+	ActorBotID  string          `json:"actor_bot_id,omitempty"`
+	ActorRunID  string          `json:"actor_run_id,omitempty"`
 	Kind        string          `json:"kind"`
 	Data        json.RawMessage `json:"data"`
 	CreatedAt   time.Time       `json:"created_at"`
@@ -74,8 +76,8 @@ func spaceTaskCommentsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, 
 	return items, rows.Err()
 }
 
-func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, taskID string) ([]SpaceTaskActivity, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(actor_user_id,''),kind,data,created_at FROM (
+func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, viewerUserID, taskID string) ([]SpaceTaskActivity, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(actor_user_id,''),actor_bot_id,actor_run_id,kind,data,created_at FROM (
 		SELECT * FROM space_task_activity WHERE task_id=$1 ORDER BY id DESC LIMIT $2) a ORDER BY id`, taskID, maxTaskActivity)
 	if err != nil {
 		return nil, err
@@ -85,8 +87,12 @@ func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, taskID string) ([]Spac
 	for rows.Next() {
 		var item SpaceTaskActivity
 		var data []byte
-		if err := rows.Scan(&item.ID, &item.ActorUserID, &item.Kind, &data, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.ActorUserID, &item.ActorBotID, &item.ActorRunID, &item.Kind, &data, &item.CreatedAt); err != nil {
 			return nil, err
+		}
+		if item.ActorUserID == "" || item.ActorUserID != viewerUserID {
+			item.ActorBotID = ""
+			item.ActorRunID = ""
 		}
 		item.Data = json.RawMessage(data)
 		items = append(items, item)

@@ -61,6 +61,7 @@ var (
 		"workspaces.list": true, "workspaces.folders": true, "workspaces.add": true, "workspaces.clone": true,
 		"workspaces.worktree": true, "workspaces.worktree.defaults": true, "workspaces.setup": true, "workspaces.change": true,
 		"extensions.list": true, "extensions.change": true, "extensions.repo.scan": true, "extensions.repo.save": true, "extensions.repo.remove": true, "usage.limits": true, "usage.history": true,
+		"computer.settings": true, "computer.settings.change": true, "computer.agents": true, "computer.permissions": true, "computer.permissions.forget": true, "computer.log": true, "computer.access.off": true,
 		"pulls.list": true, "pulls.get": true, "pulls.create": true, "pulls.comment": true, "pulls.review": true,
 		"pulls.change": true, "pulls.merge": true, "pulls.merge.options": true, "pulls.checkout": true,
 		"pulls.threads": true, "pulls.thread": true,
@@ -90,6 +91,7 @@ var (
 		"workspaces.list": true, "workspaces.folders": true, "workspaces.add": true, "workspaces.clone": true,
 		"workspaces.worktree": true, "workspaces.worktree.defaults": true, "workspaces.setup": true, "workspaces.change": true,
 		"extensions.list": true, "extensions.change": true, "extensions.repo.scan": true, "extensions.repo.save": true, "extensions.repo.remove": true, "usage.limits": true, "usage.history": true,
+		"computer.settings": true, "computer.settings.change": true, "computer.agents": true, "computer.permissions": true, "computer.permissions.forget": true, "computer.log": true, "computer.access.off": true,
 		"pulls.list": true, "pulls.get": true, "pulls.create": true, "pulls.comment": true, "pulls.review": true,
 		"pulls.change": true, "pulls.merge": true, "pulls.merge.options": true, "pulls.checkout": true,
 		"pulls.threads": true, "pulls.thread": true,
@@ -127,6 +129,8 @@ type hostFrame struct {
 	Name          string          `json:"name"`
 	Platform      string          `json:"platform"`
 	RemoteControl *bool           `json:"remote_control"`
+	// What the computer can run. Left out when nothing changed.
+	Capabilities json.RawMessage `json:"capabilities"`
 }
 
 type hostError struct {
@@ -178,7 +182,7 @@ func (s *RealtimeService) hostHello(client *RealtimeClient, frame hostFrame) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := s.database.HelloAccountDevice(ctx, client.UserID, client.SessionID, db.AccountDevice{
-		ID: deviceID, Name: strings.TrimSpace(frame.Name), Platform: platform,
+		ID: deviceID, Name: strings.TrimSpace(frame.Name), Platform: platform, Capabilities: frame.Capabilities,
 	}); err != nil {
 		s.refuseDevice(client, deviceID, err)
 		return
@@ -189,7 +193,7 @@ func (s *RealtimeService) hostHello(client *RealtimeClient, frame hostFrame) {
 		return
 	}
 	on, remote := true, stored.RemoteControl
-	s.routeHost(hostRoute{Kind: hostRoutePresence, User: client.UserID, Device: deviceID, Online: &on, RemoteControl: &remote})
+	_ = s.routeHost(hostRoute{Kind: hostRoutePresence, User: client.UserID, Device: deviceID, Online: &on, RemoteControl: &remote})
 }
 
 func (s *RealtimeService) refuseHostRequest(client *RealtimeClient, requestID, code string) {

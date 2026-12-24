@@ -69,7 +69,7 @@ func call(t *testing.T, handler http.Handler, method, path, token, body string, 
 }
 
 func accountField(body map[string]any, path ...string) any {
-	var value any = body["account"]
+	var value = body["account"]
 	for _, key := range path {
 		object, _ := value.(map[string]any)
 		value = object[key]

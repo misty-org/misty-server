@@ -9,13 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/misty-org/misty-server/internal/accounts"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/platform/db"
-	"github.com/misty-org/misty-server/internal/platform/security"
 	"github.com/misty-org/misty-server/test/testkit"
 )
 
@@ -28,6 +26,7 @@ type spaceRouteFixture struct {
 	member   string
 	other    string
 	stranger string
+	sessions map[string]testkit.BoundSession
 }
 
 func newSpaceRouteFixture(t *testing.T) *spaceRouteFixture {
@@ -57,7 +56,11 @@ func newSpaceRouteFixture(t *testing.T) *spaceRouteFixture {
 		}
 		return created.ID
 	}
-	f := &spaceRouteFixture{t: t, database: database, owner: user("owner"), member: user("member"), other: user("other"), stranger: user("stranger")}
+	f := &spaceRouteFixture{
+		t: t, database: database, owner: user("owner"), member: user("member"),
+		other: user("other"), stranger: user("stranger"),
+		sessions: map[string]testkit.BoundSession{},
+	}
 	space, err := database.TestingCreateSpace(ctx, f.owner, "Work")
 	if err != nil {
 		t.Fatal(err)
@@ -93,17 +96,13 @@ func (f *spaceRouteFixture) do(userID, method, path string, body any, headers ..
 	}
 	request := httptest.NewRequest(method, path, payload)
 	if userID != "" {
-		signer, err := security.SessionSignerFromEnv()
-		if err != nil {
-			f.t.Fatal(err)
+		sess, ok := f.sessions[userID]
+		if !ok {
+			sess = testkit.NewBoundSession(f.t, f.database, userID, "test")
+			f.sessions[userID] = sess
 		}
-		key := testkit.NewProofKey()
-		token, err := signer.Mint(userID, "person@example.test", "access", key.Thumbprint(), time.Now().Add(time.Minute))
-		if err != nil {
-			f.t.Fatal(err)
-		}
-		request.Header.Set("Authorization", "DPoP "+token)
-		request.Header.Set("DPoP", key.Proof(method, path, token))
+		request.Header.Set("Authorization", "DPoP "+sess.Access)
+		request.Header.Set("DPoP", sess.Key.Proof(method, path, sess.Access))
 	}
 	for index := 0; index+1 < len(headers); index += 2 {
 		request.Header.Set(headers[index], headers[index+1])

@@ -42,8 +42,6 @@ type RealtimeClient struct {
 	placeAt        time.Time
 	lastTypingAt   time.Time
 	typingScopes   map[string]bool
-	turnStateAt    time.Time
-	turnStateCount int
 	idle           bool
 	voiceSpaceID   string
 	voiceChannelID string
@@ -227,18 +225,19 @@ func (s *RealtimeService) listen() {
 				s.broadcastReset()
 				continue
 			}
-			if notification.Channel == "misty_space_control" {
+			switch notification.Channel {
+			case "misty_space_control":
 				s.broadcastControl([]byte(notification.Extra))
-			} else if notification.Channel == db.HostControlChannel {
+			case db.HostControlChannel:
 				s.receiveHostNotification([]byte(notification.Extra))
-			} else {
+			default:
 				eventID, err := strconv.ParseInt(notification.Extra, 10, 64)
 				if err == nil {
 					s.BroadcastEvent(eventID)
 				}
 			}
 		case <-time.After(45 * time.Second):
-			go s.listener.Ping()
+			go func() { _ = s.listener.Ping() }()
 		}
 	}
 }

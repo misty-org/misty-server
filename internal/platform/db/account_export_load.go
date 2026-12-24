@@ -143,3 +143,149 @@ func loadExportConversations(
 		return nil
 	})
 }
+
+func loadExportMemoryFiles(
+	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
+) error {
+	return scanExportQuery(ctx, tx, `
+			SELECT id,space_id,path,content,is_public,origin,source_detail,version,trashed_at,departed_at,created_at,updated_at
+			FROM memory_files
+			WHERE owner_user_id=$1
+			ORDER BY space_id NULLS LAST,path,id`, userID, func(rows *sql.Rows) error {
+		var item AccountExportMemoryFile
+		var spaceID sql.NullString
+		var trashedAt, departedAt sql.NullTime
+		if err := rows.Scan(
+			&item.ID, &spaceID, &item.Path, &item.Content, &item.IsPublic,
+			&item.Origin, &item.SourceDetail, &item.Version, &trashedAt, &departedAt,
+			&item.CreatedAt, &item.UpdatedAt,
+		); err != nil {
+			return err
+		}
+		if spaceID.Valid {
+			s := spaceID.String
+			item.SpaceID = &s
+		}
+		if trashedAt.Valid {
+			t := trashedAt.Time.UTC()
+			item.TrashedAt = &t
+		}
+		if departedAt.Valid {
+			t := departedAt.Time.UTC()
+			item.DepartedAt = &t
+		}
+		out.MemoryFiles = append(out.MemoryFiles, item)
+		return nil
+	})
+}
+
+func loadExportBots(
+	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
+) error {
+	return scanExportQuery(ctx, tx, `
+			SELECT id,name,avatar,provider,model,instructions,default_device_id,usual_space_id,
+			       permission_mode,daily_minutes_limit,daily_usd_limit_cents,card_version,card_json,
+			       archived_at,created_at,updated_at
+			FROM owner_bots
+			WHERE owner_user_id=$1
+			ORDER BY created_at,id`, userID, func(rows *sql.Rows) error {
+		var item AccountExportBot
+		var defaultDev, usualSpace sql.NullString
+		var archivedAt sql.NullTime
+		var cardJSON []byte
+		if err := rows.Scan(
+			&item.ID, &item.Name, &item.Avatar, &item.Provider, &item.Model, &item.Instructions,
+			&defaultDev, &usualSpace, &item.PermissionMode, &item.DailyMinutesLimit,
+			&item.DailyUSDLimitCents, &item.CardVersion, &cardJSON, &archivedAt,
+			&item.CreatedAt, &item.UpdatedAt,
+		); err != nil {
+			return err
+		}
+		if defaultDev.Valid {
+			s := defaultDev.String
+			item.DefaultDeviceID = &s
+		}
+		if usualSpace.Valid {
+			s := usualSpace.String
+			item.UsualSpaceID = &s
+		}
+		if archivedAt.Valid {
+			t := archivedAt.Time.UTC()
+			item.ArchivedAt = &t
+		}
+		item.CardJSON = json.RawMessage(cardJSON)
+		out.Bots = append(out.Bots, item)
+		return nil
+	})
+}
+
+func loadExportCalendarEvents(
+	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
+) error {
+	return scanExportQuery(ctx, tx, `
+			SELECT id,kind,title,start_at,end_at,due_at,all_day,recurrence_json,link,note,done_at,trashed_at,created_at,updated_at
+			FROM owner_calendar_events
+			WHERE owner_user_id=$1
+			ORDER BY created_at,id`, userID, func(rows *sql.Rows) error {
+		var item AccountExportCalendarEvent
+		var startAt, endAt, dueAt, doneAt, trashedAt sql.NullTime
+		var recurrence []byte
+		if err := rows.Scan(
+			&item.ID, &item.Kind, &item.Title, &startAt, &endAt, &dueAt, &item.AllDay,
+			&recurrence, &item.Link, &item.Note, &doneAt, &trashedAt, &item.CreatedAt, &item.UpdatedAt,
+		); err != nil {
+			return err
+		}
+		if startAt.Valid {
+			t := startAt.Time.UTC()
+			item.StartAt = &t
+		}
+		if endAt.Valid {
+			t := endAt.Time.UTC()
+			item.EndAt = &t
+		}
+		if dueAt.Valid {
+			t := dueAt.Time.UTC()
+			item.DueAt = &t
+		}
+		if doneAt.Valid {
+			t := doneAt.Time.UTC()
+			item.DoneAt = &t
+		}
+		if trashedAt.Valid {
+			t := trashedAt.Time.UTC()
+			item.TrashedAt = &t
+		}
+		item.RecurrenceJSON = json.RawMessage(recurrence)
+		out.CalendarEvents = append(out.CalendarEvents, item)
+		return nil
+	})
+}
+
+func loadExportPages(
+	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
+) error {
+	return scanExportQuery(ctx, tx, `
+			SELECT id,bot_id,title,body,sources_json,not_checked_json,origin,source_detail,trashed_at,created_at,updated_at
+			FROM owner_pages
+			WHERE owner_user_id=$1
+			ORDER BY created_at,id`, userID, func(rows *sql.Rows) error {
+		var item AccountExportPage
+		var sources, notChecked []byte
+		var trashedAt sql.NullTime
+		if err := rows.Scan(
+			&item.ID, &item.BotID, &item.Title, &item.Body, &sources, &notChecked,
+			&item.Origin, &item.SourceDetail, &trashedAt, &item.CreatedAt, &item.UpdatedAt,
+		); err != nil {
+			return err
+		}
+		if trashedAt.Valid {
+			t := trashedAt.Time.UTC()
+			item.TrashedAt = &t
+		}
+		item.SourcesJSON = json.RawMessage(sources)
+		item.NotCheckedJSON = json.RawMessage(notChecked)
+		out.Pages = append(out.Pages, item)
+		return nil
+	})
+}

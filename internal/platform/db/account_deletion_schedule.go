@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"strings"
@@ -51,7 +52,7 @@ func (db *Database) ScheduleAccountDeletion(
 			}
 			spaceIDs = append(spaceIDs, spaceID)
 		}
-		if err := rows.Close(); err != nil {
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		for _, spaceID := range spaceIDs {

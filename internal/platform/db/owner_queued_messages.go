@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/lib/pq"
@@ -13,6 +14,9 @@ import (
 const (
 	OpConversationMessage = "conversation.message"
 	OpBotMessage          = "bot.message"
+	OpBotJob              = "bot.job"
+	OpBotAutomation       = "bot.automation"
+	OpBotDelegate         = "bot.delegate"
 
 	MaxQueuedMessageArgs        = 64 << 10
 	MaxQueuedAttachmentBytes    = 10 << 20
@@ -28,20 +32,41 @@ const (
 var (
 	ErrQueueFull  = errors.New("too much is waiting for this account's computers")
 	ErrQueueTaken = errors.New("the computer has already started on that message")
+	ErrBotBusy    = errors.New("this bot already has an active run")
 )
 
+var validQueuedOps = map[string]bool{
+	OpConversationMessage: true,
+	OpBotMessage:          true,
+	OpBotJob:              true,
+	OpBotAutomation:       true,
+	OpBotDelegate:         true,
+}
+
+var validQueueOriginKinds = map[string]bool{
+	"user": true, "automation": true, "bot": true,
+}
+
+func ValidQueuedOp(op string) bool { return validQueuedOps[op] }
+
 type QueuedMessage struct {
-	ID             string    `json:"id"`
-	SessionID      string    `json:"session_id"`
-	TargetDeviceID string    `json:"target_device_id"`
-	FromDeviceID   string    `json:"from_device_id"`
-	FromJKT        string    `json:"from_jkt"`
-	Op             string    `json:"op"`
-	Args           string    `json:"args"`
-	Proof          string    `json:"proof"`
-	State          string    `json:"state"`
-	Refusal        string    `json:"refusal,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID             string     `json:"id"`
+	SessionID      string     `json:"session_id"`
+	BotID          string     `json:"bot_id,omitempty"`
+	TargetDeviceID string     `json:"target_device_id"`
+	FromDeviceID   string     `json:"from_device_id"`
+	FromJKT        string     `json:"from_jkt"`
+	Op             string     `json:"op"`
+	Args           string     `json:"args"`
+	Proof          string     `json:"proof"`
+	State          string     `json:"state"`
+	Refusal        string     `json:"refusal,omitempty"`
+	LastSignOfLife *time.Time `json:"last_sign_of_life,omitempty"`
+	OriginKind     string     `json:"origin_kind"`
+	OriginBotID    string     `json:"origin_bot_id,omitempty"`
+	CardVersion    int64      `json:"card_version,omitempty"`
+	InterruptNow   bool       `json:"interrupt_now,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 // SessionBinding is the device and the key a signed-in session is bound to.
@@ -70,14 +95,13 @@ func queueChangedTx(ctx context.Context, tx *sql.Tx, userID, sessionID string) e
 	return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicQueue, ID: sessionID})
 }
 
-// dropStaleQueueTx removes messages nobody will run: too old, from a device that has since signed out, or for a computer
-// that has been removed.
+// dropStaleQueueTx removes waiting messages nobody will run while preserving 'taken' entries for the entire job lifetime.
 func dropStaleQueueTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM owner_queued_messages q WHERE owner_user_id=$1 AND (
-		created_at < now()-make_interval(secs => $2)
-		OR NOT EXISTS (SELECT 1 FROM account_devices d WHERE d.user_id=$1 AND d.device_id=q.target_device_id)
-		OR state<>'taken' AND NOT EXISTS (SELECT 1 FROM sessions s
-			WHERE s.user_id=$1 AND s.dpop_jkt=q.from_jkt AND s.device_id=q.from_device_id AND s.expires_at>now()))`,
+		(state<>'taken' AND created_at < now()-make_interval(secs => $2))
+		OR NOT EXISTS (SELECT 1 FROM account_devices d WHERE d.user_id=$1 AND d.device_id=q.target_device_id AND d.revoked_at IS NULL)
+		OR (state<>'taken' AND NOT EXISTS (SELECT 1 FROM sessions s
+			WHERE s.user_id=$1 AND s.dpop_jkt=q.from_jkt AND s.device_id=q.from_device_id AND s.expires_at>now())))`,
 		userID, queuedMessageKeep.Seconds()); err != nil {
 		return err
 	}
@@ -130,8 +154,44 @@ func (db *Database) QueuedAttachment(ctx context.Context, userID, id string) ([]
 	return data, err
 }
 
+func requireTargetDeviceAllowedTx(ctx context.Context, tx *sql.Tx, userID, deviceID string) error {
+	var confirmed, revoked bool
+	err := tx.QueryRowContext(ctx, `SELECT confirmed_at IS NOT NULL, revoked_at IS NOT NULL
+		FROM account_devices WHERE user_id=$1 AND device_id=$2`, userID, deviceID).Scan(&confirmed, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrOwnerSyncNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if revoked {
+		return ErrDeviceNotConfirmed
+	}
+	if !confirmed {
+		var anyConfirmed bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account_devices
+			WHERE user_id=$1 AND confirmed_at IS NOT NULL AND revoked_at IS NULL)`, userID).Scan(&anyConfirmed); err != nil {
+			return err
+		}
+		if anyConfirmed {
+			return ErrDeviceNotConfirmed
+		}
+	}
+	return nil
+}
+
 // QueueMessage keeps a signed message for its computer. Sending the same one again changes nothing.
 func (db *Database) QueueMessage(ctx context.Context, userID string, message QueuedMessage, attachments []string) error {
+	if !ValidQueuedOp(message.Op) {
+		return ErrOwnerSyncInvalid
+	}
+	originKind := strings.TrimSpace(message.OriginKind)
+	if originKind == "" {
+		originKind = "user"
+	}
+	if !validQueueOriginKinds[originKind] || len(message.BotID) > 128 || len(message.OriginBotID) > 128 {
+		return ErrOwnerSyncInvalid
+	}
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if err := queueLockTx(ctx, tx, userID); err != nil {
 			return err
@@ -139,25 +199,40 @@ func (db *Database) QueueMessage(ctx context.Context, userID string, message Que
 		if err := dropStaleQueueTx(ctx, tx, userID); err != nil {
 			return err
 		}
-		var owner, device string
-		err := tx.QueryRowContext(ctx, `SELECT owner_user_id,device_id FROM owner_agent_sessions WHERE id=$1`, message.SessionID).Scan(&owner, &device)
+		if err := requireTargetDeviceAllowedTx(ctx, tx, userID, message.TargetDeviceID); err != nil {
+			return err
+		}
+		var owner string
+		err := tx.QueryRowContext(ctx, `SELECT owner_user_id FROM owner_agent_sessions WHERE id=$1`, message.SessionID).Scan(&owner)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			// A Bot's conversation reaches the server with its first turn. Any other one is made before it is written to.
-			if message.Op != OpBotMessage {
+			// Bot conversations reach the server with their first turn; ordinary conversations exist first.
+			if message.Op == OpConversationMessage {
 				return ErrOwnerSyncNotFound
 			}
 		case err != nil:
 			return err
 		case owner != userID:
 			return ErrOwnerSyncNotFound
-		case message.Op == OpConversationMessage && device != message.TargetDeviceID:
-			return ErrOwnerSyncInvalid
+		}
+		botID := strings.TrimSpace(message.BotID)
+		if botID != "" {
+			var botOwner string
+			if err := tx.QueryRowContext(ctx, `SELECT owner_user_id FROM owner_bots WHERE id=$1 AND archived_at IS NULL`, botID).Scan(&botOwner); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return ErrOwnerSyncNotFound
+				}
+				return err
+			}
+			if botOwner != userID {
+				return ErrOwnerSyncForbidden
+			}
 		}
 		result, err := tx.ExecContext(ctx, `INSERT INTO owner_queued_messages
-			(id,owner_user_id,session_id,target_device_id,from_device_id,from_jkt,op,args,proof)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (owner_user_id,id) DO NOTHING`,
-			message.ID, userID, message.SessionID, message.TargetDeviceID, message.FromDeviceID, message.FromJKT, message.Op, message.Args, message.Proof)
+			(id,owner_user_id,session_id,bot_id,target_device_id,from_device_id,from_jkt,op,args,proof,origin_kind,origin_bot_id,card_version,interrupt_now)
+			VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (owner_user_id,id) DO NOTHING`,
+			message.ID, userID, message.SessionID, botID, message.TargetDeviceID, message.FromDeviceID, message.FromJKT,
+			message.Op, message.Args, message.Proof, originKind, strings.TrimSpace(message.OriginBotID), message.CardVersion, message.InterruptNow)
 		if err != nil {
 			return err
 		}
@@ -185,24 +260,50 @@ func (db *Database) QueueMessage(ctx context.Context, userID string, message Que
 	})
 }
 
-// ListQueuedMessages reads what waits for the owner's computers, in the order it will run.
-func (db *Database) ListQueuedMessages(ctx context.Context, userID, sessionID, targetDeviceID string) ([]QueuedMessage, error) {
+const queuedMessageColumns = `id,session_id,COALESCE(bot_id,''),target_device_id,from_device_id,from_jkt,op,args,proof,
+	state,refusal,last_sign_of_life,origin_kind,origin_bot_id,card_version,interrupt_now,created_at`
+
+func scanQueuedMessage(scanner interface{ Scan(...any) error }) (QueuedMessage, error) {
+	var (
+		m    QueuedMessage
+		life sql.NullTime
+	)
+	err := scanner.Scan(&m.ID, &m.SessionID, &m.BotID, &m.TargetDeviceID, &m.FromDeviceID, &m.FromJKT,
+		&m.Op, &m.Args, &m.Proof, &m.State, &m.Refusal, &life,
+		&m.OriginKind, &m.OriginBotID, &m.CardVersion, &m.InterruptNow, &m.CreatedAt)
+	if life.Valid {
+		t := life.Time
+		m.LastSignOfLife = &t
+	}
+	return m, err
+}
+
+// ListQueuedMessages reads waiting and active messages. When targetDeviceID is non-empty,
+// waiting entries targeted at other (possibly offline) devices are skipped so they never block runnable work.
+func (db *Database) ListQueuedMessages(ctx context.Context, userID, sessionID, targetDeviceID string, botIDFilter ...string) ([]QueuedMessage, error) {
+	botID := ""
+	if len(botIDFilter) > 0 {
+		botID = strings.TrimSpace(botIDFilter[0])
+	}
 	messages := []QueuedMessage{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if err := dropStaleQueueTx(ctx, tx, userID); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,session_id,target_device_id,from_device_id,from_jkt,op,args,proof,state,refusal,created_at
-			FROM owner_queued_messages WHERE owner_user_id=$1 AND ($2='' OR session_id=$2) AND ($3='' OR target_device_id=$3)
-			ORDER BY "position",id`, userID, sessionID, targetDeviceID)
+		rows, err := tx.QueryContext(ctx, `SELECT `+queuedMessageColumns+`
+			FROM owner_queued_messages
+			WHERE owner_user_id=$1
+			  AND ($2='' OR session_id=$2)
+			  AND ($3='' OR target_device_id=$3)
+			  AND ($4='' OR bot_id=$4)
+			ORDER BY interrupt_now DESC, "position", id`, userID, sessionID, targetDeviceID, botID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var m QueuedMessage
-			if err := rows.Scan(&m.ID, &m.SessionID, &m.TargetDeviceID, &m.FromDeviceID, &m.FromJKT, &m.Op, &m.Args, &m.Proof,
-				&m.State, &m.Refusal, &m.CreatedAt); err != nil {
+			m, err := scanQueuedMessage(rows)
+			if err != nil {
 				return err
 			}
 			messages = append(messages, m)
@@ -212,7 +313,6 @@ func (db *Database) ListQueuedMessages(ctx context.Context, userID, sessionID, t
 	return messages, err
 }
 
-// changeQueued runs change on one message, and tells the owner's devices.
 func (db *Database) changeQueued(ctx context.Context, userID, id string, change func(tx *sql.Tx, message QueuedMessage) error) error {
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if err := queueLockTx(ctx, tx, userID); err != nil {
@@ -221,9 +321,8 @@ func (db *Database) changeQueued(ctx context.Context, userID, id string, change 
 		if err := dropStaleQueueTx(ctx, tx, userID); err != nil {
 			return err
 		}
-		message := QueuedMessage{ID: id}
-		err := tx.QueryRowContext(ctx, `SELECT session_id,target_device_id,state FROM owner_queued_messages
-			WHERE owner_user_id=$1 AND id=$2 FOR UPDATE`, userID, id).Scan(&message.SessionID, &message.TargetDeviceID, &message.State)
+		message, err := scanQueuedMessage(tx.QueryRowContext(ctx, `SELECT `+queuedMessageColumns+` FROM owner_queued_messages
+			WHERE owner_user_id=$1 AND id=$2 FOR UPDATE`, userID, id))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrOwnerSyncNotFound
 		}
@@ -237,68 +336,6 @@ func (db *Database) changeQueued(ctx context.Context, userID, id string, change 
 	})
 }
 
-// CancelQueuedMessage takes back a message its computer has not started on.
-func (db *Database) CancelQueuedMessage(ctx context.Context, userID, id string) error {
-	return db.changeQueued(ctx, userID, id, func(tx *sql.Tx, message QueuedMessage) error {
-		if message.State == "taken" {
-			return ErrQueueTaken
-		}
-		// Its files stay for a while, so the message can be changed and sent again.
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_queued_attachments SET message_id=NULL,created_at=now()
-			WHERE owner_user_id=$1 AND message_id=$2`, userID, id); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM owner_queued_messages WHERE owner_user_id=$1 AND id=$2`, userID, id)
-		return err
-	})
-}
-
-// TakeQueuedMessage gives a message to the computer it is for. From then on it can't be taken back.
-func (db *Database) TakeQueuedMessage(ctx context.Context, userID, deviceID, id string) error {
-	return db.changeQueued(ctx, userID, id, func(tx *sql.Tx, message QueuedMessage) error {
-		if message.TargetDeviceID != deviceID || message.State == "refused" {
-			return ErrOwnerSyncForbidden
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE owner_queued_messages SET state='taken' WHERE owner_user_id=$1 AND id=$2`, userID, id)
-		return err
-	})
-}
-
-// FinishQueuedMessage removes a message whose turn has started, or keeps it with the reason it never will.
-func (db *Database) FinishQueuedMessage(ctx context.Context, userID, deviceID, id, refusal string) error {
-	return db.changeQueued(ctx, userID, id, func(tx *sql.Tx, message QueuedMessage) error {
-		if message.TargetDeviceID != deviceID {
-			return ErrOwnerSyncForbidden
-		}
-		if refusal != "" {
-			_, err := tx.ExecContext(ctx, `UPDATE owner_queued_messages SET state='refused',refusal=$3 WHERE owner_user_id=$1 AND id=$2`,
-				userID, id, refusal)
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM owner_queued_messages WHERE owner_user_id=$1 AND id=$2`, userID, id)
-		return err
-	})
-}
-
-// OrderQueuedMessages puts a conversation's waiting messages in the given order.
-func (db *Database) OrderQueuedMessages(ctx context.Context, userID, sessionID string, ids []string) error {
-	return db.serviceTx(ctx, func(tx *sql.Tx) error {
-		if err := queueLockTx(ctx, tx, userID); err != nil {
-			return err
-		}
-		// The same places are handed out again, so other conversations keep theirs.
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_queued_messages q SET "position"=place.at FROM (
-				SELECT wanted.id,places.at FROM (SELECT id,row_number() OVER (ORDER BY n) AS n FROM unnest($3::text[]) WITH ORDINALITY AS w(id,n)
-					JOIN owner_queued_messages m USING (id) WHERE m.owner_user_id=$1 AND m.session_id=$2 AND m.state='waiting') wanted
-				JOIN (SELECT "position" AS at,row_number() OVER (ORDER BY "position") AS n FROM owner_queued_messages
-					WHERE owner_user_id=$1 AND session_id=$2 AND state='waiting' AND id=ANY($3)) places USING (n)) place
-			WHERE q.owner_user_id=$1 AND q.id=place.id`, userID, sessionID, pq.Array(ids)); err != nil {
-			return err
-		}
-		return queueChangedTx(ctx, tx, userID, sessionID)
-	})
-}
-
 // QueuedMessageSession reads the conversation a signed message names.
 func QueuedMessageSession(args []byte) string {
 	var named struct {
@@ -308,4 +345,15 @@ func QueuedMessageSession(args []byte) string {
 		return ""
 	}
 	return named.Session
+}
+
+// QueuedMessageBotID reads the optional bot_id embedded inside signed args.
+func QueuedMessageBotID(args []byte) string {
+	var named struct {
+		BotID string `json:"bot_id"`
+	}
+	if json.Unmarshal(args, &named) != nil || len(named.BotID) > 128 {
+		return ""
+	}
+	return strings.TrimSpace(named.BotID)
 }

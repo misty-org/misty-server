@@ -94,9 +94,7 @@ func (s *SpaceLibraryService) UploadTransfer(ctx context.Context, upload *db.Lib
 		if err != nil {
 			return LibraryObjectUpload{}, err
 		}
-		return LibraryObjectUpload{
-			URL: signed.URL, Method: signed.Method, Headers: signed.Headers, ExpiresAt: signed.ExpiresAt,
-		}, nil
+		return LibraryObjectUpload(signed), nil
 	}
 	return LibraryObjectUpload{}, ErrLibraryDirectTransferUnavailable
 }

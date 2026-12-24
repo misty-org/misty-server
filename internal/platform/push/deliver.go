@@ -44,6 +44,7 @@ type Store interface {
 	RemovePushTarget(ctx context.Context, targetID string) error
 	ChatPushDigest(ctx context.Context, targetID, collapse, spaceID, conversationID string) (db.ChatPushDigest, error)
 	AgentsPushDigest(ctx context.Context, targetID string) (db.AgentsPushDigest, error)
+	TasksPushDigest(ctx context.Context, targetID string) (db.TasksPushDigest, error)
 	PushBadge(ctx context.Context, targetID, joining string) (int, error)
 	PushShown(ctx context.Context, targetID, collapse string) error
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -14,8 +15,17 @@ import (
 
 const sessionDeviceNameHeader = "X-Misty-Device-Name"
 
+// deviceNameFor is the name of the caller's device. Apps percent-encode it, since a header holds only ASCII.
+func deviceNameFor(r *http.Request) string {
+	sent := r.Header.Get(sessionDeviceNameHeader)
+	if name, err := url.PathUnescape(sent); err == nil {
+		return name
+	}
+	return sent
+}
+
 func sessionNameFor(r *http.Request) string {
-	return accounts.AppSessionName(r.Header.Get(sessionDeviceNameHeader))
+	return accounts.AppSessionName(deviceNameFor(r))
 }
 
 func currentSessionHash(r *http.Request) string {

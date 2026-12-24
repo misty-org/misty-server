@@ -39,6 +39,30 @@ func tellAgents(ctx context.Context, database *db.Database, userID string, needs
 	}
 }
 
+// tellTask runs after a task may have been given to someone. The write itself noted whether it was.
+func tellTask(ctx context.Context, database *db.Database, actorID string, task *db.SpaceTask) {
+	if task.AssigneeUserID == "" || task.AssigneeUserID == actorID {
+		return
+	}
+	notice, err := push.New(push.Tasks, push.Fields{})
+	if err == nil {
+		err = database.QueueTasksPush(context.WithoutCancel(ctx), task.AssigneeUserID, notice)
+	}
+	if err != nil {
+		log.Printf("queue task push: %v", err)
+	}
+}
+
+func tellTaskComment(ctx context.Context, database *db.Database, spaceID string, comment *db.SpaceTaskComment) {
+	notice, err := push.New(push.Tasks, push.Fields{})
+	if err == nil {
+		err = database.QueueTaskCommentPush(context.WithoutCancel(ctx), spaceID, comment, notice)
+	}
+	if err != nil {
+		log.Printf("queue task comment push: %v", err)
+	}
+}
+
 func clearChat(r *http.Request, database *db.Database, userID, spaceID, conversationID string) {
 	place := push.Fields{Space: spaceID, Channel: pushChannel(conversationID)}
 	chat, err := push.New(push.Chat, place)

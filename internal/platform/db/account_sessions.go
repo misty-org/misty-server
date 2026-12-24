@@ -75,11 +75,6 @@ func (db *Database) SignOutAccountSession(ctx context.Context, userID, sessionID
 	return ended, err
 }
 
-func signOutAccountSessionTx(ctx context.Context, tx *sql.Tx, userID, sessionID string) (bool, error) {
-	ended, err := signOutSessionTx(ctx, tx, userID, sessionID)
-	return len(ended) > 0, err
-}
-
 func signOutSessionTx(ctx context.Context, tx *sql.Tx, userID, sessionID string) ([]string, error) {
 	if sessionID == "" {
 		return nil, nil

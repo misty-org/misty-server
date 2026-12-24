@@ -55,6 +55,71 @@ type AccountExportConversation struct {
 	Turns       []json.RawMessage `json:"turns"`
 }
 
+type AccountExportMemoryFile struct {
+	ID           string     `json:"id"`
+	SpaceID      *string    `json:"space_id,omitempty"`
+	Path         string     `json:"path"`
+	Content      string     `json:"content"`
+	IsPublic     bool       `json:"is_public"`
+	Origin       string     `json:"origin"`
+	SourceDetail string     `json:"source_detail,omitempty"`
+	Version      int64      `json:"version"`
+	TrashedAt    *time.Time `json:"trashed_at,omitempty"`
+	DepartedAt   *time.Time `json:"departed_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+type AccountExportBot struct {
+	ID                 string          `json:"id"`
+	Name               string          `json:"name"`
+	Avatar             string          `json:"avatar,omitempty"`
+	Provider           string          `json:"provider"`
+	Model              string          `json:"model,omitempty"`
+	Instructions       string          `json:"instructions,omitempty"`
+	DefaultDeviceID    *string         `json:"default_device_id,omitempty"`
+	UsualSpaceID       *string         `json:"usual_space_id,omitempty"`
+	PermissionMode     string          `json:"permission_mode"`
+	DailyMinutesLimit  int             `json:"daily_minutes_limit"`
+	DailyUSDLimitCents int             `json:"daily_usd_limit_cents"`
+	CardVersion        int64           `json:"card_version"`
+	CardJSON           json.RawMessage `json:"card_json"`
+	ArchivedAt         *time.Time      `json:"archived_at,omitempty"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+}
+
+type AccountExportCalendarEvent struct {
+	ID             string          `json:"id"`
+	Kind           string          `json:"kind"`
+	Title          string          `json:"title"`
+	StartAt        *time.Time      `json:"start_at,omitempty"`
+	EndAt          *time.Time      `json:"end_at,omitempty"`
+	DueAt          *time.Time      `json:"due_at,omitempty"`
+	AllDay         bool            `json:"all_day"`
+	RecurrenceJSON json.RawMessage `json:"recurrence_json"`
+	Link           string          `json:"link,omitempty"`
+	Note           string          `json:"note,omitempty"`
+	DoneAt         *time.Time      `json:"done_at,omitempty"`
+	TrashedAt      *time.Time      `json:"trashed_at,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+}
+
+type AccountExportPage struct {
+	ID             string          `json:"id"`
+	BotID          string          `json:"bot_id,omitempty"`
+	Title          string          `json:"title"`
+	Body           string          `json:"body"`
+	SourcesJSON    json.RawMessage `json:"sources_json"`
+	NotCheckedJSON json.RawMessage `json:"not_checked_json"`
+	Origin         string          `json:"origin"`
+	SourceDetail   string          `json:"source_detail,omitempty"`
+	TrashedAt      *time.Time      `json:"trashed_at,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+}
+
 type AccountPortableExport struct {
 	FormatVersion int                    `json:"format_version"`
 	ExportedAt    time.Time              `json:"exported_at"`
@@ -64,37 +129,47 @@ type AccountPortableExport struct {
 	Assets        []AccountExportAsset   `json:"assets"`
 	Messages      []AccountExportMessage `json:"authored_messages"`
 	// Conversations are the account's own agent conversations, oldest turn first.
-	Conversations []AccountExportConversation `json:"conversations"`
+	Conversations  []AccountExportConversation  `json:"conversations"`
+	MemoryFiles    []AccountExportMemoryFile    `json:"memory_files"`
+	Bots           []AccountExportBot           `json:"bots"`
+	CalendarEvents []AccountExportCalendarEvent `json:"calendar_events"`
+	Pages          []AccountExportPage          `json:"pages"`
 }
 
 func (db *Database) AccountPortableExport(
 	ctx context.Context, userID string,
 ) (*AccountPortableExport, error) {
 	out := &AccountPortableExport{
-		FormatVersion: 3,
-		ExportedAt:    time.Now().UTC(),
-		Spaces:        []AccountExportSpace{},
-		Assets:        []AccountExportAsset{},
-		Messages:      []AccountExportMessage{},
-		Conversations: []AccountExportConversation{},
+		FormatVersion:  4,
+		ExportedAt:     time.Now().UTC(),
+		Spaces:         []AccountExportSpace{},
+		Assets:         []AccountExportAsset{},
+		Messages:       []AccountExportMessage{},
+		Conversations:  []AccountExportConversation{},
+		MemoryFiles:    []AccountExportMemoryFile{},
+		Bots:           []AccountExportBot{},
+		CalendarEvents: []AccountExportCalendarEvent{},
+		Pages:          []AccountExportPage{},
 	}
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		if err := loadExportAccountProfile(ctx, tx, userID, out); err != nil {
-			return err
+		loaders := []func(context.Context, *sql.Tx, string, *AccountPortableExport) error{
+			loadExportAccountProfile,
+			loadExportSettings,
+			loadExportSpaces,
+			loadExportAssets,
+			loadExportMessages,
+			loadExportConversations,
+			loadExportMemoryFiles,
+			loadExportBots,
+			loadExportCalendarEvents,
+			loadExportPages,
 		}
-		if err := loadExportSettings(ctx, tx, userID, out); err != nil {
-			return err
+		for _, load := range loaders {
+			if err := load(ctx, tx, userID, out); err != nil {
+				return err
+			}
 		}
-		if err := loadExportSpaces(ctx, tx, userID, out); err != nil {
-			return err
-		}
-		if err := loadExportAssets(ctx, tx, userID, out); err != nil {
-			return err
-		}
-		if err := loadExportMessages(ctx, tx, userID, out); err != nil {
-			return err
-		}
-		return loadExportConversations(ctx, tx, userID, out)
+		return nil
 	})
 	return out, err
 }

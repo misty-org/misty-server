@@ -120,6 +120,11 @@ func openRuntimeRoleDatabase(t *testing.T, adminDatabase *Database) *Database {
 	); err != nil {
 		t.Fatalf("grant runtime role table access error = %v", err)
 	}
+	if _, err := adminDatabase.Conn.Exec(
+		"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO " + pq.QuoteIdentifier(runtimeUser),
+	); err != nil {
+		t.Fatalf("grant runtime role sequence access error = %v", err)
+	}
 
 	conn, err := sql.Open("postgres", testkit.DatabaseDSN(t, runtimeUser, runtimePassword))
 	if err != nil {

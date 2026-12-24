@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/base64"
@@ -68,6 +69,8 @@ type ArtifactVersion struct {
 	Size          int64     `json:"size"`
 	SHA256        string    `json:"sha256"`
 	SavedByUserID string    `json:"saved_by_user_id"`
+	ActorBotID    string    `json:"actor_bot_id,omitempty"`
+	ActorRunID    string    `json:"actor_run_id,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	BlobKey       string    `json:"-"`
 }
@@ -121,12 +124,19 @@ func scanArtifact(row interface{ Scan(...any) error }) (Artifact, error) {
 	return out, err
 }
 
-const artifactVersionSelect = `SELECT version,byte_size,sha256,saved_by_user_id,created_at,blob_key FROM space_artifact_versions`
+const artifactVersionSelect = `SELECT version,byte_size,sha256,saved_by_user_id,actor_bot_id,actor_run_id,created_at,blob_key FROM space_artifact_versions`
 
 func scanArtifactVersion(row interface{ Scan(...any) error }) (ArtifactVersion, error) {
 	var out ArtifactVersion
-	err := row.Scan(&out.Version, &out.Size, &out.SHA256, &out.SavedByUserID, &out.CreatedAt, &out.BlobKey)
+	err := row.Scan(&out.Version, &out.Size, &out.SHA256, &out.SavedByUserID, &out.ActorBotID, &out.ActorRunID, &out.CreatedAt, &out.BlobKey)
 	return out, err
+}
+
+func stripForeignArtifactBotAttribution(v *ArtifactVersion, viewerUserID string) {
+	if v.SavedByUserID == "" || v.SavedByUserID != viewerUserID {
+		v.ActorBotID = ""
+		v.ActorRunID = ""
+	}
 }
 
 func artifactTx(ctx context.Context, tx *sql.Tx, userID, spaceID, artifactID string, lock bool) (Artifact, error) {
@@ -221,8 +231,9 @@ func artifactSourceID(artifactID string, version int64) string {
 }
 
 func insertArtifactVersionTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID string, version int64, blob artifactBlob, userID string) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifact_versions(artifact_id,space_id,version,sha256,byte_size,blob_key,saved_by_user_id)
-		VALUES($1,$2,$3,$4,$5,$6,$7)`, artifactID, spaceID, version, blob.sha, blob.size, blob.key, userID); err != nil {
+	actor := BotActorFromContext(ctx)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifact_versions(artifact_id,space_id,version,sha256,byte_size,blob_key,saved_by_user_id,actor_bot_id,actor_run_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, artifactID, spaceID, version, blob.sha, blob.size, blob.key, userID, actor.BotID, actor.RunID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_storage_contributions(id,space_id,user_id,file_id,source_kind,source_id,logical_bytes,state)
@@ -274,7 +285,7 @@ func dropArtifactVersionsTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID
 			keys = append(keys, key)
 		}
 	}
-	if err := rows.Close(); err != nil {
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
 	return keys, releaseArtifactContributionsTx(ctx, tx, spaceID, sources)

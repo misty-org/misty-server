@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/test/testkit"
@@ -27,18 +26,9 @@ var conversationTestKeys sync.Map
 
 func newConversationTestBearerToken(t *testing.T, database *db.Database, userID string) string {
 	t.Helper()
-	signer, err := security.SessionSignerFromEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := testkit.NewProofKey()
-	token, err := signer.Mint(userID, uniqueTestEmail("session"), "access", key.Thumbprint(), time.Now().Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	conversationTestKeys.Store(token, key)
-	return token
-
+	session := testkit.NewBoundSession(t, database, userID, "test")
+	conversationTestKeys.Store(session.Access, session.Key)
+	return session.Access
 }
 
 func performConversationRequest(t *testing.T, router *chi.Mux, method, path, token string, body any) *httptest.ResponseRecorder {

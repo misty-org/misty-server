@@ -6,6 +6,41 @@ import (
 )
 
 var accountPurgeTables = []struct{ Table, Column string }{
+	{"memory_file_versions", "owner_user_id"},
+	{"memory_files", "owner_user_id"},
+	{"owner_bot_group_messages", "owner_user_id"},
+	{"owner_bot_groups", "owner_user_id"},
+	{"owner_bot_exchanges", "owner_user_id"},
+	{"owner_bot_automation_runs", "owner_user_id"},
+	{"owner_bot_automations", "owner_user_id"},
+	{"owner_calendar_changes", "owner_user_id"},
+	{"owner_calendar_events", "owner_user_id"},
+	{"owner_calendar_settings", "owner_user_id"},
+	{"owner_bot_audit_log", "owner_user_id"},
+	{"owner_pages", "owner_user_id"},
+	{"owner_bot_usage_daily", "owner_user_id"},
+	{"owner_bot_questions", "owner_user_id"},
+	{"owner_bot_run_passes", "owner_user_id"},
+	{"owner_bot_jobs", "owner_user_id"},
+	{"owner_bot_card_versions", "owner_user_id"},
+	{"owner_bot_mentions", "owner_user_id"},
+	{"owner_bots", "owner_user_id"},
+	{"account_bot_controls", "user_id"},
+	{"account_recovery_requests", "user_id"},
+	{"account_device_revocations", "user_id"},
+	{"account_device_confirmations", "user_id"},
+	{"account_devices", "user_id"},
+	{"device_presence", "user_id"},
+	{"user_work_sync", "user_id"},
+	{"user_status", "user_id"},
+	{"user_blocks", "blocker_id"},
+	{"user_blocks", "blocked_id"},
+	{"invite_codes", "user_id"},
+	{"web_handoff_codes", "user_id"},
+	{"space_boosts", "user_id"},
+	{"task_push_news", "user_id"},
+	{"session_push_filters", "user_id"},
+	{"session_push_targets", "user_id"},
 	{"sessions", "user_id"},
 	{"device_sign_in_requests", "approved_user_id"},
 	{"password_reset_tokens", "user_id"},
@@ -16,6 +51,7 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"account_setup_keys", "user_id"},
 	{"email_outbox", "user_id"},
 	{"account_controls", "user_id"},
+	{"space_conversation_overwrites", "user_id"},
 	{"space_conversation_reads", "user_id"},
 	{"space_conversation_members", "user_id"},
 	{"space_thread_reads", "user_id"},
@@ -68,6 +104,13 @@ var accountPurgeKept = map[string]string{
 func AccountPurgeKept() map[string]string { return accountPurgeKept }
 
 func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	// Erase Memory files and versions first so membership removal never triggers 30-day departure retention.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_file_versions WHERE owner_user_id=$1`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_files WHERE owner_user_id=$1`, userID); err != nil {
+		return err
+	}
 	if err := handOverSharedSpacesTx(ctx, tx, userID); err != nil {
 		return err
 	}

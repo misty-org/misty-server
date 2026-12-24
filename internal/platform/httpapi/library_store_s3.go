@@ -146,7 +146,7 @@ func validateS3LibraryObjectStoreConfig(config S3LibraryObjectStoreConfig) error
 		if err != nil || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
 			return errors.New("Library S3 endpoint must be an origin URL without credentials, path, query, or fragment")
 		}
-		if parsed.Scheme != "https" && !(config.AllowInsecureLocal && parsed.Scheme == "http" && isLoopbackLibraryHost(parsed.Hostname())) {
+		if parsed.Scheme != "https" && (!config.AllowInsecureLocal || parsed.Scheme != "http" || !isLoopbackLibraryHost(parsed.Hostname())) {
 			return errors.New("Library S3 endpoint must use HTTPS")
 		}
 	}

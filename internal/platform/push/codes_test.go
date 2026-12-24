@@ -13,7 +13,7 @@ import (
 )
 
 var allowedKeys = []string{"v", "code", "route", "space", "channel", "thread", "title", "who", "at",
-	"messages", "mentions", "needs_you", "finished", "conversation", "badge", "quiet"}
+	"messages", "mentions", "needs_you", "finished", "conversation", "badge", "quiet", "assigned", "comments", "due", "task"}
 
 func fieldsFor(code Code) Fields {
 	switch codeSpecs[code].place {

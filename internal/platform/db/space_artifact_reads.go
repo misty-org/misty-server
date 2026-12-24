@@ -92,6 +92,7 @@ func (db *Database) ArtifactVersions(ctx context.Context, userID, spaceID, artif
 			if err != nil {
 				return err
 			}
+			stripForeignArtifactBotAttribution(&version, userID)
 			out = append(out, version)
 		}
 		return rows.Err()
@@ -117,6 +118,9 @@ func (db *Database) ArtifactContent(ctx context.Context, userID, spaceID, artifa
 			version = artifact.CurrentVersion
 		}
 		content, err = artifactVersionTx(ctx, tx, artifactID, version)
+		if err == nil {
+			stripForeignArtifactBotAttribution(&content, userID)
+		}
 		return err
 	})
 	if err != nil {

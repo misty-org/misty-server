@@ -3,11 +3,7 @@ package app
 import api "github.com/misty-org/misty-server/internal/platform/httpapi"
 
 func (s *Server) mountOwnerRoutes(prefix string) {
-
-	s.Router.Get(prefix+"/me/memory", api.ListOwnerMemory(s.Database))
-	s.Router.Post(prefix+"/me/memory", api.CreateOwnerMemory(s.Database))
-	s.Router.Patch(prefix+"/me/memory/{memoryID}", api.UpdateOwnerMemory(s.Database))
-	s.Router.Delete(prefix+"/me/memory/{memoryID}", api.DeleteOwnerMemory(s.Database))
+	s.mountAgentControlRoutes(prefix)
 
 	s.Router.Get(prefix+"/me/workspaces/{workspaceID}/threads", api.ListOwnerWorkspaceThreads(s.Database))
 	s.Router.Put(prefix+"/me/workspaces/{workspaceID}/threads", api.PutOwnerWorkspaceThread(s.Database))

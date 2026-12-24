@@ -25,9 +25,14 @@ type DevicePeer struct {
 
 func (s *RealtimeService) helloDevice(client *RealtimeClient, payload []byte) {
 	var hello struct {
-		DeviceID string `json:"device_id"`
-		Name     string `json:"name"`
-		Platform string `json:"platform"`
+		DeviceID       string          `json:"device_id"`
+		Name           string          `json:"name"`
+		Platform       string          `json:"platform"`
+		UserPresentJKT string          `json:"user_present_jkt"`
+		UserPresentJWK json.RawMessage `json:"user_present_jwk"`
+		BackgroundJKT  string          `json:"background_jkt"`
+		BackgroundJWK  json.RawMessage `json:"background_jwk"`
+		Capabilities   json.RawMessage `json:"capabilities"`
 	}
 	if json.Unmarshal(payload, &hello) != nil {
 		return
@@ -51,12 +56,19 @@ func (s *RealtimeService) helloDevice(client *RealtimeClient, payload []byte) {
 		s.refuseDevice(client, device.ID, db.ErrDeviceMismatch)
 		return
 	}
-	if (current != nil && *current == device) || s.database == nil {
+	if (current != nil && *current == device && len(hello.Capabilities) == 0 && hello.UserPresentJKT == "") || s.database == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	_, err := s.database.HelloAccountDevice(ctx, client.UserID, client.SessionID, db.AccountDevice{
-		ID: device.ID, Name: device.Name, Platform: device.Platform,
+		ID:             device.ID,
+		Name:           device.Name,
+		Platform:       device.Platform,
+		UserPresentJKT: hello.UserPresentJKT,
+		UserPresentJWK: hello.UserPresentJWK,
+		BackgroundJKT:  hello.BackgroundJKT,
+		BackgroundJWK:  hello.BackgroundJWK,
+		Capabilities:   hello.Capabilities,
 	})
 	cancel()
 	if err != nil {
@@ -90,6 +102,8 @@ func (s *RealtimeService) refuseDevice(client *RealtimeClient, deviceID string, 
 		code = "invalid_request"
 	case errors.Is(err, db.ErrDeviceMismatch):
 		code = "device_mismatch"
+	case errors.Is(err, db.ErrDeviceRevoked):
+		code = "device_revoked"
 	case errors.Is(err, db.ErrSessionNotFound):
 		code = "session_ended"
 	case errors.Is(err, db.ErrAccountNotFound):

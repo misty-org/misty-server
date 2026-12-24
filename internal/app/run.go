@@ -59,6 +59,7 @@ func Run() {
 		WorkerFunc(func(ctx context.Context) { runRetention(ctx, server) }),
 		WorkerFunc(func(ctx context.Context) { email.Run(ctx, server.Database) }),
 		WorkerFunc(func(ctx context.Context) { server.LiveKitRooms.Run(ctx) }),
+		WorkerFunc(func(ctx context.Context) { NewCalendarWorker(server.Database).Run(ctx) }),
 	)
 	if server.Metrics != nil {
 		server.Metrics.StartSampling(workerContext, 15*time.Second)

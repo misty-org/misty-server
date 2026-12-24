@@ -125,11 +125,11 @@ func BuildAppleRequest(bundleID string, notice Notice) (AppleRequest, error) {
 		if notice.batched() {
 			aps["badge"] = notice.Badge
 		}
-		// iOS stacks a Space's chats together, and everything about agents.
-		if notice.Space != "" {
+		// iOS stacks a Space's chats together, everything about agents, and everything about tasks.
+		if notice.Code == Agents || notice.Code == Tasks {
+			aps["thread-id"] = string(notice.Code)
+		} else if notice.Space != "" {
 			aps["thread-id"] = notice.Space
-		} else if notice.Code == Agents {
-			aps["thread-id"] = string(Agents)
 		}
 	}
 	payload, err := json.Marshal(map[string]any{"aps": aps, "misty": notice})

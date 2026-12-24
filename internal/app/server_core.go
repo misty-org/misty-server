@@ -22,7 +22,7 @@ type Server struct {
 	Artifacts     *api.SpaceArtifactService
 	Spaces        *api.SpacesService
 	Realtime      *api.RealtimeService
-	HealthMonitor *healthMonitor
+	HealthMonitor *HealthMonitor
 	Metrics       *metrics.Registry
 	Suspensions   *api.SuspensionGuard
 	LiveKitRooms  *api.LiveKitRoomWatcher

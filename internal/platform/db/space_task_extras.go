@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -102,7 +103,7 @@ func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, 
 		}
 		out.Relations = append(out.Relations, item)
 	}
-	if err := rows.Close(); err != nil {
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	links, err := tx.QueryContext(ctx, `SELECT id,url,title,COALESCE(created_by_user_id,''),created_at
@@ -118,7 +119,7 @@ func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, 
 		}
 		out.Links = append(out.Links, item)
 	}
-	if err := links.Close(); err != nil {
+	if err := cmp.Or(links.Err(), links.Close()); err != nil {
 		return err
 	}
 	files, err := tx.QueryContext(ctx, `SELECT a.id,a.display_name,COALESCE(b.server_detected_mime_type,''),b.byte_size,a.uploader_user_id,a.created_at
@@ -135,7 +136,7 @@ func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, 
 		}
 		out.Attachments = append(out.Attachments, item)
 	}
-	if err := files.Close(); err != nil {
+	if err := cmp.Or(files.Err(), files.Close()); err != nil {
 		return err
 	}
 	ancestors, err := tx.QueryContext(ctx, `WITH RECURSIVE up(id,depth) AS (
@@ -365,7 +366,7 @@ func (db *Database) AttachSpaceTaskFiles(ctx context.Context, userID, spaceID, t
 			}
 			names = append(names, name)
 		}
-		if err := rows.Close(); err != nil {
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		if len(names) != len(input.AttachmentIDs) {

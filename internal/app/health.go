@@ -43,7 +43,7 @@ type HealthSnapshot struct {
 	CollabURL      string                 `json:"collab_url"`
 }
 
-type healthMonitor struct {
+type HealthMonitor struct {
 	server         *Server
 	startedAt      time.Time
 	draining       atomic.Bool
@@ -57,28 +57,28 @@ type healthMonitor struct {
 	readyExpiresAt time.Time
 }
 
-func NewHealthMonitor(server *Server) *healthMonitor {
-	return &healthMonitor{server: server, startedAt: time.Now().UTC()}
+func NewHealthMonitor(server *Server) *HealthMonitor {
+	return &HealthMonitor{server: server, startedAt: time.Now().UTC()}
 }
 
-func (monitor *healthMonitor) MarkDraining() {
+func (monitor *HealthMonitor) MarkDraining() {
 	if monitor != nil {
 		monitor.draining.Store(true)
 	}
 }
 
-func (monitor *healthMonitor) Draining() bool {
+func (monitor *HealthMonitor) Draining() bool {
 	return monitor != nil && monitor.draining.Load()
 }
 
-func (monitor *healthMonitor) drainingFlag() *atomic.Bool {
+func (monitor *HealthMonitor) drainingFlag() *atomic.Bool {
 	if monitor == nil {
 		return nil
 	}
 	return &monitor.draining
 }
 
-func (monitor *healthMonitor) LivezHandler() http.HandlerFunc {
+func (monitor *HealthMonitor) LivezHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
@@ -88,7 +88,7 @@ func (monitor *healthMonitor) LivezHandler() http.HandlerFunc {
 	}
 }
 
-func (monitor *healthMonitor) ReadyHandler() http.HandlerFunc {
+func (monitor *HealthMonitor) ReadyHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
@@ -109,7 +109,7 @@ func (monitor *healthMonitor) ReadyHandler() http.HandlerFunc {
 	}
 }
 
-func (monitor *healthMonitor) Handler() http.HandlerFunc {
+func (monitor *HealthMonitor) Handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
@@ -121,7 +121,7 @@ func (monitor *healthMonitor) Handler() http.HandlerFunc {
 	}
 }
 
-func (monitor *healthMonitor) readySnapshot(parent context.Context) (ReadySnapshot, int) {
+func (monitor *HealthMonitor) readySnapshot(parent context.Context) (ReadySnapshot, int) {
 	monitor.readyMu.Lock()
 	defer monitor.readyMu.Unlock()
 	if time.Now().UTC().Before(monitor.readyExpiresAt) {
@@ -134,7 +134,7 @@ func (monitor *healthMonitor) readySnapshot(parent context.Context) (ReadySnapsh
 	return monitor.readyCached, monitor.readyStatus
 }
 
-func (monitor *healthMonitor) evaluateReady(ctx context.Context) (ReadySnapshot, int) {
+func (monitor *HealthMonitor) evaluateReady(ctx context.Context) (ReadySnapshot, int) {
 	checks := map[string]HealthCheck{
 		"database": monitor.databaseCheck(ctx),
 		"realtime": monitor.realtimeCheck(ctx),
@@ -143,7 +143,7 @@ func (monitor *healthMonitor) evaluateReady(ctx context.Context) (ReadySnapshot,
 	return ReadySnapshot{Status: overall, Checks: checks}, status
 }
 
-func (monitor *healthMonitor) databaseCheck(ctx context.Context) HealthCheck {
+func (monitor *HealthMonitor) databaseCheck(ctx context.Context) HealthCheck {
 	return activeHealthCheck(ctx, true, func(ctx context.Context) error {
 		if monitor.server == nil || monitor.server.Database == nil || monitor.server.Database.Conn == nil {
 			return errors.New("database is not started")
@@ -152,7 +152,7 @@ func (monitor *healthMonitor) databaseCheck(ctx context.Context) HealthCheck {
 	})
 }
 
-func (monitor *healthMonitor) realtimeCheck(ctx context.Context) HealthCheck {
+func (monitor *HealthMonitor) realtimeCheck(ctx context.Context) HealthCheck {
 	return activeHealthCheck(ctx, true, func(context.Context) error {
 		if monitor.server == nil || monitor.server.Realtime == nil {
 			return errors.New("realtime is unavailable")
@@ -161,7 +161,7 @@ func (monitor *healthMonitor) realtimeCheck(ctx context.Context) HealthCheck {
 	})
 }
 
-func (monitor *healthMonitor) snapshot(parent context.Context) (HealthSnapshot, int) {
+func (monitor *HealthMonitor) snapshot(parent context.Context) (HealthSnapshot, int) {
 	monitor.mu.Lock()
 	defer monitor.mu.Unlock()
 	if time.Now().UTC().Before(monitor.expiresAt) {
@@ -174,7 +174,7 @@ func (monitor *healthMonitor) snapshot(parent context.Context) (HealthSnapshot, 
 	return monitor.cached, monitor.status
 }
 
-func (monitor *healthMonitor) evaluate(ctx context.Context) (HealthSnapshot, int) {
+func (monitor *HealthMonitor) evaluate(ctx context.Context) (HealthSnapshot, int) {
 	now := time.Now().UTC()
 	checks := map[string]HealthCheck{}
 	checks["database"] = monitor.databaseCheck(ctx)

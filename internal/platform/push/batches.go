@@ -35,6 +35,17 @@ func tell(ctx context.Context, store Store, targetID string, notice Notice) (Not
 			notice.Conversation = digest.Conversation
 		}
 		joining = notice.PushCollapse()
+	case Tasks:
+		digest, err := store.TasksPushDigest(ctx, targetID)
+		if err != nil || digest.Total() == 0 {
+			return notice, false, err
+		}
+		notice.Assigned, notice.Mentions, notice.Comments, notice.Due = digest.Assigned, digest.Mentions, digest.Comments, digest.Due
+		notice.Quiet = digest.Quiet
+		if cleanID(digest.Task) && cleanID(digest.Space) {
+			notice.Task, notice.Space = digest.Task, digest.Space
+		}
+		joining = notice.PushCollapse()
 	case Read:
 	default:
 		return notice, true, nil
@@ -44,13 +55,13 @@ func tell(ctx context.Context, store Store, targetID string, notice Notice) (Not
 	return notice, err == nil, err
 }
 
-func (n Notice) batched() bool { return n.Code == Chat || n.Code == Agents }
+func (n Notice) batched() bool { return n.Code == Chat || n.Code == Agents || n.Code == Tasks }
 
 func chatTitle(chat db.ChatPushDigest) string {
-	switch {
-	case chat.Audience == db.ChannelAudienceDirect:
+	switch chat.Audience {
+	case db.ChannelAudienceDirect:
 		return names(chat.From)
-	case chat.Audience == db.ChannelAudienceGroup:
+	case db.ChannelAudienceGroup:
 		return chat.Chat
 	}
 	return "#" + chat.Chat + " · " + chat.Space
@@ -100,6 +111,35 @@ func agentWords(needsYou, finished int) (title, body string) {
 		parts = append(parts, fmt.Sprintf("%d finished", finished))
 	}
 	return "Your agents", strings.Join(parts, ", ")
+}
+
+// taskWords never says what a task is called, for the same reason.
+func taskWords(assigned, mentions, comments, due int) (title, body string) {
+	if assigned+mentions+comments+due == 1 {
+		switch {
+		case assigned == 1:
+			return "A task was assigned to you", ""
+		case mentions == 1:
+			return "You were mentioned in a task", ""
+		case comments == 1:
+			return "New comment on your task", ""
+		}
+		return "A task is due", ""
+	}
+	parts := []string{}
+	if assigned > 0 {
+		parts = append(parts, fmt.Sprintf("%d assigned to you", assigned))
+	}
+	if due > 0 {
+		parts = append(parts, fmt.Sprintf("%d due", due))
+	}
+	if mentions > 0 {
+		parts = append(parts, counted(mentions, "mention"))
+	}
+	if comments > 0 {
+		parts = append(parts, counted(comments, "new comment"))
+	}
+	return "Your tasks", strings.Join(parts, ", ")
 }
 
 func counted(count int, noun string) string {

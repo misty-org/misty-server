@@ -18,13 +18,13 @@ import (
 type fakeLiveKit struct {
 	secret string
 
-	mu              sync.Mutex
-	rooms           map[string][]string
-	deleted         []string
-	removed         []string
-	marked          []string
-	permissions     map[string]map[string]any
-	failPermissions bool
+	mu                   sync.Mutex
+	rooms                map[string][]string
+	deleted              []string
+	removed              []string
+	marked               []string
+	permissions          map[string]map[string]any
+	failPermissions      bool
 	created              []string
 	failDeletes          bool
 	failListParticipants bool

@@ -62,7 +62,7 @@ func TestGuardMarksTheDocumentBroken(t *testing.T) {
 	if err := errDoc.run(func() error { panic(cause) }); !errors.Is(err, ErrPanic) || !errors.Is(err, cause) {
 		t.Errorf("run with an error panic: %v", err)
 	}
-	if err := guard(func() error { panic(fmt.Sprint("text")) }); !errors.Is(err, ErrPanic) {
+	if err := guard(func() error { panic("text") }); !errors.Is(err, ErrPanic) {
 		t.Errorf("guard: %v", err)
 	}
 	if err := guard(func() error { return nil }); err != nil {

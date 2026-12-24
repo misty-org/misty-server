@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -125,7 +126,7 @@ func unassignOutsidersTx(ctx context.Context, tx *sql.Tx, spaceID, projectID str
 		}
 		assignees = append(assignees, id)
 	}
-	if err := rows.Close(); err != nil {
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	for _, assignee := range assignees {
@@ -150,7 +151,7 @@ func unassignOutsidersTx(ctx context.Context, tx *sql.Tx, spaceID, projectID str
 			}
 			taskIDs = append(taskIDs, id)
 		}
-		if err := taskRows.Close(); err != nil {
+		if err := cmp.Or(taskRows.Err(), taskRows.Close()); err != nil {
 			return err
 		}
 		raw, _ := json.Marshal(map[string]any{"user_id": ""})

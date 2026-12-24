@@ -59,6 +59,7 @@ func (s *Server) mountRequestMiddleware() error {
 		return err
 	}
 	s.Router.Use(accounts.SessionMiddleware)
+	s.Router.Use(api.RunPassMiddleware(s.Database))
 	s.Router.Use(cors.Handler(cors.Options{
 		AllowOriginFunc:  func(_ *http.Request, origin string) bool { return IsAllowedCORSOrigin(origin) },
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -83,6 +84,7 @@ func (s *Server) mountRequestMiddleware() error {
 	s.Metrics = metrics.New()
 	s.registerDomainGauges(s.Metrics)
 	s.Router.Use(s.Metrics.Middleware)
+	s.Router.Use(api.RequireConfirmedDeviceMiddleware(s.Database))
 	return nil
 }
 

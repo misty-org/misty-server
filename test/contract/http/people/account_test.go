@@ -106,12 +106,12 @@ func TestRemovingADeviceSignsItOut(t *testing.T) {
 		t.Fatalf("devices %+v", devices.Devices)
 	}
 	ben := s.Person("ben")
-	ben.Do(http.MethodDelete, "/v1/me/devices/"+device.ID, nil).Want(http.StatusNotFound)
-	desk.Do(http.MethodDelete, "/v1/me/devices/"+device.ID, nil).Want(http.StatusNoContent)
+	ben.Do(http.MethodDelete, "/v1/me/devices/"+device.ID, map[string]string{"password": apitest.Password}).Want(http.StatusNotFound)
+	desk.Do(http.MethodDelete, "/v1/me/devices/"+device.ID, map[string]string{"password": apitest.Password}).Want(http.StatusOK)
 	if stillSignedIn(laptop) {
 		t.Fatal("the removed device is still signed in")
 	}
-	desk.Do(http.MethodDelete, "/v1/me/devices/"+device.ID, nil).Want(http.StatusNotFound)
+	desk.Do(http.MethodDelete, "/v1/me/devices/"+device.ID, map[string]string{"password": apitest.Password}).Want(http.StatusNotFound)
 	s.Anonymous().Do(http.MethodGet, "/v1/me/devices", nil).Want(http.StatusUnauthorized)
 }
 

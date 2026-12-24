@@ -43,7 +43,6 @@ type Space struct {
 	Role             string             `json:"role"`
 	MemberCount      int                `json:"member_count"`
 	PendingCount     int                `json:"pending_count"`
-	IsPersonal       bool               `json:"is_personal,omitempty"`
 	IsShared         bool               `json:"is_shared"`
 	AvatarVersion    int64              `json:"avatar_version"`
 	AvatarDecoration avatars.Decoration `json:"avatar_decoration"`

@@ -27,6 +27,8 @@ linters:
         - name: indent-error-flow
         - name: errorf
         - name: context-as-argument
+          arguments:
+            - allow-types-before: "*testing.T,*Database"
         - name: context-keys-type
         - name: unexported-return
         - name: blank-imports
@@ -44,15 +46,26 @@ linters:
         # ST1000 demands a comment on every package; doc.go files cover the ones
         # that matter and the rest would be noise.
         - -ST1000
+        # Error strings here start with product names (Library, Misty, Space) and some
+        # are shown to people, so they keep their capital.
+        - -ST1005
 
   exclusions:
     generated: lax
+    presets:
+      # A deferred Close after reading has nobody to tell. rowserrcheck still makes
+      # sure that a failed read is noticed.
+      - std-error-handling
     rules:
       # Table-driven tests legitimately shadow and ignore more.
       - path: _test\.go
         linters:
           - errcheck
           - bodyclose
+      # Inside a transaction the rows must be closed before its next query, so a
+      # deferred Close is too late. Rows never closed at all are still reported.
+      - linters: [sqlclosecheck]
+        text: Close should use defer
 
 formatters:
   enable:

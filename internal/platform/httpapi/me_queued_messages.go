@@ -24,6 +24,10 @@ func writeQueueError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusInsufficientStorage, map[string]string{"code": "queue_full"})
 	case errors.Is(err, db.ErrQueueTaken):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "already_started"})
+	case errors.Is(err, db.ErrBotBusy):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "bot_busy"})
+	case errors.Is(err, db.ErrDeviceNotConfirmed):
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "device_not_confirmed"})
 	default:
 		writeOwnerSyncError(w, err, nil)
 	}
@@ -38,7 +42,6 @@ func queuedID(w http.ResponseWriter, r *http.Request, name string) (string, bool
 	return id, true
 }
 
-// queueRequester answers with the signed-in person and the device and key their session is bound to.
 func queueRequester(w http.ResponseWriter, r *http.Request, database *db.Database) (string, db.SessionBinding, bool) {
 	userID, ok := authenticatedUser(w, r, database)
 	if !ok {
@@ -109,7 +112,8 @@ func ListQueuedMessages(database *db.Database) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		messages, err := database.ListQueuedMessages(r.Context(), userID, r.URL.Query().Get("session_id"), r.URL.Query().Get("device_id"))
+		q := r.URL.Query()
+		messages, err := database.ListQueuedMessages(r.Context(), userID, q.Get("session_id"), q.Get("device_id"), q.Get("bot_id"))
 		if err != nil {
 			writeQueueError(w, err)
 			return
@@ -119,13 +123,11 @@ func ListQueuedMessages(database *db.Database) http.HandlerFunc {
 	}
 }
 
-// secondFactorOn tells whether the account may act on another of its devices.
 func secondFactorOn(ctx context.Context, database *db.Database, userID string) (bool, error) {
 	factor, found, err := database.SecondFactor(ctx, userID)
 	return found && factor.Confirmed, err
 }
 
-// SendQueuedMessage checks a signed message as a live request is checked, then keeps it until its computer can take it.
 func SendQueuedMessage(database *db.Database, realtime *RealtimeService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, from, ok := queueRequester(w, r, database)
@@ -135,19 +137,23 @@ func SendQueuedMessage(database *db.Database, realtime *RealtimeService) http.Ha
 		var body struct {
 			ID             string   `json:"id"`
 			TargetDeviceID string   `json:"target_device_id"`
+			BotID          string   `json:"bot_id"`
 			Op             string   `json:"op"`
 			Args           string   `json:"args"`
 			Proof          string   `json:"proof"`
 			Attachments    []string `json:"attachments"`
+			OriginKind     string   `json:"origin_kind"`
+			OriginBotID    string   `json:"origin_bot_id"`
+			CardVersion    int64    `json:"card_version"`
+			InterruptNow   bool     `json:"interrupt_now"`
 		}
-		// The text is JSON inside JSON, which can double its quotes and line breaks.
 		if decodeJSONUpTo(w, r, &body, 3*db.MaxQueuedMessageArgs) != nil {
 			return
 		}
 		target := strings.ToLower(strings.TrimSpace(body.TargetDeviceID))
 		session := db.QueuedMessageSession([]byte(body.Args))
 		if !hostIDPattern.MatchString(body.ID) || !db.ValidDeviceID(target) || session == "" ||
-			(body.Op != db.OpConversationMessage && body.Op != db.OpBotMessage) ||
+			!db.ValidQueuedOp(body.Op) ||
 			len(body.Args) > db.MaxQueuedMessageArgs || !json.Valid([]byte(body.Args)) || strings.ContainsRune(body.Args, 0) ||
 			len(body.Attachments) > db.MaxQueuedMessageAttachments {
 			writeQueueError(w, db.ErrOwnerSyncInvalid)
@@ -181,9 +187,16 @@ func SendQueuedMessage(database *db.Database, realtime *RealtimeService) http.Ha
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "remote_control_off"})
 			return
 		}
+		botID := strings.TrimSpace(body.BotID)
+		if botID == "" {
+			botID = db.QueuedMessageBotID([]byte(body.Args))
+		}
 		if err := database.QueueMessage(r.Context(), userID, db.QueuedMessage{
-			ID: body.ID, SessionID: session, TargetDeviceID: target, FromDeviceID: from.DeviceID, FromJKT: from.JKT,
+			ID: body.ID, SessionID: session, BotID: botID, TargetDeviceID: target,
+			FromDeviceID: from.DeviceID, FromJKT: from.JKT,
 			Op: body.Op, Args: body.Args, Proof: strings.TrimSpace(body.Proof),
+			OriginKind: body.OriginKind, OriginBotID: body.OriginBotID,
+			CardVersion: body.CardVersion, InterruptNow: body.InterruptNow,
 		}, body.Attachments); err != nil {
 			writeQueueError(w, err)
 			return
@@ -193,7 +206,6 @@ func SendQueuedMessage(database *db.Database, realtime *RealtimeService) http.Ha
 	}
 }
 
-// wakeHost tells a connected computer that something waits for it. A sleeping one asks when it connects.
 func (s *RealtimeService) wakeHost(target db.HostTarget) {
 	connection := s.liveHostConnection(target.Connections)
 	if connection == "" {
@@ -215,6 +227,43 @@ func CancelQueuedMessage(database *db.Database) http.HandlerFunc {
 			return
 		}
 		if err := database.CancelQueuedMessage(r.Context(), userID, id); err != nil {
+			writeQueueError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func WithdrawQueuedMessage(database *db.Database) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := requireHumanOwner(w, r, database)
+		if !ok {
+			return
+		}
+		id, ok := queuedID(w, r, "messageID")
+		if !ok {
+			return
+		}
+		attachments, err := database.WithdrawQueuedMessage(r.Context(), userID, id)
+		if err != nil {
+			writeQueueError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"withdrawn": true, "attachments": attachments})
+	}
+}
+
+func StopWaitingQueuedMessage(database *db.Database) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := requireHumanOwner(w, r, database)
+		if !ok {
+			return
+		}
+		id, ok := queuedID(w, r, "messageID")
+		if !ok {
+			return
+		}
+		if err := database.StopWaitingQueuedMessage(r.Context(), userID, id); err != nil {
 			writeQueueError(w, err)
 			return
 		}
@@ -247,7 +296,6 @@ func OrderQueuedMessages(database *db.Database) http.HandlerFunc {
 	}
 }
 
-// TakeQueuedMessage lets the agents host of the computer a message is for start on it.
 func TakeQueuedMessage(database *db.Database) http.HandlerFunc {
 	return hostQueueRoute(database, func(w http.ResponseWriter, r *http.Request, userID, deviceID, id string) {
 		on, err := secondFactorOn(r.Context(), database, userID)
@@ -259,6 +307,16 @@ func TakeQueuedMessage(database *db.Database) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"two_factor_verified": on})
+	})
+}
+
+func HeartbeatQueuedMessage(database *db.Database) http.HandlerFunc {
+	return hostQueueRoute(database, func(w http.ResponseWriter, r *http.Request, userID, deviceID, id string) {
+		if err := database.HeartbeatQueuedMessage(r.Context(), userID, id, deviceID); err != nil {
+			writeQueueError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 }
 

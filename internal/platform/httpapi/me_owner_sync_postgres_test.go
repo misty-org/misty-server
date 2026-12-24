@@ -96,8 +96,20 @@ func TestOwnerSyncHTTPRoutes(t *testing.T) {
 
 	const devA = "dev_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 
+	// Creating a Bot without an active Space must fail with 400 space_required.
 	if rec := doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/bots", map[string]any{
-		"id": "bot_1", "home_device_id": devA, "name": "Harbor", "thread_id": "th_1",
+		"id": "bot_1", "default_device_id": devA, "name": "Harbor", "thread_id": "th_1",
+		"provider": "claude", "model": "opus", "instructions": "Watch the harbor.",
+	}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT /v1/me/bots without space = %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	if _, err := database.CreateSpace(t.Context(), user.ID, "Harbor Space", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if rec := doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/bots", map[string]any{
+		"id": "bot_1", "default_device_id": devA, "name": "Harbor", "thread_id": "th_1",
 		"provider": "claude", "model": "opus", "instructions": "Watch the harbor.",
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("PUT /v1/me/bots = %d (%s)", rec.Code, rec.Body.String())

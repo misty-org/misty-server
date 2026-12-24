@@ -48,7 +48,7 @@ func TestAccountPortableExportIncludesAuthoredDataAndNoSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if export.FormatVersion != 3 || len(export.Spaces) != 2 ||
+	if export.FormatVersion != 4 || len(export.Spaces) != 2 ||
 		len(export.Messages) != 1 ||
 		len(export.Assets) != 1 || export.Assets[0].Kind != "message_attachment" {
 		t.Fatalf("portable export = %#v", export)

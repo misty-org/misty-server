@@ -238,7 +238,7 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 		if out.Comments, err = spaceTaskCommentsTx(ctx, tx, access, userID, taskID); err != nil {
 			return err
 		}
-		if out.Activity, err = spaceTaskActivityTx(ctx, tx, taskID); err != nil {
+		if out.Activity, err = spaceTaskActivityTx(ctx, tx, userID, taskID); err != nil {
 			return err
 		}
 		if err := spaceTaskExtrasTx(ctx, tx, spaceID, taskID, out); err != nil {

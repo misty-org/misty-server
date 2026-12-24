@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
 func statusOf(userID, status string) func(message) bool {
@@ -120,7 +122,7 @@ func TestADeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 	if len(listed.Devices) != 0 {
 		t.Fatalf("bo lists ana's devices: %v", listed)
 	}
-	bo.Do(http.MethodDelete, "/v1/me/devices/"+ana.Device, nil).Want(http.StatusNotFound)
+	bo.Do(http.MethodDelete, "/v1/me/devices/"+ana.Device, map[string]string{"password": apitest.Password}).Want(http.StatusNotFound)
 	l.Anonymous().Do(http.MethodGet, "/v1/me/devices", nil).Want(http.StatusUnauthorized)
 
 	first.send(map[string]any{"type": "device.hello", "device_id": "not a device", "endpoint_id": "zz"})
@@ -129,7 +131,7 @@ func TestADeviceHelloListsTheComputerOnlineForItsOwnAccount(t *testing.T) {
 		t.Fatalf("refused %v", refused)
 	}
 
-	ana.Do(http.MethodDelete, "/v1/me/devices/"+ana.Device, nil).Want(http.StatusNoContent)
+	ana.Do(http.MethodDelete, "/v1/me/devices/"+ana.Device, map[string]string{"password": apitest.Password}).Want(http.StatusOK)
 	if !first.closed() {
 		t.Fatal("the removed computer's connection stayed signed in")
 	}

@@ -23,7 +23,8 @@ func accountStorageTx(ctx context.Context, tx *sql.Tx, user string) (StorageUsag
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.rls_mode','service',true)`); err != nil {
 		return StorageUsageDimension{}, err
 	}
-	defer tx.ExecContext(ctx, `SELECT set_config('app.rls_mode',$1,true)`, previous.String)
+	// If this fails the transaction is over, and whatever uses it next says so.
+	defer func() { _, _ = tx.ExecContext(ctx, `SELECT set_config('app.rls_mode',$1,true)`, previous.String) }()
 	var objects, reserved, database int64
 	err := tx.QueryRowContext(ctx, `WITH boosted AS (
  SELECT b.space_id FROM space_boosts b JOIN space_members m ON m.space_id=b.space_id AND m.user_id=b.user_id

@@ -10,8 +10,6 @@ import (
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
-const operatorToken = "journey-operator-token-0123456789abcdef"
-
 func outboxState(t *testing.T, s *apitest.Server, inviteID string) (string, bool) {
 	t.Helper()
 	var state string

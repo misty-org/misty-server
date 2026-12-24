@@ -22,10 +22,9 @@ func ownerSessionParam(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return sessionID, true
 }
 
-// ListOwnerAgentTurns answers with a page of turns, or with what changed when the caller says what it has seen.
 func ListOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, database)
+		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
 		if !ok {
 			return
 		}
@@ -56,7 +55,7 @@ func ListOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 
 func PutOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, database)
+		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
 		if !ok {
 			return
 		}
@@ -66,10 +65,18 @@ func PutOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 		}
 		var body struct {
 			Turns []struct {
-				ID        string          `json:"id"`
-				State     string          `json:"state"`
-				Document  json.RawMessage `json:"document"`
-				StartedAt time.Time       `json:"started_at"`
+				ID             string          `json:"id"`
+				State          string          `json:"state"`
+				Document       json.RawMessage `json:"document"`
+				DeviceID       string          `json:"device_id"`
+				ParentTurnID   string          `json:"parent_turn_id"`
+				JobID          string          `json:"job_id"`
+				BotID          string          `json:"bot_id"`
+				TaintPrivate   bool            `json:"taint_private"`
+				TaintOutside   bool            `json:"taint_outside"`
+				TaintSources   json.RawMessage `json:"taint_sources"`
+				TaintSignature string          `json:"taint_signature"`
+				StartedAt      time.Time       `json:"started_at"`
 			} `json:"turns"`
 		}
 		if decodeJSONUpTo(w, r, &body, maxOwnerAgentTurnsBody) != nil {
@@ -77,7 +84,32 @@ func PutOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 		}
 		turns := make([]db.PutOwnerAgentTurnInput, 0, len(body.Turns))
 		for _, turn := range body.Turns {
-			turns = append(turns, db.PutOwnerAgentTurnInput{ID: turn.ID, State: turn.State, Document: turn.Document, StartedAt: turn.StartedAt})
+			in := db.PutOwnerAgentTurnInput{
+				ID:             turn.ID,
+				State:          turn.State,
+				Document:       turn.Document,
+				DeviceID:       turn.DeviceID,
+				ParentTurnID:   turn.ParentTurnID,
+				JobID:          turn.JobID,
+				BotID:          turn.BotID,
+				TaintPrivate:   turn.TaintPrivate,
+				TaintOutside:   turn.TaintOutside,
+				TaintSources:   turn.TaintSources,
+				TaintSignature: turn.TaintSignature,
+				StartedAt:      turn.StartedAt,
+			}
+			if rp != nil {
+				if in.DeviceID == "" {
+					in.DeviceID = rp.DeviceID
+				}
+				if in.JobID == "" {
+					in.JobID = rp.JobID
+				}
+				if in.BotID == "" {
+					in.BotID = rp.BotID
+				}
+			}
+			turns = append(turns, in)
 		}
 		news, err := database.PutOwnerAgentTurns(r.Context(), userID, sessionID, turns)
 		if err != nil {
@@ -86,6 +118,13 @@ func PutOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 		}
 		if news.NeedsYou || news.Finished {
 			tellAgents(r.Context(), database, userID, news.NeedsYou)
+		}
+		if news.ForkedSessionID != "" {
+			writeJSON(w, http.StatusOK, map[string]string{
+				"forked_session_id": news.ForkedSessionID,
+				"forked_title":      news.ForkedTitle,
+			})
+			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}

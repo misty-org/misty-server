@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -134,7 +135,7 @@ func (db *Database) StartArtifactUpload(ctx context.Context, userID, spaceID, sh
 			}
 			pending = append(pending, upload)
 		}
-		if err := rows.Close(); err != nil {
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		key, err := artifactBlobKeyTx(ctx, tx, domainID, sha, size)
@@ -408,7 +409,7 @@ func (db *Database) RetireArtifactBlobs(ctx context.Context, keys []string) ([]s
 				}
 				ids = append(ids, id)
 			}
-			if err := rows.Close(); err != nil {
+			if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 				return err
 			}
 			gone, err = retireLibraryBlobsIfUnusedTx(ctx, tx, ids)

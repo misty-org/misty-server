@@ -31,7 +31,7 @@ func StartDeviceSignIn(database *db.Database) http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
 			return
 		}
-		sessionClient := db.SessionClientCLI
+		var sessionClient string
 		switch strings.ToLower(strings.TrimSpace(body.Client)) {
 		case "", "cli":
 			sessionClient = db.SessionClientCLI

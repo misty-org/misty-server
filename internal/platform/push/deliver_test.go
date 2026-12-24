@@ -19,6 +19,7 @@ type fakeStore struct {
 	shown   []string
 	chat    db.ChatPushDigest
 	agents  db.AgentsPushDigest
+	tasks   db.TasksPushDigest
 }
 
 func (f *fakeStore) ChatPushDigest(context.Context, string, string, string, string) (db.ChatPushDigest, error) {
@@ -27,6 +28,10 @@ func (f *fakeStore) ChatPushDigest(context.Context, string, string, string, stri
 
 func (f *fakeStore) AgentsPushDigest(context.Context, string) (db.AgentsPushDigest, error) {
 	return f.agents, nil
+}
+
+func (f *fakeStore) TasksPushDigest(context.Context, string) (db.TasksPushDigest, error) {
+	return f.tasks, nil
 }
 
 func (f *fakeStore) PushBadge(context.Context, string, string) (int, error) { return 1, nil }
@@ -133,5 +138,37 @@ func TestBackoffDoublesToAnHour(t *testing.T) {
 	}
 	if Backoff(1, 10*time.Minute) != 10*time.Minute || Backoff(1, 3*time.Hour) != time.Hour {
 		t.Fatal("Retry-After is not honored within the hour")
+	}
+}
+
+func TestTaskNoticesNeverSayWhatATaskIsCalled(t *testing.T) {
+	for _, given := range []struct {
+		digest      db.TasksPushDigest
+		title, body string
+	}{
+		{db.TasksPushDigest{Assigned: 1, Task: "space_task_1", Space: "space_1"}, "A task was assigned to you", ""},
+		{db.TasksPushDigest{Mentions: 1}, "You were mentioned in a task", ""},
+		{db.TasksPushDigest{Comments: 1}, "New comment on your task", ""},
+		{db.TasksPushDigest{Due: 1}, "A task is due", ""},
+		{db.TasksPushDigest{Assigned: 2, Due: 1, Mentions: 1, Comments: 3}, "Your tasks", "2 assigned to you, 1 due, 1 mention, 3 new comments"},
+	} {
+		waiting, err := New(Tasks, Fields{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		notice, worth, err := tell(context.Background(), &fakeStore{tasks: given.digest}, "spt_a", waiting)
+		if err != nil || !worth {
+			t.Fatalf("%v %v", worth, err)
+		}
+		if title, body := notice.alert(); title != given.title || body != given.body {
+			t.Errorf("%+v says %q, %q", given.digest, title, body)
+		}
+		if notice.Task != given.digest.Task || notice.Badge != 1 {
+			t.Errorf("%+v", notice)
+		}
+	}
+	waiting, _ := New(Tasks, Fields{})
+	if _, worth, err := tell(context.Background(), &fakeStore{}, "spt_a", waiting); worth || err != nil {
+		t.Fatalf("a notice with nothing to say goes out: %v", err)
 	}
 }

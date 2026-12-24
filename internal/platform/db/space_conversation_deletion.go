@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -123,7 +124,7 @@ func (db *Database) DiscardStaleUnsentAttachments(ctx context.Context, olderThan
 			}
 			found = append(found, item)
 		}
-		if err := rows.Close(); err != nil {
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		for _, item := range found {
@@ -214,7 +215,7 @@ func (db *Database) DeleteOrClearSpaceConversation(ctx context.Context, userID, 
 			}
 			return err
 		}
-		if !permissions.Has(PermissionChannelsManage) && !(audience == ChannelAudienceDirect && left) {
+		if !permissions.Has(PermissionChannelsManage) && (audience != ChannelAudienceDirect || !left) {
 			return ErrSpaceForbidden
 		}
 		participantUserIDs, err := humanMemberIDsForConversationTx(ctx, tx, conversationID)

@@ -73,10 +73,10 @@ func checkPortraitAdmission(t *testing.T, runtimeRole bool) {
 	exec(t, admin, `WITH people AS (
 		INSERT INTO users(id,email,password_hash,username)
 		SELECT gen_random_uuid()::text,'slotbulk'||n||'@example.com',u.password_hash,'slotbulk'||n
-		FROM users u CROSS JOIN generate_series(1,62) n WHERE u.id=$1 RETURNING id
+		FROM users u CROSS JOIN generate_series(1,13) n WHERE u.id=$1 RETURNING id
 	) INSERT INTO space_members(space_id,user_id,role,portrait_slot)
 	SELECT $2,id,'member',0 FROM people`, owner.ID, s.ID)
-	before := portraitSlots(t, d, owner.ID, s.ID, 63)
+	before := portraitSlots(t, d, owner.ID, s.ID, 14)
 	if _, err = d.TestingInviteToSpace(ctx, owner.ID, s.ID, "overflow@example.com"); !errors.Is(err, ErrSpacePeopleLimit) {
 		t.Fatalf("reserved seat: %v", err)
 	}
@@ -99,13 +99,13 @@ func checkPortraitAdmission(t *testing.T, runtimeRole bool) {
 	if wins != 1 {
 		t.Fatalf("admitted %d people to one seat", wins)
 	}
-	full := portraitSlots(t, d, owner.ID, s.ID, 64)
+	full := portraitSlots(t, d, owner.ID, s.ID, 15)
 	loser, retry := leo, accept
 	if _, ok := full[leo.ID]; ok {
 		loser, retry = john, approve
 	}
 	if _, err = admin.Conn.Exec(`INSERT INTO space_members(space_id,user_id,role) VALUES($1,$2,'member')`, s.ID, loser.ID); err == nil {
-		t.Fatal("raw 65th insert succeeded")
+		t.Fatal("raw 16th insert succeeded")
 	} else {
 		var pg *pq.Error
 		if !errors.As(err, &pg) || pg.Constraint != "space_members_human_limit" {
@@ -125,7 +125,7 @@ func checkPortraitAdmission(t *testing.T, runtimeRole bool) {
 	if err = retry(); err != nil {
 		t.Fatalf("losing request was consumed: %v", err)
 	}
-	if got := portraitSlots(t, d, owner.ID, s.ID, 64)[loser.ID]; got != 7 {
+	if got := portraitSlots(t, d, owner.ID, s.ID, 15)[loser.ID]; got != 7 {
 		t.Fatalf("reused slot = %d", got)
 	}
 }

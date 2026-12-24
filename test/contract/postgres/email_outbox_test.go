@@ -58,6 +58,9 @@ func outboxRows(t *testing.T, database *Database, userID string) []outboxRow {
 		}
 		out = append(out, row)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 

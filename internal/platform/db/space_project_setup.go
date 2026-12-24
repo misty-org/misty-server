@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -97,7 +98,7 @@ func projectSetupTx(ctx context.Context, tx *sql.Tx, projectID string) (SpacePro
 		}
 		setup.Columns = append(setup.Columns, column)
 	}
-	if err := rows.Close(); err != nil {
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 		return setup, err
 	}
 	if len(setup.Columns) == 0 {
@@ -120,7 +121,7 @@ func projectSetupTx(ctx context.Context, tx *sql.Tx, projectID string) (SpacePro
 		_ = json.Unmarshal(hidden, &field.HiddenOptions)
 		setup.Fields = append(setup.Fields, field)
 	}
-	if err := fields.Close(); err != nil {
+	if err := cmp.Or(fields.Err(), fields.Close()); err != nil {
 		return setup, err
 	}
 	setup.Templates, err = taskTemplatesTx(ctx, tx, projectID, setup.Fields)
@@ -151,7 +152,7 @@ func (db *Database) SpaceProjectSetups(ctx context.Context, userID, spaceID stri
 			}
 			ids = append(ids, id)
 		}
-		if err := rows.Close(); err != nil {
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		for _, id := range ids {

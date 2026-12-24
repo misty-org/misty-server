@@ -31,35 +31,66 @@ func writeTokenHeaders(w http.ResponseWriter, access, refresh string) {
 	w.Header().Set("Cache-Control", "no-store")
 }
 
-func issueSession(w http.ResponseWriter, r *http.Request, database *db.Database, userID string, binding signInBinding) error {
+func deviceTrustInputFromRequest(r *http.Request) db.DeviceKeyPairInput {
+	input, _ := loginDeviceInputFromContext(r)
+	if input.DeviceID == "" {
+		input.DeviceID = sessionDeviceFor(r)
+	} else {
+		input.DeviceID = strings.ToLower(strings.TrimSpace(input.DeviceID))
+	}
+	if strings.TrimSpace(input.Name) == "" {
+		input.Name = sessionNameFor(r)
+		if name, ok := accounts.NormalizeDeviceName(deviceNameFor(r)); ok {
+			input.Name = name
+		}
+	}
+	if strings.TrimSpace(input.Platform) == "" {
+		input.Platform = sessionPlatformFor(r)
+	} else {
+		input.Platform = strings.ToLower(strings.TrimSpace(input.Platform))
+	}
+	return input
+}
+
+func issueSession(w http.ResponseWriter, r *http.Request, database *db.Database, userID string, binding signInBinding) (db.DeviceTrustLoginResult, error) {
 	signer, err := security.SessionSignerFromEnv()
 	if err != nil {
-		return err
+		return db.DeviceTrustLoginResult{}, err
 	}
 	sid, err := security.GenerateSecureToken()
 	if err != nil {
-		return err
+		return db.DeviceTrustLoginResult{}, err
 	}
 	now := time.Now()
 	absolute := now.Add(accounts.SessionAbsoluteTTL)
 	expires := sessionRefreshExpiry(now, absolute)
 	access, refresh, err := mintSessionPair(signer, userID, sid, binding.jkt, expires)
 	if err != nil {
-		return err
+		return db.DeviceTrustLoginResult{}, err
 	}
 	platform := sessionPlatformFor(r)
+	devInput := deviceTrustInputFromRequest(r)
+	deviceID := devInput.DeviceID
+	if !db.ValidDeviceID(deviceID) {
+		deviceID = ""
+	}
 	session := db.NewSession{SessionHash: security.HashToken(sid), RefreshHash: security.HashToken(refresh), UserID: userID,
 		JKT: binding.jkt, Name: sessionNameFor(r), Client: sessionClientFor(r, platform), Platform: platform,
-		AppVersion: sessionAppVersionFor(r), DeviceID: sessionDeviceFor(r), SecondFactor: binding.secondFactor, Expires: absolute}
+		AppVersion: sessionAppVersionFor(r), DeviceID: deviceID, SecondFactor: binding.secondFactor, Expires: absolute}
 	if err := database.CreateBoundSession(r.Context(), session, signInAlerts()); err != nil {
-		return err
+		return db.DeviceTrustLoginResult{}, err
+	}
+	trust, err := database.EvaluateLoginDeviceTrust(r.Context(), userID, session.SessionHash, devInput)
+	if err != nil {
+		_, _ = database.EndSession(r.Context(), session.SessionHash)
+		return db.DeviceTrustLoginResult{}, err
 	}
 	if usesTokenHeaders(r) {
 		writeTokenHeaders(w, access, refresh)
 	} else {
 		writeJWTCookies(w, r, access, refresh, expires)
 	}
-	return nil
+	return trust, nil
 }
 
 func mintSessionPair(signer *security.SessionSigner, userID, sid, jkt string, expires time.Time) (string, string, error) {

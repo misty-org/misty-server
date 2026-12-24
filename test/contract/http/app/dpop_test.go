@@ -14,7 +14,7 @@ import (
 )
 
 var desktopTransport = apitest.Header{"Origin": "", "X-Misty-Token-Transport": "bearer", "X-Misty-Platform": "macos",
-	"X-Misty-App-Version": "0.2.0", "X-Misty-Device-Name": "Studio"}
+	"X-Misty-App-Version": "0.2.0", "X-Misty-Device-Name": "Ana%27s%20Studio"}
 
 func signInWithKey(t *testing.T, s *apitest.Server, person *apitest.Person) *apitest.Person {
 	t.Helper()
@@ -62,7 +62,7 @@ func TestSignInBindsTheSessionToTheDevicesKey(t *testing.T) {
 	for _, session := range listed.Sessions {
 		if session.Current {
 			found = session.Client == "desktop" && session.Platform == "macos" && session.AppVersion == "0.2.0" &&
-				session.Name == "Misty on Studio" && !session.SecondFactor && session.ExpiresAt.After(time.Now().Add(29*24*time.Hour))
+				session.Name == "Misty on Ana's Studio" && !session.SecondFactor && session.ExpiresAt.After(time.Now().Add(29*24*time.Hour))
 		}
 	}
 	if !found {

@@ -129,7 +129,8 @@ func replaceProjectFieldsTx(ctx context.Context, tx *sql.Tx, spaceID, projectID 
 			}
 		} else {
 			before := byID[input.ID]
-			if before.Kind != input.Kind && !((before.Kind == "select" || before.Kind == "multiselect") && (input.Kind == "select" || input.Kind == "multiselect")) {
+			isChoice := func(kind string) bool { return kind == "select" || kind == "multiselect" }
+			if before.Kind != input.Kind && (!isChoice(before.Kind) || !isChoice(input.Kind)) {
 				return ErrSpaceInvalid
 			}
 			if err := checkFieldValuesKeptTx(ctx, tx, before, field); err != nil {

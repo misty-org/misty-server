@@ -78,6 +78,13 @@ func retentionTasks(server *Server) []retentionTask {
 		{"device-sign-in", 1000, func(ctx context.Context) (int, error) {
 			return server.Database.PurgeExpiredDeviceSignIns(ctx, 1000)
 		}},
+		{"memory-files-retention", 500, func(ctx context.Context) (int, error) {
+			n, err := server.Database.PurgeExpiredMemoryTrashAndDeparted(ctx, 500)
+			return int(n), err
+		}},
+		{"automations-retention", 500, func(ctx context.Context) (int, error) {
+			return server.Database.PurgeDeletedBotAutomations(ctx, time.Now().UTC().Add(-30*24*time.Hour))
+		}},
 		{"file-transfer-routes", 500, func(ctx context.Context) (int, error) {
 			return server.Database.PurgeExpiredFileTransferRoutes(ctx, 500)
 		}},

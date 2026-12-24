@@ -11,7 +11,7 @@ import (
 	"github.com/misty-org/misty-server/internal/accounts"
 )
 
-// A chat has one notice, and so do all of the owner's agents together. What a notice says is worked out as it
+// A chat has one notice, and so do all of the owner's agents together, and their tasks (push_tasks.go). What a notice says is worked out as it
 // is sent, so whatever arrives while it waits joins it, and whatever was read or answered by then leaves it.
 const (
 	PushCodeChat   = "chat"
@@ -149,17 +149,18 @@ func (db *Database) ClearChatPush(ctx context.Context, userID, exceptSessionHash
 	})
 }
 
-// SeeAgentsPush records that the owner opened Misty on this phone, so what agents did until now is not news there.
-func (db *Database) SeeAgentsPush(ctx context.Context, userID, sessionHash string) error {
+// SeePush records that the owner opened Misty on this phone, so what happened to their agents and tasks until now is not
+// news there.
+func (db *Database) SeePush(ctx context.Context, userID, sessionHash string) error {
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if _, err := lockPhoneSessionTx(ctx, tx, userID, sessionHash); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM push_shown p USING session_push_targets t
-			WHERE t.id=p.target_id AND t.session_hash=$1 AND p.collapse=$2`, sessionHash, PushCodeAgents); err != nil {
+			WHERE t.id=p.target_id AND t.session_hash=$1 AND p.collapse=ANY($2)`, sessionHash, pq.Array([]string{PushCodeAgents, PushCodeTasks})); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE session_push_targets SET agents_seen_at=now() WHERE session_hash=$1`, sessionHash)
+		_, err := tx.ExecContext(ctx, `UPDATE session_push_targets SET agents_seen_at=now(),tasks_seen_at=now() WHERE session_hash=$1`, sessionHash)
 		return err
 	})
 }

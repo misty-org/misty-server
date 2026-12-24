@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -51,6 +52,10 @@ type PushFilter struct {
 	Spaces string   `json:"spaces"`
 	Muted  []string `json:"muted"`
 	Agents string   `json:"agents"`
+	Tasks  string   `json:"tasks"`
+	Due    string   `json:"due"`
+	// Timezone is the phone's own, so due dates are told in its morning.
+	Timezone string `json:"timezone"`
 }
 
 func (t PushTarget) check(platform string) error {
@@ -86,7 +91,7 @@ func hexToken(token string) bool {
 		return false
 	}
 	for _, r := range token {
-		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F') {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
 			return false
 		}
 	}
@@ -173,6 +178,25 @@ func (f PushFilter) clean() (PushFilter, error) {
 	default:
 		return PushFilter{}, ErrPushTargetInvalid
 	}
+	switch f.Tasks {
+	case "":
+		f.Tasks = "all"
+	case "all", "aimed", "off":
+	default:
+		return PushFilter{}, ErrPushTargetInvalid
+	}
+	switch f.Due {
+	case "":
+		f.Due = "day_before"
+	case "off", "day", "day_before", "three_days":
+	default:
+		return PushFilter{}, ErrPushTargetInvalid
+	}
+	if f.Timezone != "" {
+		if _, err := time.LoadLocation(f.Timezone); err != nil || len(f.Timezone) > 64 || f.Timezone == "Local" {
+			return PushFilter{}, ErrPushTargetInvalid
+		}
+	}
 	if len(f.Muted) > maxPushMuted {
 		return PushFilter{}, ErrPushTargetInvalid
 	}
@@ -187,7 +211,8 @@ func (f PushFilter) clean() (PushFilter, error) {
 			muted = append(muted, id)
 		}
 	}
-	return PushFilter{Spaces: f.Spaces, Muted: muted, Agents: f.Agents}, nil
+	f.Muted = muted
+	return f, nil
 }
 
 func (db *Database) SetPushFilter(ctx context.Context, userID, sessionHash string, filter PushFilter) error {
@@ -203,21 +228,22 @@ func (db *Database) SetPushFilter(ctx context.Context, userID, sessionHash strin
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO session_push_filters(session_hash,user_id,spaces,muted,agents)
-			VALUES($1,$2,$3,ARRAY(SELECT jsonb_array_elements_text($4::jsonb)),$5)
-			ON CONFLICT(session_hash) DO UPDATE SET spaces=EXCLUDED.spaces,muted=EXCLUDED.muted,agents=EXCLUDED.agents,updated_at=now()`,
-			sessionHash, userID, filter.Spaces, string(muted), filter.Agents)
+		_, err = tx.ExecContext(ctx, `INSERT INTO session_push_filters(session_hash,user_id,spaces,muted,agents,tasks,due,timezone)
+			VALUES($1,$2,$3,ARRAY(SELECT jsonb_array_elements_text($4::jsonb)),$5,$6,$7,$8)
+			ON CONFLICT(session_hash) DO UPDATE SET spaces=EXCLUDED.spaces,muted=EXCLUDED.muted,agents=EXCLUDED.agents,
+				tasks=EXCLUDED.tasks,due=EXCLUDED.due,timezone=EXCLUDED.timezone,updated_at=now()`,
+			sessionHash, userID, filter.Spaces, string(muted), filter.Agents, filter.Tasks, filter.Due, filter.Timezone)
 		return err
 	})
 }
 
 func (db *Database) SessionPushFilter(ctx context.Context, sessionHash string) (PushFilter, bool, error) {
-	filter := PushFilter{Spaces: "mentions", Muted: []string{}, Agents: "all"}
+	filter := PushFilter{Spaces: "mentions", Muted: []string{}, Agents: "all", Tasks: "all", Due: "day_before"}
 	found := false
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		var muted []byte
-		err := tx.QueryRowContext(ctx, `SELECT spaces,to_jsonb(muted),agents FROM session_push_filters WHERE session_hash=$1`, sessionHash).
-			Scan(&filter.Spaces, &muted, &filter.Agents)
+		err := tx.QueryRowContext(ctx, `SELECT spaces,to_jsonb(muted),agents,tasks,due,timezone FROM session_push_filters WHERE session_hash=$1`, sessionHash).
+			Scan(&filter.Spaces, &muted, &filter.Agents, &filter.Tasks, &filter.Due, &filter.Timezone)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

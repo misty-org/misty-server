@@ -28,7 +28,7 @@ func ValidateNewPassword(password string) error {
 	lower, special := false, false
 	for _, character := range password {
 		lower = lower || unicode.IsLower(character)
-		special = special || !(unicode.IsLetter(character) || unicode.IsNumber(character))
+		special = special || !unicode.IsLetter(character) && !unicode.IsNumber(character)
 	}
 	if !lower || !special {
 		return ErrInvalidPassword
@@ -48,7 +48,7 @@ func NormalizeUsername(username string) (string, error) {
 		return "", ErrInvalidUsername
 	}
 	for _, character := range username {
-		if !((character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') || character == '_') {
+		if (character < 'a' || character > 'z') && (character < '0' || character > '9') && character != '_' {
 			return "", ErrInvalidUsername
 		}
 	}

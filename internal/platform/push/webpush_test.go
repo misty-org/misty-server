@@ -92,8 +92,8 @@ func checkVAPID(t *testing.T, header, audience, subject string) {
 		t.Fatalf("authorization %q", header)
 	}
 	public := b64(t, key)
-	x, y := elliptic.Unmarshal(elliptic.P256(), public)
-	if x == nil {
+	verifier, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), public)
+	if err != nil {
 		t.Fatal("k is not a P-256 point")
 	}
 	parts := strings.Split(token, ".")
@@ -102,7 +102,7 @@ func checkVAPID(t *testing.T, header, audience, subject string) {
 	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	signature := b64(t, parts[2])
-	if len(signature) != 64 || !ecdsa.Verify(&ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, digest[:],
+	if len(signature) != 64 || !ecdsa.Verify(verifier, digest[:],
 		new(big.Int).SetBytes(signature[:32]), new(big.Int).SetBytes(signature[32:])) {
 		t.Fatal("the VAPID signature does not verify")
 	}

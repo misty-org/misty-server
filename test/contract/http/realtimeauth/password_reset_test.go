@@ -199,7 +199,7 @@ func TestAResetStillLeavesTheSecondFactorToAnswer(t *testing.T) {
 	mailjet(t)
 	s := apitest.Start(t)
 	ana := s.Person("ana")
-	secret, _ := ana.Do(http.MethodPost, "/v1/me/second-factor", nil).Want(http.StatusOK).Map()["secret"].(string)
+	secret, _ := ana.Do(http.MethodPost, "/v1/me/second-factor", map[string]string{"password": apitest.Password}).Want(http.StatusOK).Map()["secret"].(string)
 	code, err := totp.GenerateCode(secret, time.Now())
 	if err != nil {
 		t.Fatal(err)

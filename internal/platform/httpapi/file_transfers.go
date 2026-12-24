@@ -154,7 +154,7 @@ func (f *fileTransfers) create(user, from, to string) (string, error) {
 			continue
 		}
 		flow = other.flow
-		if !other.over && !(other.finished && other.done) {
+		if !other.over && (!other.finished || !other.done) {
 			count++
 		}
 	}

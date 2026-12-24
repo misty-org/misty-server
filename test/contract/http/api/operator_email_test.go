@@ -33,6 +33,9 @@ func outboxKinds(t *testing.T, database *db.Database, userID string) map[string]
 		}
 		out[kind] = state
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return out
 }
 

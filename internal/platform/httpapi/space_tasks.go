@@ -81,6 +81,7 @@ func (s *SpacesService) SpaceTasks() http.HandlerFunc {
 				writeSpaceError(w, err)
 				return
 			}
+			tellTask(r.Context(), s.database, userID, task)
 			writeJSON(w, http.StatusCreated, task)
 			return
 		}
@@ -140,6 +141,9 @@ func (s *SpacesService) SpaceTask() http.HandlerFunc {
 				writeSpaceError(w, err)
 				return
 			}
+			if input.AssigneeUserID != nil {
+				tellTask(r.Context(), s.database, userID, task)
+			}
 			writeJSON(w, http.StatusOK, task)
 		}
 	}
@@ -160,6 +164,7 @@ func (s *SpacesService) SpaceTaskComments() http.HandlerFunc {
 			writeSpaceError(w, err)
 			return
 		}
+		tellTaskComment(r.Context(), s.database, chi.URLParam(r, "spaceID"), comment)
 		writeJSON(w, http.StatusCreated, comment)
 	}
 }

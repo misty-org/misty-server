@@ -3,7 +3,7 @@ import * as Y from "yjs";
 import { closedWith, storedDoc, textIs } from "../harness/helpers.js";
 import { startCollab, startEdge, stopAll, type Edge, type Instance } from "../harness/collab.js";
 import { client, CLOSE_CODES, type Client } from "../harness/runtime.js";
-import { onDoc, until } from "../harness/wait.js";
+import { until } from "../harness/wait.js";
 import { closeDatabase, database, unique, world, type World } from "../harness/world.js";
 import type { Person } from "../harness/global_setup.js";
 
@@ -78,7 +78,8 @@ describe("two instances", () => {
     expect(leaving.log()).toContain("handing rooms back");
     expect((await storedDoc(roomId))?.getText("content").toString()).toContain("typed before the stop");
 
-    await until(() => a.room.connected && b.room.connected, [a.opens.source, b.opens.source, onDoc(a.doc), onDoc(b.doc)], 20_000, "both to land on the other instance");
+    // The last answer may change neither document, so listen for what arrives rather than for changes.
+    await until(() => a.room.connected && b.room.connected, [a.frames.source, b.frames.source], 20_000, "both to land on the other instance");
     await textIs(a, "content", "while moving: typed before the stop");
     await textIs(b, "content", "while moving: typed before the stop");
     expect(await owner(roomId)).toBe(second.url);

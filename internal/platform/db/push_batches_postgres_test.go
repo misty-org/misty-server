@@ -231,7 +231,7 @@ func TestAgentsShareOneNoticeUntilTheOwnerLooks(t *testing.T) {
 	if got := digest(f.android); got.Finished != 0 || got.NeedsYou != 1 || got.Conversation != "s2" {
 		t.Fatalf("only what needs the owner: %+v", got)
 	}
-	if err := f.database.SeeAgentsPush(ctx, f.user, f.iphone); err != nil {
+	if err := f.database.SeePush(ctx, f.user, f.iphone); err != nil {
 		t.Fatal(err)
 	}
 	if got := digest(f.iphone); got.NeedsYou+got.Finished != 0 {

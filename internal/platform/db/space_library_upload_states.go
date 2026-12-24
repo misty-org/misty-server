@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -122,7 +123,7 @@ func (db *Database) ExpireLibraryUploads(ctx context.Context, limit int) ([]Expi
 			}
 			candidates = append(candidates, item)
 		}
-		if err := rows.Close(); err != nil {
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		for _, item := range candidates {

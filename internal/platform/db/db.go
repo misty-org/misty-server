@@ -14,7 +14,7 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/config"
 	"github.com/misty-org/misty-server/internal/platform/security"
 
-	_ "github.com/lib/pq"
+	_ "github.com/lib/pq" // the "postgres" driver
 )
 
 //go:embed migrations/*.sql

@@ -41,8 +41,9 @@ func recordTaskActivityTx(ctx context.Context, tx *sql.Tx, spaceID, taskID strin
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO space_task_activity(space_id,task_id,actor_user_id,kind,data)
-		VALUES($1,$2,NULLIF($3,''),$4,$5)`, spaceID, taskID, actorID, kind, raw)
+	actor := BotActorFromContext(ctx)
+	_, err = tx.ExecContext(ctx, `INSERT INTO space_task_activity(space_id,task_id,actor_user_id,kind,data,actor_bot_id,actor_run_id)
+		VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7)`, spaceID, taskID, actorID, kind, raw, actor.BotID, actor.RunID)
 	return err
 }
 

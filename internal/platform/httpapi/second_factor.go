@@ -2,9 +2,7 @@ package api
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base32"
-	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
@@ -34,8 +32,7 @@ func secondFactorSealer() (*security.Sealer, error) {
 }
 
 func hashBackupCode(code string) string {
-	sum := sha256.Sum256([]byte("misty backup code v1\x00" + strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))))
-	return hex.EncodeToString(sum[:])
+	return db.HashBackupCode(code)
 }
 
 func newBackupCodes() ([]string, []string, error) {
@@ -92,6 +89,22 @@ func StartSecondFactor(database *db.Database) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		var body struct {
+			Password              string `json:"password"`
+			ReauthenticationToken string `json:"reauthentication_token"`
+		}
+		if err := decodeOptionalJSON(w, r, &body, 1024); err != nil {
+			return
+		}
+		valid, err := database.VerifyAccountReauthentication(r.Context(), userID, body.Password, body.ReauthenticationToken)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !valid {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "account_reauthentication_failed"})
+			return
+		}
 		user, err := database.GetUserByID(userID)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
@@ -119,6 +132,9 @@ func StartSecondFactor(database *db.Database) http.HandlerFunc {
 			}
 			writeSpaceError(w, err)
 			return
+		}
+		if err := database.NotifySecondFactorChanged(r.Context(), userID); err != nil {
+			log.Printf("second factor notice for %s: %v", userID, err)
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]string{"secret": key.Secret(), "uri": key.URL()})
@@ -172,9 +188,20 @@ func RemoveSecondFactor(database *db.Database) http.HandlerFunc {
 			return
 		}
 		var body struct {
-			Code string `json:"code"`
+			Code                  string `json:"code"`
+			Password              string `json:"password"`
+			ReauthenticationToken string `json:"reauthentication_token"`
 		}
 		if err := decodeOptionalJSON(w, r, &body, 1024); err != nil {
+			return
+		}
+		valid, err := database.VerifyAccountReauthentication(r.Context(), userID, body.Password, body.ReauthenticationToken)
+		if err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !valid {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "account_reauthentication_failed"})
 			return
 		}
 		good, err := checkTOTP(database, r, userID, body.Code, false, nil)

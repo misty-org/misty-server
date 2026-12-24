@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -95,7 +96,7 @@ func handOverSharedSpacesTx(ctx context.Context, tx *sql.Tx, userID string) erro
 		}
 		handovers = append(handovers, item)
 	}
-	if err := rows.Close(); err != nil {
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	for _, item := range handovers {

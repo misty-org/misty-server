@@ -18,7 +18,6 @@ type SpacesService struct {
 	database    *db.Database
 	library     *SpaceLibraryService
 	avatarStore LibraryObjectStore
-	inCall      func(userID, spaceID string) bool
 }
 
 func NewSpacesService(database *db.Database) *SpacesService {

@@ -111,8 +111,12 @@ func TestTheFirstComputerToAllowControlBecomesTheMainOne(t *testing.T) {
 		}
 	}
 	first, err := database.SetDeviceRemoteControl(ctx, user.ID, testDevice(1).ID, true)
-	if err != nil || !first.RemoteControl || !first.Main {
-		t.Fatalf("the first computer to allow control = %+v, %v", first, err)
+	if err != nil || !first.RemoteControl || first.Main {
+		t.Fatalf("the first computer to allow control should not auto-become main = %+v, %v", first, err)
+	}
+	first, err = database.SetMainAccountDevice(ctx, user.ID, testDevice(1).ID)
+	if err != nil || !first.Main {
+		t.Fatalf("explicitly setting main computer = %+v, %v", first, err)
 	}
 	second, err := database.SetDeviceRemoteControl(ctx, user.ID, testDevice(2).ID, true)
 	if err != nil || !second.RemoteControl || second.Main {

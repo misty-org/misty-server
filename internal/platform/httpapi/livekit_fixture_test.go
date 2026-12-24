@@ -25,8 +25,9 @@ type fakeLiveKit struct {
 	marked          []string
 	permissions     map[string]map[string]any
 	failPermissions bool
-	created         []string
-	failDeletes     bool
+	created              []string
+	failDeletes          bool
+	failListParticipants bool
 }
 
 func (f *fakeLiveKit) setRoom(name string, people ...string) {
@@ -84,6 +85,10 @@ func (f *fakeLiveKit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/twirp/livekit.RoomService/ListParticipants":
 		if video["roomAdmin"] != true || video["room"] != body.Room {
 			http.Error(w, "permission denied", http.StatusUnauthorized)
+			return
+		}
+		if f.failListParticipants {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		participants := []map[string]any{}

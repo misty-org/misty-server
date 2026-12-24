@@ -32,10 +32,20 @@ type LiveKitRoomWatcher struct {
 	now                  func() time.Time
 	after                func(d time.Duration, f func()) (stop func())
 	limit                time.Duration
+	withOwnership        func(ctx context.Context, key string, fn func(context.Context) error) (bool, error)
 
 	mu    sync.Mutex
 	ctx   context.Context
 	rooms map[string]*liveKitRoomState
+}
+
+func (w *LiveKitRoomWatcher) SetOwnership(fn func(ctx context.Context, key string, fn func(context.Context) error) (bool, error)) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.withOwnership = fn
+	w.mu.Unlock()
 }
 
 type liveKitRoomState struct {
@@ -79,13 +89,22 @@ func (w *LiveKitRoomWatcher) Run(ctx context.Context) {
 	}
 	w.mu.Lock()
 	w.ctx = ctx
+	ownership := w.withOwnership
 	w.mu.Unlock()
 	defer w.stopAll()
 	ticker := time.NewTicker(liveKitSweepInterval)
 	defer ticker.Stop()
 	for {
 		sweep, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if err := w.Sweep(sweep); err != nil && ctx.Err() == nil {
+		var err error
+		if ownership != nil {
+			_, err = ownership(sweep, "livekit_room_watcher", func(ownedCtx context.Context) error {
+				return w.Sweep(ownedCtx)
+			})
+		} else {
+			err = w.Sweep(sweep)
+		}
+		if err != nil && ctx.Err() == nil {
 			log.Printf("livekit lone rooms: %v", err)
 		}
 		cancel()
@@ -287,23 +306,72 @@ func (w *LiveKitRoomWatcher) expire(name string, gen int) {
 		ctx = context.Background()
 	}
 	call, cancel := context.WithTimeout(ctx, 10*time.Second)
-	err := w.call(call, "DeleteRoom", name, map[string]any{"room": name}, nil)
-	cancel()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.rooms[name] != st || st.gen != gen {
-		return
+	defer cancel()
+
+	var listed struct {
+		Participants []liveKitParticipant `json:"participants"`
 	}
-	if err != nil && !liveKitRoomMissing(err) {
-		if ctx.Err() == nil {
-			log.Printf("livekit lone rooms: delete room %q: %v", name, err)
+	listErr := w.call(call, "ListParticipants", name, map[string]any{"room": name}, &listed)
+	if listErr != nil {
+		if liveKitRoomMissing(listErr) {
+			w.mu.Lock()
+			if w.rooms[name] == st && st.gen == gen {
+				w.forget(name)
+			}
+			w.mu.Unlock()
+			if spaceID, channelID, ok := splitVoiceRoom(name); ok {
+				clearVoiceRoom(spaceID, channelID)
+			}
+			return
+		}
+		w.mu.Lock()
+		if w.rooms[name] == st && st.gen == gen && ctx.Err() == nil {
+			log.Printf("livekit lone rooms: list participants of %q before delete: %v", name, listErr)
 			w.arm(name, st, liveKitDeleteRetry)
 		}
+		w.mu.Unlock()
 		return
 	}
-	w.forget(name)
-	if spaceID, channelID, ok := splitVoiceRoom(name); ok {
-		clearVoiceRoom(spaceID, channelID)
+	if len(listed.Participants) >= 2 {
+		w.mu.Lock()
+		if w.rooms[name] == st && st.gen == gen {
+			st.people = map[string]bool{}
+			for _, person := range listed.Participants {
+				key := person.SID
+				if key == "" {
+					key = person.Identity
+				}
+				if key != "" {
+					st.people[key] = true
+				}
+			}
+			st.heard = w.now()
+			st.mismatches = 0
+			w.settle(name, st)
+		}
+		w.mu.Unlock()
+		return
+	}
+
+	err := w.call(call, "DeleteRoom", name, map[string]any{"room": name}, nil)
+	cleared := false
+	w.mu.Lock()
+	if w.rooms[name] == st && st.gen == gen {
+		if err != nil && !liveKitRoomMissing(err) {
+			if ctx.Err() == nil {
+				log.Printf("livekit lone rooms: delete room %q: %v", name, err)
+				w.arm(name, st, liveKitDeleteRetry)
+			}
+		} else {
+			w.forget(name)
+			cleared = true
+		}
+	}
+	w.mu.Unlock()
+	if cleared {
+		if spaceID, channelID, ok := splitVoiceRoom(name); ok {
+			clearVoiceRoom(spaceID, channelID)
+		}
 	}
 }
 

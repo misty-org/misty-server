@@ -16,6 +16,8 @@ import (
 
 type mountDeps struct {
 	health         http.HandlerFunc
+	livez          http.HandlerFunc
+	ready          http.HandlerFunc
 	register       http.HandlerFunc
 	login          http.HandlerFunc
 	redeemSetupKey http.HandlerFunc
@@ -44,6 +46,8 @@ func (s *Server) MountHandlers() error {
 
 	s.mountPublicRoutes("/v1", deps)
 	s.Router.Get("/health", deps.health)
+	s.Router.Get("/livez", deps.livez)
+	s.Router.Get("/ready", deps.ready)
 	s.mountOperationalRoutes(deps)
 
 	return nil
@@ -73,6 +77,7 @@ func (s *Server) mountRequestMiddleware() error {
 	s.AbuseGuard = abuseGuard
 	s.Router.Use(abuseGuard.Middleware)
 	s.Router.Use(api.NewAPIRateLimiter().WithAbuseGuard(abuseGuard).Middleware)
+	s.Router.Use(s.Realtime.FileTransferProxyMiddleware())
 	s.Suspensions = api.NewSuspensionGuard(s.Database)
 	s.Router.Use(s.Suspensions.Middleware)
 	s.Metrics = metrics.New()
@@ -100,6 +105,8 @@ func (s *Server) wireAccountHandlers(deps *mountDeps) error {
 	deps.redeemSetupKey = api.RedeemSetupKey(s.Database)
 	deps.logout = api.Logout(s.Database)
 	deps.health = s.HealthMonitor.Handler()
+	deps.livez = s.HealthMonitor.LivezHandler()
+	deps.ready = s.HealthMonitor.ReadyHandler()
 	return nil
 }
 

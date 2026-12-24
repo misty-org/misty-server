@@ -98,34 +98,59 @@ func requireSpaceAdmissionTx(ctx context.Context, tx *sql.Tx, spaceID string) er
 	return requireSpaceMembersRoomTx(ctx, tx, spaceID, here, limits.SpaceMembers)
 }
 
+const spacePeopleSQL = `(SELECT count(*) FROM space_members m WHERE m.space_id=s.id) +
+	(SELECT count(*) FROM space_invitations i WHERE i.space_id=s.id AND i.expires_at>NOW()
+	  AND i.revoked_at IS NULL AND i.consumed_at IS NULL)`
+
+func requireOwnedSharedSpaceRoomTx(ctx context.Context, tx *sql.Tx, ownerID, spaceID string, sharedSpacesLimit *int64) error {
+	if sharedSpacesLimit == nil {
+		return nil
+	}
+	var shared int64
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM spaces s
+		WHERE s.owner_user_id=$1 AND s.lifecycle_state='active' AND s.id<>$2 AND `+spacePeopleSQL+` > 1`,
+		ownerID, spaceID).Scan(&shared); err != nil {
+		return err
+	}
+	if shared >= *sharedSpacesLimit {
+		return ErrSpaceLimit
+	}
+	return nil
+}
+
 func requireSpaceSharingRoomTx(ctx context.Context, tx *sql.Tx, ownerID, spaceID string) error {
 	return asServiceTx(ctx, tx, func() error {
 		limits, _, err := accountControlsTx(ctx, tx, ownerID)
 		if err != nil {
 			return err
 		}
-		const people = `(SELECT count(*) FROM space_members m WHERE m.space_id=s.id) +
-			(SELECT count(*) FROM space_invitations i WHERE i.space_id=s.id AND i.expires_at>NOW()
-			  AND i.revoked_at IS NULL AND i.consumed_at IS NULL)`
 		var here int64
-		if err := tx.QueryRowContext(ctx, `SELECT `+people+` FROM spaces s WHERE s.id=$1`, spaceID).Scan(&here); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT `+spacePeopleSQL+` FROM spaces s WHERE s.id=$1`, spaceID).Scan(&here); err != nil {
 			return err
 		}
 		if err := requireSpaceMembersRoomTx(ctx, tx, spaceID, here, limits.SpaceMembers); err != nil {
 			return err
 		}
-		if limits.SharedSpaces == nil || here > 1 {
+		if here > 1 {
 			return nil
 		}
-		var shared int64
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM spaces s
-			WHERE s.owner_user_id=$1 AND s.lifecycle_state='active' AND s.id<>$2 AND `+people+` > 1`,
-			ownerID, spaceID).Scan(&shared); err != nil {
+		return requireOwnedSharedSpaceRoomTx(ctx, tx, ownerID, spaceID, limits.SharedSpaces)
+	})
+}
+
+func requireSpaceTransferSharingRoomTx(ctx context.Context, tx *sql.Tx, newOwnerID, spaceID string) error {
+	return asServiceTx(ctx, tx, func() error {
+		limits, _, err := accountControlsTx(ctx, tx, newOwnerID)
+		if err != nil {
 			return err
 		}
-		if shared >= *limits.SharedSpaces {
-			return ErrSpaceLimit
+		var here int64
+		if err := tx.QueryRowContext(ctx, `SELECT `+spacePeopleSQL+` FROM spaces s WHERE s.id=$1`, spaceID).Scan(&here); err != nil {
+			return err
 		}
-		return nil
+		if here <= 1 {
+			return nil
+		}
+		return requireOwnedSharedSpaceRoomTx(ctx, tx, newOwnerID, spaceID, limits.SharedSpaces)
 	})
 }

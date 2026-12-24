@@ -65,6 +65,14 @@ func CreateServerWithStore(store api.LibraryObjectStore) (*Server, error) {
 	s.Spaces.SetLibraryProvider(s.Library)
 	s.Spaces.SetAvatarStore(s.LibraryStore)
 	s.Realtime = api.NewRealtimeService(s.Database, s.Database.GetDSN())
+	internalURL, err := api.InternalURLFromEnv()
+	if err != nil {
+		return nil, fmt.Errorf("configure internal URL: %w", err)
+	}
+	if err := s.Realtime.SetInternalURL(internalURL); err != nil {
+		return nil, fmt.Errorf("configure internal URL: %w", err)
+	}
+	s.LiveKitRooms.SetOwnership(s.Database.WithSessionOwnership)
 	api.SetCallRemoval(s.LiveKitRooms, s.Realtime, s.Database)
 	api.SetCallUsage(s.Database)
 

@@ -35,6 +35,7 @@ DELETE /v1/spaces/{spaceID}/tasks/{taskID}/attachments/{attachmentID}
 DELETE /v1/spaces/{spaceID}/tasks/{taskID}/links/{linkID}
 DELETE /v1/spaces/{spaceID}/tasks/{taskID}/relations/{relationID}
 GET /health
+GET /livez
 GET /metrics
 GET /operator/v1/accounts
 GET /operator/v1/accounts/{id}
@@ -42,6 +43,7 @@ GET /operator/v1/accounts/{id}/usage
 GET /operator/v1/reports
 GET /operator/v1/reports/{reportID}/files/{fileID}
 GET /operator/v1/spaces/{spaceID}
+GET /ready
 GET /v1/auth/device/lookup
 GET /v1/auth/device/{deviceID}
 GET /v1/auth/google
@@ -51,6 +53,7 @@ GET /v1/blocks
 GET /v1/calls/config
 GET /v1/health
 GET /v1/invites/{code}
+GET /v1/livez
 GET /v1/me
 GET /v1/me/agent-sessions
 GET /v1/me/agent-sessions/{sessionID}/turns
@@ -72,6 +75,7 @@ GET /v1/me/status
 GET /v1/me/work-sync
 GET /v1/me/workspaces/{workspaceID}/threads
 GET /v1/people/{userID}/avatar
+GET /v1/ready
 GET /v1/realtime
 GET /v1/search
 GET /v1/server/alerts

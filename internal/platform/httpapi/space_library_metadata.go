@@ -39,6 +39,10 @@ func writeLibraryError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
 	case errors.Is(err, db.ErrLibraryQuota):
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "owner_storage_quota_exceeded"})
+	case errors.Is(err, db.ErrSpaceStorageLimit):
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "storage_limit", "code": "storage_limit"})
+	case errors.Is(err, db.ErrSpaceUploadLimit):
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"code": "space_upload_limit_reached"})
 	case errors.Is(err, db.ErrLibraryConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "version_conflict"})
 	case errors.Is(err, db.ErrLibraryUploadMismatch):

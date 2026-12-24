@@ -17,6 +17,8 @@ func (s *Server) mountPublicRoutes(prefix string, deps *mountDeps) {
 
 func (s *Server) mountPublicAuthRoutes(prefix string, deps *mountDeps) {
 	s.Router.Get(prefix+"/health", deps.health)
+	s.Router.Get(prefix+"/livez", deps.livez)
+	s.Router.Get(prefix+"/ready", deps.ready)
 	s.Router.Post(prefix+"/register", deps.register)
 	s.Router.Post(prefix+"/login", deps.login)
 	s.Router.Post(prefix+"/setup-keys/redeem", deps.redeemSetupKey)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/misty-org/misty-server/internal/platform/config"
 	"github.com/misty-org/misty-server/internal/platform/email"
+	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 )
 
 func Run() {
@@ -26,7 +27,11 @@ func Run() {
 		panic(err)
 	}
 	defer server.Realtime.Close()
-	rooms, err := NewCollabService(server.Database, server.LibraryStore)
+	internalURL, err := api.InternalURLFromEnv()
+	if err != nil {
+		panic(err)
+	}
+	rooms, err := NewCollabServiceInternal(server.Database, server.LibraryStore, internalURL)
 	if err != nil {
 		panic(err)
 	}
@@ -65,7 +70,7 @@ func Run() {
 		server.Realtime.StopWaiting()
 		rooms.Stop(ctx)
 	}
-	if err := runHTTPServer(NewHTTPServer(":"+config.Port(), handler), stopWorkers, beforeShutdown); err != nil {
+	if err := runHTTPServer(NewHTTPServer(":"+config.Port(), handler), stopWorkers, server.HealthMonitor.drainingFlag(), beforeShutdown); err != nil {
 		panic(err)
 	}
 	log.Println("Misty server stopped")

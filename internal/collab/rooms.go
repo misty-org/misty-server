@@ -36,6 +36,7 @@ type Rooms struct {
 
 	mu       sync.Mutex
 	rooms    map[string]*Room
+	proxied  map[*Session]struct{}
 	closing  bool
 	refusals map[int]int
 }
@@ -51,10 +52,28 @@ func New(config Config) *Rooms {
 		self = public
 	}
 	return &Rooms{store: config.Store, gate: config.Gate, bindings: config.Bindings, self: self, public: public,
-		logf: logf, rooms: map[string]*Room{}, refusals: map[int]int{}}
+		logf: logf, rooms: map[string]*Room{}, proxied: map[*Session]struct{}{}, refusals: map[int]int{}}
 }
 
 func (rs *Rooms) selfURL() string { return rs.self }
+
+func (rs *Rooms) publicURL() string { return rs.public }
+
+func (rs *Rooms) registerProxied(s *Session) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.closing {
+		return false
+	}
+	rs.proxied[s] = struct{}{}
+	return true
+}
+
+func (rs *Rooms) unregisterProxied(s *Session) {
+	rs.mu.Lock()
+	delete(rs.proxied, s)
+	rs.mu.Unlock()
+}
 
 func (rs *Rooms) Open(conn Conn, credential admit.Credential) *Session {
 	session := &Session{rooms: rs, conn: conn, credential: credential, opened: make(chan struct{})}
@@ -339,7 +358,15 @@ func (rs *Rooms) loaded() []*Room {
 func (rs *Rooms) Shutdown(ctx context.Context) {
 	rs.mu.Lock()
 	rs.closing = true
+	proxied := make([]*Session, 0, len(rs.proxied))
+	for s := range rs.proxied {
+		proxied = append(proxied, s)
+	}
+	rs.proxied = map[*Session]struct{}{}
 	rs.mu.Unlock()
+	for _, s := range proxied {
+		s.closeProxy(wire.CloseMoved, rs.public)
+	}
 	for _, room := range rs.loaded() {
 		room.mu.Lock()
 		room.dropAll(wire.CloseMoved, rs.public)

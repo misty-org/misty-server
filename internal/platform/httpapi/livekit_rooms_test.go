@@ -262,3 +262,137 @@ func TestLiveKitRechecksStaleTokensAtJoin(t *testing.T) {
 	}
 	t.Fatal("stale token retained room or publishing access")
 }
+
+func TestLiveKitExpireSkipsDeleteWhenLiveKitShowsMultipleParticipants(t *testing.T) {
+	h := newLiveKitHarness(t)
+	// Simulate scattered webhooks across 2 replicas:
+	// Replica 1 only saw PA join, while LiveKit actually has both PA and PB in the room.
+	h.fake.setRoom("space:s1:voice:general", "PA", "PB")
+	h.send("participant_joined", "space:s1:voice:general", "PA")
+	h.wantTimers(5 * time.Minute)
+
+	h.timers.fire()
+	if got := h.fake.takeDeleted(); len(got) != 0 {
+		t.Fatalf("deleted active multi-party room %v despite LiveKit showing 2 participants", got)
+	}
+	// Local state should now reflect both participants with no delete timer armed.
+	h.wantTimers()
+	h.watcher.mu.Lock()
+	st := h.watcher.rooms["space:s1:voice:general"]
+	people := 0
+	if st != nil {
+		people = len(st.people)
+	}
+	h.watcher.mu.Unlock()
+	if people != 2 {
+		t.Fatalf("synced people = %d, want 2", people)
+	}
+}
+
+func TestLiveKitExpireRetriesWhenListParticipantsFails(t *testing.T) {
+	h := newLiveKitHarness(t)
+	h.fake.setRoom("space:s1:voice:general", "PA")
+	h.send("participant_joined", "space:s1:voice:general", "PA")
+	h.wantTimers(5 * time.Minute)
+
+	h.fake.failListParticipants = true
+	h.timers.fire()
+	if got := h.fake.takeDeleted(); len(got) != 0 {
+		t.Fatalf("deleted room %v when ListParticipants failed", got)
+	}
+	h.wantTimers(liveKitDeleteRetry)
+
+	h.fake.failListParticipants = false
+	h.timers.fire()
+	if got := h.fake.takeDeleted(); len(got) != 1 || got[0] != "space:s1:voice:general" {
+		t.Fatalf("deleted %v after ListParticipants recovered, want [space:s1:voice:general]", got)
+	}
+}
+
+func TestLiveKitRunWrapsSweepInSessionOwnership(t *testing.T) {
+	h := newLiveKitHarness(t)
+	h.fake.setRoom("space:s1:voice:alone", "PA")
+
+	var lockedKey string
+	owned := false
+	called := make(chan struct{}, 2)
+	h.watcher.SetOwnership(func(ctx context.Context, key string, fn func(context.Context) error) (bool, error) {
+		lockedKey = key
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+		if !owned {
+			return false, nil
+		}
+		return true, fn(ctx)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.watcher.Run(ctx)
+	}()
+	<-called
+	cancel()
+	<-done
+
+	if lockedKey != "livekit_room_watcher" {
+		t.Fatalf("ownership lock key = %q, want livekit_room_watcher", lockedKey)
+	}
+	// Because owned was false, Sweep should not have run or armed timers.
+	h.wantTimers()
+}
+
+func TestLiveKitWebhookBroadcastsVoiceClearAcrossReplicas(t *testing.T) {
+	h := newLiveKitHarness(t)
+	replicaA := NewRealtimeService(nil, "")
+	replicaB := NewRealtimeService(nil, "")
+	defer replicaA.Close()
+	defer replicaB.Close()
+	bridgeReplicas(replicaA, replicaB)
+
+	clientB := testRealtimeClient(replicaB, "user-PA", 4)
+	inVoice(replicaB, clientB, "s1", "general")
+
+	old := registeredCallEnders.Swap(&callEnders{rooms: h.watcher, realtime: replicaA})
+	defer registeredCallEnders.Store(old)
+
+	// Webhook hits replicaA while user-PA is connected to replicaB.
+	if code := h.send("participant_left", "space:s1:voice:general", "PA"); code != http.StatusOK {
+		t.Fatalf("participant_left status = %d", code)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		replicaB.Mu.RLock()
+		ch := clientB.voiceChannelID
+		replicaB.Mu.RUnlock()
+		if ch == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("replicaB did not clear user-PA voice channel %q after LiveKit webhook on replicaA", ch)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Now test room_finished webhook on replicaA clearing another client on replicaB.
+	inVoice(replicaB, clientB, "s1", "general")
+	if code := h.send("room_finished", "space:s1:voice:general", ""); code != http.StatusOK {
+		t.Fatalf("room_finished status = %d", code)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		replicaB.Mu.RLock()
+		ch := clientB.voiceChannelID
+		replicaB.Mu.RUnlock()
+		if ch == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("replicaB did not clear channel %q after room_finished webhook on replicaA", ch)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

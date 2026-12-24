@@ -109,6 +109,9 @@ func TestSettingsTakeOnlyTheirOwnValues(t *testing.T) {
 		"MISTY_MIN_APP_VERSION": {"latest", "1.0"},
 		"MISTY_PORT":            {"0", "http", "70000"},
 		"LIVEKIT_ADMIN_URL":     {"livekit"},
+		"DB_MAX_OPEN_CONNS":     {"4", "201", "many"},
+		"DB_MAX_IDLE_CONNS":     {"-1", "many"},
+		"MISTY_INTERNAL_URL":    {"http://8.8.8.8:8080", "http://169.254.169.254", "ws://127.0.0.1:8080"},
 	} {
 		for _, value := range values {
 			t.Setenv(name, value)

@@ -78,6 +78,9 @@ func retentionTasks(server *Server) []retentionTask {
 		{"device-sign-in", 1000, func(ctx context.Context) (int, error) {
 			return server.Database.PurgeExpiredDeviceSignIns(ctx, 1000)
 		}},
+		{"file-transfer-routes", 500, func(ctx context.Context) (int, error) {
+			return server.Database.PurgeExpiredFileTransferRoutes(ctx, 500)
+		}},
 	}
 	if server.Spaces != nil {
 		tasks = append(tasks, retentionTask{"deleted-spaces", 25, func(ctx context.Context) (int, error) {

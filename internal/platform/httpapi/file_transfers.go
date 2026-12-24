@@ -53,6 +53,7 @@ type transferEnd struct {
 type fileTransfers struct {
 	// How long a request waits for the other device, how long it may take in all, and how long a transfer may rest.
 	wait, limit, idle time.Duration
+	onRemove          func(id string)
 
 	mu      sync.Mutex
 	open    map[string]*fileTransfer
@@ -172,13 +173,19 @@ func (f *fileTransfers) create(user, from, to string) (string, error) {
 // rested ends a transfer nobody touched. An ended one is kept as long again, so that a device that comes back hears
 // that it stopped.
 func (f *fileTransfers) rested(t *fileTransfer) {
+	removed := false
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if t.over {
 		delete(f.open, t.id)
-		return
+		removed = true
+	} else {
+		f.endLocked(t)
 	}
-	f.endLocked(t)
+	onRemove := f.onRemove
+	f.mu.Unlock()
+	if removed && onRemove != nil {
+		onRemove(t.id)
+	}
 }
 
 func (f *fileTransfers) endLocked(t *fileTransfer) {
@@ -209,10 +216,18 @@ func (f *fileTransfers) stop(id string, end transferEnd) error {
 
 func (f *fileTransfers) stopAll() {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.stopped = true
-	for _, t := range f.open {
+	ids := make([]string, 0, len(f.open))
+	for id, t := range f.open {
 		f.endLocked(t)
+		ids = append(ids, id)
+	}
+	onRemove := f.onRemove
+	f.mu.Unlock()
+	if onRemove != nil {
+		for _, id := range ids {
+			onRemove(id)
+		}
 	}
 }
 

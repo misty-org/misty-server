@@ -58,6 +58,15 @@ type Conn interface {
 	Close(code int, reason string)
 }
 
+type Proxy interface {
+	Send(frame wire.Frame) error
+	Close()
+}
+
+type ProxyStarter interface {
+	StartProxy(ownerURL string, openFrame wire.Frame) (Proxy, bool, error)
+}
+
 type Moved struct{ URL string }
 
 func (m *Moved) Error() string { return "collab: the room is owned elsewhere" }

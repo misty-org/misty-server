@@ -91,3 +91,34 @@ func (f *transferFlow) copy(w http.ResponseWriter, control *http.ResponseControl
 		}
 	}
 }
+
+func (f *fileTransfers) has(id string) bool {
+	if f == nil || id == "" {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.open[id] != nil
+}
+
+func (f *fileTransfers) remove(id string) {
+	if f == nil || id == "" {
+		return
+	}
+	f.mu.Lock()
+	t := f.open[id]
+	if t != nil {
+		if t.timer != nil {
+			t.timer.Stop()
+		}
+		if !t.over {
+			t.over = true
+			if t.move != nil {
+				t.move.stop()
+			}
+			t.signal()
+		}
+		delete(f.open, id)
+	}
+	f.mu.Unlock()
+}

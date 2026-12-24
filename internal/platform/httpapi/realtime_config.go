@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
@@ -78,10 +79,26 @@ type RealtimeService struct {
 	stopping      chan struct{}
 	stopOnce      sync.Once
 	transfers     *fileTransfers
+	remoteVoice   map[string]map[string]map[string][]string
+	fanoutMu      sync.Mutex
+	fanoutQueue   [][]byte
+	fanoutRunning bool
+	fanoutClosed  bool
+	fanoutCtx     context.Context
+	fanoutCancel  context.CancelFunc
+	fanoutWG      sync.WaitGroup
+	notifyControl func(context.Context, []byte) error
+	internalURL   string
 }
 
 func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
-	return &RealtimeService{
+	var notifyControl func(context.Context, []byte) error
+	if database != nil {
+		notifyControl = database.NotifySpaceControl
+	}
+	fanoutCtx, fanoutCancel := context.WithCancel(context.Background())
+	transfers := newFileTransfers()
+	svc := &RealtimeService{
 		database:      database,
 		dsn:           dsn,
 		clients:       map[*RealtimeClient]struct{}{},
@@ -94,8 +111,33 @@ func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
 		hosts:         newHostControl(database),
 		askers:        map[string]int{},
 		stopping:      make(chan struct{}),
-		transfers:     newFileTransfers(),
+		transfers:     transfers,
+		remoteVoice:   map[string]map[string]map[string][]string{},
+		fanoutCtx:     fanoutCtx,
+		fanoutCancel:  fanoutCancel,
+		notifyControl: notifyControl,
 	}
+	if database != nil {
+		transfers.onRemove = func(transferID string) {
+			if svc.InternalURL() == "" {
+				return
+			}
+			svc.fanoutMu.Lock()
+			if svc.fanoutClosed {
+				svc.fanoutMu.Unlock()
+				return
+			}
+			svc.fanoutWG.Add(1)
+			svc.fanoutMu.Unlock()
+			go func() {
+				defer svc.fanoutWG.Done()
+				ctx, cancel := context.WithTimeout(svc.fanoutCtx, 3*time.Second)
+				defer cancel()
+				_ = database.DeleteFileTransferRoute(ctx, transferID)
+			}()
+		}
+	}
+	return svc
 }
 
 func (s *RealtimeService) Start() error {
@@ -135,7 +177,15 @@ func (s *RealtimeService) Close() error {
 	s.StopWaiting()
 	var err error
 	s.closeOnce.Do(func() {
+		s.fanoutMu.Lock()
+		s.fanoutClosed = true
+		s.fanoutQueue = nil
+		s.fanoutMu.Unlock()
+		if s.fanoutCancel != nil {
+			s.fanoutCancel()
+		}
 		close(s.closed)
+		s.fanoutWG.Wait()
 		if s.listener != nil {
 			err = s.listener.Close()
 		}
@@ -144,7 +194,9 @@ func (s *RealtimeService) Close() error {
 		}
 		s.Mu.Lock()
 		for client := range s.clients {
-			_ = client.conn.Close()
+			if client.conn != nil {
+				_ = client.conn.Close()
+			}
 		}
 		s.clients = map[*RealtimeClient]struct{}{}
 		s.clientsByUser = map[string]map[*RealtimeClient]struct{}{}
@@ -192,6 +244,9 @@ func (s *RealtimeService) listen() {
 }
 
 func (s *RealtimeService) broadcastControl(payload []byte) {
+	if s.handleFanout(payload) {
+		return
+	}
 	var control struct {
 		Type           string   `json:"type"`
 		Kind           string   `json:"kind"`

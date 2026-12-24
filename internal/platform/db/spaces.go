@@ -34,7 +34,44 @@ func recordSpaceEventTx(ctx context.Context, tx *sql.Tx, spaceID, userID, eventT
 	return id, err
 }
 
-const spaceControlNotifyBytes = 7000
+const (
+	SpaceControlChannel     = "misty_space_control"
+	SpaceControlLimit       = 7999
+	spaceControlNotifyBytes = 7000
+)
+
+func (db *Database) NotifySpaceControl(ctx context.Context, payload []byte) error {
+	if db == nil || db.Conn == nil {
+		return nil
+	}
+	if len(payload) > SpaceControlLimit {
+		return ErrHostControlTooLarge
+	}
+	_, err := db.Conn.ExecContext(ctx, `SELECT pg_notify($1,$2)`, SpaceControlChannel, string(payload))
+	return err
+}
+
+func (db *Database) ActiveSpaceMemberIDs(ctx context.Context, spaceID string) ([]string, error) {
+	members := []string{}
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT m.user_id FROM space_members m
+			JOIN spaces s ON s.id=m.space_id AND s.lifecycle_state='active'
+			WHERE m.space_id=$1`, spaceID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var userID string
+			if err := rows.Scan(&userID); err != nil {
+				return err
+			}
+			members = append(members, userID)
+		}
+		return rows.Err()
+	})
+	return members, err
+}
 
 func notifySpaceControlTx(ctx context.Context, tx *sql.Tx, payload any) error {
 	raw, err := json.Marshal(payload)

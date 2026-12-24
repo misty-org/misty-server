@@ -26,5 +26,7 @@ func (s *RealtimeService) PublishProfile(userID string, fields map[string]any) {
 	if err != nil {
 		return
 	}
-	s.SendToUsers(append(audience, userID), payload)
+	targets := append(audience, userID)
+	s.SendToUsers(targets, payload)
+	s.publishFanoutToUsers(realtimeFanoutProfile, targets, payload)
 }

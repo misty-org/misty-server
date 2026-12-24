@@ -111,6 +111,7 @@ func (s *RealtimeService) PublishStatus(userID string) {
 		return
 	}
 	s.SendToUsers(audience, payload)
+	s.publishFanoutToUsers(realtimeFanoutStatus, audience, payload)
 }
 
 func (s *RealtimeService) SendToUsers(userIDs []string, payload []byte) {

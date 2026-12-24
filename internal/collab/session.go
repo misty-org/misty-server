@@ -16,6 +16,7 @@ const (
 	sessionWaiting = iota
 	sessionAdmitting
 	sessionAdmitted
+	sessionProxied
 	sessionClosed
 )
 
@@ -31,6 +32,7 @@ type Session struct {
 	opened chan struct{}
 
 	room         *Room
+	proxy        Proxy
 	grant        admit.Grant
 	acl          int64
 	toldReadOnly bool
@@ -73,7 +75,7 @@ func (s *Session) Receive(frame wire.Frame) {
 			s.refuse(wire.CloseBadOpen, err.Error())
 			return
 		}
-		go s.admit(open)
+		go s.admit(open, frame)
 		return
 	case sessionAdmitting:
 		s.early = append(s.early, frame)
@@ -82,6 +84,15 @@ func (s *Session) Receive(frame wire.Frame) {
 		s.mu.Unlock()
 		if over {
 			s.refuse(wire.CloseTooLarge, "too much was sent before the room opened")
+		}
+		return
+	case sessionProxied:
+		proxy := s.proxy
+		s.mu.Unlock()
+		if proxy != nil {
+			if err := proxy.Send(frame); err != nil {
+				s.closeProxy(wire.CloseInternal, "proxy_closed")
+			}
 		}
 		return
 	}
@@ -95,9 +106,72 @@ func (s *Session) Closed() {
 	previous := s.state
 	s.state = sessionClosed
 	room := s.room
+	proxy := s.proxy
+	s.proxy = nil
 	s.mu.Unlock()
 	if previous == sessionAdmitted && room != nil {
 		room.left(s)
+	}
+	if previous == sessionProxied {
+		s.rooms.unregisterProxied(s)
+		if proxy != nil {
+			proxy.Close()
+		}
+	}
+}
+
+func (s *Session) closeProxy(code int, reason string) {
+	s.mu.Lock()
+	if s.state == sessionClosed {
+		s.mu.Unlock()
+		return
+	}
+	s.state = sessionClosed
+	s.early = nil
+	proxy := s.proxy
+	s.proxy = nil
+	s.mu.Unlock()
+	s.rooms.unregisterProxied(s)
+	if proxy != nil {
+		proxy.Close()
+	}
+	if code == wire.CloseMoved && reason != "" {
+		_ = s.conn.Send(wire.Moved(reason))
+		reason = "moved"
+	}
+	s.conn.Close(code, reason)
+}
+
+func (s *Session) finishProxy(proxy Proxy) {
+	for {
+		s.mu.Lock()
+		if s.state == sessionClosed {
+			s.mu.Unlock()
+			proxy.Close()
+			return
+		}
+		if len(s.early) == 0 {
+			if !s.rooms.registerProxied(s) {
+				s.mu.Unlock()
+				proxy.Close()
+				s.refuse(wire.CloseMoved, s.rooms.publicURL())
+				return
+			}
+			s.proxy = proxy
+			s.state = sessionProxied
+			s.mu.Unlock()
+			return
+		}
+		batch := s.early
+		s.early = nil
+		s.mu.Unlock()
+		for _, frame := range batch {
+			if err := proxy.Send(frame); err != nil {
+				proxy.Close()
+				s.refuse(wire.CloseInternal, "proxy_closed")
+				return
+			}
+		}
 	}
 }
 
@@ -118,7 +192,7 @@ func (s *Session) refuse(code int, reason string) {
 	s.conn.Close(code, reason)
 }
 
-func (s *Session) admit(open wire.Open) {
+func (s *Session) admit(open wire.Open, openFrame wire.Frame) {
 	ctx, cancel := context.WithTimeout(context.Background(), admissionBound)
 	defer cancel()
 	credential := s.credential
@@ -129,6 +203,21 @@ func (s *Session) admit(open wire.Open) {
 	if err != nil {
 		var moved *Moved
 		if errors.As(err, &moved) {
+			if starter, ok := s.conn.(ProxyStarter); ok {
+				proxy, handled, proxyErr := starter.StartProxy(moved.URL, openFrame)
+				if handled {
+					if proxyErr != nil || proxy == nil {
+						if target := s.rooms.publicURL(); target != "" {
+							s.refuse(wire.CloseMoved, target)
+						} else {
+							s.refuse(wire.CloseInternal, "moved")
+						}
+						return
+					}
+					s.finishProxy(proxy)
+					return
+				}
+			}
 			s.refuse(wire.CloseMoved, moved.URL)
 			return
 		}

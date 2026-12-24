@@ -36,6 +36,9 @@ func (db *Database) TransferSpaceOwnership(ctx context.Context, ownerID, spaceID
 		if activeReservations > 0 {
 			return ErrSpaceConflict
 		}
+		if err := requireSpaceTransferSharingRoomTx(ctx, tx, memberID, spaceID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_members SET role='member' WHERE space_id=$1 AND user_id=$2`, spaceID, ownerID); err != nil {
 			return err
 		}

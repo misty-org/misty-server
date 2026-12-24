@@ -122,6 +122,18 @@ func (s *RealtimeService) DeviceRemoved(userID, deviceID string) {
 	if s == nil {
 		return
 	}
+	s.applyDeviceRemoved(userID, deviceID)
+	s.publishFanout(realtimeFanout{
+		Type:     realtimeFanoutDeviceRemove,
+		UserID:   userID,
+		DeviceID: deviceID,
+	})
+}
+
+func (s *RealtimeService) applyDeviceRemoved(userID, deviceID string) {
+	if s == nil {
+		return
+	}
 	s.Mu.Lock()
 	targets := []*RealtimeClient{}
 	for client := range s.clientsByUser[userID] {

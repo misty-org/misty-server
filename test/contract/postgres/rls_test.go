@@ -35,6 +35,7 @@ func TestTablesHaveRowLevelSecurityEnabled(t *testing.T) {
 		"account_setup_keys",
 		"account_devices",
 		"device_presence",
+		"file_transfer_routes",
 		"space_artifacts",
 		"space_artifact_versions",
 		"project_members",

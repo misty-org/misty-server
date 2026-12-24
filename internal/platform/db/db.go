@@ -66,7 +66,39 @@ func DatabaseSSLMode(host string) string {
 	return "require"
 }
 
+const (
+	defaultDBMaxOpenConns = 50
+	minDBMaxOpenConns     = 5
+	maxDBMaxOpenConns     = 200
+	defaultDBMaxIdleConns = 25
+)
+
+func ConnectionPoolSettingsFromEnv() (maxOpen, maxIdle int, err error) {
+	maxOpen = defaultDBMaxOpenConns
+	if raw := strings.TrimSpace(config.Getenv("DB_MAX_OPEN_CONNS")); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || parsed < minDBMaxOpenConns || parsed > maxDBMaxOpenConns {
+			return 0, 0, fmt.Errorf("DB_MAX_OPEN_CONNS must be an integer between %d and %d, not %q",
+				minDBMaxOpenConns, maxDBMaxOpenConns, raw)
+		}
+		maxOpen = parsed
+	}
+	maxIdle = min(defaultDBMaxIdleConns, maxOpen)
+	if raw := strings.TrimSpace(config.Getenv("DB_MAX_IDLE_CONNS")); raw != "" {
+		parsed, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || parsed < 0 {
+			return 0, 0, fmt.Errorf("DB_MAX_IDLE_CONNS must be a non-negative integer, not %q", raw)
+		}
+		maxIdle = min(parsed, maxOpen)
+	}
+	return maxOpen, maxIdle, nil
+}
+
 func (db *Database) Start() error {
+	maxOpen, maxIdle, err := ConnectionPoolSettingsFromEnv()
+	if err != nil {
+		return err
+	}
 	conn, err := sql.Open("postgres", db.GetDSN())
 	if err != nil {
 		log.Println("Failed to open database:", err)
@@ -74,10 +106,11 @@ func (db *Database) Start() error {
 	}
 
 	if err := conn.Ping(); err != nil {
+		_ = conn.Close()
 		log.Println("Failed to connect to database:", err)
 		return err
 	}
-	configureConnectionPool(conn)
+	configureConnectionPool(conn, maxOpen, maxIdle)
 	warnIfRoleBypassesRLS(conn)
 
 	db.Conn = conn
@@ -87,9 +120,9 @@ func (db *Database) Start() error {
 	return nil
 }
 
-func configureConnectionPool(conn *sql.DB) {
-	conn.SetMaxOpenConns(50)
-	conn.SetMaxIdleConns(25)
+func configureConnectionPool(conn *sql.DB, maxOpen, maxIdle int) {
+	conn.SetMaxOpenConns(maxOpen)
+	conn.SetMaxIdleConns(maxIdle)
 	conn.SetConnMaxLifetime(15 * time.Minute)
 	conn.SetConnMaxIdleTime(5 * time.Minute)
 }

@@ -112,6 +112,27 @@ func (s *RealtimeService) leaveVoice(client *RealtimeClient) {
 	}
 }
 
+func (s *RealtimeService) localVoiceChannelsLocked(spaceID string) map[string][]string {
+	seen := map[string]map[string]bool{}
+	for client := range s.clients {
+		if client.voiceSpaceID != spaceID || client.voiceChannelID == "" {
+			continue
+		}
+		if seen[client.voiceChannelID] == nil {
+			seen[client.voiceChannelID] = map[string]bool{}
+		}
+		seen[client.voiceChannelID][client.UserID] = true
+	}
+	out := map[string][]string{}
+	for channelID, users := range seen {
+		for userID := range users {
+			out[channelID] = append(out[channelID], userID)
+		}
+		sort.Strings(out[channelID])
+	}
+	return out
+}
+
 func (s *RealtimeService) voiceChannelsLocked(spaceID string) map[string][]string {
 	seen := map[string]map[string]bool{}
 	for client := range s.clients {
@@ -122,6 +143,18 @@ func (s *RealtimeService) voiceChannelsLocked(spaceID string) map[string][]strin
 			seen[client.voiceChannelID] = map[string]bool{}
 		}
 		seen[client.voiceChannelID][client.UserID] = true
+	}
+	for _, remoteChannels := range s.remoteVoice[spaceID] {
+		for channelID, users := range remoteChannels {
+			if seen[channelID] == nil {
+				seen[channelID] = map[string]bool{}
+			}
+			for _, userID := range users {
+				if userID != "" {
+					seen[channelID][userID] = true
+				}
+			}
+		}
 	}
 	out := map[string][]string{}
 	for channelID, users := range seen {
@@ -187,22 +220,59 @@ func (s *RealtimeService) voiceStateFor(ctx context.Context, userID, spaceID str
 }
 
 func (s *RealtimeService) broadcastVoice(spaceID, actorUserID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	members, err := s.database.SpaceMembers(ctx, actorUserID, spaceID)
-	if err != nil {
+	if s == nil {
 		return
 	}
 	s.Mu.RLock()
+	localChannels := s.localVoiceChannelsLocked(spaceID)
+	s.Mu.RUnlock()
+	s.publishFanout(realtimeFanout{
+		Type:     realtimeFanoutVoice,
+		SpaceID:  spaceID,
+		UserID:   actorUserID,
+		Channels: localChannels,
+	})
+	s.broadcastVoiceLocal(spaceID, actorUserID)
+}
+
+func (s *RealtimeService) broadcastVoiceLocal(spaceID, actorUserID string) {
+	if s == nil || s.database == nil || spaceID == "" {
+		return
+	}
+	s.Mu.RLock()
+	empty := len(s.clients) == 0
+	s.Mu.RUnlock()
+	if empty {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var memberIDs []string
+	if actorUserID != "" {
+		if members, err := s.database.SpaceMembers(ctx, actorUserID, spaceID); err == nil {
+			memberIDs = make([]string, 0, len(members))
+			for _, member := range members {
+				memberIDs = append(memberIDs, member.UserID)
+			}
+		}
+	}
+	if len(memberIDs) == 0 {
+		ids, err := s.database.ActiveSpaceMemberIDs(ctx, spaceID)
+		if err != nil {
+			return
+		}
+		memberIDs = ids
+	}
+	s.Mu.RLock()
 	channels := s.voiceChannelsLocked(spaceID)
-	connected := make([]string, 0, len(members))
+	connected := make([]string, 0, len(memberIDs))
 	actorConnected := false
-	for _, member := range members {
-		if s.appConnectedLocked(member.UserID) {
-			if member.UserID == actorUserID {
+	for _, userID := range memberIDs {
+		if s.appConnectedLocked(userID) {
+			if userID == actorUserID {
 				actorConnected = true
 			} else {
-				connected = append(connected, member.UserID)
+				connected = append(connected, userID)
 			}
 		}
 	}
@@ -221,6 +291,46 @@ func (s *RealtimeService) broadcastVoice(spaceID, actorUserID string) {
 		}
 		s.SendToUsers([]string{userID}, payload)
 	}
+}
+
+func (s *RealtimeService) applyRemoteVoice(origin, spaceID, actorUserID string, channels map[string][]string) {
+	if s == nil || origin == "" || !voiceIDPattern.MatchString(spaceID) {
+		return
+	}
+	cleaned := map[string][]string{}
+	for channelID, users := range channels {
+		if !voiceIDPattern.MatchString(channelID) || len(users) == 0 {
+			continue
+		}
+		copied := make([]string, 0, len(users))
+		for _, userID := range users {
+			if userID != "" {
+				copied = append(copied, userID)
+			}
+		}
+		if len(copied) > 0 {
+			cleaned[channelID] = copied
+		}
+	}
+	s.Mu.Lock()
+	if s.remoteVoice == nil {
+		s.remoteVoice = map[string]map[string]map[string][]string{}
+	}
+	if len(cleaned) == 0 {
+		if byOrigin := s.remoteVoice[spaceID]; byOrigin != nil {
+			delete(byOrigin, origin)
+			if len(byOrigin) == 0 {
+				delete(s.remoteVoice, spaceID)
+			}
+		}
+	} else {
+		if s.remoteVoice[spaceID] == nil {
+			s.remoteVoice[spaceID] = map[string]map[string][]string{}
+		}
+		s.remoteVoice[spaceID][origin] = cleaned
+	}
+	s.Mu.Unlock()
+	go s.broadcastVoiceLocal(spaceID, actorUserID)
 }
 
 func (s *RealtimeService) sendVoiceState(client *RealtimeClient, spaceID string) {
@@ -244,38 +354,110 @@ func (s *RealtimeService) sendJSON(client *RealtimeClient, message map[string]an
 	}
 }
 
-func (s *RealtimeService) clearVoiceFor(spaceID string, userIDs []string) {
-	if s == nil || spaceID == "" || len(userIDs) == 0 {
-		return
+func (s *RealtimeService) clearRemoteVoiceLocked(spaceID, channelID string, gone map[string]bool) bool {
+	byOrigin := s.remoteVoice[spaceID]
+	if len(byOrigin) == 0 {
+		return false
 	}
-	gone := make(map[string]bool, len(userIDs))
+	changed := false
+	for origin, channels := range byOrigin {
+		for ch, users := range channels {
+			if channelID != "" && ch != channelID {
+				continue
+			}
+			if len(gone) == 0 {
+				delete(channels, ch)
+				changed = true
+				continue
+			}
+			kept := users[:0]
+			for _, id := range users {
+				if gone[id] {
+					changed = true
+					continue
+				}
+				kept = append(kept, id)
+			}
+			if len(kept) == 0 {
+				delete(channels, ch)
+			} else {
+				channels[ch] = kept
+			}
+		}
+		if len(channels) == 0 {
+			delete(byOrigin, origin)
+		}
+	}
+	if len(byOrigin) == 0 {
+		delete(s.remoteVoice, spaceID)
+	}
+	return changed
+}
+
+func (s *RealtimeService) applyVoiceClear(spaceID, channelID, userID string, userIDs []string) (bool, string) {
+	gone := map[string]bool{}
+	if userID != "" {
+		gone[userID] = true
+	}
 	for _, id := range userIDs {
-		gone[id] = true
+		if id != "" {
+			gone[id] = true
+		}
 	}
 	s.Mu.Lock()
 	changed := false
 	actor := ""
 	fallbackActor := ""
 	for client := range s.clients {
-		if gone[client.UserID] {
-			if client.voiceSpaceID == spaceID {
-				client.voiceSpaceID, client.voiceChannelID = "", ""
-				changed = true
+		matchesSpace := client.voiceSpaceID == spaceID
+		matchesChannel := channelID == "" || client.voiceChannelID == channelID
+		matchesUser := len(gone) == 0 || gone[client.UserID]
+		if matchesSpace && matchesChannel && matchesUser {
+			client.voiceSpaceID, client.voiceChannelID = "", ""
+			changed = true
+			if actor == "" && (len(gone) == 0 || !gone[client.UserID]) {
+				actor = client.UserID
 			}
-			continue
 		}
-		if actor == "" && (client.voiceSpaceID == spaceID || client.viewingSpaceID == spaceID) {
-			actor = client.UserID
-		} else if fallbackActor == "" {
-			fallbackActor = client.UserID
+		if !gone[client.UserID] {
+			if actor == "" && (client.voiceSpaceID == spaceID || client.viewingSpaceID == spaceID) {
+				actor = client.UserID
+			} else if fallbackActor == "" {
+				fallbackActor = client.UserID
+			}
 		}
+	}
+	if s.clearRemoteVoiceLocked(spaceID, channelID, gone) {
+		changed = true
 	}
 	s.Mu.Unlock()
 	if actor == "" {
 		actor = fallbackActor
 	}
-	if changed && actor != "" {
-		go s.broadcastVoice(spaceID, actor)
+	return changed, actor
+}
+
+func (s *RealtimeService) applyRemoteVoiceClear(spaceID, channelID, userID string, userIDs []string) {
+	if s == nil || !voiceIDPattern.MatchString(spaceID) {
+		return
+	}
+	if channelID != "" && !voiceIDPattern.MatchString(channelID) {
+		return
+	}
+	changed, actor := s.applyVoiceClear(spaceID, channelID, userID, userIDs)
+	if changed {
+		go s.broadcastVoiceLocal(spaceID, actor)
+	}
+}
+
+func (s *RealtimeService) clearVoiceFor(spaceID string, userIDs []string) {
+	if s == nil || spaceID == "" || len(userIDs) == 0 {
+		return
+	}
+	changed, actor := s.applyVoiceClear(spaceID, "", "", userIDs)
+	s.publishVoiceClearUsers(spaceID, userIDs)
+	if changed {
+		go s.broadcastVoiceLocal(spaceID, actor)
 	}
 }
 
@@ -283,21 +465,15 @@ func (s *RealtimeService) clearVoiceInChannel(spaceID, channelID, userID string)
 	if s == nil || spaceID == "" || channelID == "" || userID == "" {
 		return
 	}
-	s.Mu.Lock()
-	changed := false
-	actor := ""
-	for client := range s.clients {
-		if client.UserID == userID && client.voiceSpaceID == spaceID && client.voiceChannelID == channelID {
-			client.voiceSpaceID, client.voiceChannelID = "", ""
-			changed = true
-		}
-		if actor == "" && (client.UserID == userID || client.voiceSpaceID == spaceID || client.viewingSpaceID == spaceID) {
-			actor = client.UserID
-		}
-	}
-	s.Mu.Unlock()
-	if changed && actor != "" {
-		go s.broadcastVoice(spaceID, actor)
+	changed, actor := s.applyVoiceClear(spaceID, channelID, userID, nil)
+	s.publishFanout(realtimeFanout{
+		Type:      realtimeFanoutVoiceClear,
+		SpaceID:   spaceID,
+		ChannelID: channelID,
+		UserID:    userID,
+	})
+	if changed {
+		go s.broadcastVoiceLocal(spaceID, actor)
 	}
 }
 
@@ -305,22 +481,13 @@ func (s *RealtimeService) clearVoiceChannel(spaceID, channelID string) {
 	if s == nil || spaceID == "" || channelID == "" {
 		return
 	}
-	s.Mu.Lock()
-	changed := false
-	actor := ""
-	for client := range s.clients {
-		if client.voiceSpaceID == spaceID && client.voiceChannelID == channelID {
-			client.voiceSpaceID, client.voiceChannelID = "", ""
-			changed = true
-			if actor == "" {
-				actor = client.UserID
-			}
-		} else if actor == "" && (client.voiceSpaceID == spaceID || client.viewingSpaceID == spaceID) {
-			actor = client.UserID
-		}
-	}
-	s.Mu.Unlock()
-	if changed && actor != "" {
-		go s.broadcastVoice(spaceID, actor)
+	changed, actor := s.applyVoiceClear(spaceID, channelID, "", nil)
+	s.publishFanout(realtimeFanout{
+		Type:      realtimeFanoutVoiceClear,
+		SpaceID:   spaceID,
+		ChannelID: channelID,
+	})
+	if changed {
+		go s.broadcastVoiceLocal(spaceID, actor)
 	}
 }

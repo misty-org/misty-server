@@ -42,7 +42,7 @@ func TestEveryRetentionTaskRunsAgainstTheRealSchema(t *testing.T) {
 	for _, task := range tasks {
 		names[task.name] = true
 	}
-	for _, want := range []string{"library-expired", "space-data", "device-sign-in", "reports", "deleted-spaces", "library-objects"} {
+	for _, want := range []string{"library-expired", "space-data", "device-sign-in", "file-transfer-routes", "reports", "deleted-spaces", "library-objects"} {
 		if !names[want] {
 			t.Errorf("retention has no %s task", want)
 		}
@@ -96,6 +96,79 @@ func TestTheMetricsScrapeReportsTheDatabaseAndRealtimeGauges(t *testing.T) {
 		"misty_upload_reservations_active", "misty_realtime_viewed_spaces", "misty_db_pool_wait_seconds"} {
 		if !strings.Contains(recorder.Body.String(), gauge) {
 			t.Errorf("the scrape has no %s", gauge)
+		}
+	}
+}
+
+func TestOwnedLifecycleQueuesPreventConcurrentExecution(t *testing.T) {
+	server := startedServer(t)
+	for _, key := range []string{"account-deletion", "sign-in-keys"} {
+		t.Run(key, func(t *testing.T) {
+			held := make(chan struct{})
+			release := make(chan struct{})
+			ownerDone := make(chan error, 1)
+			go func() {
+				_, err := server.Database.WithSessionOwnership(context.Background(), key, func(context.Context) error {
+					close(held)
+					<-release
+					return nil
+				})
+				ownerDone <- err
+			}()
+			<-held
+
+			ran := false
+			work := ownedQueueWork(server, key, func(context.Context) (int, error) {
+				ran = true
+				return 1, nil
+			})
+			count, err := work(context.Background())
+			if err != nil || count != 0 || ran {
+				close(release)
+				<-ownerDone
+				t.Fatalf("while locked: count=%d err=%v ran=%v, want 0/nil/false", count, err, ran)
+			}
+
+			close(release)
+			if err := <-ownerDone; err != nil {
+				t.Fatal(err)
+			}
+			count, err = work(context.Background())
+			if err != nil || count != 1 || !ran {
+				t.Fatalf("after unlock: count=%d err=%v ran=%v, want 1/nil/true", count, err, ran)
+			}
+		})
+	}
+}
+
+func TestReadyAndLivezEndpointsAgainstRealPostgres(t *testing.T) {
+	server := startedServer(t)
+	if err := server.StartRealtime(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Realtime.Close() })
+
+	for _, path := range []string{"/livez", "/v1/livez", "/ready", "/v1/ready"} {
+		rec := httptest.NewRecorder()
+		server.Router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s, want 200", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	server.HealthMonitor.MarkDraining()
+	for _, path := range []string{"/ready", "/v1/ready"} {
+		rec := httptest.NewRecorder()
+		server.Router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"draining"`) {
+			t.Fatalf("GET %s while draining = %d %s, want 503 draining", path, rec.Code, rec.Body.String())
+		}
+	}
+	for _, path := range []string{"/livez", "/v1/livez"} {
+		rec := httptest.NewRecorder()
+		server.Router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s while draining = %d %s, want 200", path, rec.Code, rec.Body.String())
 		}
 	}
 }

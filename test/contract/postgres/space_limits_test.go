@@ -106,6 +106,73 @@ func TestOwnershipTransferHasNoPlanCountCap(t *testing.T) {
 	}
 }
 
+func TestOwnershipTransferEnforcesNewOwnersSharedSpacesLimit(t *testing.T) {
+	database := openTestDatabase(t)
+	ctx := context.Background()
+
+	recipient, err := database.CreateUser("shared-limit-recipient@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper, err := database.CreateUser("shared-limit-helper@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := database.CreateUser("shared-limit-owner@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Recipient already owns 1 shared Space (members + active invites > 1).
+	recipientShared, err := database.TestingCreateSpace(ctx, recipient.ID, "Recipient Shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.TestingInviteToSpace(ctx, recipient.ID, recipientShared.ID, helper.Email); err != nil {
+		t.Fatal(err)
+	}
+	one := int64(1)
+	if err := database.SetAccountLimits(ctx, recipient.ID, AccountLimits{SharedSpaces: &one}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Owner creates another shared Space and invites recipient.
+	candidate, err := database.TestingCreateSpace(ctx, owner.ID, "Transfer Shared")
+	if err != nil {
+		t.Fatal(err)
+	}
+	invite, err := database.TestingInviteToSpace(ctx, owner.ID, candidate.ID, recipient.Email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.RespondToSpaceInvite(ctx, recipient.ID, invite.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Transferring must fail with ErrSpaceLimit because recipient is at shared_spaces=1.
+	if err := database.TransferSpaceOwnership(ctx, owner.ID, candidate.ID, recipient.ID); !errors.Is(err, ErrSpaceLimit) {
+		t.Fatalf("transfer past shared_spaces limit = %v, want ErrSpaceLimit", err)
+	}
+
+	// Confirm ownership did not change.
+	got, err := database.SpaceByID(ctx, owner.ID, candidate.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OwnerUserID != owner.ID {
+		t.Fatalf("owner changed to %s despite ErrSpaceLimit", got.OwnerUserID)
+	}
+
+	// Raising recipient's shared_spaces limit to 2 allows the transfer.
+	two := int64(2)
+	if err := database.SetAccountLimits(ctx, recipient.ID, AccountLimits{SharedSpaces: &two}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.TransferSpaceOwnership(ctx, owner.ID, candidate.ID, recipient.ID); err != nil {
+		t.Fatalf("transfer after raising shared_spaces limit = %v", err)
+	}
+}
+
 func TestOwnershipDowngradeDoesNotRestrictSpaces(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()

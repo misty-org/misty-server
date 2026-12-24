@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -73,10 +74,16 @@ func NewHTTPServer(address string, handler http.Handler) *http.Server {
 	}
 }
 
-func runHTTPServer(server *http.Server, stopWorkers context.CancelFunc, beforeShutdown func(context.Context)) error {
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(signals)
+func runHTTPServer(server *http.Server, stopWorkers context.CancelFunc, draining *atomic.Bool, beforeShutdown func(context.Context)) error {
+	return runHTTPServerWithSignals(server, stopWorkers, draining, beforeShutdown, nil)
+}
+
+func runHTTPServerWithSignals(server *http.Server, stopWorkers context.CancelFunc, draining *atomic.Bool, beforeShutdown func(context.Context), signals chan os.Signal) error {
+	if signals == nil {
+		signals = make(chan os.Signal, 1)
+		signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+		defer signal.Stop(signals)
+	}
 
 	serveErrors := make(chan error, 1)
 	go func() {
@@ -92,6 +99,9 @@ func runHTTPServer(server *http.Server, stopWorkers context.CancelFunc, beforeSh
 		stopWorkers()
 		return err
 	case received := <-signals:
+		if draining != nil {
+			draining.Store(true)
+		}
 		log.Printf("received %s, shutting down", received)
 	}
 

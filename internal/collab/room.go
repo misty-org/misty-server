@@ -289,7 +289,11 @@ func (r *Room) Restart(reason string) {
 	r.restarting = true
 	r.save.stopped = true
 	r.save.stopTimers()
-	r.dropAll(wire.CloseMoved, r.rooms.selfURL())
+	target := r.rooms.publicURL()
+	if target == "" {
+		target = r.rooms.selfURL()
+	}
+	r.dropAll(wire.CloseMoved, target)
 	r.log("file_room_reloaded", map[string]any{"reason": reason})
 }
 

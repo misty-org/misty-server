@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -35,21 +36,37 @@ type CollabService struct {
 }
 
 func NewCollabService(database *db.Database, library api.LibraryObjectStore) (*CollabService, error) {
-	return NewCollabServiceAt(database, library, "")
+	return newCollabService(database, library, "", false)
 }
 
 func NewCollabServiceAt(database *db.Database, library api.LibraryObjectStore, self string) (*CollabService, error) {
+	return newCollabService(database, library, self, false)
+}
+
+func NewCollabServiceInternal(database *db.Database, library api.LibraryObjectStore, internalURL string) (*CollabService, error) {
+	return newCollabService(database, library, internalURL, true)
+}
+
+func newCollabService(database *db.Database, library api.LibraryObjectStore, self string, allowInternalProxy bool) (*CollabService, error) {
 	signer, err := security.SessionSignerFromEnv()
 	if err != nil {
 		return nil, err
 	}
 	store := database.CollabStore()
 	public := publicAPIOrigin()
+	normalizedSelf := strings.TrimRight(strings.TrimSpace(self), "/")
+	proxyInternal := false
+	if allowInternalProxy && normalizedSelf != "" && normalizedSelf != public {
+		if parsed, parseErr := api.ParseInternalURL(normalizedSelf); parseErr == nil && parsed != nil {
+			normalizedSelf = parsed.String()
+			proxyInternal = true
+		}
+	}
 	rooms := collab.New(collab.Config{
 		Store:     store,
-		Gate:      collabGate(database, signer, publicAPIOrigin()),
+		Gate:      collabGate(database, signer, public),
 		Bindings:  []collab.BindingFactory{history.Factory(store, store.HistoryDays)},
-		SelfURL:   self,
+		SelfURL:   normalizedSelf,
 		PublicURL: public,
 	})
 	store.OnLost = rooms.HandBack
@@ -57,7 +74,11 @@ func NewCollabServiceAt(database *db.Database, library api.LibraryObjectStore, s
 	service.Router.Use(middleware.Recoverer)
 	service.Router.Use(accounts.SessionMiddleware)
 	service.Router.Get("/health", service.health())
-	(&api.CollabTransports{Rooms: rooms}).Mount(service.Router)
+	(&api.CollabTransports{
+		Rooms:         rooms,
+		SelfURL:       normalizedSelf,
+		ProxyInternal: proxyInternal,
+	}).Mount(service.Router)
 	return service, nil
 }
 

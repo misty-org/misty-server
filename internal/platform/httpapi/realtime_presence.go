@@ -111,7 +111,9 @@ func (s *RealtimeService) broadcastTyping(client *RealtimeClient, spaceID, conve
 	}
 	s.Mu.RLock()
 	targets := make([]*RealtimeClient, 0)
+	recipientIDs := make([]string, 0, len(recipients))
 	for userID := range recipients {
+		recipientIDs = append(recipientIDs, userID)
 		for target := range s.clientsByUser[userID] {
 			targets = append(targets, target)
 		}
@@ -120,6 +122,7 @@ func (s *RealtimeService) broadcastTyping(client *RealtimeClient, spaceID, conve
 	for _, target := range targets {
 		s.deliver(target, payload)
 	}
+	s.publishFanoutToUsers(realtimeFanoutTyping, recipientIDs, payload)
 }
 
 var (

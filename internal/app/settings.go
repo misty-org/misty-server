@@ -118,6 +118,12 @@ func ValidateSettings() error {
 	if _, err := liveKitAdminURLFromEnv(); err != nil {
 		return err
 	}
+	if _, _, err := db.ConnectionPoolSettingsFromEnv(); err != nil {
+		return err
+	}
+	if _, err := api.InternalURLFromEnv(); err != nil {
+		return err
+	}
 	return nil
 }
 

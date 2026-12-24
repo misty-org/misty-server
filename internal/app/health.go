@@ -8,12 +8,16 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/misty-org/misty-server/internal/platform/config"
 )
 
-const healthCacheTTL = 15 * time.Second
+const (
+	healthCacheTTL = 15 * time.Second
+	readyCacheTTL  = 2 * time.Second
+)
 
 type HealthCheck struct {
 	Status     string `json:"status"`
@@ -21,6 +25,11 @@ type HealthCheck struct {
 	Critical   bool   `json:"critical"`
 	Message    string `json:"message,omitempty"`
 	DurationMS int64  `json:"duration_ms,omitempty"`
+}
+
+type ReadySnapshot struct {
+	Status string                 `json:"status"`
+	Checks map[string]HealthCheck `json:"checks,omitempty"`
 }
 
 type HealthSnapshot struct {
@@ -35,16 +44,69 @@ type HealthSnapshot struct {
 }
 
 type healthMonitor struct {
-	server    *Server
-	startedAt time.Time
-	mu        sync.Mutex
-	cached    HealthSnapshot
-	status    int
-	expiresAt time.Time
+	server         *Server
+	startedAt      time.Time
+	draining       atomic.Bool
+	mu             sync.Mutex
+	cached         HealthSnapshot
+	status         int
+	expiresAt      time.Time
+	readyMu        sync.Mutex
+	readyCached    ReadySnapshot
+	readyStatus    int
+	readyExpiresAt time.Time
 }
 
 func NewHealthMonitor(server *Server) *healthMonitor {
 	return &healthMonitor{server: server, startedAt: time.Now().UTC()}
+}
+
+func (monitor *healthMonitor) MarkDraining() {
+	if monitor != nil {
+		monitor.draining.Store(true)
+	}
+}
+
+func (monitor *healthMonitor) Draining() bool {
+	return monitor != nil && monitor.draining.Load()
+}
+
+func (monitor *healthMonitor) drainingFlag() *atomic.Bool {
+	if monitor == nil {
+		return nil
+	}
+	return &monitor.draining
+}
+
+func (monitor *healthMonitor) LivezHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
+	}
+}
+
+func (monitor *healthMonitor) ReadyHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if monitor.Draining() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("{\"status\":\"draining\"}\n"))
+			return
+		}
+		snapshot, status := monitor.readySnapshot(r.Context())
+		if monitor.Draining() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("{\"status\":\"draining\"}\n"))
+			return
+		}
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(snapshot)
+	}
 }
 
 func (monitor *healthMonitor) Handler() http.HandlerFunc {
@@ -57,6 +119,46 @@ func (monitor *healthMonitor) Handler() http.HandlerFunc {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(snapshot)
 	}
+}
+
+func (monitor *healthMonitor) readySnapshot(parent context.Context) (ReadySnapshot, int) {
+	monitor.readyMu.Lock()
+	defer monitor.readyMu.Unlock()
+	if time.Now().UTC().Before(monitor.readyExpiresAt) {
+		return monitor.readyCached, monitor.readyStatus
+	}
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+	defer cancel()
+	monitor.readyCached, monitor.readyStatus = monitor.evaluateReady(ctx)
+	monitor.readyExpiresAt = time.Now().UTC().Add(readyCacheTTL)
+	return monitor.readyCached, monitor.readyStatus
+}
+
+func (monitor *healthMonitor) evaluateReady(ctx context.Context) (ReadySnapshot, int) {
+	checks := map[string]HealthCheck{
+		"database": monitor.databaseCheck(ctx),
+		"realtime": monitor.realtimeCheck(ctx),
+	}
+	overall, status := SummarizeHealth(checks)
+	return ReadySnapshot{Status: overall, Checks: checks}, status
+}
+
+func (monitor *healthMonitor) databaseCheck(ctx context.Context) HealthCheck {
+	return activeHealthCheck(ctx, true, func(ctx context.Context) error {
+		if monitor.server == nil || monitor.server.Database == nil || monitor.server.Database.Conn == nil {
+			return errors.New("database is not started")
+		}
+		return monitor.server.Database.Conn.PingContext(ctx)
+	})
+}
+
+func (monitor *healthMonitor) realtimeCheck(ctx context.Context) HealthCheck {
+	return activeHealthCheck(ctx, true, func(context.Context) error {
+		if monitor.server == nil || monitor.server.Realtime == nil {
+			return errors.New("realtime is unavailable")
+		}
+		return monitor.server.Realtime.Health()
+	})
 }
 
 func (monitor *healthMonitor) snapshot(parent context.Context) (HealthSnapshot, int) {
@@ -75,27 +177,14 @@ func (monitor *healthMonitor) snapshot(parent context.Context) (HealthSnapshot, 
 func (monitor *healthMonitor) evaluate(ctx context.Context) (HealthSnapshot, int) {
 	now := time.Now().UTC()
 	checks := map[string]HealthCheck{}
-	checks["database"] = activeHealthCheck(ctx, true, func(ctx context.Context) error {
-		if monitor.server == nil || monitor.server.Database == nil || monitor.server.Database.Conn == nil {
-			return errors.New("database is not started")
-		}
-		if err := monitor.server.Database.Conn.PingContext(ctx); err != nil {
-			return err
-		}
-		return nil
-	})
+	checks["database"] = monitor.databaseCheck(ctx)
 	checks["library_storage"] = activeHealthCheck(ctx, true, func(ctx context.Context) error {
 		if monitor.server == nil || monitor.server.LibraryStore == nil {
 			return errors.New("Library storage is unavailable")
 		}
 		return monitor.server.LibraryStore.Health(ctx)
 	})
-	checks["realtime"] = activeHealthCheck(ctx, true, func(context.Context) error {
-		if monitor.server == nil || monitor.server.Realtime == nil {
-			return errors.New("realtime is unavailable")
-		}
-		return monitor.server.Realtime.Health()
-	})
+	checks["realtime"] = monitor.realtimeCheck(ctx)
 
 	checks["public_api"] = PublicAPIConfigurationCheck()
 

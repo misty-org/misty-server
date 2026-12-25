@@ -78,7 +78,7 @@ func TestGoogleFlowExpiryAndSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	completion := security.HashToken("ABCDEFGHJK")
-	if err = database.FinishGoogleSignInFlow(ctx, state, user.ID, "", completion); err != nil {
+	if err = database.FinishGoogleSignInFlow(ctx, state, user.ID, "", completion, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if value, err := database.ConsumeGoogleSignInFlow(ctx, poll, ""); !errors.Is(err, db.ErrGoogleFlowNeedsCode) || value != nil {
@@ -114,6 +114,31 @@ func TestGoogleFlowExpiryAndSingleUse(t *testing.T) {
 	}
 	if _, err = database.ConsumeGoogleSignInFlow(ctx, poll, completion); !errors.Is(err, db.ErrGoogleFlowInvalid) {
 		t.Fatal("expired flow redeemed")
+	}
+}
+
+func TestGoogleCompletionCodeExpiresBeforeTheFlow(t *testing.T) {
+	database := testkit.OpenDatabase(t)
+	ctx := context.Background()
+	user, err := database.GoogleUser("late@example.com", "late-subject")
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, poll, completion := security.HashToken("late-state"), security.HashToken("late-poll"), security.HashToken("ABCDEFGHJK")
+	flow := db.GoogleSignInFlow{StateHash: state, PollHash: poll, Nonce: "nonce", Verifier: "verifier", ExpiresAt: time.Now().Add(time.Hour)}
+	if err = database.CreateGoogleSignInFlow(ctx, flow); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range [][2]string{{"pending", "started"}, {"started", "exchanging"}} {
+		if _, err = database.AdvanceGoogleSignInFlow(ctx, state, step[0], step[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = database.FinishGoogleSignInFlow(ctx, state, user.ID, "", completion, time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = database.ConsumeGoogleSignInFlow(ctx, poll, completion); !errors.Is(err, db.ErrGoogleFlowInvalid) {
+		t.Fatal("expired code redeemed")
 	}
 }
 

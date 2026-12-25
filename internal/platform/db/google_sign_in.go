@@ -39,9 +39,10 @@ func (db *Database) AdvanceGoogleSignInFlow(ctx context.Context, stateHash, from
 	return flow, err
 }
 
-func (db *Database) FinishGoogleSignInFlow(ctx context.Context, stateHash, userID, errorCode, completionHash string) error {
+// FinishGoogleSignInFlow records Google's answer. The flow then ends at expiresAt, never later than it already did.
+func (db *Database) FinishGoogleSignInFlow(ctx context.Context, stateHash, userID, errorCode, completionHash string, expiresAt time.Time) error {
 	return db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE google_sign_in_flows SET phase='ready',user_id=NULLIF($2,''),error_code=$3,completion_hash=$4,verifier='',nonce='' WHERE state_hash=$1 AND phase='exchanging' AND expires_at>NOW()`, stateHash, userID, errorCode, completionHash)
+		result, err := tx.ExecContext(ctx, `UPDATE google_sign_in_flows SET phase='ready',user_id=NULLIF($2,''),error_code=$3,completion_hash=$4,expires_at=LEAST(expires_at,$5),verifier='',nonce='' WHERE state_hash=$1 AND phase='exchanging' AND expires_at>NOW()`, stateHash, userID, errorCode, completionHash, expiresAt)
 		if err != nil {
 			return err
 		}

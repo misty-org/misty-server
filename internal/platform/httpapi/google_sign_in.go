@@ -18,6 +18,9 @@ import (
 
 const googleSignInTTL = 10 * time.Minute
 
+// googleCompletionTTL is how long the code on the browser's last page works once it is shown.
+const googleCompletionTTL = 5 * time.Minute
+
 const googleSignInCookie = "misty_google_sign_in"
 
 const googleSignInWebsiteMark = ".website"
@@ -25,7 +28,7 @@ const googleSignInWebsiteMark = ".website"
 type googleSignInStore interface {
 	CreateGoogleSignInFlow(context.Context, db.GoogleSignInFlow) error
 	AdvanceGoogleSignInFlow(context.Context, string, string, string) (db.GoogleSignInFlow, error)
-	FinishGoogleSignInFlow(context.Context, string, string, string, string) error
+	FinishGoogleSignInFlow(context.Context, string, string, string, string, time.Time) error
 	ConsumeGoogleSignInFlow(context.Context, string, string) (*db.GoogleSignInFlow, error)
 	GoogleUser(string, string) (*db.User, error)
 	GetUserByID(string) (*db.User, error)
@@ -215,9 +218,13 @@ func (s *GoogleSignInService) Callback() http.HandlerFunc {
 				completionHash = security.HashToken(completion)
 			}
 		}
+		expiresAt := time.Now().Add(googleCompletionTTL)
+		if flow.ExpiresAt.Before(expiresAt) {
+			expiresAt = flow.ExpiresAt
+		}
 		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer finishCancel()
-		if err = s.store.FinishGoogleSignInFlow(finishCtx, flow.StateHash, userID, errorCode, completionHash); err != nil {
+		if err = s.store.FinishGoogleSignInFlow(finishCtx, flow.StateHash, userID, errorCode, completionHash, expiresAt); err != nil {
 			googleSignInPage(w, 500, "Could not finish sign-in. Return to Misty and try again.")
 			return
 		}
@@ -233,6 +240,6 @@ func (s *GoogleSignInService) Callback() http.HandlerFunc {
 			http.Redirect(w, r, websiteURL()+"/signin#google_code="+url.QueryEscape(completion), http.StatusSeeOther)
 			return
 		}
-		googleSignInCompletePage(w, completion)
+		googleSignInCompletePage(w, completion, time.Until(expiresAt))
 	}
 }

@@ -71,7 +71,7 @@ func googleAnswered(t *testing.T, s *apitest.Server, flow googleFlow, userID, co
 	if _, err := s.Database.AdvanceGoogleSignInFlow(ctx, security.HashToken(flow.state), "started", "exchanging"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Database.FinishGoogleSignInFlow(ctx, security.HashToken(flow.state), userID, "", security.HashToken(code)); err != nil {
+	if err := s.Database.FinishGoogleSignInFlow(ctx, security.HashToken(flow.state), userID, "", security.HashToken(code), time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 }

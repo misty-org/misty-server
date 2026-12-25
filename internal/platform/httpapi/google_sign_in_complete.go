@@ -217,7 +217,29 @@ code{font:600 22px/1 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace
 .note{margin-top:16px;font-size:12.5px;color:var(--dim);line-height:1.5}
 `
 
-func googleSignInCompletePage(w http.ResponseWriter, code string) {
+// googleSignInExpiryStyle takes the code off the page when it stops working. The page runs no script, so an animation
+// that lasts as long as the code does swaps the two halves at its end.
+const googleSignInExpiryStyle = `
+.live{animation:%[1]ds step-end forwards leave}
+.expired{visibility:hidden;max-height:0;overflow:hidden;animation:%[1]ds step-end forwards arrive}
+@keyframes leave{to{visibility:hidden;max-height:0;overflow:hidden}}
+@keyframes arrive{to{visibility:visible;max-height:none}}
+`
+
+func googleCompletionLifetime(remaining time.Duration) string {
+	minutes := int(remaining.Round(time.Minute) / time.Minute)
+	switch {
+	case minutes < 1:
+		return "in less than a minute"
+	case minutes == 1:
+		return "in 1 minute"
+	default:
+		return fmt.Sprintf("in %d minutes", minutes)
+	}
+}
+
+func googleSignInCompletePage(w http.ResponseWriter, code string, remaining time.Duration) {
+	seconds := max(int(remaining/time.Second), 1)
 	link := "misty://auth/google/complete?code=" + url.QueryEscape(code)
 	display := code[:googleCompletionLength/2] + "-" + code[googleCompletionLength/2:]
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -225,8 +247,8 @@ func googleSignInCompletePage(w http.ResponseWriter, code string) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=%[1]s"><title>Misty sign-in</title><style>%[3]s</style></head><body><main><h1>You're signed in</h1><p>Google confirmed your account. Misty will finish signing in as soon as it opens.</p><a class="cta" href="%[1]s">Open Misty</a><div class="divider"></div><p class="label">Didn't open automatically? Enter this code in Misty:</p><div class="code-box"><code>%[2]s</code></div><p class="note">Never share this code. If you didn't start signing in to Misty on this device, close this tab.</p></main></body></html>`,
-		html.EscapeString(link), html.EscapeString(display), googleSignInStyle)
+	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="0;url=%[1]s"><title>Misty sign-in</title><style>%[3]s%[4]s</style></head><body><main><div class="live"><h1>You're signed in</h1><p>Google confirmed your account. Misty will finish signing in as soon as it opens.</p><a class="cta" href="%[1]s">Open Misty</a><div class="divider"></div><p class="label">Didn't open automatically? Enter this code in Misty:</p><div class="code-box"><code>%[2]s</code></div><p class="note">This code works once and expires %[5]s. Never share it. If you didn't start signing in to Misty on this device, close this tab.</p></div><div class="expired"><h1>This code has expired</h1><p>If Misty isn't signed in yet, return to it and sign in with Google again. You can close this tab.</p></div></main></body></html>`,
+		html.EscapeString(link), html.EscapeString(display), googleSignInStyle, fmt.Sprintf(googleSignInExpiryStyle, seconds), googleCompletionLifetime(remaining))
 }
 
 func googleSignInPage(w http.ResponseWriter, status int, message string) {

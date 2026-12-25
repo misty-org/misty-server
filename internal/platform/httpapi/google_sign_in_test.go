@@ -40,18 +40,19 @@ func (f *googleFlowStub) AdvanceGoogleSignInFlow(_ context.Context, state, from,
 	f.phase = to
 	return f.flow, nil
 }
-func (f *googleFlowStub) FinishGoogleSignInFlow(_ context.Context, state, user, code, completion string) error {
+func (f *googleFlowStub) FinishGoogleSignInFlow(_ context.Context, state, user, code, completion string, expiresAt time.Time) error {
 	if state != f.flow.StateHash || f.phase != "exchanging" {
 		return db.ErrGoogleFlowInvalid
 	}
 	f.flow.UserID = user
 	f.flow.ErrorCode = code
 	f.completion = completion
+	f.flow.ExpiresAt = expiresAt
 	f.phase = "ready"
 	return nil
 }
 func (f *googleFlowStub) ConsumeGoogleSignInFlow(_ context.Context, poll, completion string) (*db.GoogleSignInFlow, error) {
-	if poll != f.flow.PollHash || f.phase == "consumed" {
+	if poll != f.flow.PollHash || f.phase == "consumed" || time.Now().After(f.flow.ExpiresAt) {
 		return nil, db.ErrGoogleFlowInvalid
 	}
 	if f.phase != "ready" {
@@ -239,6 +240,12 @@ func TestGoogleSignInRoundTrip(t *testing.T) {
 				if !found || normalizeGoogleCompletionCode(code) == "" || !strings.Contains(page, `http-equiv="refresh"`) {
 					t.Fatalf("completion page has no deep link: %s", page)
 				}
+				if left := time.Until(store.flow.ExpiresAt); left <= 0 || left > googleCompletionTTL {
+					t.Fatalf("code lives for %s", left)
+				}
+				if !strings.Contains(page, "expires in 5 minutes") || !strings.Contains(page, "This code has expired") {
+					t.Fatalf("completion page doesn't say when the code expires: %s", page)
+				}
 				if pending := poll(flow.Token); pending.Code != 202 || !strings.Contains(pending.Body.String(), "confirm") || sessions != 0 {
 					t.Fatalf("session redeemed without the browser's code: %d", pending.Code)
 				}
@@ -322,6 +329,21 @@ func TestGoogleSignInWrongCodeEndsTheFlow(t *testing.T) {
 	}
 	if _, err := store.ConsumeGoogleSignInFlow(context.Background(), "poll", "right"); !errors.Is(err, db.ErrGoogleFlowInvalid) {
 		t.Fatal("flow survived a wrong code")
+	}
+}
+
+func TestGoogleCompletionPageSaysHowLongTheCodeLasts(t *testing.T) {
+	for remaining, want := range map[time.Duration]string{
+		googleCompletionTTL - time.Second: "expires in 5 minutes",
+		time.Minute:                       "expires in 1 minute.",
+		10 * time.Second:                  "expires in less than a minute",
+		-time.Second:                      "animation:1s ",
+	} {
+		page := httptest.NewRecorder()
+		googleSignInCompletePage(page, "ABCDEFGHJK", remaining)
+		if body := page.Body.String(); !strings.Contains(body, want) || strings.Contains(body, "%!") {
+			t.Fatalf("%s: no %q in %s", remaining, want, body)
+		}
 	}
 }
 

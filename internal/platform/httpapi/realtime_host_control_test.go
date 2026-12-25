@@ -223,7 +223,6 @@ func TestARequestIsCheckedBeforeItLeavesTheServer(t *testing.T) {
 			return id
 		}, "invalid_proof"},
 		{"an op the server doesn't relay", func() string { return w.request(t, w.phone, "shell.run", `{}`) }, "op_not_allowed"},
-		{"a file op with a wrong name", func() string { return w.request(t, w.phone, "files.Delete", `{}`) }, "op_not_allowed"},
 		{"args that aren't an object", func() string { return w.request(t, w.phone, "status.get", `[1]`) }, "invalid"},
 		{"args too long", func() string {
 			return w.request(t, w.phone, "terminal.input", `{"text":"`+strings.Repeat("a", hostArgsLimit)+`"}`)

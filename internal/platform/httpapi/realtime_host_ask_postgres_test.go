@@ -59,18 +59,18 @@ func TestAnHTTPRequestCrossesServersThroughPostgres(t *testing.T) {
 		}
 	}
 
-	refused(w.phone, "files.list", "two_factor_required")
+	refused(w.phone, "workspace.files.list", "two_factor_required")
 	w.turnOnTwoFactor(t)
-	refused(w.phone, "files.list", "off")
+	refused(w.phone, "workspace.files.list", "off")
 	if _, err := w.database.SetDeviceRemoteControl(t.Context(), w.userID, hostTestLaptop, true); err != nil {
 		t.Fatal(err)
 	}
-	refused(w.phone, "files.list", "asleep")
-	refused(w.host, "files.list", "invalid")
+	refused(w.phone, "workspace.files.list", "asleep")
+	refused(w.host, "workspace.files.list", "invalid")
 	noDevice := mintBoundSession(t, w.database, w.userID)
-	_, answered := ask(noDevice, "files.list")
+	_, answered := ask(noDevice, "workspace.files.list")
 	answer(answered, http.StatusForbidden)
-	_, answered = ask(testkit.BoundSession{Key: testkit.NewProofKey()}, "files.list")
+	_, answered = ask(testkit.BoundSession{Key: testkit.NewProofKey()}, "workspace.files.list")
 	answer(answered, http.StatusUnauthorized)
 
 	host := &RealtimeClient{UserID: w.userID, SessionID: w.host.PublicID(), DeviceID: hostTestLaptop, host: true,
@@ -79,7 +79,7 @@ func TestAnHTTPRequestCrossesServersThroughPostgres(t *testing.T) {
 	defer hostServer.Unregister(host)
 	hostServer.enterPresence(host)
 
-	id, answered := ask(w.phone, "files.list")
+	id, answered := ask(w.phone, "workspace.files.list")
 	asked := hostTestFrameOf(t, host, "host.request")
 	if asked["request_id"] != id || asked["from_device_id"] != hostTestPhone || asked["from_jkt"] != w.phone.Key.Thumbprint() ||
 		asked["from_session_id"] != w.phone.PublicID() || asked["two_factor_verified"] != true {
@@ -112,7 +112,7 @@ func TestAnHTTPRequestCrossesServersThroughPostgres(t *testing.T) {
 	}
 
 	// Signing out reaches the server that holds the request through Postgres.
-	_, answered = ask(w.phone, "files.list")
+	_, answered = ask(w.phone, "workspace.files.list")
 	hostTestFrameOf(t, host, "host.request")
 	if _, err := w.database.SignOutAccountSession(t.Context(), w.userID, w.phone.PublicID()); err != nil {
 		t.Fatal(err)

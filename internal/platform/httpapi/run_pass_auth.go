@@ -106,7 +106,7 @@ func IsForbiddenForRunPass(method, rawPath string) bool {
 		"/me/settings", "/me/profile", "/me/email", "/me/password",
 		"/me/username", "/me/avatar", "/me/banner", "/me/status", "/me/blocked", "/me/invite-code", "/me/web-handoff",
 		"/me/devices", "/me/device-confirmations", "/me/device-revocations", "/devices",
-		"/me/sessions", "/sessions", "/me/computers", "/me/files/",
+		"/me/sessions", "/sessions", "/me/computers",
 		"/me/bot-controls", "/me/bots/stop-all", "/stop-all-bots",
 		"/run-passes", "/run-pass", "/card-versions", "/blocks",
 		"/permanent", "/purge", "/add-to-library",

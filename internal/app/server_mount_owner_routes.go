@@ -25,10 +25,6 @@ func (s *Server) mountOwnerRoutes(prefix string) {
 	s.Router.Put(prefix+"/me/queued-attachments/{attachmentID}", api.PutQueuedAttachment(s.Database))
 
 	s.Router.Post(prefix+"/me/computers/{deviceID}/requests", api.AskComputer(s.Database, s.Realtime))
-	s.Router.Post(prefix+"/me/files/transfers", api.CreateFileTransfer(s.Database, s.Realtime))
-	s.Router.Delete(prefix+"/me/files/transfers/{transferID}", api.StopFileTransfer(s.Database, s.Realtime))
-	s.Router.Put(prefix+"/me/files/transfers/{transferID}/parts/{part}", api.SendFilePart(s.Database, s.Realtime))
-	s.Router.Get(prefix+"/me/files/transfers/{transferID}/parts/{part}", api.ReceiveFilePart(s.Database, s.Realtime))
 
 	s.Router.Get(prefix+"/me/bots", api.ListOwnerBots(s.Database))
 	s.Router.Put(prefix+"/me/bots", api.PutOwnerBot(s.Database))

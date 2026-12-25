@@ -42,7 +42,7 @@ func TestEveryRetentionTaskRunsAgainstTheRealSchema(t *testing.T) {
 	for _, task := range tasks {
 		names[task.name] = true
 	}
-	for _, want := range []string{"library-expired", "space-data", "device-sign-in", "file-transfer-routes", "reports", "deleted-spaces", "library-objects"} {
+	for _, want := range []string{"library-expired", "space-data", "device-sign-in", "reports", "deleted-spaces", "library-objects"} {
 		if !names[want] {
 			t.Errorf("retention has no %s task", want)
 		}

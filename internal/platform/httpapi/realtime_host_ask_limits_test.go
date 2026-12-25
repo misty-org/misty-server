@@ -46,42 +46,12 @@ func TestARequestLimitIsForgottenOnceItIsFullAgain(t *testing.T) {
 	}
 }
 
-func TestAFolderOfPicturesLeavesRoomForAStop(t *testing.T) {
-	w := newHostTestWorld(t)
-	w.hostServer.Unregister(w.host)
-	client := func() *RealtimeClient {
-		client := w.askTestClient()
-		client.SessionID = w.phone.SessionID
-		return client
-	}
-	for picture := range hostFileRequestBurst {
-		_, body := w.askTestBody(t, "files.thumbnail", `{"path":"/a.jpg","size":256}`)
-		if got := w.askCode(t, w.ask(t.Context(), client(), body)); got != "asleep" {
-			t.Fatalf("picture %d: %q", picture, got)
-		}
-	}
-	limited := askTestAnswer{}
-	for range hostFileRequestRefill {
-		_, body := w.askTestBody(t, "files.thumbnail", `{"path":"/a.jpg","size":256}`)
-		if limited = askTestWait(t, w.ask(t.Context(), client(), body)); limited.Error.Code == "rate_limited" {
-			break
-		}
-	}
-	if limited.Error.Code != "rate_limited" || limited.Error.Message == "" {
-		t.Fatalf("a session may ask for files without end: %+v", limited.Error)
-	}
-	w.request(t, w.phone, "turn.stop", `{}`)
-	if got := hostTestFrame(t, w.phone); got["type"] != "host.unavailable" {
-		t.Fatalf("the stop was held up by the pictures: %v", got)
-	}
-}
-
 func TestArgumentsWithinTheLimitArePassedOnWhateverTheyHold(t *testing.T) {
 	w := newHostTestWorld(t)
 	args := `{"path":"` + strings.Repeat("&<>", (hostArgsLimit-11)/3) + `"}`
 	requestID := hostTestID("req")
-	body, err := relayJSON(map[string]any{"request_id": requestID, "op": "files.trash", "args": json.RawMessage(args),
-		"proof": w.key.proof(t, requestID, hostTestLaptop, "files.trash", []byte(args), time.Now())})
+	body, err := relayJSON(map[string]any{"request_id": requestID, "op": "workspace.files.change", "args": json.RawMessage(args),
+		"proof": w.key.proof(t, requestID, hostTestLaptop, "workspace.files.change", []byte(args), time.Now())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,8 +73,7 @@ func TestArgumentsWithinTheLimitArePassedOnWhateverTheyHold(t *testing.T) {
 func TestEditingOnAnotherComputerHasItsOwnLimitAndNeedsTwoFactor(t *testing.T) {
 	for op, want := range map[string]bool{
 		"project.folders": true, "project.part": true, "project.call": true, "project.subscribe": true,
-		"project.lsp.status": true, "project.lsp.start": true, "project.lsp.send": true, "project.lsp.stop": true, "project.lsp.install": true,
-		"project.": false, "project.lsp": false, "project.lsp.poll": false, "project.grant": false, "project.call.chunk": false, "project.wait": false,
+		"project.": false, "project.lsp": false, "project.lsp.start": false, "project.grant": false, "project.call.chunk": false, "project.wait": false,
 	} {
 		if hostOpAllowed(op) != want || hostOpNeedsTwoFactor(op) != want {
 			t.Errorf("%q: allowed %v, needs two-factor %v, want %v", op, hostOpAllowed(op), hostOpNeedsTwoFactor(op), want)

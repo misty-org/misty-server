@@ -1,6 +1,7 @@
 package api
 
 import (
+	"net/http"
 	"strings"
 	"time"
 )
@@ -33,6 +34,20 @@ var costBearingRoutes = map[string]bool{
 	"/spaces/{spaceID}/attachments/{id}/download": true,
 }
 
+// computerRequestLimit is for each address, with room for a few people there. What one person may ask is limited in
+// hostControl.allowRequest.
+const (
+	computerRequestRoute = "POST /me/computers/{id}/requests"
+	computerRequestLimit = 3000
+)
+
+// isComputerRequest tells whether only computerRequestLimit counts a request. A phone's Work screens and a file sent
+// to an agent make many, and they must neither use up the total for all requests nor get everyone at the address
+// blocked.
+func isComputerRequest(r *http.Request) bool {
+	return r.Method+" "+NormalizeRateLimitPath(r.URL.Path) == computerRequestRoute
+}
+
 func NormalizeRateLimitPath(path string) string {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
@@ -56,14 +71,6 @@ func NormalizeRateLimitPath(path string) string {
 	}
 	if parts[0] == "me" && len(parts) == 4 && parts[1] == "computers" && parts[3] == "requests" {
 		return "/me/computers/{id}/requests"
-	}
-	if parts[0] == "me" && len(parts) >= 4 && parts[1] == "files" && parts[2] == "transfers" {
-		if len(parts) == 4 {
-			return "/me/files/transfers/{id}"
-		}
-		if len(parts) == 6 && parts[4] == "parts" {
-			return "/me/files/transfers/{id}/parts/{part}"
-		}
 	}
 	if parts[0] == "people" && len(parts) >= 2 {
 		parts[1] = "{userID}"

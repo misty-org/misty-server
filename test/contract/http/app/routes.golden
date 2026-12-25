@@ -5,7 +5,6 @@ DELETE /v1/me/avatar
 DELETE /v1/me/banner
 DELETE /v1/me/calendar/events/{eventID}
 DELETE /v1/me/devices/{deviceID}
-DELETE /v1/me/files/transfers/{transferID}
 DELETE /v1/me/memory-files/trash
 DELETE /v1/me/memory-files/{fileID}
 DELETE /v1/me/pages/{pageID}
@@ -98,7 +97,6 @@ GET /v1/me/devices
 GET /v1/me/devices/confirmations
 GET /v1/me/devices/revocations
 GET /v1/me/events
-GET /v1/me/files/transfers/{transferID}/parts/{part}
 GET /v1/me/invite-code
 GET /v1/me/memory-files
 GET /v1/me/memory-files/search
@@ -258,7 +256,6 @@ POST /v1/me/devices/confirmations/{confirmationID}/confirm
 POST /v1/me/devices/confirmations/{confirmationID}/refuse
 POST /v1/me/devices/{deviceID}/revoke
 POST /v1/me/export
-POST /v1/me/files/transfers
 POST /v1/me/memory-files
 POST /v1/me/memory-files/make-private
 POST /v1/me/memory-files/trash/empty
@@ -342,7 +339,6 @@ PUT /v1/me/bots
 PUT /v1/me/calendar/settings
 PUT /v1/me/devices/{deviceID}/capabilities
 PUT /v1/me/devices/{deviceID}/main
-PUT /v1/me/files/transfers/{transferID}/parts/{part}
 PUT /v1/me/memory-files
 PUT /v1/me/memory-files/{fileID}
 PUT /v1/me/memory-files/{fileID}/public

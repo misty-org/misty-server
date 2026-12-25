@@ -1,7 +1,6 @@
 package api
 
 import (
-	"maps"
 	"net/http"
 	"strconv"
 	"sync"
@@ -93,11 +92,11 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"POST /me/deletion":                         {Limit: 3, Window: time.Hour},
 			"POST /spaces/{spaceID}/invitations":        {Limit: 10, Window: time.Minute},
 			"POST /spaces/{spaceID}/reports":            {Limit: 10, Window: time.Minute},
+			computerRequestRoute:                        {Limit: computerRequestLimit, Window: time.Minute},
 		},
 		Limiters: make(map[string]*SlidingWindowLimiter),
 	}
 	addSignInRoutePolicies(limiter.RoutePolicies)
-	maps.Copy(limiter.RoutePolicies, filesRoutePolicies)
 	return limiter
 }
 
@@ -165,7 +164,7 @@ func (l *APIRateLimiter) Middleware(next http.Handler) http.Handler {
 		allowed, retryAfter := limiter.Allow(key, l.Now())
 		if !allowed {
 			w.Header().Set("X-Misty-RateLimit-Scope", "route")
-			if l.abuse != nil && !isFilesRequest(r) {
+			if l.abuse != nil && !isComputerRequest(r) {
 				l.abuse.RecordRejection(key)
 			}
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(retryAfter)))

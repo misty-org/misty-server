@@ -96,30 +96,3 @@ func internalDialContext(ctx context.Context, network, addr string) (net.Conn, e
 	}
 	return newInternalDialer().DialContext(ctx, network, addr)
 }
-
-func (s *RealtimeService) SetInternalURL(raw string) error {
-	if s == nil {
-		return nil
-	}
-	parsed, err := ParseInternalURL(raw)
-	if err != nil {
-		return err
-	}
-	normalized := ""
-	if parsed != nil {
-		normalized = parsed.String()
-	}
-	s.Mu.Lock()
-	s.internalURL = normalized
-	s.Mu.Unlock()
-	return nil
-}
-
-func (s *RealtimeService) InternalURL() string {
-	if s == nil {
-		return ""
-	}
-	s.Mu.RLock()
-	defer s.Mu.RUnlock()
-	return s.internalURL
-}

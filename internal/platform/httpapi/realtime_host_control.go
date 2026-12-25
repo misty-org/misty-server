@@ -22,8 +22,6 @@ const (
 	hostStreamsPerConnection = 32
 	hostRequestBurst         = 20
 	hostRequestRefill        = 200.0 / 60
-	hostFileRequestBurst     = 100
-	hostFileRequestRefill    = 20
 	// A file near the largest size takes about 300 parts, and they are sent as fast as this allows.
 	hostProjectRequestBurst  = 240
 	hostProjectRequestRefill = 40
@@ -35,12 +33,9 @@ const (
 var (
 	hostIDPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
 	hostErrorCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
-	// The Files of the app on that computer answers everything under this name, and checks each one itself.
-	hostFilesOpPattern = regexp.MustCompile(`^files\.[a-z][a-z_]{0,39}$`)
-	// What the Editor does in a project on another computer. The computer decides which folders are open to it.
+	// What a person does in a project on another computer. The computer decides which folders are open to them.
 	hostProjectOps = map[string]bool{
 		"project.folders": true, "project.part": true, "project.call": true, "project.subscribe": true,
-		"project.lsp.status": true, "project.lsp.start": true, "project.lsp.send": true, "project.lsp.stop": true, "project.lsp.install": true,
 	}
 	hostPlatforms    = map[string]bool{"macos": true, "windows": true, "linux": true}
 	hostTwoFactorOps = map[string]bool{
@@ -102,14 +97,13 @@ var (
 	}
 )
 
-// hostOpAllowed tells whether the server passes op on. Every operation on the owner's files is passed on, and the
-// computer decides which of them another device may use.
+// hostOpAllowed tells whether the server passes op on.
 func hostOpAllowed(op string) bool {
-	return hostOps[op] || hostProjectOps[op] || hostFilesOpPattern.MatchString(op)
+	return hostOps[op] || hostProjectOps[op]
 }
 
 func hostOpNeedsTwoFactor(op string) bool {
-	return hostTwoFactorOps[op] || hostProjectOps[op] || hostFilesOpPattern.MatchString(op)
+	return hostTwoFactorOps[op] || hostProjectOps[op]
 }
 
 type hostFrame struct {

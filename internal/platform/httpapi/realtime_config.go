@@ -76,7 +76,6 @@ type RealtimeService struct {
 	askers        map[string]int
 	stopping      chan struct{}
 	stopOnce      sync.Once
-	transfers     *fileTransfers
 	remoteVoice   map[string]map[string]map[string][]string
 	fanoutMu      sync.Mutex
 	fanoutQueue   [][]byte
@@ -86,7 +85,6 @@ type RealtimeService struct {
 	fanoutCancel  context.CancelFunc
 	fanoutWG      sync.WaitGroup
 	notifyControl func(context.Context, []byte) error
-	internalURL   string
 }
 
 func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
@@ -95,8 +93,7 @@ func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
 		notifyControl = database.NotifySpaceControl
 	}
 	fanoutCtx, fanoutCancel := context.WithCancel(context.Background())
-	transfers := newFileTransfers()
-	svc := &RealtimeService{
+	return &RealtimeService{
 		database:      database,
 		dsn:           dsn,
 		clients:       map[*RealtimeClient]struct{}{},
@@ -109,33 +106,11 @@ func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
 		hosts:         newHostControl(database),
 		askers:        map[string]int{},
 		stopping:      make(chan struct{}),
-		transfers:     transfers,
 		remoteVoice:   map[string]map[string]map[string][]string{},
 		fanoutCtx:     fanoutCtx,
 		fanoutCancel:  fanoutCancel,
 		notifyControl: notifyControl,
 	}
-	if database != nil {
-		transfers.onRemove = func(transferID string) {
-			if svc.InternalURL() == "" {
-				return
-			}
-			svc.fanoutMu.Lock()
-			if svc.fanoutClosed {
-				svc.fanoutMu.Unlock()
-				return
-			}
-			svc.fanoutWG.Add(1)
-			svc.fanoutMu.Unlock()
-			go func() {
-				defer svc.fanoutWG.Done()
-				ctx, cancel := context.WithTimeout(svc.fanoutCtx, 3*time.Second)
-				defer cancel()
-				_ = database.DeleteFileTransferRoute(ctx, transferID)
-			}()
-		}
-	}
-	return svc
 }
 
 func (s *RealtimeService) Start() error {
@@ -165,10 +140,7 @@ func (s *RealtimeService) Start() error {
 
 // StopWaiting answers every request that waits for a device, so that the server can stop without waiting for them.
 func (s *RealtimeService) StopWaiting() {
-	s.stopOnce.Do(func() {
-		close(s.stopping)
-		s.transfers.stopAll()
-	})
+	s.stopOnce.Do(func() { close(s.stopping) })
 }
 
 func (s *RealtimeService) Close() error {
@@ -315,7 +287,6 @@ func (s *RealtimeService) closeSession(sessionID string) {
 		}
 	}
 	s.Mu.RUnlock()
-	s.transfers.endSession(sessionID)
 	for _, client := range clients {
 		_ = client.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "Signed out"), time.Now().Add(time.Second))
 		_ = client.conn.Close()

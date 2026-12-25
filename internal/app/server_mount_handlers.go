@@ -78,7 +78,6 @@ func (s *Server) mountRequestMiddleware() error {
 	s.AbuseGuard = abuseGuard
 	s.Router.Use(abuseGuard.Middleware)
 	s.Router.Use(api.NewAPIRateLimiter().WithAbuseGuard(abuseGuard).Middleware)
-	s.Router.Use(s.Realtime.FileTransferProxyMiddleware())
 	s.Suspensions = api.NewSuspensionGuard(s.Database)
 	s.Router.Use(s.Suspensions.Middleware)
 	s.Metrics = metrics.New()

@@ -75,7 +75,7 @@ func TestValidateDeviceCapabilitiesRejectsWorkspacePaths(t *testing.T) {
 		CommandLockSupport: true,
 		BiometricStepUp:    true,
 		MistyVersion:       "0.9.0",
-		SupportedOps:       []string{"bot.job", "files.list"},
+		SupportedOps:       []string{"bot.job", "workspace.files.list"},
 	}
 	if _, err := ValidateDeviceCapabilities(good); err != nil {
 		t.Fatalf("ValidateDeviceCapabilities(good) = %v", err)

@@ -34,7 +34,7 @@ func (b *hostBucket) take(cost, burst, refill float64, now time.Time) bool {
 	return true
 }
 
-// hostBuckets limits each of many sessions or people on its own. The count outlives their connections, because a
+// hostBuckets limits each of many sessions on its own. The count outlives their connections, because a
 // request over HTTP is a connection of its own.
 type hostBuckets struct {
 	burst, refill float64
@@ -80,8 +80,8 @@ type hostControl struct {
 	notify  func(context.Context, []byte) error
 	// secondFactor tells whether a person has two-factor authentication on.
 	secondFactor func(context.Context, string) (bool, error)
-	// requests, fileRequests and projectRequests limit what a session asks computers for.
-	requests, fileRequests, projectRequests hostBuckets
+	// requests and projectRequests limit what a session asks computers for.
+	requests, projectRequests hostBuckets
 }
 
 func newHostControl(database *db.Database) *hostControl {
@@ -90,7 +90,6 @@ func newHostControl(database *db.Database) *hostControl {
 		writers: map[string]string{}, flows: map[string]*hostBucket{}, parts: map[string]*hostParts{},
 		replay:          security.NewReplayCache(hostReplayKeep),
 		requests:        hostBuckets{burst: hostRequestBurst, refill: hostRequestRefill},
-		fileRequests:    hostBuckets{burst: hostFileRequestBurst, refill: hostFileRequestRefill},
 		projectRequests: hostBuckets{burst: hostProjectRequestBurst, refill: hostProjectRequestRefill},
 	}
 	if database != nil {
@@ -115,14 +114,11 @@ func (h *hostControl) countLocked(entries map[string]string, connectionID string
 	return count
 }
 
-// allowRequest counts Files and the Editor apart from the rest. A folder full of pictures asks for each of them, and
-// typing sends every change. Neither must keep the person from stopping an agent.
+// allowRequest counts work in a project apart from the rest. Typing sends every change, which must not keep the person
+// from stopping an agent.
 func (h *hostControl) allowRequest(sessionID, op string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if hostFilesOpPattern.MatchString(op) {
-		return h.fileRequests.take(sessionID, time.Now())
-	}
 	if hostProjectOps[op] {
 		return h.projectRequests.take(sessionID, time.Now())
 	}

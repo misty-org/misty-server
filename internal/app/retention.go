@@ -85,9 +85,6 @@ func retentionTasks(server *Server) []retentionTask {
 		{"automations-retention", 500, func(ctx context.Context) (int, error) {
 			return server.Database.PurgeDeletedBotAutomations(ctx, time.Now().UTC().Add(-30*24*time.Hour))
 		}},
-		{"file-transfer-routes", 500, func(ctx context.Context) (int, error) {
-			return server.Database.PurgeExpiredFileTransferRoutes(ctx, 500)
-		}},
 	}
 	if server.Spaces != nil {
 		tasks = append(tasks, retentionTask{"deleted-spaces", 25, func(ctx context.Context) (int, error) {

@@ -39,35 +39,13 @@ and LiveKit's TCP 7881 and UDP 7882 and 3478.
 also cover [updates and backups](https://mistysys.com/docs/self-hosting/updates-and-backups) and
 [advanced options](https://mistysys.com/docs/self-hosting/advanced).
 
-## Files between a person's devices
+## Requests to a person's computers
 
-The server passes files from one of a person's devices to another and stores none of it.
+`POST /v1/me/computers/{deviceID}/requests` asks one of the person's computers for something and waits for its answer, up
+to 60 seconds. It works on any server process, and the server stores neither the request nor the answer. Work in
+workspaces and projects needs two-factor sign-in. The code `timeout` means that the computer may have done it all the same.
 
-- `POST /v1/me/computers/{deviceID}/requests` asks one computer for something and waits for its answer, up to 60
-  seconds. It works on any server process. Everything in Files needs two-factor sign-in. The code `timeout` means that
-  the computer may have done it all the same.
-- `POST /v1/me/files/transfers` opens a transfer. One device sends parts of up to 8 MiB with
-  `PUT /v1/me/files/transfers/{id}/parts/{n}` while the other reads them with `GET` on the same address. `DELETE
-  /v1/me/files/transfers/{id}` stops it.
-
-**Both ends of a transfer must reach the same server process.** A part goes straight from one request into the other,
-in memory. On another process the answer is `404 unknown_transfer`. The Compose stack runs one API process, so this
-holds there. If you run more, send each transfer's address to one of them.
-
-The reader leads: it asks for parts in order, one at a time, and asking for a part says the one before it arrived. So
-the sender's request for a part ends when the reader asks for the next one. **A reader that has the last part ends the
-transfer** with `DELETE`. That tells the sender it arrived, and the sender gets `204`. Until then the reader can ask for
-the last part again. If the reader never ends the transfer, the sender gets `408 waiting`.
-
-After `408 waiting` or `409 retry`, a device sends or asks for the same part again. `408 too_slow` means the part was
-still moving when its time was up, so the sender should send that part again with fewer bytes. A part has 90 seconds,
-so 8 MiB needs about 100 KB a second.
-
-No request takes longer than about 100 seconds. A proxy in front must not collect whole requests or answers before it
-passes them on, or cut them off sooner than that.
-
-A person can have 16 transfers open, counting those whose reader hasn't ended them yet. One that nobody touches for 10
-minutes ends, and so do all of them when the server restarts.
+A proxy in front must not cut a request off sooner than that.
 
 ## Develop
 

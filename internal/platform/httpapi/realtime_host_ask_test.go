@@ -110,10 +110,10 @@ func askTestPiece(piece, pieces int, data []byte) map[string]any {
 
 func TestAnHTTPRequestReachesAComputerOnAnotherServer(t *testing.T) {
 	w := newHostTestWorld(t)
-	requestID, body := w.askTestBody(t, "files.list", `{"path":"/Users/ana"}`)
+	requestID, body := w.askTestBody(t, "workspace.files.list", `{"path":"/Users/ana"}`)
 	answered := w.ask(t.Context(), w.askTestClient(), body)
 	asked := hostTestFrame(t, w.host)
-	if asked["type"] != "host.request" || asked["request_id"] != requestID || asked["op"] != "files.list" ||
+	if asked["type"] != "host.request" || asked["request_id"] != requestID || asked["op"] != "workspace.files.list" ||
 		asked["from_device_id"] != hostTestPhone || asked["from_session_id"] != "ses_http" || asked["from_jkt"] != w.key.jkt ||
 		asked["two_factor_verified"] != false {
 		t.Fatalf("the host was asked %v", asked)
@@ -126,12 +126,12 @@ func TestAnHTTPRequestReachesAComputerOnAnotherServer(t *testing.T) {
 	hostTestQuiet(t, w.phone)
 	w.nothingLeft(t)
 
-	requestID, body = w.askTestBody(t, "files.trash", `{}`)
+	requestID, body = w.askTestBody(t, "workspace.files.change", `{}`)
 	answered = w.ask(t.Context(), w.askTestClient(), body)
 	hostTestFrame(t, w.host)
-	w.answer(map[string]any{"request_id": requestID, "ok": false, "error": map[string]any{"code": "files_off", "message": "Files is off"}})
+	w.answer(map[string]any{"request_id": requestID, "ok": false, "error": map[string]any{"code": "failed", "message": "The folder is gone"}})
 	if answer := askTestWait(t, answered); answer.status != http.StatusOK || answer.OK || answer.Error == nil ||
-		answer.Error.Code != "files_off" || answer.Error.Message != "Files is off" {
+		answer.Error.Code != "failed" || answer.Error.Message != "The folder is gone" {
 		t.Fatalf("a refusal arrived as %+v", answer)
 	}
 	w.nothingLeft(t)
@@ -139,7 +139,7 @@ func TestAnHTTPRequestReachesAComputerOnAnotherServer(t *testing.T) {
 
 func TestAnHTTPAnswerInPiecesIsPutBackTogether(t *testing.T) {
 	w := newHostTestWorld(t)
-	requestID, body := w.askTestBody(t, "files.list", `{}`)
+	requestID, body := w.askTestBody(t, "workspace.files.list", `{}`)
 	answered := w.ask(t.Context(), w.askTestClient(), body)
 	hostTestFrame(t, w.host)
 	want, _ := json.Marshal(map[string]any{"names": strings.Repeat("é<a>", 20_000)})
@@ -180,7 +180,7 @@ func TestAnHTTPAnswerInPiecesThatIsBrokenIsRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newHostTestWorld(t)
-			requestID, body := w.askTestBody(t, "files.list", `{}`)
+			requestID, body := w.askTestBody(t, "workspace.files.list", `{}`)
 			answered := w.ask(t.Context(), w.askTestClient(), body)
 			hostTestFrame(t, w.host)
 			c.send(w, w.answerInPieces(requestID))
@@ -210,13 +210,13 @@ func TestAnHTTPRequestIsCheckedAsOnTheSocket(t *testing.T) {
 	if got := w.askCode(t, w.ask(t.Context(), w.askTestClient(), unknown)); got != "op_not_allowed" {
 		t.Fatalf("an unknown op: %q", got)
 	}
-	_, long := w.askTestBody(t, "files.trash", `{"paths":"`+strings.Repeat("a", hostArgsLimit)+`"}`)
+	_, long := w.askTestBody(t, "workspace.files.change", `{"paths":"`+strings.Repeat("a", hostArgsLimit)+`"}`)
 	if got := w.askCode(t, w.ask(t.Context(), w.askTestClient(), long)); got != "invalid" {
 		t.Fatalf("args too long: %q", got)
 	}
 	stranger := w.askTestClient()
 	stranger.jkt = newHostTestKey(t).jkt
-	_, body := w.askTestBody(t, "files.list", `{}`)
+	_, body := w.askTestBody(t, "workspace.files.list", `{}`)
 	if got := w.askCode(t, w.ask(t.Context(), stranger, body)); got != "invalid_proof" {
 		t.Fatalf("another key's proof: %q", got)
 	}
@@ -225,14 +225,14 @@ func TestAnHTTPRequestIsCheckedAsOnTheSocket(t *testing.T) {
 	if got := w.askCode(t, w.ask(t.Context(), host, body)); got != "invalid" {
 		t.Fatalf("a background program's session: %q", got)
 	}
-	if got := w.askCode(t, w.ask(t.Context(), w.askTestClient(), []byte(`{"request_id":"short","op":"files.list"}`))); got != "invalid" {
+	if got := w.askCode(t, w.ask(t.Context(), w.askTestClient(), []byte(`{"request_id":"short","op":"workspace.files.list"}`))); got != "invalid" {
 		t.Fatalf("a bad request id: %q", got)
 	}
-	if answer := askTestWait(t, w.ask(t.Context(), w.askTestClient(), []byte(`files`))); answer.status != http.StatusBadRequest {
+	if answer := askTestWait(t, w.ask(t.Context(), w.askTestClient(), []byte(`workspaces`))); answer.status != http.StatusBadRequest {
 		t.Fatalf("a body that isn't JSON: %d", answer.status)
 	}
 	w.remoteControl.Store(false)
-	_, body = w.askTestBody(t, "files.list", `{}`)
+	_, body = w.askTestBody(t, "workspace.files.list", `{}`)
 	if got := w.askCode(t, w.ask(t.Context(), w.askTestClient(), body)); got != "off" {
 		t.Fatalf("remote control is off: %q", got)
 	}
@@ -242,18 +242,17 @@ func TestAnHTTPRequestIsCheckedAsOnTheSocket(t *testing.T) {
 	w.remoteControl.Store(true)
 	hostTestQuiet(t, w.host)
 	w.hostServer.Unregister(w.host)
-	_, body = w.askTestBody(t, "files.list", `{}`)
+	_, body = w.askTestBody(t, "workspace.files.list", `{}`)
 	if got := w.askCode(t, w.ask(t.Context(), w.askTestClient(), body)); got != "asleep" {
 		t.Fatalf("a computer that is asleep: %q", got)
 	}
 	w.nothingLeft(t)
 }
 
-func TestFileOpsNeedTwoFactorOnTheSocketAndOverHTTP(t *testing.T) {
+func TestWorkspaceOpsNeedTwoFactorOnTheSocketAndOverHTTP(t *testing.T) {
 	for op, want := range map[string]bool{
-		"files.list": true, "files.read_head": true, "files." + strings.Repeat("a", 40): true, "files.agent_anything": true,
-		"files.": false, "files._x": false, "files.List": false, "files.a.b": false, "files.a1": false,
-		"files." + strings.Repeat("a", 41): false, "xfiles.list": false, "files.list\n": false, "folder.write": false,
+		"workspace.files.list": true, "workspace.files.change": true, "workspaces.list": true, "app.wait": true,
+		"workspace.files.": false, "workspace.files.List": false, "workspace.files.list\n": false, "files.list": false, "folder.write": false,
 	} {
 		if hostOpAllowed(op) != want || hostOpNeedsTwoFactor(op) != want {
 			t.Errorf("%q: allowed %v, needs two-factor %v, want %v", op, hostOpAllowed(op), hostOpNeedsTwoFactor(op), want)
@@ -266,21 +265,21 @@ func TestFileOpsNeedTwoFactorOnTheSocketAndOverHTTP(t *testing.T) {
 	w := newHostTestWorld(t)
 	on, failure := false, error(nil)
 	w.phoneServer.hosts.secondFactor = func(context.Context, string) (bool, error) { return on, failure }
-	if got := hostTestRefusal(t, w.phone, w.request(t, w.phone, "files.list", `{}`)); got != "two_factor_required" {
+	if got := hostTestRefusal(t, w.phone, w.request(t, w.phone, "workspace.files.list", `{}`)); got != "two_factor_required" {
 		t.Fatalf("on the socket: %q", got)
 	}
-	_, body := w.askTestBody(t, "files.list", `{}`)
+	_, body := w.askTestBody(t, "workspace.files.list", `{}`)
 	if got := w.askCode(t, w.ask(t.Context(), w.askTestClient(), body)); got != "two_factor_required" {
 		t.Fatalf("over HTTP: %q", got)
 	}
 	failure = errors.New("no database")
-	_, body = w.askTestBody(t, "files.list", `{}`)
+	_, body = w.askTestBody(t, "workspace.files.list", `{}`)
 	if got := w.askCode(t, w.ask(t.Context(), w.askTestClient(), body)); got != "internal_error" {
 		t.Fatalf("when it can't be checked: %q", got)
 	}
 	hostTestQuiet(t, w.host)
 	on, failure = true, nil
-	requestID, body := w.askTestBody(t, "files.list", `{}`)
+	requestID, body := w.askTestBody(t, "workspace.files.list", `{}`)
 	answered := w.ask(t.Context(), w.askTestClient(), body)
 	if asked := hostTestFrame(t, w.host); asked["two_factor_verified"] != true {
 		t.Fatalf("the host was asked %v", asked)
@@ -294,7 +293,7 @@ func TestFileOpsNeedTwoFactorOnTheSocketAndOverHTTP(t *testing.T) {
 func TestAnHTTPRequestIsNoPresenceAndHearsNothingElse(t *testing.T) {
 	w := newHostTestWorld(t)
 	w.phoneServer.Unregister(w.phone)
-	requestID, body := w.askTestBody(t, "files.list", `{}`)
+	requestID, body := w.askTestBody(t, "workspace.files.list", `{}`)
 	answered := w.ask(t.Context(), w.askTestClient(), body)
 	hostTestFrame(t, w.host)
 	w.phoneServer.Mu.RLock()
@@ -322,7 +321,7 @@ func TestAnHTTPRequestEndsWithItsCallerItsSessionAndItsServer(t *testing.T) {
 	t.Run("the caller goes away", func(t *testing.T) {
 		w := newHostTestWorld(t)
 		ctx, cancel := context.WithCancel(t.Context())
-		requestID, body := w.askTestBody(t, "files.list", `{}`)
+		requestID, body := w.askTestBody(t, "workspace.files.list", `{}`)
 		answered := w.ask(ctx, w.askTestClient(), body)
 		hostTestFrame(t, w.host)
 		cancel()
@@ -337,7 +336,7 @@ func TestAnHTTPRequestEndsWithItsCallerItsSessionAndItsServer(t *testing.T) {
 	t.Run("the caller goes away between pieces", func(t *testing.T) {
 		w := newHostTestWorld(t)
 		ctx, cancel := context.WithCancel(t.Context())
-		requestID, body := w.askTestBody(t, "files.list", `{}`)
+		requestID, body := w.askTestBody(t, "workspace.files.list", `{}`)
 		answered := w.ask(ctx, w.askTestClient(), body)
 		hostTestFrame(t, w.host)
 		streamID := w.answerInPieces(requestID)
@@ -353,7 +352,7 @@ func TestAnHTTPRequestEndsWithItsCallerItsSessionAndItsServer(t *testing.T) {
 		w := newHostTestWorld(t)
 		client := w.askTestClient()
 		client.SessionID = hostTestID("ses_signed_out")
-		_, body := w.askTestBody(t, "files.list", `{}`)
+		_, body := w.askTestBody(t, "workspace.files.list", `{}`)
 		answered := w.ask(t.Context(), client, body)
 		hostTestFrame(t, w.host)
 		w.phoneServer.closeSession(client.SessionID)
@@ -367,7 +366,7 @@ func TestAnHTTPRequestEndsWithItsCallerItsSessionAndItsServer(t *testing.T) {
 	})
 	t.Run("the server stops", func(t *testing.T) {
 		w := newHostTestWorld(t)
-		_, body := w.askTestBody(t, "files.list", `{}`)
+		_, body := w.askTestBody(t, "workspace.files.list", `{}`)
 		answered := w.ask(t.Context(), w.askTestClient(), body)
 		hostTestFrame(t, w.host)
 		w.phoneServer.StopWaiting()
@@ -375,7 +374,7 @@ func TestAnHTTPRequestEndsWithItsCallerItsSessionAndItsServer(t *testing.T) {
 		if got := w.askCode(t, answered); got != "timeout" {
 			t.Fatalf("a request that was passed on: %q", got)
 		}
-		_, body = w.askTestBody(t, "files.trash", `{}`)
+		_, body = w.askTestBody(t, "workspace.files.change", `{}`)
 		if answer := askTestWait(t, w.ask(t.Context(), w.askTestClient(), body)); answer.status != http.StatusServiceUnavailable {
 			t.Fatalf("status = %d", answer.status)
 		}
@@ -387,7 +386,7 @@ func TestAnHTTPRequestEndsWithItsCallerItsSessionAndItsServer(t *testing.T) {
 		hostRequestTTL = 50 * time.Millisecond
 		defer func() { hostRequestTTL = previous }()
 		w := newHostTestWorld(t)
-		_, body := w.askTestBody(t, "files.list", `{}`)
+		_, body := w.askTestBody(t, "workspace.files.list", `{}`)
 		if got := w.askCode(t, w.ask(t.Context(), w.askTestClient(), body)); got != "timeout" {
 			t.Fatalf("refused with %q", got)
 		}
@@ -398,7 +397,7 @@ func TestAnHTTPRequestEndsWithItsCallerItsSessionAndItsServer(t *testing.T) {
 func TestASpaceChangeLeavesHTTPRequestsAlone(t *testing.T) {
 	w := newHostTestWorld(t)
 	w.phoneServer.Unregister(w.phone)
-	requestID, body := w.askTestBody(t, "files.list", `{}`)
+	requestID, body := w.askTestBody(t, "workspace.files.list", `{}`)
 	answered := w.ask(t.Context(), w.askTestClient(), body)
 	hostTestFrame(t, w.host)
 	control, _ := json.Marshal(map[string]any{"type": "member.removed", "space_id": "s1", "user_ids": []string{"ana"}})

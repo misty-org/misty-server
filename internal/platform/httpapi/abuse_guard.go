@@ -203,7 +203,7 @@ func (g *AbuseGuard) Middleware(next http.Handler) http.Handler {
 			writeAbuseRejection(w, retryAfter, "temporarily blocked")
 			return
 		}
-		if isFilesRequest(r) {
+		if isComputerRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -20,10 +20,9 @@ days after sign-in. The proofs already seen and the sessions just ended are kept
 which holds because the API runs as one process; running several API processes needs both moved to a store they
 share, such as an unlogged PostgreSQL table.
 
-## Files between a person's devices
+## Requests to a person's computers
 
-A request to a computer, and every part of a file that passes through the server, names one device. Only the sending
-device can send a part and only the receiving one can read it, and the server takes both from the session, not from
-the request. Another person's transfer looks as if it doesn't exist. Signing a device out ends the transfers it takes
-part in. The server keeps no copy, and logs no contents, names or paths. It can see what passes through, because
-connections are encrypted only to and from the server.
+A request to a computer names one device and is signed with the key of the device that asks. The server takes that device
+from the session, not from the request, and reaches only computers of the same account. The server keeps no copy of the
+request or its answer, and logs no contents, names or paths. It can see what passes through, because connections are
+encrypted only to and from the server.

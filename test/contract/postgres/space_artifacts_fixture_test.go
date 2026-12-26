@@ -48,9 +48,10 @@ func (f artifactsFixture) landedUpload(t *testing.T, userID, content string) str
 
 func (f artifactsFixture) input(t *testing.T, userID, name, content string) ArtifactCreateInput {
 	t.Helper()
+	shared := true
 	return ArtifactCreateInput{
 		UserID: userID, SpaceID: f.space.ID, ID: newArtifactID(),
-		Name: name, MIME: "text/markdown",
+		Name: name, MIME: "text/markdown", Shared: &shared,
 		UploadID: f.landedUpload(t, userID, content),
 	}
 }

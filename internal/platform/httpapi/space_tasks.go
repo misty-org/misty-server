@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"net/http"
@@ -139,6 +140,10 @@ func (s *SpacesService) SpaceTask() http.HandlerFunc {
 				return
 			}
 			task, err := s.database.UpdateSpaceTask(r.Context(), userID, spaceID, taskID, input)
+			if errors.Is(err, db.ErrTaskNeedsPriority) {
+				writeJSON(w, http.StatusConflict, map[string]string{"code": "priority_required"})
+				return
+			}
 			if err != nil {
 				writeSpaceError(w, err)
 				return

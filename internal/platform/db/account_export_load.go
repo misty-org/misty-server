@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
+	"github.com/lib/pq"
 )
 
 func loadExportAccountProfile(
@@ -177,6 +179,31 @@ func loadExportMemoryFiles(
 		out.MemoryFiles = append(out.MemoryFiles, item)
 		return nil
 	})
+}
+
+func loadExportFacts(
+	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
+) error {
+	return scanExportQuery(ctx, tx, `
+			SELECT f.id,COALESCE(f.space_id,''),f.shared,f.statement,f.learned_at,f.replaced_by IS NOT NULL,
+				ARRAY(SELECT s.name FROM memory_fact_subjects s WHERE s.fact_id=f.id ORDER BY s.position)
+			FROM memory_facts f
+			WHERE f.owner_user_id=$1 AND f.forgotten_at IS NULL
+			ORDER BY f.learned_at,f.id`, userID, func(rows *sql.Rows) error {
+		var item AccountExportFact
+		if err := rows.Scan(&item.ID, &item.SpaceID, &item.Shared, &item.Statement, &item.LearnedAt, &item.Replaced, pq.Array(&item.About)); err != nil {
+			return err
+		}
+		out.Facts = append(out.Facts, item)
+		return nil
+	})
+}
+
+func loadExportPast(
+	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
+) (err error) {
+	out.Past, err = memoryEventsTx(ctx, tx, `ORDER BY e.happened_at`, userID)
+	return err
 }
 
 func loadExportBots(

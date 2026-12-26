@@ -36,11 +36,16 @@ type SpaceTeamSetup struct {
 	Tone   int    `json:"tone"`
 	// Triage holds what people outside the team ask of it until someone in the team takes it.
 	Triage bool `json:"triage"`
+	// TriagePriority asks for a priority before a task may leave triage for the team's work.
+	TriagePriority bool `json:"triage_priority"`
 	// Estimates is empty for a team that doesn't size its tasks, and otherwise names the scale: points, linear or sizes.
 	Estimates string `json:"estimates"`
 	// CycleWeeks is how long the team's cycles are. Zero means it has none.
-	CycleWeeks      int                 `json:"cycle_weeks"`
-	CycleWeekday    int                 `json:"cycle_weekday"`
+	CycleWeeks   int `json:"cycle_weeks"`
+	CycleWeekday int `json:"cycle_weekday"`
+	// CycleStarted and CycleDone put a task that is started or finished outside a cycle in the current one.
+	CycleStarted    bool                `json:"cycle_started"`
+	CycleDone       bool                `json:"cycle_done"`
 	TimeZone        string              `json:"time_zone"`
 	IncludeSubtasks bool                `json:"include_subtasks"`
 	Columns         []SpaceTeamColumn   `json:"columns"`
@@ -68,9 +73,12 @@ type SpaceTeamSetupInput struct {
 	Icon            *string                   `json:"icon"`
 	Tone            *int                      `json:"tone"`
 	Triage          *bool                     `json:"triage"`
+	TriagePriority  *bool                     `json:"triage_priority"`
 	Estimates       *string                   `json:"estimates"`
 	CycleWeeks      *int                      `json:"cycle_weeks"`
 	CycleWeekday    *int                      `json:"cycle_weekday"`
+	CycleStarted    *bool                     `json:"cycle_started"`
+	CycleDone       *bool                     `json:"cycle_done"`
 	TimeZone        *string                   `json:"time_zone"`
 	IncludeSubtasks *bool                     `json:"include_subtasks"`
 	Columns         *[]SpaceTeamColumnInput   `json:"columns"`
@@ -97,9 +105,11 @@ func defaultTeamColumns() []SpaceTeamColumn {
 func teamSetupTx(ctx context.Context, tx *sql.Tx, teamID string) (SpaceTeamSetup, error) {
 	setup := SpaceTeamSetup{TeamID: teamID, IncludeSubtasks: true,
 		Columns: []SpaceTeamColumn{}, Fields: []SpaceTeamField{}, Templates: []SpaceTaskTemplate{}}
-	setup.CycleWeekday = 1
-	err := tx.QueryRowContext(ctx, `SELECT icon,include_subtasks,tone,triage,estimates,cycle_weeks,cycle_weekday,time_zone FROM space_team_setups WHERE team_id=$1`, teamID).
-		Scan(&setup.Icon, &setup.IncludeSubtasks, &setup.Tone, &setup.Triage, &setup.Estimates, &setup.CycleWeeks, &setup.CycleWeekday, &setup.TimeZone)
+	setup.CycleWeekday, setup.CycleStarted, setup.CycleDone = 1, true, true
+	err := tx.QueryRowContext(ctx, `SELECT icon,include_subtasks,tone,triage,triage_priority,estimates,
+		cycle_weeks,cycle_weekday,cycle_started,cycle_done,time_zone FROM space_team_setups WHERE team_id=$1`, teamID).
+		Scan(&setup.Icon, &setup.IncludeSubtasks, &setup.Tone, &setup.Triage, &setup.TriagePriority, &setup.Estimates,
+			&setup.CycleWeeks, &setup.CycleWeekday, &setup.CycleStarted, &setup.CycleDone, &setup.TimeZone)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return setup, err
 	}

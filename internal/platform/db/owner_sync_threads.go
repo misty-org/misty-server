@@ -306,7 +306,9 @@ func (db *Database) DeleteOwnerAgentSession(ctx context.Context, userID, session
 		if affected == 0 {
 			return ErrOwnerSyncNotFound
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM owner_queued_messages WHERE owner_user_id=$1 AND session_id=$2 AND state<>'taken'`, userID, sessID)
-		return err
+		if _, err = tx.ExecContext(ctx, `DELETE FROM owner_queued_messages WHERE owner_user_id=$1 AND session_id=$2 AND state<>'taken'`, userID, sessID); err != nil {
+			return err
+		}
+		return forgetChatTx(ctx, tx, userID, sessID)
 	})
 }

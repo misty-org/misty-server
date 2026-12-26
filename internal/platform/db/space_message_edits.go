@@ -80,7 +80,7 @@ func (db *Database) updateSpaceMessage(ctx context.Context, userID, spaceID, con
 		if err := validateRoleMentionsTx(ctx, tx, userID, spaceID, content, previousSpans); err != nil {
 			return err
 		}
-		artifacts, err := requireMessageArtifactsTx(ctx, tx, spaceID, artifactIDs)
+		artifacts, err := requireMessageArtifactsTx(ctx, tx, userID, spaceID, artifactIDs)
 		if err != nil {
 			return err
 		}

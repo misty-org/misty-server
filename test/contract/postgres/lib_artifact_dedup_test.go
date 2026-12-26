@@ -19,8 +19,9 @@ func (f artifactsFixture) libStart(t *testing.T, userID, content string) *Artifa
 }
 
 func (f artifactsFixture) inputFor(userID, name, uploadID string) ArtifactCreateInput {
+	shared := true
 	return ArtifactCreateInput{UserID: userID, SpaceID: f.space.ID, ID: newArtifactID(),
-		Name: name, MIME: "text/markdown", UploadID: uploadID}
+		Name: name, MIME: "text/markdown", UploadID: uploadID, Shared: &shared}
 }
 
 func TestLibTwoUploadsOfTheSameContentKeepOneBlob(t *testing.T) {

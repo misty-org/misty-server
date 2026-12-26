@@ -82,6 +82,7 @@ func retentionTasks(server *Server) []retentionTask {
 			n, err := server.Database.PurgeExpiredMemoryTrashAndDeparted(ctx, 500)
 			return int(n), err
 		}},
+		{"memory-facts", 500, func(ctx context.Context) (int, error) { return server.Database.CleanMemory(ctx, 500) }},
 		{"automations-retention", 500, func(ctx context.Context) (int, error) {
 			return server.Database.PurgeDeletedBotAutomations(ctx, time.Now().UTC().Add(-30*24*time.Hour))
 		}},
@@ -89,6 +90,11 @@ func retentionTasks(server *Server) []retentionTask {
 	if server.Spaces != nil {
 		tasks = append(tasks, retentionTask{"deleted-spaces", 25, func(ctx context.Context) (int, error) {
 			return server.Spaces.PurgeDeletedSpaces(ctx, 25)
+		}})
+	}
+	if server.Artifacts != nil {
+		tasks = append(tasks, retentionTask{"library-trash", 50, func(ctx context.Context) (int, error) {
+			return server.Artifacts.PurgeTrash(ctx, 50)
 		}})
 	}
 	if server.Library != nil {

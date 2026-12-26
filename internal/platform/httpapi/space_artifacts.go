@@ -93,7 +93,7 @@ func writeArtifactError(w http.ResponseWriter, err error) {
 		for code, known := range map[string]error{
 			"id_taken": db.ErrArtifactIDTaken, "current_version": db.ErrArtifactCurrentVersion,
 			"blob_missing": db.ErrArtifactBlobMissing, "upload_incomplete": db.ErrArtifactUploadIncomplete,
-			"upload_conflict": db.ErrLibraryConflict,
+			"upload_conflict": db.ErrLibraryConflict, "in_trash": db.ErrArtifactTrashed,
 		} {
 			if errors.Is(err, known) {
 				writeJSON(w, http.StatusConflict, map[string]string{"code": code})
@@ -137,6 +137,13 @@ func (s *SpaceArtifactService) cleanUpObjects(ctx context.Context, deleteKeys, r
 	wait.Wait()
 }
 
+// PurgeTrash deletes for good what has been in Trash for 30 days.
+func (s *SpaceArtifactService) PurgeTrash(ctx context.Context, limit int) (int, error) {
+	retire, purged, err := s.database.PurgeTrashedArtifacts(ctx, limit)
+	s.cleanUpObjects(ctx, nil, retire)
+	return purged, err
+}
+
 func (s *SpaceArtifactService) ListArtifacts() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
@@ -145,7 +152,7 @@ func (s *SpaceArtifactService) ListArtifacts() http.HandlerFunc {
 		}
 		query := r.URL.Query()
 		filter := db.ArtifactFilter{
-			Cursor: query.Get("cursor")}
+			Cursor: query.Get("cursor"), Trash: query.Get("trash") == "1"}
 		if raw := query.Get("limit"); raw != "" {
 			limit, err := strconv.Atoi(raw)
 			if err != nil {
@@ -192,6 +199,13 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 			MIME     string `json:"mime"`
 			Path     string `json:"path"`
 			UploadID string `json:"upload_id"`
+
+			Notebook   bool    `json:"notebook"`
+			NotebookID string  `json:"notebook_id"`
+			PageID     string  `json:"page_id"`
+			Shared     *bool   `json:"shared"`
+			Icon       string  `json:"icon"`
+			Position   float64 `json:"position"`
 		}
 		if decodeJSONUpTo(w, r, &body, maxArtifactBodyBytes) != nil {
 			return
@@ -201,7 +215,8 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 		s.landArtifactUpload(r, userID, spaceID, uploadID)
 		result, err := s.database.CreateArtifact(r.Context(), db.ArtifactCreateInput{
 			UserID: userID, SpaceID: spaceID, ID: strings.TrimSpace(body.ID), Name: body.Name, MIME: body.MIME, Path: body.Path,
-			UploadID: uploadID,
+			UploadID: uploadID, Notebook: body.Notebook, NotebookID: strings.TrimSpace(body.NotebookID),
+			PageID: strings.TrimSpace(body.PageID), Shared: body.Shared, Icon: body.Icon, Position: body.Position,
 		})
 		if err != nil {
 			writeArtifactError(w, err)
@@ -223,14 +238,20 @@ func (s *SpaceArtifactService) UpdateArtifact() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			Name *string `json:"name"`
-			Path *string `json:"path"`
+			Name       *string  `json:"name"`
+			Path       *string  `json:"path"`
+			Icon       *string  `json:"icon"`
+			Position   *float64 `json:"position"`
+			NotebookID *string  `json:"notebook_id"`
+			Shared     *bool    `json:"shared"`
+			Trashed    *bool    `json:"trashed"`
 		}
 		if decodeJSONUpTo(w, r, &body, maxArtifactBodyBytes) != nil {
 			return
 		}
 		artifact, err := s.database.UpdateArtifact(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "artifactID"),
-			db.ArtifactPatch{Name: body.Name, Path: body.Path})
+			db.ArtifactPatch{Name: body.Name, Path: body.Path, Icon: body.Icon, Position: body.Position,
+				NotebookID: body.NotebookID, Shared: body.Shared, Trashed: body.Trashed})
 		if err != nil {
 			writeArtifactError(w, err)
 			return

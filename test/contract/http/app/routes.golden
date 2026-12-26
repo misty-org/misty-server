@@ -5,6 +5,8 @@ DELETE /v1/me/avatar
 DELETE /v1/me/banner
 DELETE /v1/me/calendar/events/{eventID}
 DELETE /v1/me/devices/{deviceID}
+DELETE /v1/me/memory-events/{eventID}
+DELETE /v1/me/memory-facts/{factID}
 DELETE /v1/me/memory-files/trash
 DELETE /v1/me/memory-files/{fileID}
 DELETE /v1/me/pages/{pageID}
@@ -104,10 +106,13 @@ GET /v1/me/devices/confirmations
 GET /v1/me/devices/revocations
 GET /v1/me/events
 GET /v1/me/invite-code
+GET /v1/me/memory-events/{eventID}
+GET /v1/me/memory-facts/{factID}
 GET /v1/me/memory-files
 GET /v1/me/memory-files/search
 GET /v1/me/memory-files/{fileID}
 GET /v1/me/memory-files/{fileID}/versions
+GET /v1/me/memory-refresh
 GET /v1/me/pages
 GET /v1/me/pages/{pageID}
 GET /v1/me/queued-attachments/{attachmentID}
@@ -144,10 +149,12 @@ GET /v1/spaces/{spaceID}/members
 GET /v1/spaces/{spaceID}/members/{userID}/avatar
 GET /v1/spaces/{spaceID}/memory-files
 GET /v1/spaces/{spaceID}/memory-files/search
+GET /v1/spaces/{spaceID}/memory-graph
 GET /v1/spaces/{spaceID}/messages
 GET /v1/spaces/{spaceID}/messages/search
 GET /v1/spaces/{spaceID}/messages/{messageID}/around
 GET /v1/spaces/{spaceID}/messages/{messageID}/replies
+GET /v1/spaces/{spaceID}/permission-documents
 GET /v1/spaces/{spaceID}/pins
 GET /v1/spaces/{spaceID}/project-updates
 GET /v1/spaces/{spaceID}/projects
@@ -184,6 +191,8 @@ PATCH /v1/me/bots/{botID}/jobs/{jobID}
 PATCH /v1/me/bots/{botID}/jobs/{jobID}/progress
 PATCH /v1/me/bots/{botID}/mentions/{mentionID}
 PATCH /v1/me/calendar/events/{eventID}
+PATCH /v1/me/memory-facts/{factID}
+PATCH /v1/me/memory-refresh
 PATCH /v1/me/pages/{pageID}
 PATCH /v1/spaces/{spaceID}
 PATCH /v1/spaces/{spaceID}/artifacts/{artifactID}
@@ -276,6 +285,10 @@ POST /v1/me/devices/confirmations/{confirmationID}/confirm
 POST /v1/me/devices/confirmations/{confirmationID}/refuse
 POST /v1/me/devices/{deviceID}/revoke
 POST /v1/me/export
+POST /v1/me/memory-brief
+POST /v1/me/memory-events/{eventID}/restore
+POST /v1/me/memory-facts
+POST /v1/me/memory-facts/{factID}/restore
 POST /v1/me/memory-files
 POST /v1/me/memory-files/make-private
 POST /v1/me/memory-files/trash/empty
@@ -285,6 +298,12 @@ POST /v1/me/memory-files/{fileID}/public
 POST /v1/me/memory-files/{fileID}/request-public
 POST /v1/me/memory-files/{fileID}/restore
 POST /v1/me/memory-files/{fileID}/trash
+POST /v1/me/memory-offers
+POST /v1/me/memory-offers/{offerID}/answer
+POST /v1/me/memory-recall
+POST /v1/me/memory-refresh/changes
+POST /v1/me/memory-refresh/finish
+POST /v1/me/memory-refresh/start
 POST /v1/me/pages
 POST /v1/me/pages/{pageID}/add-to-library
 POST /v1/me/pages/{pageID}/restore
@@ -390,6 +409,7 @@ PUT /v1/spaces/{spaceID}/members/{userID}/roles
 PUT /v1/spaces/{spaceID}/messages/{messageID}
 PUT /v1/spaces/{spaceID}/messages/{messageID}/pin
 PUT /v1/spaces/{spaceID}/messages/{messageID}/reactions/{emoji}
+PUT /v1/spaces/{spaceID}/permission-documents
 PUT /v1/spaces/{spaceID}/project-order
 PUT /v1/spaces/{spaceID}/roles/order
 PUT /v1/spaces/{spaceID}/security

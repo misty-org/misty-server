@@ -8,7 +8,9 @@ import (
 )
 
 const (
-	CollabSignalSessionEnded = "collab.session_ended"
+	CollabSignalSessionEnded  = "collab.session_ended"
+	CollabSignalAccessChanged = "collab.access_changed"
+	CollabSignalPurged        = "collab.purged"
 )
 
 func (db *Database) SignalCollabSessionEnded(ctx context.Context, sessionID string) error {

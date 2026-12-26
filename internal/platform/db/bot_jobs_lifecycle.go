@@ -166,6 +166,9 @@ func (db *Database) CompleteBotJobWithReport(ctx context.Context, userID, jobID 
 			}
 		}
 		out = updated
+		if err := rememberJobTx(ctx, tx, userID, updated); err != nil {
+			return err
+		}
 		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBotJob, ID: jobID})
 	})
 	return out, err

@@ -4,6 +4,7 @@ import api "github.com/misty-org/misty-server/internal/platform/httpapi"
 
 func (s *Server) mountOwnerRoutes(prefix string) {
 	s.mountAgentControlRoutes(prefix)
+	s.mountMemoryRoutes(prefix)
 
 	s.Router.Get(prefix+"/me/workspaces/{workspaceID}/threads", api.ListOwnerWorkspaceThreads(s.Database))
 	s.Router.Put(prefix+"/me/workspaces/{workspaceID}/threads", api.PutOwnerWorkspaceThread(s.Database))

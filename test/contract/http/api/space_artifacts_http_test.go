@@ -231,7 +231,7 @@ func (f *artifactFixture) upload(from artifactTestPerson, base string, content [
 
 func (f *artifactFixture) create(from artifactTestPerson, base, name, content string, extra map[string]any) artifactTestArtifact {
 	f.t.Helper()
-	body := map[string]any{"id": "art_" + uuid.NewString(), "name": name, "upload_id": f.upload(from, base, []byte(content))}
+	body := map[string]any{"id": "art_" + uuid.NewString(), "name": name, "upload_id": f.upload(from, base, []byte(content)), "shared": true}
 	for key, value := range extra {
 		body[key] = value
 	}

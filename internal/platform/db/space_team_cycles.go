@@ -207,6 +207,27 @@ func endCycleTx(ctx context.Context, tx *sql.Tx, teamID, cycleID, day string) er
 	return nil
 }
 
+// joinCycleTx puts a task that was started or finished outside a cycle in the current one, where its team wants that.
+func joinCycleTx(ctx context.Context, tx *sql.Tx, taskID, teamID string, note func(string, map[string]any) error) error {
+	rule, err := cycleRuleTx(ctx, tx, teamID)
+	if err != nil || rule.weeks == 0 {
+		return err
+	}
+	var name string
+	err = tx.QueryRowContext(ctx, `UPDATE space_tasks t SET cycle_id=c.id FROM space_team_setups s, space_team_cycles c
+		WHERE t.id=$1 AND t.cycle_id IS NULL AND s.team_id=t.team_id AND c.team_id=t.team_id
+			AND ((s.cycle_started AND t.status IN ('in_progress','in_review')) OR (s.cycle_done AND t.status='done'))
+			AND c.completed_at IS NULL AND c.starts_on<=$2::date AND c.ends_on>=$2::date
+		RETURNING COALESCE(NULLIF(c.name,''),'Cycle '||c.number)`, taskID, rule.today(time.Now()).Format(time.DateOnly)).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return note("cycle", map[string]any{"to": name})
+}
+
 func cycleRuleTx(ctx context.Context, tx *sql.Tx, teamID string) (cycleRule, error) {
 	rule := cycleRule{teamID: teamID}
 	err := tx.QueryRowContext(ctx, `SELECT space_id,cycle_weeks,cycle_weekday,time_zone FROM space_team_setups WHERE team_id=$1`, teamID).

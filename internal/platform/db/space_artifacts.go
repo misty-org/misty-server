@@ -23,6 +23,8 @@ var (
 	ErrArtifactCurrentVersion   = errors.New("the current version of an artifact can't be deleted")
 	ErrArtifactUploadIncomplete = errors.New("artifact upload has not landed")
 	ErrArtifactBlobMissing      = errors.New("artifact content is not on the server")
+	ErrArtifactTrashed          = errors.New("artifact is in Trash")
+	ErrArtifactPrivate          = errors.New("artifact is private")
 )
 
 type ArtifactStaleError struct{ Revision int64 }
@@ -59,10 +61,25 @@ type Artifact struct {
 	UpdatedBy      string    `json:"updated_by"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
-	Revision       int64     `json:"-"`
-	SHA256         string    `json:"-"`
-	BlobKey        string    `json:"-"`
+	// A notebook is a page that holds other pages.
+	Notebook   bool   `json:"notebook"`
+	NotebookID string `json:"notebook_id,omitempty"`
+	// PageID is set for a file put inside a page. Whoever can see the page can see it.
+	PageID   string  `json:"page_id,omitempty"`
+	Icon     string  `json:"icon"`
+	Position float64 `json:"position"`
+	// Shared is its own switch. Open is what comes of it: a page is only as open as its notebook.
+	Shared          bool       `json:"shared"`
+	Open            bool       `json:"open"`
+	TrashedAt       *time.Time `json:"trashed_at,omitempty"`
+	NotebookTrashed bool       `json:"-"`
+	Revision        int64      `json:"-"`
+	SHA256          string     `json:"-"`
+	BlobKey         string     `json:"-"`
 }
+
+// Trashed holds for something in Trash itself or through its notebook or page.
+func (a Artifact) Trashed() bool { return a.TrashedAt != nil || a.NotebookTrashed }
 
 type ArtifactVersion struct {
 	Version       int64     `json:"version"`
@@ -78,6 +95,8 @@ type ArtifactVersion struct {
 type ArtifactFilter struct {
 	Cursor string
 	Limit  int
+	// Trash lists what is in Trash in place of what isn't.
+	Trash bool
 }
 
 type ArtifactPage struct {
@@ -93,6 +112,15 @@ type ArtifactCreateInput struct {
 	MIME     string
 	Path     string
 	UploadID string
+
+	Notebook   bool
+	NotebookID string
+	// PageID puts a file inside a page in place of the Library's lists.
+	PageID   string
+	Icon     string
+	Position float64
+	// Shared is left out for a page that follows its notebook, or a private one outside any.
+	Shared *bool
 }
 
 type ArtifactVersionInput struct {
@@ -113,13 +141,25 @@ type ArtifactWrite struct {
 const artifactSelect = `SELECT a.id,a.space_id,a.name,a.mime,a.path,v.byte_size,a.current_version,a.last_version,
 	(SELECT count(*) FROM space_artifact_versions c WHERE c.artifact_id=a.id),
 	a.created_by,a.updated_by,a.created_at,a.updated_at,
+	a.notebook,COALESCE(a.notebook_id,''),COALESCE(a.page_id,''),a.icon,a.position,a.shared,` + artifactOpen + `,
+	a.trashed_at,(p.trashed_at IS NOT NULL OR n.trashed_at IS NOT NULL),
 	a.revision,v.sha256,v.blob_key
-	FROM space_artifacts a JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version`
+	FROM space_artifacts a JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version` + artifactAround
+
+// artifactAround joins what an artifact a is in: the page p a file was put inside, and the notebook n of either.
+const artifactAround = ` LEFT JOIN space_artifacts p ON p.id=a.page_id LEFT JOIN space_artifacts n ON n.id=COALESCE(p.notebook_id,a.notebook_id)`
+
+// artifactOpen holds for what everyone in the Space may see.
+const artifactOpen = `(COALESCE(p.shared,a.shared) AND COALESCE(n.shared,true))`
+
+// artifactMaker is whose private thing it is.
+const artifactMaker = `COALESCE(p.created_by,a.created_by)`
 
 func scanArtifact(row interface{ Scan(...any) error }) (Artifact, error) {
 	var out Artifact
 	err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.MIME, &out.Path, &out.Size, &out.CurrentVersion, &out.LastVersion, &out.VersionCount,
 		&out.CreatedBy, &out.UpdatedBy, &out.CreatedAt, &out.UpdatedAt,
+		&out.Notebook, &out.NotebookID, &out.PageID, &out.Icon, &out.Position, &out.Shared, &out.Open, &out.TrashedAt, &out.NotebookTrashed,
 		&out.Revision, &out.SHA256, &out.BlobKey)
 	return out, err
 }
@@ -139,6 +179,7 @@ func stripForeignArtifactBotAttribution(v *ArtifactVersion, viewerUserID string)
 	}
 }
 
+// artifactTx reads something the person may see. Someone else's private page is not there for them at all.
 func artifactTx(ctx context.Context, tx *sql.Tx, userID, spaceID, artifactID string, lock bool) (Artifact, error) {
 	if !ValidArtifactID(artifactID) || userID == "" {
 		return Artifact{}, ErrArtifactNotFound
@@ -156,7 +197,8 @@ func artifactTx(ctx context.Context, tx *sql.Tx, userID, spaceID, artifactID str
 			return Artifact{}, err
 		}
 	}
-	out, err := scanArtifact(tx.QueryRowContext(ctx, artifactSelect+` WHERE a.id=$1 AND a.space_id=$2`, artifactID, spaceID))
+	out, err := scanArtifact(tx.QueryRowContext(ctx, artifactSelect+` WHERE a.id=$1 AND a.space_id=$2
+		AND (`+artifactMaker+`=$3 OR `+artifactOpen+`)`, artifactID, spaceID, userID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Artifact{}, ErrArtifactNotFound
 	}

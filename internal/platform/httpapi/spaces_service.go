@@ -101,6 +101,8 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "owner_storage_quota_exceeded"})
 	case errors.Is(err, db.ErrLastTeam):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "last_team"})
+	case errors.Is(err, db.ErrArtifactPrivate):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "artifact_private"})
 	case errors.Is(err, db.ErrSpaceConflict):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "version_conflict"})
 	case errors.Is(err, db.ErrDeviceLimit):

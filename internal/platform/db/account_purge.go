@@ -8,6 +8,12 @@ import (
 var accountPurgeTables = []struct{ Table, Column string }{
 	{"memory_file_versions", "owner_user_id"},
 	{"memory_files", "owner_user_id"},
+	{"memory_facts", "owner_user_id"},
+	{"memory_events", "owner_user_id"},
+	{"memory_uses", "owner_user_id"},
+	{"memory_offers", "owner_user_id"},
+	{"memory_refresh", "user_id"},
+	{"memory_refresh_reads", "user_id"},
 	{"owner_bot_group_messages", "owner_user_id"},
 	{"owner_bot_groups", "owner_user_id"},
 	{"owner_bot_exchanges", "owner_user_id"},
@@ -90,6 +96,7 @@ var accountPurgeKept = map[string]string{
 	"space_library_uploads.user_id":              "uploads that became those files",
 	"space_artifacts.created_by":                 "artifacts in those Spaces",
 	"space_artifacts.updated_by":                 "artifacts in those Spaces",
+	"space_artifacts.trashed_by":                 "who put those artifacts in Trash",
 	"space_artifact_versions.saved_by_user_id":   "the versions of those artifacts",
 	"space_team_members.added_by_user_id":        "who added the Team's members",
 	"space_storage_contributions.user_id":        "the storage those items count against",
@@ -111,6 +118,7 @@ var accountPurgeKept = map[string]string{
 	"space_projects.created_by_user_id":          "projects in those Spaces",
 	"space_projects.lead_user_id":                "who led those projects",
 	"space_project_updates.author_user_id":       "updates on those projects",
+	"memory_exclusions.set_by_user_id":           "who turned memory off for those places",
 }
 
 func AccountPurgeKept() map[string]string { return accountPurgeKept }
@@ -121,6 +129,11 @@ func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_files WHERE owner_user_id=$1`, userID); err != nil {
+		return err
+	}
+	// Their private pages go with them. Trash is emptied of what is this old the next time it is looked at.
+	if _, err := tx.ExecContext(ctx, `UPDATE space_artifacts a SET trashed_at='epoch',trashed_by=NULL
+		WHERE a.created_by=$1 AND a.page_id IS NULL AND NOT (a.shared AND NOT EXISTS(SELECT 1 FROM space_artifacts n WHERE n.id=a.notebook_id AND NOT n.shared))`, userID); err != nil {
 		return err
 	}
 	if err := handOverSharedSpacesTx(ctx, tx, userID); err != nil {

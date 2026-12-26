@@ -16,8 +16,13 @@ func (db *Database) Artifacts(ctx context.Context, userID, spaceID string, filte
 	if limit < 1 || limit > MaxArtifactPage {
 		return nil, ErrLibraryInvalid
 	}
-	query := artifactSelect + ` WHERE a.space_id=$1`
-	args := []any{spaceID}
+	query := artifactSelect + ` WHERE a.space_id=$1 AND a.page_id IS NULL AND (a.created_by=$2 OR ` + artifactOpen + `)`
+	if filter.Trash {
+		query += ` AND a.trashed_at IS NOT NULL`
+	} else {
+		query += ` AND a.trashed_at IS NULL AND n.trashed_at IS NULL`
+	}
+	args := []any{spaceID, userID}
 	if filter.Cursor != "" {
 		at, id, err := decodeArtifactCursor(filter.Cursor)
 		if err != nil {
@@ -137,16 +142,18 @@ type MessageArtifact struct {
 	CurrentVersion int64  `json:"current_version"`
 }
 
+// messageArtifactsTx finds the files a message carries. One made private or put in Trash since is no longer among them.
 func messageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []string) ([]MessageArtifact, error) {
 	out := []MessageArtifact{}
 	if len(ids) == 0 {
 		return out, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.name,a.mime,v.byte_size,a.current_version
-		FROM unnest($2::text[]) WITH ORDINALITY AS n(id,ord)
-		JOIN space_artifacts a ON a.id=n.id AND a.space_id=$1
-		JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version
-		ORDER BY n.ord`, spaceID, pq.Array(ids))
+		FROM unnest($2::text[]) WITH ORDINALITY AS asked(id,ord)
+		JOIN space_artifacts a ON a.id=asked.id AND a.space_id=$1
+		JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version`+artifactAround+`
+		WHERE `+artifactOpen+` AND a.trashed_at IS NULL AND p.trashed_at IS NULL AND n.trashed_at IS NULL
+		ORDER BY asked.ord`, spaceID, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +168,7 @@ func messageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []s
 	return out, rows.Err()
 }
 
-func requireMessageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []string) ([]MessageArtifact, error) {
+func requireMessageArtifactsTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, ids []string) ([]MessageArtifact, error) {
 	for _, id := range ids {
 		if !ValidArtifactID(id) {
 			return nil, ErrSpaceInvalid
@@ -172,6 +179,14 @@ func requireMessageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, 
 		return nil, err
 	}
 	if len(found) != len(ids) {
+		var there int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_artifacts WHERE space_id=$1 AND id=ANY($2) AND created_by=$3 AND trashed_at IS NULL`,
+			spaceID, pq.Array(ids), userID).Scan(&there); err != nil {
+			return nil, err
+		}
+		if there > 0 {
+			return nil, ErrArtifactPrivate
+		}
 		return nil, ErrSpaceInvalid
 	}
 	return found, nil

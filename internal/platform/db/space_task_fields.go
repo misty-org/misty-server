@@ -81,6 +81,10 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 			return err
 		}
 	}
+	priority := before.priority
+	if input.Priority != nil {
+		priority = *input.Priority
+	}
 	status := before.status
 	if input.ColumnID != nil {
 		column := strings.TrimSpace(*input.ColumnID)
@@ -111,6 +115,11 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 		if status == "triage" {
 			if triage, _, err := teamHabitsTx(ctx, tx, before.teamID); err != nil || !triage {
 				return cmp.Or(err, ErrSpaceInvalid)
+			}
+		}
+		if before.status == "triage" && priority == "none" && !taskClosed(status) {
+			if err := requireNoTriagePriorityTx(ctx, tx, before.teamID); err != nil {
+				return err
 			}
 		}
 		if err := set(`status=$2,completed_at=CASE WHEN $3 THEN COALESCE(completed_at,now()) END`, status, taskClosed(status)); err != nil {
@@ -194,6 +203,11 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 	}
 	if err := applyTaskPlaceTx(ctx, tx, taskID, before.teamID, actorID, input, set, note); err != nil {
 		return err
+	}
+	if input.CycleID == nil && status != before.status {
+		if err := joinCycleTx(ctx, tx, taskID, before.teamID, note); err != nil {
+			return err
+		}
 	}
 	if input.Recurrence != nil {
 		if err := applyTaskRecurrenceTx(ctx, tx, taskID, input.Recurrence, note); err != nil {

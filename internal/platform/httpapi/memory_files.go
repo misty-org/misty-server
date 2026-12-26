@@ -137,7 +137,10 @@ func GetMemoryFile(database *db.Database) http.HandlerFunc {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		setServerIDHeader(w, file.ServerID)
-		writeJSON(w, http.StatusOK, file)
+		writeJSON(w, http.StatusOK, struct {
+			*db.MemoryFile
+			Mine bool `json:"mine"`
+		}{file, file.OwnerUserID == caller.UserID})
 	}
 }
 

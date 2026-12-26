@@ -296,6 +296,9 @@ func (db *Database) PutOwnerAgentTurns(ctx context.Context, userID, sessionID st
 			touched[activeSession] = true
 			news.NeedsYou = news.NeedsYou || isNews && turn.State == "needs_you"
 			news.Finished = news.Finished || isNews && (turn.State == "completed" || turn.State == "failed")
+			if err := rememberChatTx(ctx, tx, userID, activeSession, turn); err != nil {
+				return err
+			}
 		}
 		var used int64
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(byte_size), 0) FROM owner_agent_turns WHERE owner_user_id = $1`, userID).Scan(&used); err != nil {

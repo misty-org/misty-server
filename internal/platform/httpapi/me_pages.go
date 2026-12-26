@@ -235,6 +235,7 @@ func PublishOwnerPageToLibrary(database *db.Database, store LibraryObjectStore) 
 		if name == "" {
 			name = sanitizeMarkdownFilename(page.Title)
 		}
+		shared := true
 		created, err := database.CreateArtifact(r.Context(), db.ArtifactCreateInput{
 			UserID:   userID,
 			SpaceID:  spaceID,
@@ -243,6 +244,7 @@ func PublishOwnerPageToLibrary(database *db.Database, store LibraryObjectStore) 
 			MIME:     "text/markdown",
 			Path:     strings.TrimSpace(body.Path),
 			UploadID: start.Upload.ID,
+			Shared:   &shared,
 		})
 		if err != nil {
 			writeArtifactError(w, err)

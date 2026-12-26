@@ -17,6 +17,21 @@ func teamHabitsTx(ctx context.Context, tx *sql.Tx, teamID string) (triage bool, 
 	return triage, estimates, err
 }
 
+// ErrTaskNeedsPriority answers a task that leaves triage without the priority its team asks for.
+var ErrTaskNeedsPriority = errors.New("the task needs a priority before it leaves triage")
+
+func requireNoTriagePriorityTx(ctx context.Context, tx *sql.Tx, teamID string) error {
+	var required bool
+	err := tx.QueryRowContext(ctx, `SELECT triage AND triage_priority FROM space_team_setups WHERE team_id=$1`, teamID).Scan(&required)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err == nil && required {
+		return ErrTaskNeedsPriority
+	}
+	return err
+}
+
 // landingStatusTx is where a task that comes to a team begins. A team that triages looks first at what comes from outside.
 func landingStatusTx(ctx context.Context, tx *sql.Tx, teamID, userID, status string) (string, error) {
 	triage, _, err := teamHabitsTx(ctx, tx, teamID)

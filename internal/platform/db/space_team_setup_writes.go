@@ -273,6 +273,14 @@ func applyTeamHabitsTx(ctx context.Context, tx *sql.Tx, teamID string, input Spa
 			}
 		}
 	}
+	for column, value := range map[string]*bool{"triage_priority": input.TriagePriority, "cycle_started": input.CycleStarted, "cycle_done": input.CycleDone} {
+		if value == nil {
+			continue
+		}
+		if err := set(column+`=$2`, *value); err != nil {
+			return err
+		}
+	}
 	if input.Estimates != nil {
 		if !teamEstimates[*input.Estimates] {
 			return ErrSpaceInvalid

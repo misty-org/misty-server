@@ -115,7 +115,7 @@ func shareTeam(t *testing.T, p *apitest.Person, spaceID string, other *apitest.P
 
 func newArtifactBody(t *testing.T, p *apitest.Person, spaceID, name, uploadID string) map[string]any {
 	t.Helper()
-	return map[string]any{"id": newArtifactID(), "name": name, "mime": "text/plain", "upload_id": uploadID}
+	return map[string]any{"id": newArtifactID(), "name": name, "mime": "text/plain", "upload_id": uploadID, "shared": true}
 }
 
 func createArtifact(t *testing.T, p *apitest.Person, spaceID, name string, content []byte) artifact {

@@ -53,10 +53,14 @@ func (db *Database) CollabFileAccess(ctx context.Context, spaceID, artifactID, u
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		if _, err := artifactTx(ctx, tx, userID, spaceID, artifactID, false); err != nil {
+		artifact, err := artifactTx(ctx, tx, userID, spaceID, artifactID, false)
+		if err != nil {
 			return err
 		}
 		read = true
+		if artifact.Trashed() {
+			return nil
+		}
 		write, err = hasSpacePermissionTx(ctx, tx, userID, spaceID, PermissionArtifactsWrite)
 		return err
 	})

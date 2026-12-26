@@ -58,6 +58,15 @@ func TestTablesHaveRowLevelSecurityEnabled(t *testing.T) {
 		"space_task_inbox",
 		"space_reports",
 		"space_report_files",
+		"memory_facts",
+		"memory_fact_subjects",
+		"memory_fact_sources",
+		"memory_events",
+		"memory_uses",
+		"memory_exclusions",
+		"memory_refresh",
+		"memory_refresh_reads",
+		"memory_offers",
 	}
 
 	for _, table := range tables {

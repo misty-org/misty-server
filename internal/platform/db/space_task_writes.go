@@ -194,6 +194,11 @@ func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string,
 		if err := applySpaceTaskInputTx(ctx, tx, spaceID, id, userID, input, false); err != nil {
 			return err
 		}
+		if input.CycleID == nil {
+			if err := joinCycleTx(ctx, tx, id, teamID, func(string, map[string]any) error { return nil }); err != nil {
+				return err
+			}
+		}
 		if err := fillRequiredFieldsTx(ctx, tx, teamID, []string{id}); err != nil {
 			return err
 		}

@@ -70,6 +70,16 @@ type AccountExportMemoryFile struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
+type AccountExportFact struct {
+	ID        string    `json:"id"`
+	SpaceID   string    `json:"space_id,omitempty"`
+	Shared    bool      `json:"shared"`
+	Statement string    `json:"statement"`
+	About     []string  `json:"about"`
+	LearnedAt time.Time `json:"learned_at"`
+	Replaced  bool      `json:"replaced"`
+}
+
 type AccountExportBot struct {
 	ID                 string          `json:"id"`
 	Name               string          `json:"name"`
@@ -131,6 +141,8 @@ type AccountPortableExport struct {
 	// Conversations are the account's own agent conversations, oldest turn first.
 	Conversations  []AccountExportConversation  `json:"conversations"`
 	MemoryFiles    []AccountExportMemoryFile    `json:"memory_files"`
+	Facts          []AccountExportFact          `json:"facts"`
+	Past           []MemoryEvent                `json:"past"`
 	Bots           []AccountExportBot           `json:"bots"`
 	CalendarEvents []AccountExportCalendarEvent `json:"calendar_events"`
 	Pages          []AccountExportPage          `json:"pages"`
@@ -140,13 +152,15 @@ func (db *Database) AccountPortableExport(
 	ctx context.Context, userID string,
 ) (*AccountPortableExport, error) {
 	out := &AccountPortableExport{
-		FormatVersion:  4,
+		FormatVersion:  5,
 		ExportedAt:     time.Now().UTC(),
 		Spaces:         []AccountExportSpace{},
 		Assets:         []AccountExportAsset{},
 		Messages:       []AccountExportMessage{},
 		Conversations:  []AccountExportConversation{},
 		MemoryFiles:    []AccountExportMemoryFile{},
+		Facts:          []AccountExportFact{},
+		Past:           []MemoryEvent{},
 		Bots:           []AccountExportBot{},
 		CalendarEvents: []AccountExportCalendarEvent{},
 		Pages:          []AccountExportPage{},
@@ -160,6 +174,8 @@ func (db *Database) AccountPortableExport(
 			loadExportMessages,
 			loadExportConversations,
 			loadExportMemoryFiles,
+			loadExportFacts,
+			loadExportPast,
 			loadExportBots,
 			loadExportCalendarEvents,
 			loadExportPages,

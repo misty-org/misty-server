@@ -16,7 +16,9 @@ func (db *Database) CreateArtifact(ctx context.Context, in ArtifactCreateInput) 
 }
 
 func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, resolve func(*sql.Tx) (artifactBlob, int64, []string, error)) (*ArtifactWrite, error) {
-	if !ValidArtifactID(in.ID) || !validArtifactTag(in.Path, maxArtifactPath) {
+	if !ValidArtifactID(in.ID) || !validArtifactTag(in.Path, maxArtifactPath) || !validArtifactTag(in.Icon, maxArtifactIcon) ||
+		!validArtifactPosition(in.Position) || (in.Notebook && in.NotebookID != "") ||
+		(in.PageID != "" && (in.Notebook || in.NotebookID != "" || in.Shared != nil)) {
 		return nil, ErrLibraryInvalid
 	}
 	mime, err := normalizeArtifactMIME(in.MIME)
@@ -47,6 +49,25 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 		if err != nil {
 			return err
 		}
+		shared := in.Shared != nil && *in.Shared
+		if in.NotebookID != "" {
+			if _, err := artifactNotebookTx(ctx, tx, in.UserID, in.SpaceID, in.NotebookID); err != nil {
+				return err
+			}
+			shared = in.Shared == nil || *in.Shared
+		}
+		if in.PageID != "" {
+			page, err := artifactTx(ctx, tx, in.UserID, in.SpaceID, in.PageID, true)
+			if err != nil {
+				return err
+			}
+			if page.Trashed() {
+				return ErrArtifactTrashed
+			}
+			if page.PageID != "" {
+				return ErrLibraryInvalid
+			}
+		}
 		blob, held, discard, err := resolve(tx)
 		if err != nil {
 			return err
@@ -56,9 +77,9 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifacts(id,space_id,name,mime,path,current_version,last_version,revision,
-			created_by,updated_by)
-			VALUES($1,$2,$3,$4,$5,1,1,1,$6,$6)`,
-			in.ID, in.SpaceID, name, mime, in.Path, in.UserID); err != nil {
+			created_by,updated_by,notebook,notebook_id,shared,icon,position,page_id)
+			VALUES($1,$2,$3,$4,$5,1,1,1,$6,$6,$7,NULLIF($8,''),$9,$10,CASE WHEN $11::float8=0 THEN date_part('epoch',clock_timestamp()) ELSE $11::float8 END,NULLIF($12,''))`,
+			in.ID, in.SpaceID, name, mime, in.Path, in.UserID, in.Notebook, in.NotebookID, shared, in.Icon, in.Position, in.PageID); err != nil {
 			return err
 		}
 		if err := insertArtifactVersionTx(ctx, tx, in.SpaceID, in.ID, 1, blob, in.UserID); err != nil {
@@ -113,6 +134,9 @@ func (db *Database) AddArtifactVersion(ctx context.Context, in ArtifactVersionIn
 		if err != nil {
 			return err
 		}
+		if artifact.Trashed() {
+			return ErrArtifactTrashed
+		}
 		blob, held, discard, err := resolveArtifactUploadTx(ctx, tx, in.UserID, in.SpaceID, in.UploadID)
 		if err != nil {
 			return err
@@ -125,52 +149,6 @@ func (db *Database) AddArtifactVersion(ctx context.Context, in ArtifactVersionIn
 		return nil, err
 	}
 	return out, nil
-}
-
-type ArtifactPatch struct {
-	Name *string
-	Path *string
-}
-
-func (db *Database) UpdateArtifact(ctx context.Context, userID, spaceID, artifactID string, patch ArtifactPatch) (*Artifact, error) {
-	if (patch.Name == nil && patch.Path == nil) || (patch.Path != nil && !validArtifactTag(*patch.Path, maxArtifactPath)) {
-		return nil, ErrLibraryInvalid
-	}
-	var out Artifact
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireArtifactWriteTx(ctx, tx, userID, spaceID); err != nil {
-			return err
-		}
-		artifact, err := artifactTx(ctx, tx, userID, spaceID, artifactID, true)
-		if err != nil {
-			return err
-		}
-		name, path := artifact.Name, artifact.Path
-		if patch.Name != nil {
-			if name, err = normalizeArtifactNameTx(ctx, tx, *patch.Name); err != nil {
-				return err
-			}
-		}
-		if patch.Path != nil {
-			path = *patch.Path
-		}
-		if name == artifact.Name && path == artifact.Path {
-			out = artifact
-			return nil
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE space_artifacts SET name=$2,path=$3,updated_by=$4,updated_at=NOW() WHERE id=$1`,
-			artifactID, name, path, userID); err != nil {
-			return err
-		}
-		if out, err = artifactTx(ctx, tx, userID, spaceID, artifactID, false); err != nil {
-			return err
-		}
-		return recordArtifactChangedTx(ctx, tx, spaceID, userID, out)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &out, nil
 }
 
 func (db *Database) RestoreArtifactVersion(ctx context.Context, userID, spaceID, artifactID string, version int64) (*Artifact, error) {
@@ -259,29 +237,4 @@ func (db *Database) ClearArtifactVersions(ctx context.Context, userID, spaceID, 
 		return nil, err
 	}
 	return out, nil
-}
-
-func (db *Database) DeleteArtifact(ctx context.Context, userID, spaceID, artifactID string) ([]string, error) {
-	var retire []string
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		artifact, err := artifactTx(ctx, tx, userID, spaceID, artifactID, true)
-		if err != nil {
-			return err
-		}
-		if err := requireArtifactRemoveTx(ctx, tx, userID, spaceID, artifact); err != nil {
-			return err
-		}
-		if retire, err = dropArtifactVersionsTx(ctx, tx, spaceID, artifactID, ``); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM space_artifacts WHERE id=$1`, artifactID); err != nil {
-			return err
-		}
-		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "artifact.deleted", artifactID, map[string]any{"id": artifactID}); err != nil {
-			return err
-		}
-		return insertLibraryAuditTx(ctx, tx, spaceID, "", userID, "artifact.deleted", "artifact", artifactID, "success",
-			map[string]any{"versions": artifact.VersionCount})
-	})
-	return retire, err
 }

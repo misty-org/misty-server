@@ -76,8 +76,20 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 		return personalTaskEvent(event, userID)
 	case strings.HasPrefix(event.EventType, "project."), strings.HasPrefix(event.EventType, "task_view."), strings.HasPrefix(event.EventType, "task_resource."):
 		return taskPlaceEventVisibleTx(ctx, tx, userID, event, permissionCache)
-	case strings.HasPrefix(event.EventType, "artifact."):
+	case event.EventType == "artifact.deleted":
+		// It says nothing but the ID of what is gone.
 		return true, nil
+	case event.EventType == "artifact.hidden":
+		var payload struct {
+			OwnerUserID string `json:"owner_user_id"`
+		}
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			return false, err
+		}
+		return payload.OwnerUserID != userID, nil
+	case strings.HasPrefix(event.EventType, "artifact."):
+		// News from while it was open says nothing to the others once it is private.
+		return artifactEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case spaceWideEvent(event.EventType):
 		return true, nil
 	default:
@@ -93,6 +105,19 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 	}
 	permissionCache[key] = allowed
 	return allowed, nil
+}
+
+func artifactEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, event SpaceEvent, cache map[string]bool) (bool, error) {
+	key := event.SpaceID + "\x00artifact\x00" + event.EntityID
+	if visible, ok := cache[key]; ok {
+		return visible, nil
+	}
+	var visible bool
+	if err := tx.QueryRowContext(ctx, `SELECT misty_sees_artifact($1,$2)`, event.EntityID, userID).Scan(&visible); err != nil {
+		return false, err
+	}
+	cache[key] = visible
+	return visible, nil
 }
 
 func conversationEventVisibleTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string, cache map[string]bool) (bool, error) {

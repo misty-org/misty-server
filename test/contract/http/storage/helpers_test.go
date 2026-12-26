@@ -85,31 +85,31 @@ type artifact struct {
 	CreatedBy      string `json:"created_by"`
 }
 
-func spaceProject(t *testing.T, p *apitest.Person, spaceID string) string {
+func spaceTeam(t *testing.T, p *apitest.Person, spaceID string) string {
 	t.Helper()
 	var listed struct {
-		Projects []struct {
+		Teams []struct {
 			ID string `json:"id"`
-		} `json:"projects"`
+		} `json:"teams"`
 	}
-	p.Do(http.MethodGet, "/v1/spaces/"+spaceID+"/projects", nil).Want(http.StatusOK).Decode(&listed)
-	if len(listed.Projects) > 0 {
-		return listed.Projects[0].ID
+	p.Do(http.MethodGet, "/v1/spaces/"+spaceID+"/teams", nil).Want(http.StatusOK).Decode(&listed)
+	if len(listed.Teams) > 0 {
+		return listed.Teams[0].ID
 	}
 	var made struct {
 		ID string `json:"id"`
 	}
-	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/projects", map[string]string{"name": "Work"}).
+	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/teams", map[string]string{"name": "Work"}).
 		Want(http.StatusCreated).Decode(&made)
 	if made.ID == "" {
-		t.Fatal("the new Project has no id")
+		t.Fatal("the new Team has no id")
 	}
 	return made.ID
 }
 
-func shareProject(t *testing.T, p *apitest.Person, spaceID string, other *apitest.Person) {
+func shareTeam(t *testing.T, p *apitest.Person, spaceID string, other *apitest.Person) {
 	t.Helper()
-	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/projects/"+spaceProject(t, p, spaceID)+"/members",
+	p.Do(http.MethodPost, "/v1/spaces/"+spaceID+"/teams/"+spaceTeam(t, p, spaceID)+"/members",
 		map[string]string{"user_id": other.ID}).Want(http.StatusOK)
 }
 

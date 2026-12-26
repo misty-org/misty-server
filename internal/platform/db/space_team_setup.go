@@ -12,14 +12,14 @@ import (
 	"unicode/utf8"
 )
 
-type SpaceProjectColumn struct {
+type SpaceTeamColumn struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Kind     string `json:"kind"`
 	Position int    `json:"position"`
 }
 
-type SpaceProjectField struct {
+type SpaceTeamField struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
 	Kind          string   `json:"kind"`
@@ -30,22 +30,31 @@ type SpaceProjectField struct {
 	Position      int      `json:"position"`
 }
 
-type SpaceProjectSetup struct {
-	ProjectID       string               `json:"project_id"`
-	Icon            string               `json:"icon"`
-	IncludeSubtasks bool                 `json:"include_subtasks"`
-	Columns         []SpaceProjectColumn `json:"columns"`
-	Fields          []SpaceProjectField  `json:"fields"`
-	Templates       []SpaceTaskTemplate  `json:"templates"`
+type SpaceTeamSetup struct {
+	TeamID string `json:"team_id"`
+	Icon   string `json:"icon"`
+	Tone   int    `json:"tone"`
+	// Triage holds what people outside the team ask of it until someone in the team takes it.
+	Triage bool `json:"triage"`
+	// Estimates is empty for a team that doesn't size its tasks, and otherwise names the scale: points, linear or sizes.
+	Estimates string `json:"estimates"`
+	// CycleWeeks is how long the team's cycles are. Zero means it has none.
+	CycleWeeks      int                 `json:"cycle_weeks"`
+	CycleWeekday    int                 `json:"cycle_weekday"`
+	TimeZone        string              `json:"time_zone"`
+	IncludeSubtasks bool                `json:"include_subtasks"`
+	Columns         []SpaceTeamColumn   `json:"columns"`
+	Fields          []SpaceTeamField    `json:"fields"`
+	Templates       []SpaceTaskTemplate `json:"templates"`
 }
 
-type SpaceProjectColumnInput struct {
+type SpaceTeamColumnInput struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 }
 
-type SpaceProjectFieldInput struct {
+type SpaceTeamFieldInput struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
 	Kind          string   `json:"kind"`
@@ -55,23 +64,29 @@ type SpaceProjectFieldInput struct {
 	DefaultValue  string   `json:"default_value"`
 }
 
-type SpaceProjectSetupInput struct {
-	Icon            *string                    `json:"icon"`
-	IncludeSubtasks *bool                      `json:"include_subtasks"`
-	Columns         *[]SpaceProjectColumnInput `json:"columns"`
-	Fields          *[]SpaceProjectFieldInput  `json:"fields"`
-	Templates       *[]SpaceTaskTemplateInput  `json:"templates"`
+type SpaceTeamSetupInput struct {
+	Icon            *string                   `json:"icon"`
+	Tone            *int                      `json:"tone"`
+	Triage          *bool                     `json:"triage"`
+	Estimates       *string                   `json:"estimates"`
+	CycleWeeks      *int                      `json:"cycle_weeks"`
+	CycleWeekday    *int                      `json:"cycle_weekday"`
+	TimeZone        *string                   `json:"time_zone"`
+	IncludeSubtasks *bool                     `json:"include_subtasks"`
+	Columns         *[]SpaceTeamColumnInput   `json:"columns"`
+	Fields          *[]SpaceTeamFieldInput    `json:"fields"`
+	Templates       *[]SpaceTaskTemplateInput `json:"templates"`
 }
 
 var columnKinds = map[string]bool{"todo": true, "in_progress": true, "in_review": true, "done": true}
 var fieldKinds = map[string]bool{"text": true, "number": true, "date": true, "select": true, "multiselect": true, "checkbox": true}
 
-const maxProjectColumns = 20
-const maxProjectFields = 30
+const maxTeamColumns = 20
+const maxTeamFields = 30
 const maxFieldOptions = 100
 
-func defaultProjectColumns() []SpaceProjectColumn {
-	return []SpaceProjectColumn{
+func defaultTeamColumns() []SpaceTeamColumn {
+	return []SpaceTeamColumn{
 		{ID: "", Name: "Todo", Kind: "todo", Position: 0},
 		{ID: "", Name: "In progress", Kind: "in_progress", Position: 1},
 		{ID: "", Name: "In review", Kind: "in_review", Position: 2},
@@ -79,19 +94,21 @@ func defaultProjectColumns() []SpaceProjectColumn {
 	}
 }
 
-func projectSetupTx(ctx context.Context, tx *sql.Tx, projectID string) (SpaceProjectSetup, error) {
-	setup := SpaceProjectSetup{ProjectID: projectID, IncludeSubtasks: true,
-		Columns: []SpaceProjectColumn{}, Fields: []SpaceProjectField{}, Templates: []SpaceTaskTemplate{}}
-	err := tx.QueryRowContext(ctx, `SELECT icon,include_subtasks FROM space_project_setups WHERE project_id=$1`, projectID).Scan(&setup.Icon, &setup.IncludeSubtasks)
+func teamSetupTx(ctx context.Context, tx *sql.Tx, teamID string) (SpaceTeamSetup, error) {
+	setup := SpaceTeamSetup{TeamID: teamID, IncludeSubtasks: true,
+		Columns: []SpaceTeamColumn{}, Fields: []SpaceTeamField{}, Templates: []SpaceTaskTemplate{}}
+	setup.CycleWeekday = 1
+	err := tx.QueryRowContext(ctx, `SELECT icon,include_subtasks,tone,triage,estimates,cycle_weeks,cycle_weekday,time_zone FROM space_team_setups WHERE team_id=$1`, teamID).
+		Scan(&setup.Icon, &setup.IncludeSubtasks, &setup.Tone, &setup.Triage, &setup.Estimates, &setup.CycleWeeks, &setup.CycleWeekday, &setup.TimeZone)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return setup, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,kind,position FROM space_project_columns WHERE project_id=$1 ORDER BY position,id`, projectID)
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,kind,position FROM space_team_columns WHERE team_id=$1 ORDER BY position,id`, teamID)
 	if err != nil {
 		return setup, err
 	}
 	for rows.Next() {
-		var column SpaceProjectColumn
+		var column SpaceTeamColumn
 		if err := rows.Scan(&column.ID, &column.Name, &column.Kind, &column.Position); err != nil {
 			rows.Close()
 			return setup, err
@@ -102,15 +119,15 @@ func projectSetupTx(ctx context.Context, tx *sql.Tx, projectID string) (SpacePro
 		return setup, err
 	}
 	if len(setup.Columns) == 0 {
-		setup.Columns = defaultProjectColumns()
+		setup.Columns = defaultTeamColumns()
 	}
-	fields, err := tx.QueryContext(ctx, `SELECT id,name,kind,options,hidden_options,required,default_value,position FROM space_project_fields
-		WHERE project_id=$1 ORDER BY position,id`, projectID)
+	fields, err := tx.QueryContext(ctx, `SELECT id,name,kind,options,hidden_options,required,default_value,position FROM space_team_fields
+		WHERE team_id=$1 ORDER BY position,id`, teamID)
 	if err != nil {
 		return setup, err
 	}
 	for fields.Next() {
-		var field SpaceProjectField
+		var field SpaceTeamField
 		var options, hidden []byte
 		if err := fields.Scan(&field.ID, &field.Name, &field.Kind, &options, &hidden, &field.Required, &field.DefaultValue, &field.Position); err != nil {
 			fields.Close()
@@ -124,22 +141,21 @@ func projectSetupTx(ctx context.Context, tx *sql.Tx, projectID string) (SpacePro
 	if err := cmp.Or(fields.Err(), fields.Close()); err != nil {
 		return setup, err
 	}
-	setup.Templates, err = taskTemplatesTx(ctx, tx, projectID, setup.Fields)
+	setup.Templates, err = taskTemplatesTx(ctx, tx, teamID, setup.Fields)
 	return setup, err
 }
 
-func (db *Database) SpaceProjectSetups(ctx context.Context, userID, spaceID string) ([]SpaceProjectSetup, error) {
-	out := []SpaceProjectSetup{}
+func (db *Database) SpaceTeamSetups(ctx context.Context, userID, spaceID string) ([]SpaceTeamSetup, error) {
+	out := []SpaceTeamSetup{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
+		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
+			return err
+		}
+		hidden, err := hiddenTeamsTx(ctx, tx, userID, spaceID)
 		if err != nil {
 			return err
 		}
-		hidden, err := hiddenProjectsTx(ctx, tx, access, userID, spaceID)
-		if err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM space_projects WHERE space_id=$1 ORDER BY position,created_at`, spaceID)
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM space_teams WHERE space_id=$1 ORDER BY position,created_at`, spaceID)
 		if err != nil {
 			return err
 		}
@@ -159,7 +175,7 @@ func (db *Database) SpaceProjectSetups(ctx context.Context, userID, spaceID stri
 			if hidden[id] {
 				continue
 			}
-			setup, err := projectSetupTx(ctx, tx, id)
+			setup, err := teamSetupTx(ctx, tx, id)
 			if err != nil {
 				return err
 			}
@@ -201,7 +217,7 @@ func cleanOptions(raw []string) ([]string, error) {
 	return out, nil
 }
 
-func fieldValueValid(field SpaceProjectField, value string, allowHidden bool) bool {
+func fieldValueValid(field SpaceTeamField, value string, allowHidden bool) bool {
 	if value == "" {
 		return true
 	}
@@ -252,24 +268,24 @@ func contains(list []string, value string) bool {
 	return false
 }
 
-func (db *Database) UpdateSpaceProjectSetup(ctx context.Context, userID, spaceID, projectID string, input SpaceProjectSetupInput) (*SpaceProjectSetup, error) {
-	var out SpaceProjectSetup
+func (db *Database) UpdateSpaceTeamSetup(ctx context.Context, userID, spaceID, teamID string, input SpaceTeamSetupInput) (*SpaceTeamSetup, error) {
+	var out SpaceTeamSetup
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
 		var locked string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM space_projects WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, projectID).Scan(&locked)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM space_teams WHERE space_id=$1 AND id=$2 FOR UPDATE`, spaceID, teamID).Scan(&locked)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if err := requireProjectAdminTx(ctx, tx, projectID, userID); err != nil {
+		if err := requireTeamAdminTx(ctx, tx, teamID, userID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_project_setups(project_id,space_id) VALUES($1,$2) ON CONFLICT (project_id) DO NOTHING`, projectID, spaceID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_team_setups(team_id,space_id) VALUES($1,$2) ON CONFLICT (team_id) DO NOTHING`, teamID, spaceID); err != nil {
 			return err
 		}
 		if input.Icon != nil {
@@ -277,34 +293,37 @@ func (db *Database) UpdateSpaceProjectSetup(ctx context.Context, userID, spaceID
 			if utf8.RuneCountInString(icon) > 40 {
 				return ErrSpaceInvalid
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE space_project_setups SET icon=$2,updated_at=now() WHERE project_id=$1`, projectID, icon); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE space_team_setups SET icon=$2,updated_at=now() WHERE team_id=$1`, teamID, icon); err != nil {
 				return err
 			}
 		}
 		if input.IncludeSubtasks != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE space_project_setups SET include_subtasks=$2,updated_at=now() WHERE project_id=$1`, projectID, *input.IncludeSubtasks); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE space_team_setups SET include_subtasks=$2,updated_at=now() WHERE team_id=$1`, teamID, *input.IncludeSubtasks); err != nil {
 				return err
 			}
 		}
+		if err := applyTeamHabitsTx(ctx, tx, teamID, input); err != nil {
+			return err
+		}
 		if input.Columns != nil {
-			if err := replaceProjectColumnsTx(ctx, tx, spaceID, projectID, *input.Columns); err != nil {
+			if err := replaceTeamColumnsTx(ctx, tx, spaceID, teamID, *input.Columns); err != nil {
 				return err
 			}
 		}
 		if input.Fields != nil {
-			if err := replaceProjectFieldsTx(ctx, tx, spaceID, projectID, *input.Fields); err != nil {
+			if err := replaceTeamFieldsTx(ctx, tx, spaceID, teamID, *input.Fields); err != nil {
 				return err
 			}
 		}
 		if input.Templates != nil {
-			if err := replaceTaskTemplatesTx(ctx, tx, spaceID, projectID, *input.Templates); err != nil {
+			if err := replaceTaskTemplatesTx(ctx, tx, spaceID, teamID, *input.Templates); err != nil {
 				return err
 			}
 		}
-		if out, err = projectSetupTx(ctx, tx, projectID); err != nil {
+		if out, err = teamSetupTx(ctx, tx, teamID); err != nil {
 			return err
 		}
-		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "project.updated", projectID, map[string]any{"project_id": projectID, "setup": out})
+		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "team.updated", teamID, map[string]any{"team_id": teamID, "setup": out})
 		return err
 	})
 	if err != nil {

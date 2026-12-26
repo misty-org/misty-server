@@ -140,7 +140,7 @@ describe("access rules", () => {
     expect(missing.opens.items).toEqual([]);
     missing.close();
     const file = await s.world.file();
-    const options = { file, project: s.world.project, sealed: true } as unknown as RoomWireOptions;
+    const options = { file, team: s.world.team, sealed: true } as unknown as RoomWireOptions;
     const sealed = await s.open(ada, s.key("sealed-file"), { options });
     await closedWith(sealed, CLOSE_CODES.bad_open);
     expect(sealed.opens.items).toEqual([]);

@@ -66,7 +66,7 @@ var allPermissions = []string{
 	PermissionStorageViewOwn,
 	PermissionArtifactsWrite, PermissionArtifactsManage, PermissionTasksManage,
 	PermissionDirectStart,
-	PermissionProjectsCreate, PermissionChannelsManage, PermissionRolesManage,
+	PermissionTeamsCreate, PermissionChannelsManage, PermissionRolesManage,
 	PermissionMembersRemove, PermissionSpaceInvite, PermissionSpaceRename, PermissionSpaceLeave,
 	PermissionSpaceTransfer, PermissionSpaceDelete,
 }

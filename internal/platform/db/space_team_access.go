@@ -6,78 +6,63 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/lib/pq"
 )
 
-const projectMemberSQL = `EXISTS(SELECT 1 FROM project_members pm
-	JOIN space_members m ON m.space_id=pm.space_id AND m.user_id=pm.user_id
-	WHERE pm.project_id=%s AND pm.user_id=%s)`
-
-func hiddenProjectsTx(ctx context.Context, tx *sql.Tx, _ *memberAccess, userID, spaceID string) (map[string]bool, error) {
-	hidden := map[string]bool{}
-	rows, err := tx.QueryContext(ctx, `SELECT p.id FROM space_projects p WHERE p.space_id=$1 AND NOT `+
-		fmt.Sprintf(projectMemberSQL, "p.id", "$2"), spaceID, userID)
+func hiddenTeamsTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) (map[string]bool, error) {
+	ids, err := idsTx(ctx, tx, `SELECT team.id FROM space_teams team WHERE team.space_id=$1 AND NOT misty_sees_team(team.id,$2)`, spaceID, userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
+	hidden := map[string]bool{}
+	for _, id := range ids {
 		hidden[id] = true
 	}
-	return hidden, rows.Err()
+	return hidden, nil
 }
 
-func projectHiddenTx(ctx context.Context, tx *sql.Tx, _ *memberAccess, userID, projectID string) (bool, error) {
-	var member bool
-	err := tx.QueryRowContext(ctx, `SELECT `+fmt.Sprintf(projectMemberSQL, "$1", "$2"), projectID, userID).Scan(&member)
-	return !member, err
+// userSeesTeamTx holds for an open team of someone's Space, and for a private one they are in.
+func userSeesTeamTx(ctx context.Context, tx *sql.Tx, userID, teamID string) (bool, error) {
+	var sees bool
+	err := tx.QueryRowContext(ctx, `SELECT misty_sees_team($1,$2)`, teamID, userID).Scan(&sees)
+	return sees, err
 }
 
-func userSeesProjectTx(ctx context.Context, tx *sql.Tx, _ string, userID, projectID string) (bool, error) {
-	hidden, err := projectHiddenTx(ctx, tx, nil, userID, projectID)
-	return !hidden, err
-}
-
-func requireProjectVisibleTx(ctx context.Context, tx *sql.Tx, access *memberAccess, userID, projectID string) error {
-	hidden, err := projectHiddenTx(ctx, tx, access, userID, projectID)
+func requireTeamVisibleTx(ctx context.Context, tx *sql.Tx, userID, teamID string) error {
+	sees, err := userSeesTeamTx(ctx, tx, userID, teamID)
 	if err != nil {
 		return err
 	}
-	if hidden {
+	if !sees {
 		return ErrSpaceNotFound
 	}
 	return nil
 }
 
-func requireProjectContentMemberTx(ctx context.Context, tx *sql.Tx, userID, spaceID, kind, id string) error {
+func requireTeamContentMemberTx(ctx context.Context, tx *sql.Tx, userID, spaceID, kind, id string) error {
 	if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 		return err
 	}
 	var query string
 	switch kind {
 	case "task":
-		query = `SELECT project_id FROM space_tasks WHERE space_id=$1 AND id=$2`
+		query = `SELECT team_id FROM space_tasks WHERE space_id=$1 AND id=$2`
 	case "comment":
-		query = `SELECT t.project_id FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.space_id=$1 AND c.id=$2`
+		query = `SELECT t.team_id FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.space_id=$1 AND c.id=$2`
 	default:
 		return ErrSpaceInvalid
 	}
-	var projectID string
-	err := tx.QueryRowContext(ctx, query, spaceID, id).Scan(&projectID)
+	var teamID string
+	err := tx.QueryRowContext(ctx, query, spaceID, id).Scan(&teamID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrSpaceNotFound
 	}
 	if err != nil {
 		return err
 	}
-	return requireProjectVisibleTx(ctx, tx, nil, userID, projectID)
+	return requireTeamVisibleTx(ctx, tx, userID, teamID)
 }
 
 func (db *Database) RequireTaskContentVisible(ctx context.Context, userID, spaceID, kind, id string) error {
@@ -85,35 +70,37 @@ func (db *Database) RequireTaskContentVisible(ctx context.Context, userID, space
 		return nil
 	}
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
+		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
 			return err
+		}
+		if kind == "project" {
+			return requireProjectVisibleTx(ctx, tx, userID, spaceID, id)
 		}
 		var query string
 		switch kind {
-		case "project":
-			query = `SELECT id FROM space_projects WHERE space_id=$1 AND id=$2`
+		case "team":
+			query = `SELECT id FROM space_teams WHERE space_id=$1 AND id=$2`
 		case "task":
-			query = `SELECT project_id FROM space_tasks WHERE space_id=$1 AND id=$2`
+			query = `SELECT team_id FROM space_tasks WHERE space_id=$1 AND id=$2`
 		case "comment":
-			query = `SELECT t.project_id FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.space_id=$1 AND c.id=$2`
+			query = `SELECT t.team_id FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.space_id=$1 AND c.id=$2`
 		default:
 			return ErrSpaceInvalid
 		}
-		var projectID string
-		err = tx.QueryRowContext(ctx, query, spaceID, id).Scan(&projectID)
+		var teamID string
+		err := tx.QueryRowContext(ctx, query, spaceID, id).Scan(&teamID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		return requireProjectVisibleTx(ctx, tx, access, userID, projectID)
+		return requireTeamVisibleTx(ctx, tx, userID, teamID)
 	})
 }
 
-func unassignOutsidersTx(ctx context.Context, tx *sql.Tx, spaceID, projectID string, actorID string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT assignee_user_id FROM space_tasks WHERE project_id=$1 AND assignee_user_id IS NOT NULL`, projectID)
+func unassignOutsidersTx(ctx context.Context, tx *sql.Tx, spaceID, teamID string, actorID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT assignee_user_id FROM space_tasks WHERE team_id=$1 AND assignee_user_id IS NOT NULL`, teamID)
 	if err != nil {
 		return err
 	}
@@ -130,7 +117,7 @@ func unassignOutsidersTx(ctx context.Context, tx *sql.Tx, spaceID, projectID str
 		return err
 	}
 	for _, assignee := range assignees {
-		sees, err := userSeesProjectTx(ctx, tx, spaceID, assignee, projectID)
+		sees, err := userSeesTeamTx(ctx, tx, assignee, teamID)
 		if err != nil {
 			return err
 		}
@@ -138,7 +125,7 @@ func unassignOutsidersTx(ctx context.Context, tx *sql.Tx, spaceID, projectID str
 			continue
 		}
 		taskRows, err := tx.QueryContext(ctx, `UPDATE space_tasks SET assignee_user_id=NULL,revision=revision+1,updated_at=now()
-			WHERE project_id=$1 AND assignee_user_id=$2 RETURNING id`, projectID, assignee)
+			WHERE team_id=$1 AND assignee_user_id=$2 RETURNING id`, teamID, assignee)
 		if err != nil {
 			return err
 		}
@@ -180,47 +167,47 @@ func spaceTaskRowForEventTx(ctx context.Context, tx *sql.Tx, spaceID, taskID str
 	return out, nil
 }
 
-func taskEventProjectID(ctx context.Context, tx *sql.Tx, event SpaceEvent) (string, error) {
+func taskEventTeamID(ctx context.Context, tx *sql.Tx, event SpaceEvent) (string, error) {
 	var payload struct {
-		ProjectID string `json:"project_id"`
-		TaskID    string `json:"task_id"`
+		TeamID string `json:"team_id"`
+		TaskID string `json:"task_id"`
 	}
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return "", err
 	}
-	if payload.ProjectID != "" {
-		return payload.ProjectID, nil
+	if payload.TeamID != "" {
+		return payload.TeamID, nil
 	}
-	if strings.HasPrefix(event.EventType, "project.") {
+	if strings.HasPrefix(event.EventType, "team.") {
 		return event.EntityID, nil
 	}
 	if payload.TaskID == "" {
 		return "", nil
 	}
-	var projectID string
-	err := tx.QueryRowContext(ctx, `SELECT project_id FROM space_tasks WHERE id=$1`, payload.TaskID).Scan(&projectID)
+	var teamID string
+	err := tx.QueryRowContext(ctx, `SELECT team_id FROM space_tasks WHERE id=$1`, payload.TaskID).Scan(&teamID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "gone:" + payload.TaskID, nil
 	}
-	return projectID, err
+	return teamID, err
 }
 
 func taskEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, event SpaceEvent, cache map[string]bool) (bool, error) {
 	if strings.HasSuffix(event.EventType, ".removed") {
 		return true, nil
 	}
-	projectID, err := taskEventProjectID(ctx, tx, event)
+	teamID, err := taskEventTeamID(ctx, tx, event)
 	if err != nil {
 		return false, err
 	}
-	if projectID == "" {
+	if teamID == "" {
 		return true, nil
 	}
-	key := event.SpaceID + "\x00project\x00" + projectID
+	key := event.SpaceID + "\x00team\x00" + teamID
 	if visible, ok := cache[key]; ok {
 		return visible, nil
 	}
-	visible, err := userSeesProjectTx(ctx, tx, event.SpaceID, userID, projectID)
+	visible, err := userSeesTeamTx(ctx, tx, userID, teamID)
 	if err != nil {
 		return false, err
 	}
@@ -228,24 +215,24 @@ func taskEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, event Sp
 	return visible, nil
 }
 
-func taskProjectsTx(ctx context.Context, tx *sql.Tx, taskIDs []string) (map[string]string, error) {
-	projects := map[string]string{}
+func taskTeamsTx(ctx context.Context, tx *sql.Tx, taskIDs []string) (map[string]string, error) {
+	teams := map[string]string{}
 	if len(taskIDs) == 0 {
-		return projects, nil
+		return teams, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,project_id FROM space_tasks WHERE id=ANY($1)`, pq.Array(taskIDs))
+	rows, err := tx.QueryContext(ctx, `SELECT id,team_id FROM space_tasks WHERE id=ANY($1)`, pq.Array(taskIDs))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, projectID string
-		if err := rows.Scan(&id, &projectID); err != nil {
+		var id, teamID string
+		if err := rows.Scan(&id, &teamID); err != nil {
 			return nil, err
 		}
-		projects[id] = projectID
+		teams[id] = teamID
 	}
-	return projects, rows.Err()
+	return teams, rows.Err()
 }
 
 func visibleRelationsTx(ctx context.Context, tx *sql.Tx, relations []SpaceTaskRelation, hidden map[string]bool) ([]SpaceTaskRelation, error) {
@@ -253,13 +240,13 @@ func visibleRelationsTx(ctx context.Context, tx *sql.Tx, relations []SpaceTaskRe
 	for _, relation := range relations {
 		ids = append(ids, relation.Task.ID)
 	}
-	projects, err := taskProjectsTx(ctx, tx, ids)
+	teams, err := taskTeamsTx(ctx, tx, ids)
 	if err != nil {
 		return nil, err
 	}
 	kept := []SpaceTaskRelation{}
 	for _, relation := range relations {
-		if !hidden[projects[relation.Task.ID]] {
+		if !hidden[teams[relation.Task.ID]] {
 			kept = append(kept, relation)
 		}
 	}

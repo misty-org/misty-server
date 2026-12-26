@@ -244,21 +244,21 @@ func TestNormalizeRolesAndOverwrites(t *testing.T) {
 	}
 }
 
-func TestOnlyTheOwnerAndAdministratorsMakeProjectsUntilARoleIsGranted(t *testing.T) {
+func TestOnlyTheOwnerAndAdministratorsMakeTeamsUntilARoleIsGranted(t *testing.T) {
 	everyone := BasePermissions([]Role{{ID: "everyone", IsDefault: true, Permissions: DefaultEveryonePermissions()}})
-	if everyone.Has(PermissionProjectsCreate) {
-		t.Fatal("everyone may make Projects without the owner granting it")
+	if everyone.Has(PermissionTeamsCreate) {
+		t.Fatal("everyone may make Teams without the owner granting it")
 	}
-	if !OwnerPermissions().Has(PermissionProjectsCreate) {
-		t.Fatal("the owner may not make Projects")
+	if !OwnerPermissions().Has(PermissionTeamsCreate) {
+		t.Fatal("the owner may not make Teams")
 	}
-	if !BasePermissions([]Role{{ID: "admin", Permissions: []string{PermissionAdministrator}}}).Has(PermissionProjectsCreate) {
-		t.Fatal("an administrator may not make Projects")
+	if !BasePermissions([]Role{{ID: "admin", Permissions: []string{PermissionAdministrator}}}).Has(PermissionTeamsCreate) {
+		t.Fatal("an administrator may not make Teams")
 	}
-	if !IsAssignablePermission(PermissionProjectsCreate) {
-		t.Fatal("the owner can't grant making Projects to a role")
+	if !IsAssignablePermission(PermissionTeamsCreate) {
+		t.Fatal("the owner can't grant making Teams to a role")
 	}
-	if !BasePermissions([]Role{{ID: "makers", Permissions: []string{PermissionProjectsCreate}}}).Has(PermissionProjectsCreate) {
-		t.Fatal("a role granted making Projects doesn't carry it")
+	if !BasePermissions([]Role{{ID: "makers", Permissions: []string{PermissionTeamsCreate}}}).Has(PermissionTeamsCreate) {
+		t.Fatal("a role granted making Teams doesn't carry it")
 	}
 }

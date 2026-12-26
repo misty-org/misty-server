@@ -34,13 +34,13 @@ type SpaceTaskTemplateInput struct {
 
 const maxTaskTemplates = 30
 
-func taskTemplatesTx(ctx context.Context, tx *sql.Tx, projectID string, fields []SpaceProjectField) ([]SpaceTaskTemplate, error) {
+func taskTemplatesTx(ctx context.Context, tx *sql.Tx, teamID string, fields []SpaceTeamField) ([]SpaceTaskTemplate, error) {
 	out := []SpaceTaskTemplate{}
 	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.name,t.title,t.description,t.priority,
 		COALESCE((SELECT jsonb_agg(l.id ORDER BY l.position,l.id) FROM space_task_labels l
 			WHERE l.space_id=t.space_id AND t.label_ids ? l.id),'[]'::jsonb),
 		t.field_values,t.position
-		FROM space_task_templates t WHERE t.project_id=$1 ORDER BY t.position,t.id`, projectID)
+		FROM space_task_templates t WHERE t.team_id=$1 ORDER BY t.position,t.id`, teamID)
 	if err != nil {
 		return out, err
 	}
@@ -71,15 +71,15 @@ func taskTemplatesTx(ctx context.Context, tx *sql.Tx, projectID string, fields [
 	return out, rows.Err()
 }
 
-func replaceTaskTemplatesTx(ctx context.Context, tx *sql.Tx, spaceID, projectID string, templates []SpaceTaskTemplateInput) error {
+func replaceTaskTemplatesTx(ctx context.Context, tx *sql.Tx, spaceID, teamID string, templates []SpaceTaskTemplateInput) error {
 	if len(templates) > maxTaskTemplates {
 		return ErrSpaceInvalid
 	}
-	setup, err := projectSetupTx(ctx, tx, projectID)
+	setup, err := teamSetupTx(ctx, tx, teamID)
 	if err != nil {
 		return err
 	}
-	fields := map[string]SpaceProjectField{}
+	fields := map[string]SpaceTeamField{}
 	for _, field := range setup.Fields {
 		fields[field.ID] = field
 	}
@@ -97,7 +97,7 @@ func replaceTaskTemplatesTx(ctx context.Context, tx *sql.Tx, spaceID, projectID 
 		}
 		keep = append(keep, template.ID)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM space_task_templates WHERE project_id=$1 AND NOT (id=ANY($2))`, projectID, pq.Array(keep)); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM space_task_templates WHERE team_id=$1 AND NOT (id=ANY($2))`, teamID, pq.Array(keep)); err != nil {
 		return err
 	}
 	for position, input := range templates {
@@ -139,15 +139,15 @@ func replaceTaskTemplatesTx(ctx context.Context, tx *sql.Tx, spaceID, projectID 
 		rawLabels, _ := json.Marshal(labels)
 		rawValues, _ := json.Marshal(values)
 		if input.ID == "" {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_templates(id,space_id,project_id,name,title,description,priority,label_ids,field_values,position)
-				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, "space_task_template_"+uuid.NewString(), spaceID, projectID, name, title, description,
+			if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_templates(id,space_id,team_id,name,title,description,priority,label_ids,field_values,position)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, "space_task_template_"+uuid.NewString(), spaceID, teamID, name, title, description,
 				priority, rawLabels, rawValues, position); err != nil {
 				return err
 			}
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_task_templates SET name=$3,title=$4,description=$5,priority=$6,label_ids=$7,field_values=$8,
-			position=$9,updated_at=now() WHERE project_id=$1 AND id=$2`, projectID, input.ID, name, title, description, priority,
+			position=$9,updated_at=now() WHERE team_id=$1 AND id=$2`, teamID, input.ID, name, title, description, priority,
 			rawLabels, rawValues, position); err != nil {
 			return err
 		}

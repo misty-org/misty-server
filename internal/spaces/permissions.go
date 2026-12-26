@@ -10,7 +10,7 @@ const (
 	PermissionArtifactsWrite   = "artifacts.write"
 	PermissionArtifactsManage  = "artifacts.manage"
 	PermissionTasksManage      = "tasks.manage"
-	PermissionProjectsCreate   = "projects.create"
+	PermissionTeamsCreate      = "teams.create"
 	PermissionSpaceInvite      = "space.invite"
 	PermissionSpaceRename      = "space.rename"
 	PermissionSpaceTransfer    = "space.transfer"

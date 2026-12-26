@@ -15,7 +15,7 @@ const (
 	PermissionArtifactsWrite  = spaces.PermissionArtifactsWrite
 	PermissionArtifactsManage = spaces.PermissionArtifactsManage
 	PermissionTasksManage     = spaces.PermissionTasksManage
-	PermissionProjectsCreate  = spaces.PermissionProjectsCreate
+	PermissionTeamsCreate     = spaces.PermissionTeamsCreate
 )
 
 const (

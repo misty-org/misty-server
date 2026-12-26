@@ -68,8 +68,14 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 			return false, nil
 		}
 		return taskEventVisibleTx(ctx, tx, userID, event, permissionCache)
-	case strings.HasPrefix(event.EventType, "task."), strings.HasPrefix(event.EventType, "task_comment."), strings.HasPrefix(event.EventType, "project."):
+	case strings.HasPrefix(event.EventType, "task."), strings.HasPrefix(event.EventType, "task_comment."), strings.HasPrefix(event.EventType, "team."),
+		strings.HasPrefix(event.EventType, "team_cycle."):
 		return taskEventVisibleTx(ctx, tx, userID, event, permissionCache)
+	case strings.HasPrefix(event.EventType, "task_inbox."), strings.HasPrefix(event.EventType, "task_favorites."),
+		strings.HasPrefix(event.EventType, "task_subscription."):
+		return personalTaskEvent(event, userID)
+	case strings.HasPrefix(event.EventType, "project."), strings.HasPrefix(event.EventType, "task_view."), strings.HasPrefix(event.EventType, "task_resource."):
+		return taskPlaceEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case strings.HasPrefix(event.EventType, "artifact."):
 		return true, nil
 	case spaceWideEvent(event.EventType):
@@ -123,7 +129,7 @@ func humanConversationParticipantTx(ctx context.Context, tx *sql.Tx, userID, spa
 	return visible, err
 }
 
-var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "project.", "task.", "task_comment.", "task_label."}
+var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "team.", "task.", "task_comment.", "task_label."}
 
 func spaceWideEvent(eventType string) bool {
 	for _, family := range spaceWideEventFamilies {
@@ -132,4 +138,51 @@ func spaceWideEvent(eventType string) bool {
 		}
 	}
 	return false
+}
+
+// personalTaskEvent holds for news that only one person hears, which names them.
+func personalTaskEvent(event SpaceEvent, userID string) (bool, error) {
+	var payload struct {
+		UserID string `json:"user_id"`
+	}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return false, err
+	}
+	return payload.UserID != "" && payload.UserID == userID, nil
+}
+
+// taskPlaceEventVisibleTx holds for a project, view or link that someone may see. Anyone may hear that one is gone,
+// since the event says nothing but its ID.
+func taskPlaceEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, event SpaceEvent, cache map[string]bool) (bool, error) {
+	var payload struct {
+		TeamID      string `json:"team_id"`
+		ProjectID   string `json:"project_id"`
+		OwnerUserID string `json:"owner_user_id"`
+		Shared      *bool  `json:"shared"`
+	}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return false, err
+	}
+	if payload.Shared != nil && !*payload.Shared && payload.OwnerUserID != userID {
+		return false, nil
+	}
+	if strings.HasSuffix(event.EventType, ".removed") {
+		return true, nil
+	}
+	if payload.TeamID != "" {
+		return taskEventVisibleTx(ctx, tx, userID, event, cache)
+	}
+	if payload.ProjectID == "" {
+		return true, nil
+	}
+	key := event.SpaceID + "\x00project\x00" + payload.ProjectID
+	if visible, ok := cache[key]; ok {
+		return visible, nil
+	}
+	var visible bool
+	if err := tx.QueryRowContext(ctx, `SELECT misty_sees_project($1,$2)`, payload.ProjectID, userID).Scan(&visible); err != nil {
+		return false, err
+	}
+	cache[key] = visible
+	return visible, nil
 }

@@ -63,8 +63,8 @@ type SpaceTaskAttachInput struct {
 }
 
 type SpaceTaskMoveInput struct {
-	ProjectID string `json:"project_id"`
-	Status    string `json:"status"`
+	TeamID string `json:"team_id"`
+	Status string `json:"status"`
 }
 
 type SpaceTaskDuplicateInput struct {
@@ -75,7 +75,7 @@ const maxTaskRelations = 200
 const maxTaskLinks = 100
 const maxTaskAttachments = 100
 
-const taskSummaryColumns = `t.id,p.key,t.number,t.title,t.status,t.priority,COALESCE(t.assignee_user_id,'')`
+const taskSummaryColumns = `t.id,team.key,t.number,t.title,t.status,t.priority,COALESCE(t.assignee_user_id,'')`
 
 func scanTaskSummary(row interface{ Scan(...any) error }, out *SpaceTaskSummary, extra ...any) error {
 	var number int64
@@ -90,7 +90,7 @@ func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, 
 	rows, err := tx.QueryContext(ctx, `SELECT `+taskSummaryColumns+`,r.id,r.kind,CASE WHEN r.source_task_id=$2 THEN 'out' ELSE 'in' END,r.created_at
 		FROM space_task_relations r
 		JOIN space_tasks t ON t.id=CASE WHEN r.source_task_id=$2 THEN r.target_task_id ELSE r.source_task_id END
-		JOIN space_projects p ON p.id=t.project_id
+		JOIN space_teams team ON team.id=t.team_id
 		WHERE r.space_id=$1 AND (r.source_task_id=$2 OR r.target_task_id=$2) ORDER BY r.created_at,r.id LIMIT $3`, spaceID, taskID, maxTaskRelations)
 	if err != nil {
 		return err
@@ -142,7 +142,7 @@ func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, 
 	ancestors, err := tx.QueryContext(ctx, `WITH RECURSIVE up(id,depth) AS (
 			SELECT parent_task_id,1 FROM space_tasks WHERE id=$1 AND parent_task_id IS NOT NULL
 			UNION ALL SELECT s.parent_task_id,u.depth+1 FROM space_tasks s JOIN up u ON s.id=u.id WHERE s.parent_task_id IS NOT NULL AND u.depth<64)
-		SELECT `+taskSummaryColumns+` FROM up JOIN space_tasks t ON t.id=up.id JOIN space_projects p ON p.id=t.project_id ORDER BY up.depth DESC`, taskID)
+		SELECT `+taskSummaryColumns+` FROM up JOIN space_tasks t ON t.id=up.id JOIN space_teams team ON team.id=t.team_id ORDER BY up.depth DESC`, taskID)
 	if err != nil {
 		return err
 	}
@@ -161,7 +161,7 @@ func (db *Database) touchSpaceTask(ctx context.Context, userID, spaceID, taskID 
 	change func(tx *sql.Tx, access *memberAccess, actorID string, creator string) error) (*SpaceTask, error) {
 	var out *SpaceTask
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+		if err := requireTeamContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
 			return err
 		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
@@ -197,7 +197,7 @@ func (db *Database) touchSpaceTask(ctx context.Context, userID, spaceID, taskID 
 func taskKeyTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string) (string, error) {
 	var key string
 	var number int64
-	err := tx.QueryRowContext(ctx, `SELECT p.key,t.number FROM space_tasks t JOIN space_projects p ON p.id=t.project_id
+	err := tx.QueryRowContext(ctx, `SELECT team.key,t.number FROM space_tasks t JOIN space_teams team ON team.id=t.team_id
 		WHERE t.space_id=$1 AND t.id=$2`, spaceID, taskID).Scan(&key, &number)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrSpaceInvalid
@@ -209,9 +209,11 @@ func (db *Database) AddSpaceTaskRelation(ctx context.Context, userID, spaceID, t
 	kind := input.Kind
 	source, target := taskID, strings.TrimSpace(input.TaskID)
 	switch kind {
-	case "blocks", "related":
+	case "blocks", "related", "duplicate":
 	case "blocked_by":
 		kind, source, target = "blocks", target, taskID
+	case "duplicated_by":
+		kind, source, target = "duplicate", target, taskID
 	default:
 		return nil, ErrSpaceInvalid
 	}
@@ -223,14 +225,14 @@ func (db *Database) AddSpaceTaskRelation(ctx context.Context, userID, spaceID, t
 		other = source
 	}
 	return db.touchSpaceTask(ctx, userID, spaceID, taskID, func(tx *sql.Tx, access *memberAccess, actorID string, _ string) error {
-		otherProjects, err := taskProjectsTx(ctx, tx, []string{other})
+		otherTeams, err := taskTeamsTx(ctx, tx, []string{other})
 		if err != nil {
 			return err
 		}
-		if otherProjects[other] == "" {
+		if otherTeams[other] == "" {
 			return ErrSpaceNotFound
 		}
-		if err := requireProjectVisibleTx(ctx, tx, access, userID, otherProjects[other]); err != nil {
+		if err := requireTeamVisibleTx(ctx, tx, userID, otherTeams[other]); err != nil {
 			return err
 		}
 		key, err := taskKeyTx(ctx, tx, spaceID, other)
@@ -253,8 +255,29 @@ func (db *Database) AddSpaceTaskRelation(ctx context.Context, userID, spaceID, t
 		if err != nil {
 			return err
 		}
+		if kind == "duplicate" {
+			if err := closeDuplicateTx(ctx, tx, access, spaceID, source, taskID, actorID); err != nil {
+				return err
+			}
+		}
 		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, "relation", map[string]any{"kind": input.Kind, "task": key, "added": true})
 	})
+}
+
+// closeDuplicateTx cancels a task that says what another one already does. The task being changed is told of by its caller.
+func closeDuplicateTx(ctx context.Context, tx *sql.Tx, access *memberAccess, spaceID, duplicateID, taskID, actorID string) error {
+	canceled := "canceled"
+	if err := applySpaceTaskInputTx(ctx, tx, spaceID, duplicateID, actorID, SpaceTaskInput{Status: &canceled}, true); err != nil || duplicateID == taskID {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE space_tasks SET revision=revision+1,updated_at=now() WHERE id=$1`, duplicateID); err != nil {
+		return err
+	}
+	closed, err := spaceTaskTx(ctx, tx, access, actorID, spaceID, duplicateID)
+	if err != nil {
+		return err
+	}
+	return recordTaskEventTx(ctx, tx, spaceID, actorID, "task.updated", closed)
 }
 
 func (db *Database) RemoveSpaceTaskRelation(ctx context.Context, userID, spaceID, taskID, relationID string) (*SpaceTask, error) {
@@ -271,8 +294,11 @@ func (db *Database) RemoveSpaceTaskRelation(ctx context.Context, userID, spaceID
 		other, shown := target, kind
 		if target == taskID {
 			other = source
-			if kind == "blocks" {
+			switch kind {
+			case "blocks":
 				shown = "blocked_by"
+			case "duplicate":
+				shown = "duplicated_by"
 			}
 		}
 		key, err := taskKeyTx(ctx, tx, spaceID, other)

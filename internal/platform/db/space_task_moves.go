@@ -31,38 +31,38 @@ func taskFamilyTx(ctx context.Context, tx *sql.Tx, taskID string) ([]string, err
 }
 
 func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID string, input SpaceTaskMoveInput) (*SpaceTask, error) {
-	target := strings.TrimSpace(input.ProjectID)
+	target := strings.TrimSpace(input.TeamID)
 	if target == "" || (input.Status != "" && !taskStatuses[input.Status]) {
 		return nil, ErrSpaceInvalid
 	}
 	var out *SpaceTask
 	moved := []*SpaceTask{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+		if err := requireTeamContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
 			return err
 		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err
 		}
-		var fromProject, fromKey, status, parent string
+		var fromTeam, fromKey, status, parent string
 		var number int64
-		err = tx.QueryRowContext(ctx, `SELECT t.project_id,p.key,t.number,t.status,COALESCE(t.parent_task_id,'') FROM space_tasks t
-			JOIN space_projects p ON p.id=t.project_id WHERE t.space_id=$1 AND t.id=$2 FOR UPDATE OF t`, spaceID, taskID).Scan(&fromProject, &fromKey, &number, &status, &parent)
+		err = tx.QueryRowContext(ctx, `SELECT t.team_id,team.key,t.number,t.status,COALESCE(t.parent_task_id,'') FROM space_tasks t
+			JOIN space_teams team ON team.id=t.team_id WHERE t.space_id=$1 AND t.id=$2 FOR UPDATE OF t`, spaceID, taskID).Scan(&fromTeam, &fromKey, &number, &status, &parent)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if target == fromProject {
+		if target == fromTeam {
 			return ErrSpaceInvalid
 		}
-		if err := requireProjectVisibleTx(ctx, tx, access, userID, target); err != nil {
+		if err := requireTeamVisibleTx(ctx, tx, userID, target); err != nil {
 			return err
 		}
 		var toName string
-		if err := tx.QueryRowContext(ctx, `SELECT name FROM space_projects WHERE space_id=$1 AND id=$2 AND archived_at IS NULL FOR UPDATE`, spaceID, target).Scan(&toName); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT name FROM space_teams WHERE space_id=$1 AND id=$2 AND archived_at IS NULL FOR UPDATE`, spaceID, target).Scan(&toName); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrSpaceNotFound
 			}
@@ -77,7 +77,7 @@ func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID s
 		}
 		for i, id := range family {
 			var next int64
-			if err := tx.QueryRowContext(ctx, `UPDATE space_projects SET next_number=next_number+1 WHERE id=$1 RETURNING next_number-1`, target).Scan(&next); err != nil {
+			if err := tx.QueryRowContext(ctx, `UPDATE space_teams SET next_number=next_number+1 WHERE id=$1 RETURNING next_number-1`, target).Scan(&next); err != nil {
 				return err
 			}
 			var itemStatus string
@@ -88,18 +88,24 @@ func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID s
 			if i == 0 {
 				itemStatus = status
 			}
+			if itemStatus, err = landingStatusTx(ctx, tx, target, userID, itemStatus); err != nil {
+				return err
+			}
 			rank, err := taskRankLastTx(ctx, tx, target, itemStatus)
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE space_tasks SET project_id=$2,number=$3,status=$4,rank=$5,
+			if _, err := tx.ExecContext(ctx, `UPDATE space_tasks SET team_id=$2,number=$3,status=$4,rank=$5,
 				parent_task_id=CASE WHEN id=$6 THEN NULL ELSE parent_task_id END,
-				column_id=(SELECT c.id FROM space_project_columns c WHERE c.project_id=$2 AND c.kind=$4 ORDER BY c.position,c.id LIMIT 1),
+				column_id=(SELECT c.id FROM space_team_columns c WHERE c.team_id=$2 AND c.kind=$4 ORDER BY c.position,c.id LIMIT 1),
+				cycle_id=NULL,
+				project_id=CASE WHEN EXISTS(SELECT 1 FROM space_project_teams w WHERE w.project_id=space_tasks.project_id AND w.team_id=$2) THEN project_id END,
+				milestone_id=CASE WHEN EXISTS(SELECT 1 FROM space_project_teams w WHERE w.project_id=space_tasks.project_id AND w.team_id=$2) THEN milestone_id END,
 				completed_at=CASE WHEN $7 THEN COALESCE(completed_at,now()) END,revision=revision+1,updated_at=now() WHERE id=$1`,
 				id, target, next, itemStatus, rank, taskID, taskClosed(itemStatus)); err != nil {
 				return err
 			}
-			if err := recordTaskActivityTx(ctx, tx, spaceID, id, userID, "moved", map[string]any{"from": fromKey + "-" + strconv.FormatInt(itemNumber, 10), "to_project": toName}); err != nil {
+			if err := recordTaskActivityTx(ctx, tx, spaceID, id, userID, "moved", map[string]any{"from": fromKey + "-" + strconv.FormatInt(itemNumber, 10), "to_team": toName}); err != nil {
 				return err
 			}
 		}
@@ -113,7 +119,7 @@ func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID s
 			return err
 		}
 		for _, id := range family {
-			if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "task.removed", id, map[string]any{"task_id": id, "project_id": fromProject}); err != nil {
+			if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "task.removed", id, map[string]any{"task_id": id, "team_id": fromTeam}); err != nil {
 				return err
 			}
 		}
@@ -139,7 +145,7 @@ func (db *Database) MoveSpaceTask(ctx context.Context, userID, spaceID, taskID s
 func (db *Database) DuplicateSpaceTask(ctx context.Context, userID, spaceID, taskID string, input SpaceTaskDuplicateInput) (*SpaceTask, error) {
 	var out *SpaceTask
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+		if err := requireTeamContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
 			return err
 		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
@@ -164,18 +170,18 @@ func (db *Database) DuplicateSpaceTask(ctx context.Context, userID, spaceID, tas
 			return err
 		}
 		var number int64
-		if err := tx.QueryRowContext(ctx, `UPDATE space_projects SET next_number=next_number+1 WHERE id=$1 RETURNING next_number-1`, source.ProjectID).Scan(&number); err != nil {
+		if err := tx.QueryRowContext(ctx, `UPDATE space_teams SET next_number=next_number+1 WHERE id=$1 RETURNING next_number-1`, source.TeamID).Scan(&number); err != nil {
 			return err
 		}
-		rank, err := taskRankAfterTx(ctx, tx, source.ProjectID, source.Status, source.ID, "")
+		rank, err := taskRankAfterTx(ctx, tx, source.TeamID, source.Status, source.ID, "")
 		if err != nil {
 			return err
 		}
 		id := "space_task_" + uuid.NewString()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_tasks(id,space_id,project_id,number,title,description,status,priority,rank,
-				assignee_user_id,start_on,due_on,parent_task_id,created_by_user_id,completed_at,column_id)
-			SELECT $1,space_id,project_id,$2,$3,description,status,priority,$4,assignee_user_id,start_on,due_on,parent_task_id,$5,
-				CASE WHEN status IN ('done','canceled') THEN now() END,column_id FROM space_tasks WHERE id=$6`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_tasks(id,space_id,team_id,number,title,description,status,priority,rank,
+				assignee_user_id,start_on,due_on,parent_task_id,created_by_user_id,completed_at,column_id,project_id,milestone_id,cycle_id,estimate)
+			SELECT $1,space_id,team_id,$2,$3,description,status,priority,$4,assignee_user_id,start_on,due_on,parent_task_id,$5,
+				CASE WHEN status IN ('done','canceled') THEN now() END,column_id,project_id,milestone_id,cycle_id,estimate FROM space_tasks WHERE id=$6`,
 			id, number, title, rank, userID, taskID); err != nil {
 			return err
 		}
@@ -185,7 +191,10 @@ func (db *Database) DuplicateSpaceTask(ctx context.Context, userID, spaceID, tas
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_field_values(space_id,task_id,field_id,value) SELECT space_id,$1,field_id,value FROM space_task_field_values WHERE task_id=$2`, id, taskID); err != nil {
 			return err
 		}
-		if err := fillRequiredFieldsTx(ctx, tx, source.ProjectID, []string{id}); err != nil {
+		if err := subscribeTx(ctx, tx, spaceID, id, userID, source.AssigneeUserID); err != nil {
+			return err
+		}
+		if err := fillRequiredFieldsTx(ctx, tx, source.TeamID, []string{id}); err != nil {
 			return err
 		}
 		if err := recordTaskActivityTx(ctx, tx, spaceID, id, userID, "created", map[string]any{"copied_from": source.Key}); err != nil {

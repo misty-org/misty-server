@@ -14,7 +14,7 @@ import (
 type SpaceTask struct {
 	ID              string            `json:"id"`
 	SpaceID         string            `json:"space_id"`
-	ProjectID       string            `json:"project_id"`
+	TeamID          string            `json:"team_id"`
 	Number          int64             `json:"number"`
 	Key             string            `json:"key"`
 	Title           string            `json:"title"`
@@ -29,6 +29,10 @@ type SpaceTask struct {
 	StartOn         string            `json:"start_on,omitempty"`
 	DueOn           string            `json:"due_on,omitempty"`
 	ParentTaskID    string            `json:"parent_task_id,omitempty"`
+	ProjectID       string            `json:"project_id,omitempty"`
+	MilestoneID     string            `json:"milestone_id,omitempty"`
+	CycleID         string            `json:"cycle_id,omitempty"`
+	Estimate        *int              `json:"estimate,omitempty"`
 	CreatedByUserID string            `json:"created_by_user_id,omitempty"`
 	LabelIDs        []string          `json:"label_ids"`
 	SubtaskCount    int               `json:"subtask_count"`
@@ -50,10 +54,13 @@ type SpaceTaskDetail struct {
 	Links       []SpaceTaskLink       `json:"links"`
 	Attachments []SpaceTaskAttachment `json:"attachments"`
 	Ancestors   []SpaceTaskSummary    `json:"ancestors"`
+	Subscribers []string              `json:"subscriber_ids"`
 }
 
 type SpaceTaskQuery struct {
+	TeamID    string
 	ProjectID string
+	CycleID   string
 	Closed    bool
 	Archived  bool
 	Before    string
@@ -65,28 +72,34 @@ type SpaceTaskPage struct {
 	Next  string      `json:"next,omitempty"`
 }
 
-var taskStatuses = map[string]bool{"backlog": true, "todo": true, "in_progress": true, "in_review": true, "done": true, "canceled": true}
+var taskStatuses = map[string]bool{"triage": true, "backlog": true, "todo": true, "in_progress": true, "in_review": true, "done": true, "canceled": true}
 var taskPriorities = map[string]bool{"none": true, "low": true, "medium": true, "high": true, "urgent": true}
 
 func taskClosed(status string) bool { return status == "done" || status == "canceled" }
 
-const spaceTaskColumns = `t.id,t.space_id,t.project_id,t.number,p.key,t.title,t.description,t.status,t.priority,t.rank,
+const spaceTaskColumns = `t.id,t.space_id,t.team_id,t.number,team.key,t.title,t.description,t.status,t.priority,t.rank,
 	COALESCE(t.assignee_user_id,''),COALESCE(to_char(t.start_on,'YYYY-MM-DD'),''),COALESCE(to_char(t.due_on,'YYYY-MM-DD'),''),
 	COALESCE(t.parent_task_id,''),COALESCE(t.created_by_user_id,''),
 	COALESCE((SELECT array_agg(l.label_id ORDER BY l.label_id) FROM space_task_label_links l WHERE l.task_id=t.id),'{}'),
 	(SELECT count(*) FROM space_tasks s WHERE s.parent_task_id=t.id AND s.archived_at IS NULL AND s.status<>'canceled'),
 	(SELECT count(*) FROM space_tasks s WHERE s.parent_task_id=t.id AND s.archived_at IS NULL AND s.status='done'),
 	t.revision,t.completed_at,t.archived_at,t.created_at,t.updated_at,COALESCE(t.column_id,''),t.recurrence,
-	COALESCE((SELECT json_object_agg(v.field_id,v.value) FROM space_task_field_values v WHERE v.task_id=t.id),'{}')`
+	COALESCE((SELECT json_object_agg(v.field_id,v.value) FROM space_task_field_values v WHERE v.task_id=t.id),'{}'),
+	COALESCE(t.project_id,''),COALESCE(t.milestone_id,''),COALESCE(t.cycle_id,''),t.estimate`
 
-const spaceTaskJoins = ` FROM space_tasks t JOIN space_projects p ON p.id=t.project_id`
+// taskPlaceSQL narrows tasks to a team, a project and a cycle, each of which may be empty.
+const taskPlaceSQL = `t.space_id=$1 AND ($2='' OR t.team_id=$2) AND ($3='' OR t.project_id=$3) AND ($4='' OR t.cycle_id=$4)
+	AND NOT (t.team_id=ANY($5)) AND team.archived_at IS NULL`
+
+const spaceTaskJoins = ` FROM space_tasks t JOIN space_teams team ON team.id=t.team_id`
 
 func scanSpaceTask(row interface{ Scan(...any) error }, out *SpaceTask) error {
 	var recurrence, fields []byte
-	if err := row.Scan(&out.ID, &out.SpaceID, &out.ProjectID, &out.Number, &out.Key, &out.Title, &out.Description, &out.Status,
+	if err := row.Scan(&out.ID, &out.SpaceID, &out.TeamID, &out.Number, &out.Key, &out.Title, &out.Description, &out.Status,
 		&out.Priority, &out.Rank, &out.AssigneeUserID, &out.StartOn, &out.DueOn, &out.ParentTaskID,
 		&out.CreatedByUserID, pq.Array(&out.LabelIDs), &out.SubtaskCount, &out.SubtasksDone,
-		&out.Revision, &out.CompletedAt, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt, &out.ColumnID, &recurrence, &fields); err != nil {
+		&out.Revision, &out.CompletedAt, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt, &out.ColumnID, &recurrence, &fields,
+		&out.ProjectID, &out.MilestoneID, &out.CycleID, &out.Estimate); err != nil {
 		return err
 	}
 	if len(recurrence) > 0 && string(recurrence) != "null" {
@@ -140,23 +153,21 @@ func (db *Database) SpaceTasks(ctx context.Context, userID, spaceID string, quer
 		if err != nil {
 			return err
 		}
-		hidden, err := hiddenProjectsTx(ctx, tx, access, userID, spaceID)
+		hidden, err := hiddenTeamsTx(ctx, tx, userID, spaceID)
 		if err != nil {
 			return err
 		}
-		if hidden[query.ProjectID] {
+		if hidden[query.TeamID] {
 			return ErrSpaceNotFound
 		}
+		place := []any{spaceID, query.TeamID, query.ProjectID, query.CycleID, pq.Array(hiddenList(hidden))}
 		var rows *sql.Rows
 		if query.Archived {
-			rows, err = tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+`
-				WHERE t.space_id=$1 AND ($2='' OR t.project_id=$2) AND t.archived_at IS NOT NULL AND p.archived_at IS NULL AND NOT (t.project_id=ANY($4))
-				ORDER BY t.archived_at DESC,t.id LIMIT $3`, spaceID, query.ProjectID, maxOpenSpaceTasks, pq.Array(hiddenList(hidden)))
+			rows, err = tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+` WHERE `+taskPlaceSQL+`
+				AND t.archived_at IS NOT NULL ORDER BY t.archived_at DESC,t.id LIMIT $6`, append(place, maxOpenSpaceTasks)...)
 		} else if !query.Closed {
-			rows, err = tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+`
-				WHERE t.space_id=$1 AND ($2='' OR t.project_id=$2) AND t.archived_at IS NULL AND p.archived_at IS NULL
-				AND t.status NOT IN ('done','canceled') AND NOT (t.project_id=ANY($4))
-				ORDER BY t.status,t.rank,t.id LIMIT $3`, spaceID, query.ProjectID, maxOpenSpaceTasks, pq.Array(hiddenList(hidden)))
+			rows, err = tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+` WHERE `+taskPlaceSQL+`
+				AND t.archived_at IS NULL AND t.status NOT IN ('done','canceled') ORDER BY t.status,t.rank,t.id LIMIT $6`, append(place, maxOpenSpaceTasks)...)
 		} else {
 			limit := query.Limit
 			if limit <= 0 || limit > closedTaskPage {
@@ -170,11 +181,9 @@ func (db *Database) SpaceTasks(ctx context.Context, userID, spaceID string, quer
 				}
 				before = &at
 			}
-			rows, err = tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+`
-				WHERE t.space_id=$1 AND ($2='' OR t.project_id=$2) AND t.archived_at IS NULL AND p.archived_at IS NULL
-				AND t.status IN ('done','canceled') AND ($3::timestamptz IS NULL OR COALESCE(t.completed_at,t.updated_at) < $3)
-				AND NOT (t.project_id=ANY($5))
-				ORDER BY COALESCE(t.completed_at,t.updated_at) DESC,t.id LIMIT $4`, spaceID, query.ProjectID, before, limit+1, pq.Array(hiddenList(hidden)))
+			rows, err = tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+` WHERE `+taskPlaceSQL+`
+				AND t.archived_at IS NULL AND t.status IN ('done','canceled') AND ($6::timestamptz IS NULL OR COALESCE(t.completed_at,t.updated_at) < $6)
+				ORDER BY COALESCE(t.completed_at,t.updated_at) DESC,t.id LIMIT $7`, append(place, before, limit+1)...)
 			if err == nil {
 				page.Tasks, err = scanSpaceTasks(rows, access, userID)
 				if err != nil {
@@ -208,7 +217,7 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 	out := &SpaceTaskDetail{Subtasks: []SpaceTask{}, Comments: []SpaceTaskComment{}, Activity: []SpaceTaskActivity{},
 		Relations: []SpaceTaskRelation{}, Links: []SpaceTaskLink{}, Attachments: []SpaceTaskAttachment{}, Ancestors: []SpaceTaskSummary{}}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+		if err := requireTeamContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
 			return err
 		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
@@ -219,11 +228,11 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 		if err != nil {
 			return err
 		}
-		hidden, err := hiddenProjectsTx(ctx, tx, access, userID, spaceID)
+		hidden, err := hiddenTeamsTx(ctx, tx, userID, spaceID)
 		if err != nil {
 			return err
 		}
-		if hidden[task.ProjectID] {
+		if hidden[task.TeamID] {
 			return ErrSpaceNotFound
 		}
 		out.Task = *task
@@ -239,6 +248,9 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 			return err
 		}
 		if out.Activity, err = spaceTaskActivityTx(ctx, tx, userID, taskID); err != nil {
+			return err
+		}
+		if out.Subscribers, err = taskSubscribersTx(ctx, tx, taskID); err != nil {
 			return err
 		}
 		if err := spaceTaskExtrasTx(ctx, tx, spaceID, taskID, out); err != nil {

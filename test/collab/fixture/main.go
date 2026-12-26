@@ -52,7 +52,7 @@ func main() {
 		"/spaces/delete":   f.deleteSpace,
 		"/members/remove":  f.removeMember,
 		"/files":           f.file,
-		"/projects/remove": f.removeProjectMember,
+		"/teams/remove":    f.removeTeamMember,
 		"/tokens/person":   f.personToken,
 		"/signals/session": f.sessionEnded,
 	} {
@@ -134,8 +134,8 @@ func (f *fixture) space(ctx context.Context, body json.RawMessage) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	projectName := "Work"
-	project, err := f.database.CreateSpaceProject(ctx, in.Owner, space.ID, db.SpaceProjectInput{Name: &projectName})
+	teamName := "Work"
+	team, err := f.database.CreateSpaceTeam(ctx, in.Owner, space.ID, db.SpaceTeamInput{Name: &teamName})
 	if err != nil {
 		return nil, err
 	}
@@ -151,11 +151,11 @@ func (f *fixture) space(ctx context.Context, body json.RawMessage) (any, error) 
 		if _, err := f.database.RespondToSpaceInvite(ctx, member, invite.ID, true); err != nil {
 			return nil, err
 		}
-		if _, err := f.database.AddProjectMember(ctx, in.Owner, space.ID, project.ID, member, db.ProjectRoleMember); err != nil {
+		if _, err := f.database.AddTeamMember(ctx, in.Owner, space.ID, team.ID, member, db.TeamRoleMember); err != nil {
 			return nil, err
 		}
 	}
-	return map[string]string{"id": space.ID, "name": space.Name, "project": project.ID}, nil
+	return map[string]string{"id": space.ID, "name": space.Name, "team": team.ID}, nil
 }
 
 func (f *fixture) deleteSpace(ctx context.Context, body json.RawMessage) (any, error) {
@@ -184,9 +184,9 @@ func (f *fixture) removeMember(ctx context.Context, body json.RawMessage) (any, 
 
 func (f *fixture) file(ctx context.Context, body json.RawMessage) (any, error) {
 	in, err := read[struct {
-		User    string `json:"user"`
-		Space   string `json:"space"`
-		Project string `json:"project"`
+		User  string `json:"user"`
+		Space string `json:"space"`
+		Team  string `json:"team"`
 	}](body)
 	if err != nil {
 		return nil, err
@@ -210,17 +210,17 @@ func (f *fixture) file(ctx context.Context, body json.RawMessage) (any, error) {
 	return map[string]string{"id": written.Artifact.ID}, nil
 }
 
-func (f *fixture) removeProjectMember(ctx context.Context, body json.RawMessage) (any, error) {
+func (f *fixture) removeTeamMember(ctx context.Context, body json.RawMessage) (any, error) {
 	in, err := read[struct {
-		Owner   string `json:"owner"`
-		Space   string `json:"space"`
-		Project string `json:"project"`
-		Member  string `json:"member"`
+		Owner  string `json:"owner"`
+		Space  string `json:"space"`
+		Team   string `json:"team"`
+		Member string `json:"member"`
 	}](body)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]bool{"ok": true}, f.database.RemoveProjectMember(ctx, in.Owner, in.Space, in.Project, in.Member)
+	return map[string]bool{"ok": true}, f.database.RemoveTeamMember(ctx, in.Owner, in.Space, in.Team, in.Member)
 }
 
 func (f *fixture) personToken(_ context.Context, body json.RawMessage) (any, error) {

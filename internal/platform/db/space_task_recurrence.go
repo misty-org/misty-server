@@ -107,10 +107,10 @@ func nextOccurrence(rule taskRecurrence, from time.Time) time.Time {
 
 func repeatTaskTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actorID string) error {
 	var raw []byte
-	var projectID, startOn, dueOn, key string
+	var teamID, startOn, dueOn, key string
 	var number int64
-	err := tx.QueryRowContext(ctx, `SELECT t.recurrence,t.project_id,COALESCE(to_char(t.start_on,'YYYY-MM-DD'),''),COALESCE(to_char(t.due_on,'YYYY-MM-DD'),''),p.key,t.number
-		FROM space_tasks t JOIN space_projects p ON p.id=t.project_id WHERE t.id=$1`, taskID).Scan(&raw, &projectID, &startOn, &dueOn, &key, &number)
+	err := tx.QueryRowContext(ctx, `SELECT t.recurrence,t.team_id,COALESCE(to_char(t.start_on,'YYYY-MM-DD'),''),COALESCE(to_char(t.due_on,'YYYY-MM-DD'),''),team.key,t.number
+		FROM space_tasks t JOIN space_teams team ON team.id=t.team_id WHERE t.id=$1`, taskID).Scan(&raw, &teamID, &startOn, &dueOn, &key, &number)
 	if err != nil {
 		return err
 	}
@@ -152,19 +152,19 @@ func repeatTaskTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actor
 		nextDue = next.Format("2006-01-02")
 	}
 	var number2 int64
-	if err := tx.QueryRowContext(ctx, `UPDATE space_projects SET next_number=next_number+1 WHERE id=$1 RETURNING next_number-1`, projectID).Scan(&number2); err != nil {
+	if err := tx.QueryRowContext(ctx, `UPDATE space_teams SET next_number=next_number+1 WHERE id=$1 RETURNING next_number-1`, teamID).Scan(&number2); err != nil {
 		return err
 	}
-	rank, err := taskRankLastTx(ctx, tx, projectID, "todo")
+	rank, err := taskRankLastTx(ctx, tx, teamID, "todo")
 	if err != nil {
 		return err
 	}
 	id := "space_task_" + uuid.NewString()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_tasks(id,space_id,project_id,number,title,description,status,priority,rank,
-			assignee_user_id,start_on,due_on,parent_task_id,created_by_user_id,recurrence,column_id)
-		SELECT $1,space_id,project_id,$2,title,description,'todo',priority,$3,assignee_user_id,NULLIF($4,'')::date,NULLIF($5,'')::date,parent_task_id,
-			created_by_user_id,recurrence,
-			(SELECT c.id FROM space_project_columns c WHERE c.project_id=space_tasks.project_id AND c.kind='todo' ORDER BY c.position,c.id LIMIT 1)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_tasks(id,space_id,team_id,number,title,description,status,priority,rank,
+			assignee_user_id,start_on,due_on,parent_task_id,created_by_user_id,recurrence,project_id,milestone_id,estimate,column_id)
+		SELECT $1,space_id,team_id,$2,title,description,'todo',priority,$3,assignee_user_id,NULLIF($4,'')::date,NULLIF($5,'')::date,parent_task_id,
+			created_by_user_id,recurrence,project_id,milestone_id,estimate,
+			(SELECT c.id FROM space_team_columns c WHERE c.team_id=space_tasks.team_id AND c.kind='todo' ORDER BY c.position,c.id LIMIT 1)
 		FROM space_tasks WHERE id=$6`, id, number2, rank, nextStart, nextDue, taskID); err != nil {
 		return err
 	}
@@ -174,10 +174,14 @@ func repeatTaskTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, actor
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_field_values(space_id,task_id,field_id,value) SELECT space_id,$1,field_id,value FROM space_task_field_values WHERE task_id=$2`, id, taskID); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_subscriptions(task_id,user_id,space_id,subscribed)
+		SELECT $1,user_id,space_id,subscribed FROM space_task_subscriptions WHERE task_id=$2`, id, taskID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE space_tasks SET recurrence=NULL WHERE id=$1`, taskID); err != nil {
 		return err
 	}
-	if err := fillRequiredFieldsTx(ctx, tx, projectID, []string{id}); err != nil {
+	if err := fillRequiredFieldsTx(ctx, tx, teamID, []string{id}); err != nil {
 		return err
 	}
 	if err := recordTaskActivityTx(ctx, tx, spaceID, id, actorID, "created", map[string]any{"repeats": key + "-" + strconv.FormatInt(number, 10)}); err != nil {

@@ -87,7 +87,7 @@ func TestContentSomeoneAlreadyKeptReleasesAPendingUpload(t *testing.T) {
 	ana, ben := s.Person("ana"), s.Person("ben")
 	space := ana.Space("Studio")
 	ana.Invite(space, ben)
-	shareProject(t, ana, space, ben)
+	shareTeam(t, ana, space, ben)
 	content := []byte("both of us made this")
 	pending := startArtifactUpload(ana, space, content)
 	ana.Do(http.MethodPut, pathOf(t, pending.Single.URL), content).Want(http.StatusOK)

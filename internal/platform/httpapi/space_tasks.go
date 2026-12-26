@@ -7,7 +7,7 @@ import (
 	"strconv"
 )
 
-func (s *SpacesService) SpaceProjects() http.HandlerFunc {
+func (s *SpacesService) SpaceTeams() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
 		if !ok {
@@ -15,52 +15,52 @@ func (s *SpacesService) SpaceProjects() http.HandlerFunc {
 		}
 		spaceID := chi.URLParam(r, "spaceID")
 		if r.Method == http.MethodPost {
-			var input db.SpaceProjectInput
+			var input db.SpaceTeamInput
 			if err := decodeJSONUpTo(w, r, &input, db.MaxSpaceTaskBodyBytes); err != nil {
 				return
 			}
-			project, err := s.database.CreateSpaceProject(r.Context(), userID, spaceID, input)
+			team, err := s.database.CreateSpaceTeam(r.Context(), userID, spaceID, input)
 			if err != nil {
 				writeSpaceError(w, err)
 				return
 			}
-			writeJSON(w, http.StatusCreated, project)
+			writeJSON(w, http.StatusCreated, team)
 			return
 		}
-		projects, err := s.database.SpaceProjects(r.Context(), userID, spaceID)
+		teams, err := s.database.SpaceTeams(r.Context(), userID, spaceID)
 		if err != nil {
 			writeSpaceError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"projects": projects})
+		writeJSON(w, http.StatusOK, map[string]any{"teams": teams})
 	}
 }
 
-func (s *SpacesService) SpaceProject() http.HandlerFunc {
+func (s *SpacesService) SpaceTeam() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
 		if !ok {
 			return
 		}
-		spaceID, projectID := chi.URLParam(r, "spaceID"), chi.URLParam(r, "projectID")
+		spaceID, teamID := chi.URLParam(r, "spaceID"), chi.URLParam(r, "teamID")
 		if r.Method == http.MethodDelete {
-			if err := s.database.DeleteSpaceProject(r.Context(), userID, spaceID, projectID); err != nil {
+			if err := s.database.DeleteSpaceTeam(r.Context(), userID, spaceID, teamID); err != nil {
 				writeSpaceError(w, err)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		var input db.SpaceProjectInput
+		var input db.SpaceTeamInput
 		if err := decodeJSONUpTo(w, r, &input, db.MaxSpaceTaskBodyBytes); err != nil {
 			return
 		}
-		project, err := s.database.UpdateSpaceProject(r.Context(), userID, spaceID, projectID, input)
+		team, err := s.database.UpdateSpaceTeam(r.Context(), userID, spaceID, teamID, input)
 		if err != nil {
 			writeSpaceError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, project)
+		writeJSON(w, http.StatusOK, team)
 	}
 }
 
@@ -96,7 +96,9 @@ func (s *SpacesService) SpaceTasks() http.HandlerFunc {
 			limit = parsed
 		}
 		page, err := s.database.SpaceTasks(r.Context(), userID, spaceID, db.SpaceTaskQuery{
+			TeamID:    query.Get("team"),
 			ProjectID: query.Get("project"),
+			CycleID:   query.Get("cycle"),
 			Closed:    query.Get("scope") == "closed",
 			Archived:  query.Get("scope") == "archived",
 			Before:    query.Get("before"),

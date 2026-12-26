@@ -26,13 +26,13 @@ func messageAttachmentDownloadTx(ctx context.Context, tx *sql.Tx, userID, spaceI
 	if err := requireSpacePermissionTx(ctx, tx, userID, spaceID, PermissionMessagesRead); err != nil {
 		return ErrLibraryForbidden
 	}
-	var taskProject string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(t.project_id,'') FROM space_message_attachments a
-			LEFT JOIN space_tasks t ON t.id=a.task_id WHERE a.id=$1 AND a.space_id=$2`, attachmentID, spaceID).Scan(&taskProject); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var taskTeam string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(t.team_id,'') FROM space_message_attachments a
+			LEFT JOIN space_tasks t ON t.id=a.task_id WHERE a.id=$1 AND a.space_id=$2`, attachmentID, spaceID).Scan(&taskTeam); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if taskProject != "" {
-		sees, err := userSeesProjectTx(ctx, tx, spaceID, userID, taskProject)
+	if taskTeam != "" {
+		sees, err := userSeesTeamTx(ctx, tx, userID, taskTeam)
 		if err != nil {
 			return err
 		}

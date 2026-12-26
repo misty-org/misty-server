@@ -13,18 +13,22 @@ import (
 )
 
 type SpaceTaskInput struct {
-	ProjectID      *string            `json:"project_id"`
+	TeamID         *string            `json:"team_id"`
 	Title          *string            `json:"title"`
 	Description    *string            `json:"description"`
 	Status         *string            `json:"status"`
 	Priority       *string            `json:"priority"`
 	AssigneeUserID *string            `json:"assignee_user_id"`
 	ColumnID       *string            `json:"column_id"`
-	Recurrence     *json.RawMessage   `json:"recurrence"`
+	Recurrence     json.RawMessage    `json:"recurrence"`
 	Fields         *map[string]string `json:"fields"`
 	StartOn        *string            `json:"start_on"`
 	DueOn          *string            `json:"due_on"`
 	ParentTaskID   *string            `json:"parent_task_id"`
+	ProjectID      *string            `json:"project_id"`
+	MilestoneID    *string            `json:"milestone_id"`
+	CycleID        *string            `json:"cycle_id"`
+	Estimate       json.RawMessage    `json:"estimate"`
 	LabelIDs       *[]string          `json:"label_ids"`
 	After          *string            `json:"after"`
 	Archived       *bool              `json:"archived"`
@@ -49,7 +53,7 @@ func recordTaskActivityTx(ctx context.Context, tx *sql.Tx, spaceID, taskID strin
 
 func recordTaskEventTx(ctx context.Context, tx *sql.Tx, spaceID, userID, event string, task *SpaceTask) error {
 	_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, event, task.ID, map[string]any{
-		"task_id": task.ID, "project_id": task.ProjectID, "revision": task.Revision, "task": task,
+		"task_id": task.ID, "team_id": task.TeamID, "revision": task.Revision, "task": task,
 	})
 	return err
 }
@@ -84,24 +88,24 @@ func normalizeTaskTitle(title string) (string, error) {
 	return title, nil
 }
 
-func taskRankAfterTx(ctx context.Context, tx *sql.Tx, projectID, status, afterID, selfID string) (string, error) {
+func taskRankAfterTx(ctx context.Context, tx *sql.Tx, teamID, status, afterID, selfID string) (string, error) {
 	var low, high string
 	if afterID == "" {
-		err := tx.QueryRowContext(ctx, `SELECT COALESCE(min(rank),'') FROM space_tasks WHERE project_id=$1 AND status=$2 AND id<>$3 AND archived_at IS NULL`,
-			projectID, status, selfID).Scan(&high)
+		err := tx.QueryRowContext(ctx, `SELECT COALESCE(min(rank),'') FROM space_tasks WHERE team_id=$1 AND status=$2 AND id<>$3 AND archived_at IS NULL`,
+			teamID, status, selfID).Scan(&high)
 		if err != nil {
 			return "", err
 		}
 	} else {
-		err := tx.QueryRowContext(ctx, `SELECT rank FROM space_tasks WHERE project_id=$1 AND id=$2`, projectID, afterID).Scan(&low)
+		err := tx.QueryRowContext(ctx, `SELECT rank FROM space_tasks WHERE team_id=$1 AND id=$2`, teamID, afterID).Scan(&low)
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", ErrSpaceInvalid
 		}
 		if err != nil {
 			return "", err
 		}
-		err = tx.QueryRowContext(ctx, `SELECT COALESCE(min(rank),'') FROM space_tasks WHERE project_id=$1 AND status=$2 AND id<>$3 AND rank>$4 AND archived_at IS NULL`,
-			projectID, status, selfID, low).Scan(&high)
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(min(rank),'') FROM space_tasks WHERE team_id=$1 AND status=$2 AND id<>$3 AND rank>$4 AND archived_at IS NULL`,
+			teamID, status, selfID, low).Scan(&high)
 		if err != nil {
 			return "", err
 		}
@@ -113,10 +117,10 @@ func taskRankAfterTx(ctx context.Context, tx *sql.Tx, projectID, status, afterID
 	return rank, nil
 }
 
-func taskRankLastTx(ctx context.Context, tx *sql.Tx, projectID, status string) (string, error) {
+func taskRankLastTx(ctx context.Context, tx *sql.Tx, teamID, status string) (string, error) {
 	var last string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(rank),'') FROM space_tasks WHERE project_id=$1 AND status=$2 AND archived_at IS NULL`,
-		projectID, status).Scan(&last); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(rank),'') FROM space_tasks WHERE team_id=$1 AND status=$2 AND archived_at IS NULL`,
+		teamID, status).Scan(&last); err != nil {
 		return "", err
 	}
 	rank := taskRankBetween(last, "")
@@ -127,7 +131,7 @@ func taskRankLastTx(ctx context.Context, tx *sql.Tx, projectID, status string) (
 }
 
 func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string, input SpaceTaskInput) (*SpaceTask, error) {
-	if input.ProjectID == nil || input.Title == nil {
+	if input.TeamID == nil || input.Title == nil {
 		return nil, ErrSpaceInvalid
 	}
 	title, err := normalizeTaskTitle(*input.Title)
@@ -147,22 +151,28 @@ func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string,
 		if err != nil {
 			return err
 		}
-		if err := requireProjectVisibleTx(ctx, tx, access, userID, *input.ProjectID); err != nil {
+		if err := requireTeamVisibleTx(ctx, tx, userID, *input.TeamID); err != nil {
 			return err
 		}
 		if err := requireSpaceTaskRoomTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
+		if status, err = landingStatusTx(ctx, tx, *input.TeamID, userID, status); err != nil {
+			return err
+		}
+		if status == "triage" {
+			input.ColumnID = nil
+		}
 		var number int64
-		err = tx.QueryRowContext(ctx, `UPDATE space_projects SET next_number=next_number+1 WHERE space_id=$1 AND id=$2 AND archived_at IS NULL
-			RETURNING next_number-1`, spaceID, *input.ProjectID).Scan(&number)
+		err = tx.QueryRowContext(ctx, `UPDATE space_teams SET next_number=next_number+1 WHERE space_id=$1 AND id=$2 AND archived_at IS NULL
+			RETURNING next_number-1`, spaceID, *input.TeamID).Scan(&number)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
 		if err != nil {
 			return err
 		}
-		rank, err := taskRankLastTx(ctx, tx, *input.ProjectID, status)
+		rank, err := taskRankLastTx(ctx, tx, *input.TeamID, status)
 		if err != nil {
 			return err
 		}
@@ -172,16 +182,19 @@ func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string,
 			now := time.Now()
 			completed = &now
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_tasks(id,space_id,project_id,number,title,status,rank,created_by_user_id,completed_at)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, spaceID, *input.ProjectID, number, title, status, rank, userID, completed); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO space_tasks(id,space_id,team_id,number,title,status,rank,created_by_user_id,completed_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, spaceID, *input.TeamID, number, title, status, rank, userID, completed); err != nil {
 			return err
 		}
-		projectID := *input.ProjectID
-		input.Title, input.Status, input.ProjectID = nil, nil, nil
+		if err := subscribeTx(ctx, tx, spaceID, id, userID); err != nil {
+			return err
+		}
+		teamID := *input.TeamID
+		input.Title, input.Status, input.TeamID = nil, nil, nil
 		if err := applySpaceTaskInputTx(ctx, tx, spaceID, id, userID, input, false); err != nil {
 			return err
 		}
-		if err := fillRequiredFieldsTx(ctx, tx, projectID, []string{id}); err != nil {
+		if err := fillRequiredFieldsTx(ctx, tx, teamID, []string{id}); err != nil {
 			return err
 		}
 		if err := recordTaskActivityTx(ctx, tx, spaceID, id, userID, "created", nil); err != nil {
@@ -201,7 +214,7 @@ func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string,
 func (db *Database) UpdateSpaceTask(ctx context.Context, userID, spaceID, taskID string, input SpaceTaskInput) (*SpaceTask, error) {
 	var out *SpaceTask
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+		if err := requireTeamContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
 			return err
 		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
@@ -243,16 +256,16 @@ func (db *Database) UpdateSpaceTask(ctx context.Context, userID, spaceID, taskID
 
 func (db *Database) DeleteSpaceTask(ctx context.Context, userID, spaceID, taskID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+		if err := requireTeamContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
 			return err
 		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err
 		}
-		var creator, projectID string
-		err = tx.QueryRowContext(ctx, `SELECT COALESCE(created_by_user_id,''),project_id FROM space_tasks WHERE space_id=$1 AND id=$2 FOR UPDATE`,
-			spaceID, taskID).Scan(&creator, &projectID)
+		var creator, teamID string
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(created_by_user_id,''),team_id FROM space_tasks WHERE space_id=$1 AND id=$2 FOR UPDATE`,
+			spaceID, taskID).Scan(&creator, &teamID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
@@ -265,7 +278,7 @@ func (db *Database) DeleteSpaceTask(ctx context.Context, userID, spaceID, taskID
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_tasks WHERE id=$1`, taskID); err != nil {
 			return err
 		}
-		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "task.removed", taskID, map[string]any{"task_id": taskID, "project_id": projectID})
+		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "task.removed", taskID, map[string]any{"task_id": taskID, "team_id": teamID})
 		return err
 	})
 }

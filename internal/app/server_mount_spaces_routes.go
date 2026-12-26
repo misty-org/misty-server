@@ -17,6 +17,7 @@ func (s *Server) mountSpacesRoutes(prefix string, spaces *api.SpacesService, rea
 	s.Router.Get(prefix+"/spaces/{spaceID}/members", spaces.Members())
 	s.Router.Put(prefix+"/spaces/{spaceID}/members/{userID}/roles", spaces.MemberRoles())
 	s.mountSpaceTaskRoutes(prefix, spaces)
+	s.mountSpaceProjectRoutes(prefix, spaces)
 	s.Router.Get(prefix+"/spaces/{spaceID}/roles", spaces.Roles())
 	s.Router.Post(prefix+"/spaces/{spaceID}/roles", spaces.Roles())
 	s.Router.Put(prefix+"/spaces/{spaceID}/roles/order", spaces.RoleOrder())

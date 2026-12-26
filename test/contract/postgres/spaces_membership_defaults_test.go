@@ -28,11 +28,11 @@ func TestAccountsStartWithNoSpaceAndSpacesBecomeSharedOnlyByInvite(t *testing.T)
 	if len(ownerSpaces) != 0 {
 		t.Fatalf("initial owner Spaces = %#v, want none from sign-up", ownerSpaces)
 	}
-	project, err := database.TestingCreateSpace(ctx, owner.ID, "Project")
+	team, err := database.TestingCreateSpace(ctx, owner.ID, "Team")
 	if err != nil {
-		t.Fatalf("CreateSpace(Project) error = %v", err)
+		t.Fatalf("CreateSpace(Team) error = %v", err)
 	}
-	renamed, err := database.RenameSpace(ctx, owner.ID, project.ID, "Home base")
+	renamed, err := database.RenameSpace(ctx, owner.ID, team.ID, "Home base")
 	if err != nil || renamed.Name != "Home base" {
 		t.Fatalf("RenameSpace() = %#v, %v, want renamed Space", renamed, err)
 	}
@@ -59,54 +59,54 @@ func TestAccountsStartWithNoSpaceAndSpacesBecomeSharedOnlyByInvite(t *testing.T)
 		t.Fatalf("ListSpaces(member) = %#v, %v, want no Space before an invite", memberSpaces, err)
 	}
 
-	invite, err := database.TestingInviteToSpace(ctx, owner.ID, project.ID, member.Email)
+	invite, err := database.TestingInviteToSpace(ctx, owner.ID, team.ID, member.Email)
 	if err != nil {
 		t.Fatalf("InviteToSpace() error = %v", err)
 	}
-	projectAfterInvite, err := database.SpaceByID(ctx, owner.ID, project.ID)
-	if err != nil || !projectAfterInvite.IsShared || projectAfterInvite.PendingCount != 1 {
-		t.Fatalf("Space after invite = %#v, %v, want shared with one pending", projectAfterInvite, err)
+	teamAfterInvite, err := database.SpaceByID(ctx, owner.ID, team.ID)
+	if err != nil || !teamAfterInvite.IsShared || teamAfterInvite.PendingCount != 1 {
+		t.Fatalf("Space after invite = %#v, %v, want shared with one pending", teamAfterInvite, err)
 	}
 
 	if _, err := database.RespondToSpaceInvite(ctx, member.ID, invite.ID, true); err != nil {
 		t.Fatalf("RespondToSpaceInvite() error = %v", err)
 	}
-	projectAfterAccept, err := database.SpaceByID(ctx, owner.ID, project.ID)
-	if err != nil || !projectAfterAccept.IsShared || projectAfterAccept.MemberCount != 2 || projectAfterAccept.PendingCount != 0 {
-		t.Fatalf("Space after accept = %#v, %v, want two active members", projectAfterAccept, err)
+	teamAfterAccept, err := database.SpaceByID(ctx, owner.ID, team.ID)
+	if err != nil || !teamAfterAccept.IsShared || teamAfterAccept.MemberCount != 2 || teamAfterAccept.PendingCount != 0 {
+		t.Fatalf("Space after accept = %#v, %v, want two active members", teamAfterAccept, err)
 	}
-	message, _, err := database.TestingCreateSpaceMessage(ctx, owner.ID, project.ID, []MessageSpan{{Type: "text", Text: "Shared hello"}}, nil)
+	message, _, err := database.TestingCreateSpaceMessage(ctx, owner.ID, team.ID, []MessageSpan{{Type: "text", Text: "Shared hello"}}, nil)
 	if err != nil {
 		t.Fatalf("CreateSpaceMessage(shared Personal) error = %v", err)
 	}
 	if message.SenderUserID != owner.ID {
 		t.Fatalf("shared message sender = %q, want %q", message.SenderUserID, owner.ID)
 	}
-	edited, err := database.UpdateSpaceMessage(ctx, owner.ID, project.ID, message.ID, []MessageSpan{{Type: "text", Text: "Edited hello"}}, nil)
+	edited, err := database.UpdateSpaceMessage(ctx, owner.ID, team.ID, message.ID, []MessageSpan{{Type: "text", Text: "Edited hello"}}, nil)
 	if err != nil || edited.EditedAt == nil || len(edited.Content) != 1 || edited.Content[0].Text != "Edited hello" {
 		t.Fatalf("UpdateSpaceMessage(owner) = %#v, %v, want edited message", edited, err)
 	}
-	if _, err := database.UpdateSpaceMessage(ctx, member.ID, project.ID, message.ID, []MessageSpan{{Type: "text", Text: "Not mine"}}, nil); !errors.Is(err, ErrSpaceForbidden) {
+	if _, err := database.UpdateSpaceMessage(ctx, member.ID, team.ID, message.ID, []MessageSpan{{Type: "text", Text: "Not mine"}}, nil); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("UpdateSpaceMessage(member) error = %v, want ErrSpaceForbidden", err)
 	}
-	reacted, err := database.AddSpaceMessageReaction(ctx, member.ID, project.ID, message.ID, "😂")
+	reacted, err := database.AddSpaceMessageReaction(ctx, member.ID, team.ID, message.ID, "😂")
 	if err != nil {
 		t.Fatalf("AddSpaceMessageReaction(member) error = %v", err)
 	}
 	if len(reacted.Reactions) != 1 || reacted.Reactions[0].Emoji != "😂" || reacted.Reactions[0].Count != 1 || !reacted.Reactions[0].ReactedByMe {
 		t.Fatalf("member reacted message = %#v, want one self reaction", reacted.Reactions)
 	}
-	if _, err := database.AddSpaceMessageReaction(ctx, member.ID, project.ID, message.ID, "😂"); err != nil {
+	if _, err := database.AddSpaceMessageReaction(ctx, member.ID, team.ID, message.ID, "😂"); err != nil {
 		t.Fatalf("duplicate AddSpaceMessageReaction(member) error = %v", err)
 	}
-	ownerView, err := database.SpaceMessages(ctx, owner.ID, project.ID, 0, 20)
+	ownerView, err := database.SpaceMessages(ctx, owner.ID, team.ID, 0, 20)
 	if err != nil {
 		t.Fatalf("SpaceMessages(owner after reaction) error = %v", err)
 	}
 	if len(ownerView) == 0 || len(ownerView[0].Reactions) != 1 || ownerView[0].Reactions[0].Count != 1 || ownerView[0].Reactions[0].ReactedByMe {
 		t.Fatalf("owner reaction view = %#v, want count without self flag", ownerView)
 	}
-	unreacted, err := database.RemoveSpaceMessageReaction(ctx, member.ID, project.ID, message.ID, "😂")
+	unreacted, err := database.RemoveSpaceMessageReaction(ctx, member.ID, team.ID, message.ID, "😂")
 	if err != nil {
 		t.Fatalf("RemoveSpaceMessageReaction(member) error = %v", err)
 	}
@@ -121,14 +121,14 @@ func TestAccountsStartWithNoSpaceAndSpacesBecomeSharedOnlyByInvite(t *testing.T)
 		t.Fatalf("reaction events = %#v, want add and remove events for %q", events, message.ID)
 	}
 
-	if err := database.RemoveSpaceMember(ctx, owner.ID, project.ID, member.ID); err != nil {
+	if err := database.RemoveSpaceMember(ctx, owner.ID, team.ID, member.ID); err != nil {
 		t.Fatalf("RemoveSpaceMember() error = %v", err)
 	}
-	projectAfterRemove, err := database.SpaceByID(ctx, owner.ID, project.ID)
-	if err != nil || projectAfterRemove.IsShared || projectAfterRemove.MemberCount != 1 {
-		t.Fatalf("Space after remove = %#v, %v, want private again", projectAfterRemove, err)
+	teamAfterRemove, err := database.SpaceByID(ctx, owner.ID, team.ID)
+	if err != nil || teamAfterRemove.IsShared || teamAfterRemove.MemberCount != 1 {
+		t.Fatalf("Space after remove = %#v, %v, want private again", teamAfterRemove, err)
 	}
-	if err := database.DeleteSpace(ctx, owner.ID, project.ID, projectAfterRemove.Name); err != nil {
+	if err := database.DeleteSpace(ctx, owner.ID, team.ID, teamAfterRemove.Name); err != nil {
 		t.Fatalf("DeleteSpace(the first Space made) error = %v", err)
 	}
 }
@@ -145,11 +145,11 @@ func TestOwnershipTransferDoesNotTransferContributorUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	createTestSpace(t, database, ctx, owner.ID, "Home")
-	project, err := database.TestingCreateSpace(ctx, owner.ID, "Transfer project")
+	team, err := database.TestingCreateSpace(ctx, owner.ID, "Transfer team")
 	if err != nil {
 		t.Fatal(err)
 	}
-	invite, err := database.TestingInviteToSpace(ctx, owner.ID, project.ID, recipient.Email)
+	invite, err := database.TestingInviteToSpace(ctx, owner.ID, team.ID, recipient.Email)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,15 +170,15 @@ func TestOwnershipTransferDoesNotTransferContributorUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	setUsage(project.ID, owner.ID, 2_000_000_001)
-	if err := database.TransferSpaceOwnership(ctx, owner.ID, project.ID, recipient.ID); err != nil {
+	setUsage(team.ID, owner.ID, 2_000_000_001)
+	if err := database.TransferSpaceOwnership(ctx, owner.ID, team.ID, recipient.ID); err != nil {
 		t.Fatalf("transfer = %v", err)
 	}
-	transferred, err := database.SpaceByID(ctx, recipient.ID, project.ID)
+	transferred, err := database.SpaceByID(ctx, recipient.ID, team.ID)
 	if err != nil || transferred.OwnerUserID != recipient.ID {
 		t.Fatalf("transferred Space = %#v, %v", transferred, err)
 	}
-	usage, err := database.SpaceStorageUsage(ctx, recipient.ID, project.ID)
+	usage, err := database.SpaceStorageUsage(ctx, recipient.ID, team.ID)
 	if err != nil || usage.PersonalUsedBytes != 0 {
 		t.Fatalf("transferred storage usage = %#v, %v", usage, err)
 	}

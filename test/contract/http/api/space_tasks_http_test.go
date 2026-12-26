@@ -13,7 +13,7 @@ import (
 	. "github.com/misty-org/misty-server/internal/platform/httpapi"
 )
 
-type taskTestProject struct {
+type taskTestTeam struct {
 	ID        string `json:"id"`
 	Key       string `json:"key"`
 	Name      string `json:"name"`
@@ -23,7 +23,7 @@ type taskTestProject struct {
 
 type taskTestTask struct {
 	ID        string   `json:"id"`
-	ProjectID string   `json:"project_id"`
+	TeamID    string   `json:"team_id"`
 	Key       string   `json:"key"`
 	Title     string   `json:"title"`
 	Status    string   `json:"status"`
@@ -61,11 +61,11 @@ type taskFixture struct {
 func newTaskTestRouter(spaces *SpacesService) *chi.Mux {
 	router := chi.NewRouter()
 	space := "/spaces/{spaceID}"
-	router.MethodFunc(http.MethodGet, space+"/projects", spaces.SpaceProjects())
-	router.MethodFunc(http.MethodPost, space+"/projects", spaces.SpaceProjects())
-	router.MethodFunc(http.MethodPatch, space+"/projects/{projectID}", spaces.SpaceProject())
-	router.MethodFunc(http.MethodDelete, space+"/projects/{projectID}", spaces.SpaceProject())
-	router.MethodFunc(http.MethodPost, space+"/projects/{projectID}/members", spaces.ProjectMembers())
+	router.MethodFunc(http.MethodGet, space+"/teams", spaces.SpaceTeams())
+	router.MethodFunc(http.MethodPost, space+"/teams", spaces.SpaceTeams())
+	router.MethodFunc(http.MethodPatch, space+"/teams/{teamID}", spaces.SpaceTeam())
+	router.MethodFunc(http.MethodDelete, space+"/teams/{teamID}", spaces.SpaceTeam())
+	router.MethodFunc(http.MethodPost, space+"/teams/{teamID}/members", spaces.TeamMembers())
 	router.MethodFunc(http.MethodGet, space+"/tasks", spaces.SpaceTasks())
 	router.MethodFunc(http.MethodPost, space+"/tasks", spaces.SpaceTasks())
 	router.MethodFunc(http.MethodGet, space+"/tasks/{taskID}", spaces.SpaceTask())
@@ -129,24 +129,24 @@ func (f *taskFixture) giveTasksManage(to artifactTestPerson) {
 	}
 }
 
-func (f *taskFixture) project(from artifactTestPerson) taskTestProject {
+func (f *taskFixture) team(from artifactTestPerson) taskTestTeam {
 	f.t.Helper()
-	project := artifactJSON[taskTestProject](f.t, f.call(from, http.MethodPost, f.tasks+"/projects",
+	team := artifactJSON[taskTestTeam](f.t, f.call(from, http.MethodPost, f.tasks+"/teams",
 		map[string]any{"name": "Website launch"}), http.StatusCreated)
 	for _, member := range []artifactTestPerson{f.owner, f.member, f.helper} {
 		if member.id == from.id {
 			continue
 		}
-		artifactJSON[map[string]any](f.t, f.call(from, http.MethodPost, f.tasks+"/projects/"+project.ID+"/members",
+		artifactJSON[map[string]any](f.t, f.call(from, http.MethodPost, f.tasks+"/teams/"+team.ID+"/members",
 			map[string]any{"user_id": member.id}), http.StatusOK)
 	}
-	return project
+	return team
 }
 
-func (f *taskFixture) task(from artifactTestPerson, projectID, title string) taskTestTask {
+func (f *taskFixture) task(from artifactTestPerson, teamID, title string) taskTestTask {
 	f.t.Helper()
 	return artifactJSON[taskTestTask](f.t, f.call(from, http.MethodPost, f.tasks+"/tasks",
-		map[string]any{"project_id": projectID, "title": title}), http.StatusCreated)
+		map[string]any{"team_id": teamID, "title": title}), http.StatusCreated)
 }
 
 func (f *taskFixture) detail(from artifactTestPerson, taskID string) taskTestDetail {
@@ -161,31 +161,31 @@ func expectNoContent(t *testing.T, response *httptest.ResponseRecorder) {
 	}
 }
 
-func TestTaskRoutesMakeProjectsAndTasks(t *testing.T) {
+func TestTaskRoutesMakeTeamsAndTasks(t *testing.T) {
 	f := newTaskFixture(t, "make")
-	if code := artifactCode(t, f.call(f.owner, http.MethodPost, f.tasks+"/projects", map[string]any{"name": ""}),
+	if code := artifactCode(t, f.call(f.owner, http.MethodPost, f.tasks+"/teams", map[string]any{"name": ""}),
 		http.StatusBadRequest); code != "invalid_request" {
-		t.Fatalf("a project without a name = %q", code)
+		t.Fatalf("a team without a name = %q", code)
 	}
-	project := f.project(f.owner)
-	if project.Key != "WEB" || project.Role != "admin" || !project.CanManage {
-		t.Fatalf("project = %#v", project)
+	team := f.team(f.owner)
+	if team.Key != "WEB" || team.Role != "admin" || !team.CanManage {
+		t.Fatalf("team = %#v", team)
 	}
 	listed := artifactJSON[struct {
-		Projects []taskTestProject `json:"projects"`
-	}](t, f.call(f.member, http.MethodGet, f.tasks+"/projects", nil), http.StatusOK).Projects
-	if len(listed) != 1 || listed[0].ID != project.ID || listed[0].CanManage {
-		t.Fatalf("the member's projects = %#v", listed)
+		Teams []taskTestTeam `json:"teams"`
+	}](t, f.call(f.member, http.MethodGet, f.tasks+"/teams", nil), http.StatusOK).Teams
+	if len(listed) != 2 || listed[1].ID != team.ID || listed[1].CanManage {
+		t.Fatalf("the member's teams = %#v", listed)
 	}
 
-	first := f.task(f.member, project.ID, "Fix the menu")
-	second := f.task(f.owner, project.ID, "Ship the pricing page")
+	first := f.task(f.member, team.ID, "Fix the menu")
+	second := f.task(f.owner, team.ID, "Ship the pricing page")
 	if first.Key != "WEB-1" || second.Key != "WEB-2" || first.Status != "todo" || first.Priority != "none" || !first.CanManage {
 		t.Fatalf("tasks = %#v, %#v", first, second)
 	}
 	page := artifactJSON[struct {
 		Tasks []taskTestTask `json:"tasks"`
-	}](t, f.call(f.member, http.MethodGet, f.tasks+"/tasks?project="+project.ID, nil), http.StatusOK).Tasks
+	}](t, f.call(f.member, http.MethodGet, f.tasks+"/tasks?team="+team.ID, nil), http.StatusOK).Tasks
 	if len(page) != 2 {
 		t.Fatalf("open tasks = %#v", page)
 	}
@@ -204,7 +204,7 @@ func TestTaskRoutesMakeProjectsAndTasks(t *testing.T) {
 	}
 	closed := artifactJSON[struct {
 		Tasks []taskTestTask `json:"tasks"`
-	}](t, f.call(f.member, http.MethodGet, f.tasks+"/tasks?project="+project.ID+"&scope=closed", nil), http.StatusOK).Tasks
+	}](t, f.call(f.member, http.MethodGet, f.tasks+"/tasks?team="+team.ID+"&scope=closed", nil), http.StatusOK).Tasks
 	if len(closed) != 1 || closed[0].ID != first.ID {
 		t.Fatalf("closed tasks = %#v", closed)
 	}
@@ -217,7 +217,7 @@ func TestTaskRoutesMakeProjectsAndTasks(t *testing.T) {
 		t.Fatalf("labels = %#v", labeled.LabelIDs)
 	}
 	subtask := artifactJSON[taskTestTask](t, f.call(f.member, http.MethodPost, f.tasks+"/tasks",
-		map[string]any{"project_id": project.ID, "title": "Write the copy", "parent_task_id": second.ID}), http.StatusCreated)
+		map[string]any{"team_id": team.ID, "title": "Write the copy", "parent_task_id": second.ID}), http.StatusCreated)
 	if detail := f.detail(f.owner, second.ID); len(detail.Subtasks) != 1 || detail.Subtasks[0].ID != subtask.ID {
 		t.Fatalf("subtasks = %#v", detail.Subtasks)
 	}
@@ -225,10 +225,10 @@ func TestTaskRoutesMakeProjectsAndTasks(t *testing.T) {
 
 func TestTaskRoutesKeepOutsidersOut(t *testing.T) {
 	f := newTaskFixture(t, "outsiders")
-	project := f.project(f.owner)
-	task := f.task(f.owner, project.ID, "Fix the menu")
+	team := f.team(f.owner)
+	task := f.task(f.owner, team.ID, "Fix the menu")
 	for _, request := range []struct{ method, target string }{
-		{http.MethodGet, f.tasks + "/projects"},
+		{http.MethodGet, f.tasks + "/teams"},
 		{http.MethodGet, f.tasks + "/tasks"},
 		{http.MethodGet, f.tasks + "/tasks/" + task.ID},
 		{http.MethodGet, f.tasks + "/task-labels"},
@@ -241,11 +241,11 @@ func TestTaskRoutesKeepOutsidersOut(t *testing.T) {
 		method, target string
 		body           any
 	}{
-		{http.MethodPost, f.tasks + "/projects", map[string]any{"name": "Mine"}},
-		{http.MethodPost, f.tasks + "/tasks", map[string]any{"project_id": project.ID, "title": "Mine"}},
+		{http.MethodPost, f.tasks + "/teams", map[string]any{"name": "Mine"}},
+		{http.MethodPost, f.tasks + "/tasks", map[string]any{"team_id": team.ID, "title": "Mine"}},
 		{http.MethodPatch, f.tasks + "/tasks/" + task.ID, map[string]any{"title": "Mine"}},
 		{http.MethodPost, f.tasks + "/tasks/" + task.ID + "/comments", map[string]any{"body": "Hello"}},
-		{http.MethodPost, f.tasks + "/projects/" + project.ID + "/members", map[string]any{"user_id": f.outsider.id}},
+		{http.MethodPost, f.tasks + "/teams/" + team.ID + "/members", map[string]any{"user_id": f.outsider.id}},
 	}
 	for _, request := range writes {
 		if code := artifactCode(t, f.call(f.outsider, request.method, request.target, request.body), http.StatusForbidden); code != "forbidden" {
@@ -259,9 +259,9 @@ func TestTaskRoutesKeepOutsidersOut(t *testing.T) {
 
 func TestTaskRoutesLeaveOthersWorkToTasksManage(t *testing.T) {
 	f := newTaskFixture(t, "manage")
-	project := f.project(f.owner)
-	mine := f.task(f.member, project.ID, "Fix the menu")
-	theirs := f.task(f.helper, project.ID, "Ship the pricing page")
+	team := f.team(f.owner)
+	mine := f.task(f.member, team.ID, "Fix the menu")
+	theirs := f.task(f.helper, team.ID, "Ship the pricing page")
 
 	comment := artifactJSON[taskTestComment](t, f.call(f.member, http.MethodPost, f.tasks+"/tasks/"+theirs.ID+"/comments",
 		map[string]any{"body": "I'll take the copy."}), http.StatusCreated)
@@ -283,7 +283,7 @@ func TestTaskRoutesLeaveOthersWorkToTasksManage(t *testing.T) {
 		{http.MethodDelete, f.tasks + "/tasks/" + mine.ID},
 		{http.MethodDelete, f.tasks + "/task-comments/" + comment.ID},
 		{http.MethodDelete, f.tasks + "/task-labels/" + label.ID},
-		{http.MethodDelete, f.tasks + "/projects/" + project.ID},
+		{http.MethodDelete, f.tasks + "/teams/" + team.ID},
 	}
 	for _, request := range forbidden {
 		if code := artifactCode(t, f.call(f.helper, request.method, request.target, nil), http.StatusForbidden); code != "forbidden" {
@@ -307,8 +307,8 @@ func TestTaskRoutesLeaveOthersWorkToTasksManage(t *testing.T) {
 	if detail := f.detail(f.owner, theirs.ID); len(detail.Comments) != 0 {
 		t.Fatalf("a deleted comment stayed: %#v", detail.Comments)
 	}
-	if code := artifactCode(t, f.call(f.helper, http.MethodDelete, f.tasks+"/projects/"+project.ID, nil), http.StatusForbidden); code != "forbidden" {
-		t.Fatalf("tasks.manage let someone who isn't the project's admin remove it: %q", code)
+	if code := artifactCode(t, f.call(f.helper, http.MethodDelete, f.tasks+"/teams/"+team.ID, nil), http.StatusForbidden); code != "forbidden" {
+		t.Fatalf("tasks.manage let someone who isn't the team's admin remove it: %q", code)
 	}
-	expectNoContent(t, f.call(f.owner, http.MethodDelete, f.tasks+"/projects/"+project.ID, nil))
+	expectNoContent(t, f.call(f.owner, http.MethodDelete, f.tasks+"/teams/"+team.ID, nil))
 }

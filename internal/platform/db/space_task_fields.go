@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -12,14 +13,14 @@ import (
 )
 
 type taskRow struct {
-	projectID, title, description, status, priority, assigneeUser, startOn, dueOn, parent string
+	teamID, title, description, status, priority, assigneeUser, startOn, dueOn, parent string
 }
 
 func taskRowTx(ctx context.Context, tx *sql.Tx, taskID string) (taskRow, error) {
 	var row taskRow
-	err := tx.QueryRowContext(ctx, `SELECT project_id,title,description,status,priority,COALESCE(assignee_user_id,''),
+	err := tx.QueryRowContext(ctx, `SELECT team_id,title,description,status,priority,COALESCE(assignee_user_id,''),
 		COALESCE(to_char(start_on,'YYYY-MM-DD'),''),COALESCE(to_char(due_on,'YYYY-MM-DD'),''),COALESCE(parent_task_id,'') FROM space_tasks WHERE id=$1`, taskID).Scan(
-		&row.projectID, &row.title, &row.description, &row.status, &row.priority, &row.assigneeUser, &row.startOn, &row.dueOn, &row.parent)
+		&row.teamID, &row.title, &row.description, &row.status, &row.priority, &row.assigneeUser, &row.startOn, &row.dueOn, &row.parent)
 	return row, err
 }
 
@@ -64,6 +65,9 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 			if err := note("description", nil); err != nil {
 				return err
 			}
+			if err := tellNewlyNamedTx(ctx, tx, spaceID, taskID, actorID, before.description, description); err != nil {
+				return err
+			}
 		}
 	}
 	if input.Priority != nil && *input.Priority != before.priority {
@@ -80,7 +84,7 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 	status := before.status
 	if input.ColumnID != nil {
 		column := strings.TrimSpace(*input.ColumnID)
-		kind, name, err := taskColumnTx(ctx, tx, before.projectID, column)
+		kind, name, err := taskColumnTx(ctx, tx, before.teamID, column)
 		if err != nil {
 			return err
 		}
@@ -104,16 +108,26 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 			return ErrSpaceInvalid
 		}
 		status = *input.Status
+		if status == "triage" {
+			if triage, _, err := teamHabitsTx(ctx, tx, before.teamID); err != nil || !triage {
+				return cmp.Or(err, ErrSpaceInvalid)
+			}
+		}
 		if err := set(`status=$2,completed_at=CASE WHEN $3 THEN COALESCE(completed_at,now()) END`, status, taskClosed(status)); err != nil {
 			return err
 		}
 		if input.ColumnID == nil {
-			if err := set(`column_id=(SELECT id FROM space_project_columns WHERE project_id=$2 AND kind=$3 ORDER BY position,id LIMIT 1)`, before.projectID, status); err != nil {
+			if err := set(`column_id=(SELECT id FROM space_team_columns WHERE team_id=$2 AND kind=$3 ORDER BY position,id LIMIT 1)`, before.teamID, status); err != nil {
 				return err
 			}
 		}
 		if err := note("status", map[string]any{"from": before.status, "to": status}); err != nil {
 			return err
+		}
+		if record {
+			if err := tellSubscribersTx(ctx, tx, spaceID, taskID, actorID, "status", map[string]any{"from": before.status, "to": status}, nil); err != nil {
+				return err
+			}
 		}
 		if status == "done" {
 			if err := repeatTaskTx(ctx, tx, spaceID, taskID, actorID); err != nil {
@@ -124,9 +138,9 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 	if input.After != nil || (input.Status != nil && status != before.status) {
 		var rank string
 		if input.After != nil {
-			rank, err = taskRankAfterTx(ctx, tx, before.projectID, status, *input.After, taskID)
+			rank, err = taskRankAfterTx(ctx, tx, before.teamID, status, *input.After, taskID)
 		} else {
-			rank, err = taskRankLastTx(ctx, tx, before.projectID, status)
+			rank, err = taskRankLastTx(ctx, tx, before.teamID, status)
 		}
 		if err != nil {
 			return err
@@ -171,20 +185,23 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 		}
 	}
 	if input.ParentTaskID != nil && *input.ParentTaskID != before.parent {
-		if err := applyTaskParentTx(ctx, tx, taskID, before.projectID, *input.ParentTaskID, set); err != nil {
+		if err := applyTaskParentTx(ctx, tx, taskID, before.teamID, *input.ParentTaskID, set); err != nil {
 			return err
 		}
 		if err := note("parent", map[string]any{"to": *input.ParentTaskID}); err != nil {
 			return err
 		}
 	}
+	if err := applyTaskPlaceTx(ctx, tx, taskID, before.teamID, actorID, input, set, note); err != nil {
+		return err
+	}
 	if input.Recurrence != nil {
-		if err := applyTaskRecurrenceTx(ctx, tx, taskID, *input.Recurrence, note); err != nil {
+		if err := applyTaskRecurrenceTx(ctx, tx, taskID, input.Recurrence, note); err != nil {
 			return err
 		}
 	}
 	if input.Fields != nil {
-		if err := applyTaskFieldValuesTx(ctx, tx, spaceID, taskID, before.projectID, *input.Fields, note); err != nil {
+		if err := applyTaskFieldValuesTx(ctx, tx, spaceID, taskID, before.teamID, *input.Fields, note); err != nil {
 			return err
 		}
 	}
@@ -221,7 +238,7 @@ func applyTaskAssigneeTx(ctx context.Context, tx *sql.Tx, spaceID, taskID, actor
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, user); err != nil {
 			return ErrSpaceInvalid
 		}
-		sees, err := userSeesProjectTx(ctx, tx, spaceID, user, before.projectID)
+		sees, err := userSeesTeamTx(ctx, tx, user, before.teamID)
 		if err != nil {
 			return err
 		}
@@ -232,6 +249,14 @@ func applyTaskAssigneeTx(ctx context.Context, tx *sql.Tx, spaceID, taskID, actor
 	if err := set(`assignee_user_id=NULLIF($2,'')`, user); err != nil {
 		return err
 	}
+	if user != "" {
+		if err := subscribeTx(ctx, tx, spaceID, taskID, user); err != nil {
+			return err
+		}
+		if err := tellTaskInboxTx(ctx, tx, spaceID, taskID, actorID, "assigned", nil, []string{user}); err != nil {
+			return err
+		}
+	}
 	if user != "" && user != actorID {
 		if err := addTaskNewsTx(ctx, tx, []taskNews{{user, taskID, spaceID, "assigned", ""}}); err != nil {
 			return err
@@ -240,16 +265,16 @@ func applyTaskAssigneeTx(ctx context.Context, tx *sql.Tx, spaceID, taskID, actor
 	return note("assignee", map[string]any{"user_id": user})
 }
 
-func applyTaskParentTx(ctx context.Context, tx *sql.Tx, taskID, projectID, parentID string, set func(string, ...any) error) error {
+func applyTaskParentTx(ctx context.Context, tx *sql.Tx, taskID, teamID, parentID string, set func(string, ...any) error) error {
 	if parentID == "" {
 		return set(`parent_task_id=NULL`)
 	}
 	if parentID == taskID {
 		return ErrSpaceInvalid
 	}
-	var parentProject string
-	err := tx.QueryRowContext(ctx, `SELECT project_id FROM space_tasks WHERE id=$1`, parentID).Scan(&parentProject)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && parentProject != projectID) {
+	var parentTeam string
+	err := tx.QueryRowContext(ctx, `SELECT team_id FROM space_tasks WHERE id=$1`, parentID).Scan(&parentTeam)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && parentTeam != teamID) {
 		return ErrSpaceInvalid
 	}
 	if err != nil {

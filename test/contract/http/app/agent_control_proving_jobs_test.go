@@ -393,13 +393,13 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 	}
 
 	// Owner-only Bot attribution on Space tasks: Bot creates task via run pass; owner sees actor_bot_id, teammate does NOT!
-	projResp := owner.do(http.MethodPost, "/v1/spaces/"+space.ID+"/projects", map[string]any{"name": "Team Work", "key": "TW"}, nil)
+	projResp := owner.do(http.MethodPost, "/v1/spaces/"+space.ID+"/teams", map[string]any{"name": "Team Work", "key": "TW"}, nil)
 	var proj struct {
 		ID string `json:"id"`
 	}
 	decodeBody(t, projResp.Code, http.StatusCreated, projResp.Body.String(), &proj)
 	taskResp := owner.do(http.MethodPost, "/v1/spaces/"+space.ID+"/tasks", map[string]any{
-		"project_id": proj.ID, "title": "Prepare vendor report",
+		"team_id": proj.ID, "title": "Prepare vendor report",
 	}, runPassAuth)
 	var taskCreated struct {
 		ID string `json:"id"`

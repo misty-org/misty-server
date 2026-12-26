@@ -39,7 +39,7 @@ export const unique = (label: string) => `${label}-${randomBytes(5).toString("he
 
 export interface World {
   space: string;
-  project: string;
+  team: string;
   name: string;
   people: Record<"ada" | "ben" | "cyd" | "dee" | "eve", Person>;
   token(person: Person, options?: { session?: string; ttl?: number }): Promise<Token>;
@@ -50,14 +50,14 @@ export interface World {
 export async function world(label = "Runtime"): Promise<World> {
   const { people } = inject("setup");
   const name = unique(label);
-  const space = await call<{ id: string; project: string }>("/spaces", {
+  const space = await call<{ id: string; team: string }>("/spaces", {
     owner: people.ada.id,
     members: [people.ben.id, people.cyd.id, people.dee.id],
     name,
   });
   return {
     space: space.id,
-    project: space.project,
+    team: space.team,
     name,
     people,
     token: (person, options = {}) =>
@@ -67,10 +67,10 @@ export async function world(label = "Runtime"): Promise<World> {
         ...(options.ttl ? { ttl_seconds: options.ttl } : {}),
       }),
     async file(by = people.ada) {
-      return (await call<{ id: string }>("/files", { user: by.id, space: space.id, project: space.project })).id;
+      return (await call<{ id: string }>("/files", { user: by.id, space: space.id, team: space.team })).id;
     },
     async leaveProject(person) {
-      await call("/projects/remove", { owner: people.ada.id, space: space.id, project: space.project, member: person.id });
+      await call("/teams/remove", { owner: people.ada.id, space: space.id, team: space.team, member: person.id });
     },
   };
 }

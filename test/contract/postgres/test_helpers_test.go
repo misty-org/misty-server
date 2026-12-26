@@ -43,11 +43,11 @@ func newPeople(t *testing.T, database *Database, prefix string, n int) []*User {
 	return people
 }
 
-func projectNamed(name string) SpaceProjectInput {
-	return SpaceProjectInput{Name: &name}
+func teamNamed(name string) SpaceTeamInput {
+	return SpaceTeamInput{Name: &name}
 }
 
-func letMakeProjects(ctx context.Context, database *Database, spaceID, userID string) error {
+func letMakeTeams(ctx context.Context, database *Database, spaceID, userID string) error {
 	members, err := database.SpaceMembers(ctx, userID, spaceID)
 	if err != nil {
 		return err
@@ -70,12 +70,12 @@ func letMakeProjects(ctx context.Context, database *Database, spaceID, userID st
 	}
 	roleID := ""
 	for _, role := range roles {
-		if role.Name == "Project makers" {
+		if role.Name == "Team makers" {
 			roleID = role.ID
 		}
 	}
 	if roleID == "" {
-		name, permissions := "Project makers", []string{PermissionProjectsCreate}
+		name, permissions := "Team makers", []string{PermissionTeamsCreate}
 		role, err := database.CreateSpaceRole(ctx, owner, spaceID, SpaceRoleInput{Name: &name, Permissions: &permissions})
 		if err != nil {
 			return err
@@ -91,12 +91,12 @@ func letMakeProjects(ctx context.Context, database *Database, spaceID, userID st
 	return err
 }
 
-func (f rolesFixture) makeProject(t *testing.T, by *User, input SpaceProjectInput) (*SpaceProject, error) {
+func (f rolesFixture) makeTeam(t *testing.T, by *User, input SpaceTeamInput) (*SpaceTeam, error) {
 	t.Helper()
-	if err := letMakeProjects(f.ctx, f.database, f.space.ID, by.ID); err != nil {
-		t.Fatalf("letting %s make Projects: %v", by.Email, err)
+	if err := letMakeTeams(f.ctx, f.database, f.space.ID, by.ID); err != nil {
+		t.Fatalf("letting %s make Teams: %v", by.Email, err)
 	}
-	return f.database.CreateSpaceProject(f.ctx, by.ID, f.space.ID, input)
+	return f.database.CreateSpaceTeam(f.ctx, by.ID, f.space.ID, input)
 }
 
 func boundSession(userID, sid, refresh string) NewSession {

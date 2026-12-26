@@ -6,13 +6,13 @@ import (
 	"net/http"
 )
 
-func (s *SpacesService) SpaceProjectSetups() http.HandlerFunc {
+func (s *SpacesService) SpaceTeamSetups() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
 		if !ok {
 			return
 		}
-		setups, err := s.database.SpaceProjectSetups(r.Context(), userID, chi.URLParam(r, "spaceID"))
+		setups, err := s.database.SpaceTeamSetups(r.Context(), userID, chi.URLParam(r, "spaceID"))
 		if err != nil {
 			writeSpaceError(w, err)
 			return
@@ -21,17 +21,17 @@ func (s *SpacesService) SpaceProjectSetups() http.HandlerFunc {
 	}
 }
 
-func (s *SpacesService) SpaceProjectSetup() http.HandlerFunc {
+func (s *SpacesService) SpaceTeamSetup() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
 		if !ok {
 			return
 		}
-		var input db.SpaceProjectSetupInput
+		var input db.SpaceTeamSetupInput
 		if err := decodeJSONUpTo(w, r, &input, db.MaxSpaceTaskBodyBytes); err != nil {
 			return
 		}
-		setup, err := s.database.UpdateSpaceProjectSetup(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "projectID"), input)
+		setup, err := s.database.UpdateSpaceTeamSetup(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "teamID"), input)
 		if err != nil {
 			writeSpaceError(w, err)
 			return
@@ -85,19 +85,19 @@ func (s *SpacesService) GuardTaskContent(kind, param string, next http.HandlerFu
 	}
 }
 
-func (s *SpacesService) SpaceProjectOrder() http.HandlerFunc {
+func (s *SpacesService) SpaceTeamOrder() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
 		if !ok {
 			return
 		}
 		var input struct {
-			ProjectIDs []string `json:"project_ids"`
+			TeamIDs []string `json:"team_ids"`
 		}
 		if err := decodeJSONUpTo(w, r, &input, 64<<10); err != nil {
 			return
 		}
-		if err := s.database.ReorderSpaceProjects(r.Context(), userID, chi.URLParam(r, "spaceID"), input.ProjectIDs); err != nil {
+		if err := s.database.ReorderSpaceTeams(r.Context(), userID, chi.URLParam(r, "spaceID"), input.TeamIDs); err != nil {
 			writeSpaceError(w, err)
 			return
 		}

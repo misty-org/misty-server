@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,6 +111,9 @@ func jsonSubset(next, prev any) bool {
 		if !ok {
 			return false
 		}
+		if _, kept := nv["allowed_projects"]; !kept && namesTeams(pv["allowed_projects"]) {
+			return false
+		}
 		for k, v := range nv {
 			oldV, exists := pv[k]
 			if !exists {
@@ -180,7 +184,20 @@ func cardFieldSubset(key string, next, prev any) bool {
 		}
 		return PermissionModeRank(ns) <= PermissionModeRank(ps)
 	}
+	// A card without teams on it leaves a Bot every team of its Space.
+	if key == "allowed_projects" && namesTeams(prev) && !namesTeams(next) {
+		return false
+	}
 	return jsonSubset(next, prev)
+}
+
+// namesTeams reports whether a card's list of folders and team ids keeps its Bot to certain teams.
+func namesTeams(list any) bool {
+	entries, _ := list.([]any)
+	return slices.ContainsFunc(entries, func(entry any) bool {
+		id, ok := entry.(string)
+		return ok && !strings.ContainsAny(id, `/\`) && !strings.HasPrefix(id, "ssh:")
+	})
 }
 
 func jsonEqual(a, b any) bool {

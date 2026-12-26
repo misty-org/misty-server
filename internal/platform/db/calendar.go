@@ -79,14 +79,14 @@ type CalendarEvent struct {
 }
 
 type CalendarSpaceTaskDue struct {
-	TaskID    string `json:"task_id"`
-	SpaceID   string `json:"space_id"`
-	ProjectID string `json:"project_id"`
-	Title     string `json:"title"`
-	Status    string `json:"status"`
-	Priority  string `json:"priority"`
-	DueOn     string `json:"due_on"`
-	ReadOnly  bool   `json:"read_only"`
+	TaskID   string `json:"task_id"`
+	SpaceID  string `json:"space_id"`
+	TeamID   string `json:"team_id"`
+	Title    string `json:"title"`
+	Status   string `json:"status"`
+	Priority string `json:"priority"`
+	DueOn    string `json:"due_on"`
+	ReadOnly bool   `json:"read_only"`
 }
 
 type CalendarRangeResult struct {
@@ -334,7 +334,7 @@ func (db *Database) ListCalendarRange(ctx context.Context, userID string, from, 
 			return err
 		}
 		taskRows, err := tx.QueryContext(ctx, `
-			SELECT t.id, t.space_id, t.project_id, t.title, t.status, t.priority, to_char(t.due_on, 'YYYY-MM-DD')
+			SELECT t.id, t.space_id, t.team_id, t.title, t.status, t.priority, to_char(t.due_on, 'YYYY-MM-DD')
 			FROM space_tasks t
 			JOIN space_members sm ON sm.space_id = t.space_id AND sm.user_id = $1
 			WHERE t.assignee_user_id = $1 AND t.archived_at IS NULL
@@ -348,7 +348,7 @@ func (db *Database) ListCalendarRange(ctx context.Context, userID string, from, 
 		for taskRows.Next() {
 			var td CalendarSpaceTaskDue
 			td.ReadOnly = true
-			if err := taskRows.Scan(&td.TaskID, &td.SpaceID, &td.ProjectID, &td.Title, &td.Status, &td.Priority, &td.DueOn); err != nil {
+			if err := taskRows.Scan(&td.TaskID, &td.SpaceID, &td.TeamID, &td.Title, &td.Status, &td.Priority, &td.DueOn); err != nil {
 				taskRows.Close()
 				return err
 			}

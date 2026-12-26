@@ -130,7 +130,7 @@ var (
 	presenceAppID  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,62}$`)
 	presenceItemID = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,128}$`)
 	presencePlaces = map[string]bool{
-		"app": true, "channel": true, "hub": true, "project": true, "file": true,
+		"app": true, "channel": true, "hub": true, "team": true, "project": true, "file": true,
 	}
 )
 
@@ -248,6 +248,7 @@ func (s *RealtimeService) broadcastPresence(spaceID string) {
 	}
 
 	hasChannelPlace := false
+	hasTeamPlace := false
 	hasProjectPlace := false
 	hasFilePlace := false
 	for _, viewer := range presenceViewers {
@@ -255,6 +256,10 @@ func (s *RealtimeService) broadcastPresence(spaceID string) {
 		case "channel":
 			if viewer.ItemID != "" {
 				hasChannelPlace = true
+			}
+		case "team":
+			if viewer.ItemID != "" {
+				hasTeamPlace = true
 			}
 		case "project":
 			if viewer.ItemID != "" {
@@ -268,6 +273,7 @@ func (s *RealtimeService) broadcastPresence(spaceID string) {
 	}
 
 	channelReadersByRecipient := map[string]map[string]bool{}
+	teamReadersByRecipient := map[string]map[string]bool{}
 	projectReadersByRecipient := map[string]map[string]bool{}
 	fileReadersByRecipient := map[string]map[string]bool{}
 
@@ -284,6 +290,17 @@ func (s *RealtimeService) broadcastPresence(spaceID string) {
 					}
 				}
 				channelReadersByRecipient[client.UserID] = allowed
+			}
+		}
+		if hasTeamPlace && s.database != nil {
+			if _, loaded := teamReadersByRecipient[client.UserID]; !loaded {
+				allowed := map[string]bool{}
+				if teams, err := s.database.SpaceTeams(ctx, client.UserID, spaceID); err == nil {
+					for _, team := range teams {
+						allowed[team.ID] = true
+					}
+				}
+				teamReadersByRecipient[client.UserID] = allowed
 			}
 		}
 		if hasProjectPlace && s.database != nil {
@@ -317,12 +334,16 @@ func (s *RealtimeService) broadcastPresence(spaceID string) {
 					if v.ItemID != "" && !channelReadersByRecipient[client.UserID][v.ItemID] {
 						v.Place, v.ItemID = "", ""
 					}
-				case "project":
+				case "team":
 					if v.ItemID != "" {
-						allowed := projectReadersByRecipient[client.UserID]
+						allowed := teamReadersByRecipient[client.UserID]
 						if !allowed[v.ItemID] && !allowed[presenceItemRoot(v.ItemID)] {
 							v.Place, v.ItemID = "", ""
 						}
+					}
+				case "project":
+					if v.ItemID != "" && !projectReadersByRecipient[client.UserID][presenceItemRoot(v.ItemID)] {
+						v.Place, v.ItemID = "", ""
 					}
 				case "file":
 					if v.ItemID != "" {

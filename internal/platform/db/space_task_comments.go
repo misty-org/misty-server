@@ -19,7 +19,18 @@ type SpaceTaskComment struct {
 	Body         string     `json:"body"`
 	CanEdit      bool       `json:"can_edit"`
 	EditedAt     *time.Time `json:"edited_at,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
+	// ParentID is the comment that a reply answers. Replies are never answered themselves.
+	ParentID         string                 `json:"parent_id,omitempty"`
+	ResolvedAt       *time.Time             `json:"resolved_at,omitempty"`
+	ResolvedByUserID string                 `json:"resolved_by_user_id,omitempty"`
+	Reactions        []TaskCommentReactions `json:"reactions"`
+	CreatedAt        time.Time              `json:"created_at"`
+}
+
+// TaskCommentReactions is who answered a comment with one emoji.
+type TaskCommentReactions struct {
+	Emoji   string   `json:"emoji"`
+	UserIDs []string `json:"user_ids"`
 }
 
 type SpaceTaskActivity struct {
@@ -33,7 +44,14 @@ type SpaceTaskActivity struct {
 }
 
 type SpaceTaskCommentInput struct {
-	Body string `json:"body"`
+	Body     string `json:"body"`
+	ParentID string `json:"parent_id"`
+	Resolved *bool  `json:"resolved"`
+}
+
+type SpaceTaskReactionInput struct {
+	Emoji string `json:"emoji"`
+	On    bool   `json:"on"`
 }
 
 const maxTaskComments = 1000
@@ -48,10 +66,19 @@ func normalizeTaskComment(body string) (string, error) {
 }
 
 func scanTaskComment(row interface{ Scan(...any) error }, out *SpaceTaskComment) error {
-	return row.Scan(&out.ID, &out.TaskID, &out.AuthorUserID, &out.Body, &out.EditedAt, &out.CreatedAt)
+	var reactions []byte
+	if err := row.Scan(&out.ID, &out.TaskID, &out.AuthorUserID, &out.Body, &out.EditedAt, &out.CreatedAt, &out.ParentID, &out.ResolvedAt,
+		&out.ResolvedByUserID, &reactions); err != nil {
+		return err
+	}
+	return json.Unmarshal(reactions, &out.Reactions)
 }
 
-const taskCommentColumns = `id,task_id,COALESCE(author_user_id,''),body,edited_at,created_at`
+const taskCommentColumns = `id,task_id,COALESCE(author_user_id,''),body,edited_at,created_at,
+	COALESCE(parent_id,''),resolved_at,COALESCE(resolved_by_user_id,''),
+	COALESCE((SELECT json_agg(json_build_object('emoji',r.emoji,'user_ids',r.users) ORDER BY r.first,r.emoji) FROM (
+		SELECT emoji,min(created_at) AS first,json_agg(user_id ORDER BY created_at,user_id) AS users
+		FROM space_task_comment_reactions WHERE comment_id=space_task_comments.id GROUP BY emoji) r),'[]')`
 
 func canEditTaskComment(comment *SpaceTaskComment, userID string) bool {
 	return comment.AuthorUserID == userID
@@ -101,12 +128,12 @@ func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, viewerUserID, taskID s
 }
 
 func commentEventTx(ctx context.Context, tx *sql.Tx, spaceID, userID, event string, comment *SpaceTaskComment) error {
-	var projectID string
-	if err := tx.QueryRowContext(ctx, `SELECT project_id FROM space_tasks WHERE id=$1`, comment.TaskID).Scan(&projectID); err != nil {
+	var teamID string
+	if err := tx.QueryRowContext(ctx, `SELECT team_id FROM space_tasks WHERE id=$1`, comment.TaskID).Scan(&teamID); err != nil {
 		return err
 	}
 	_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, event, comment.ID, map[string]any{
-		"task_id": comment.TaskID, "project_id": projectID, "comment_id": comment.ID, "comment": comment,
+		"task_id": comment.TaskID, "team_id": teamID, "comment_id": comment.ID, "comment": comment,
 	})
 	return err
 }
@@ -118,7 +145,7 @@ func (db *Database) CreateSpaceTaskComment(ctx context.Context, userID, spaceID,
 	}
 	out := &SpaceTaskComment{}
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
+		if err := requireTeamContentMemberTx(ctx, tx, userID, spaceID, "task", taskID); err != nil {
 			return err
 		}
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
@@ -136,9 +163,16 @@ func (db *Database) CreateSpaceTaskComment(ctx context.Context, userID, spaceID,
 		if count >= maxTaskComments {
 			return ErrSpaceLimit
 		}
+		parent, err := threadTopTx(ctx, tx, taskID, input.ParentID)
+		if err != nil {
+			return err
+		}
 		id := "space_task_comment_" + uuid.NewString()
-		if err := scanTaskComment(tx.QueryRowContext(ctx, `INSERT INTO space_task_comments(id,space_id,task_id,author_user_id,body)
-			VALUES($1,$2,$3,$4,$5) RETURNING `+taskCommentColumns, id, spaceID, taskID, userID, body), out); err != nil {
+		if err := scanTaskComment(tx.QueryRowContext(ctx, `INSERT INTO space_task_comments(id,space_id,task_id,author_user_id,body,parent_id)
+			VALUES($1,$2,$3,$4,$5,NULLIF($6,'')) RETURNING `+taskCommentColumns, id, spaceID, taskID, userID, body, parent), out); err != nil {
+			return err
+		}
+		if err := tellOfCommentTx(ctx, tx, spaceID, out); err != nil {
 			return err
 		}
 		out.CanEdit = canEditTaskComment(out, userID)
@@ -153,39 +187,9 @@ func (db *Database) CreateSpaceTaskComment(ctx context.Context, userID, spaceID,
 	return out, nil
 }
 
-func (db *Database) UpdateSpaceTaskComment(ctx context.Context, userID, spaceID, commentID string, input SpaceTaskCommentInput) (*SpaceTaskComment, error) {
-	body, err := normalizeTaskComment(input.Body)
-	if err != nil {
-		return nil, err
-	}
-	out := &SpaceTaskComment{}
-	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "comment", commentID); err != nil {
-			return err
-		}
-		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
-			return err
-		}
-		err := scanTaskComment(tx.QueryRowContext(ctx, `UPDATE space_task_comments SET body=$4,edited_at=now()
-			WHERE space_id=$1 AND id=$2 AND author_user_id=$3 RETURNING `+taskCommentColumns, spaceID, commentID, userID, body), out)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrSpaceNotFound
-		}
-		if err != nil {
-			return err
-		}
-		out.CanEdit = true
-		return commentEventTx(ctx, tx, spaceID, userID, "task_comment.updated", out)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (db *Database) DeleteSpaceTaskComment(ctx context.Context, userID, spaceID, commentID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireProjectContentMemberTx(ctx, tx, userID, spaceID, "comment", commentID); err != nil {
+		if err := requireTeamContentMemberTx(ctx, tx, userID, spaceID, "comment", commentID); err != nil {
 			return err
 		}
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)

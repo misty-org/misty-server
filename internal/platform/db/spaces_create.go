@@ -78,6 +78,9 @@ func (db *Database) CreateSpace(ctx context.Context, userID, name, idempotencyKe
 		if _, err := defaultChannelCategoryTx(ctx, tx, result.Space.ID); err != nil {
 			return err
 		}
+		if _, err := createTeamTx(ctx, tx, userID, result.Space.ID, SpaceTeam{Name: name, IsDefault: true}); err != nil {
+			return err
+		}
 		if _, err := recordSpaceEventTx(ctx, tx, result.Space.ID, userID, "space.created", result.Space.ID, map[string]any{"name": name}); err != nil {
 			return err
 		}

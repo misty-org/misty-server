@@ -91,9 +91,8 @@ func mentionedNames(body string) []string {
 func (db *Database) QueueTaskCommentPush(ctx context.Context, spaceID string, comment *SpaceTaskComment, message PushMessage) error {
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT u.id,lower(u.username)=ANY($4) FROM space_tasks t
-			JOIN project_members pm ON pm.project_id=t.project_id AND pm.space_id=t.space_id
-			JOIN space_members m ON m.space_id=pm.space_id AND m.user_id=pm.user_id
-			JOIN users u ON u.id=pm.user_id
+			JOIN space_members m ON m.space_id=t.space_id AND misty_sees_team(t.team_id,m.user_id)
+			JOIN users u ON u.id=m.user_id
 			WHERE t.space_id=$1 AND t.id=$2 AND u.id<>$3 AND (lower(u.username)=ANY($4) OR u.id=t.assignee_user_id)`,
 			spaceID, comment.TaskID, comment.AuthorUserID, pq.Array(mentionedNames(comment.Body)))
 		if err != nil {
@@ -144,8 +143,7 @@ func (db *Database) QueueDueTasksPush(ctx context.Context, now time.Time, messag
 			SELECT DISTINCT ON (task.assignee_user_id,task.id) task.assignee_user_id,task.id,task.space_id,'due',phones.local::date::text,
 				task.due_on-phones.local::date,$1
 			FROM phones JOIN space_tasks task ON task.assignee_user_id=phones.user_id
-			JOIN project_members pm ON pm.project_id=task.project_id AND pm.user_id=task.assignee_user_id
-			JOIN space_members m ON m.space_id=task.space_id AND m.user_id=task.assignee_user_id
+			JOIN space_members m ON m.space_id=task.space_id AND m.user_id=task.assignee_user_id AND misty_sees_team(task.team_id,m.user_id)
 			WHERE task.due_on IS NOT NULL AND task.archived_at IS NULL AND task.completed_at IS NULL
 				AND task.due_on<=phones.local::date+3
 				AND extract(hour FROM phones.local)>=$2 AND extract(hour FROM phones.local)<$3
@@ -191,7 +189,7 @@ func (db *Database) TasksPushDigest(ctx context.Context, targetID string) (Tasks
 		var tasks int
 		var news bool
 		var task, space sql.NullString
-		// Someone may have finished the task, given it away or lost its project since.
+		// Someone may have finished the task, given it away or lost its team since.
 		err := tx.QueryRowContext(ctx, `WITH target AS (
 				SELECT t.id,t.user_id,t.session_hash,t.tasks_seen_at AS seen,
 					(SELECT alerted_at FROM push_shown p WHERE p.target_id=t.id AND p.collapse=$2) AS alerted
@@ -199,8 +197,7 @@ func (db *Database) TasksPushDigest(ctx context.Context, targetID string) (Tasks
 			), told AS (
 				SELECT n.* FROM target JOIN task_push_news n ON n.user_id=target.user_id
 				JOIN space_tasks task ON task.id=n.task_id AND task.archived_at IS NULL
-				JOIN project_members pm ON pm.project_id=task.project_id AND pm.user_id=n.user_id
-				JOIN space_members m ON m.space_id=task.space_id AND m.user_id=n.user_id
+				JOIN space_members m ON m.space_id=task.space_id AND m.user_id=n.user_id AND misty_sees_team(task.team_id,n.user_id)
 				LEFT JOIN session_push_filters f ON f.session_hash=target.session_hash
 				WHERE n.at>GREATEST(target.seen,now()-make_interval(secs => $3)) AND `+taskNewsWanted+`
 					AND (n.kind<>'assigned' OR task.assignee_user_id=n.user_id)

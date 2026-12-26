@@ -53,21 +53,21 @@ func TestAFileRoomIsTheSpacesAndNoRoomIsSealed(t *testing.T) {
 	ana, ben, eve := s.Person("ana"), s.Person("ben"), s.Person("eve")
 	space := ana.Space("Studio")
 	ana.Invite(space, ben)
-	project := spaceProject(t, ana, space)
+	team := spaceTeam(t, ana, space)
 	created := createArtifact(t, ana, space, "notes.md", []byte("first words"))
 	key := "file:" + created.ID
 
 	member := dialRoom(t, server, accessToken(t, ben))
 	opened := openRoom(t, member, map[string]any{"space": space, "key": key, "options": map[string]any{"file": created.ID}})
 	if roomOptions, _ := opened["options"].(map[string]any); opened["role"] != "edit" || roomOptions["file"] != created.ID ||
-		roomOptions["sealed"] != nil || roomOptions["project"] != nil {
+		roomOptions["sealed"] != nil || roomOptions["team"] != nil {
 		t.Fatalf("a Space member opened %v", opened)
 	}
 	closeRoom(member)
 
 	refusedFileRoom(t, server, eve, space, key, map[string]any{"file": created.ID}, wire.CloseForbidden)
 	refusedFileRoom(t, server, ana, space, "sealed:"+created.ID,
-		map[string]any{"file": created.ID, "project": project, "sealed": true}, wire.CloseBadOpen)
+		map[string]any{"file": created.ID, "team": team, "sealed": true}, wire.CloseBadOpen)
 	if got := readArtifact(ana, space, created.ID); got.VersionCount != 1 {
 		t.Fatalf("the room saved a version itself: %+v", got)
 	}

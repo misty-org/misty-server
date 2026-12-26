@@ -9,17 +9,18 @@ import (
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
-func TestLibATaskFileDownloadsOnlyForThoseWhoSeeItsProject(t *testing.T) {
+func TestLibATaskFileDownloadsOnlyForThoseWhoSeeItsTeam(t *testing.T) {
 	f := newChannelsFixture(t, "lib-task-files")
-	project, err := f.database.CreateSpaceProject(f.ctx, f.owner.ID, f.space.ID, projectNamed("Secret launch"))
+	private := true
+	team, err := f.database.CreateSpaceTeam(f.ctx, f.owner.ID, f.space.ID, SpaceTeamInput{Name: words("Secret launch"), Private: &private})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.database.AddProjectMember(f.ctx, f.owner.ID, f.space.ID, project.ID, f.crew.ID, ""); err != nil {
+	if _, err := f.database.AddTeamMember(f.ctx, f.owner.ID, f.space.ID, team.ID, f.crew.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	title := "Draft the announcement"
-	task, err := f.database.CreateSpaceTask(f.ctx, f.crew.ID, f.space.ID, SpaceTaskInput{ProjectID: &project.ID, Title: &title})
+	task, err := f.database.CreateSpaceTask(f.ctx, f.crew.ID, f.space.ID, SpaceTaskInput{TeamID: &team.ID, Title: &title})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,15 +51,15 @@ func TestLibATaskFileDownloadsOnlyForThoseWhoSeeItsProject(t *testing.T) {
 		}
 	}
 	if _, err := f.database.MessageAttachmentDownload(f.ctx, f.rest.ID, f.space.ID, attachment); !errors.Is(err, ErrLibraryNotFound) {
-		t.Fatalf("a member outside the project opened its task's file: %v", err)
+		t.Fatalf("a member outside the team opened its task's file: %v", err)
 	}
 	if _, err := f.database.MessageAttachmentDownload(f.ctx, f.stranger.ID, f.space.ID, attachment); !errors.Is(err, ErrLibraryForbidden) {
 		t.Fatalf("a stranger opened a task's file: %v", err)
 	}
-	if _, err := f.database.AddProjectMember(f.ctx, f.owner.ID, f.space.ID, project.ID, f.rest.ID, ""); err != nil {
+	if _, err := f.database.AddTeamMember(f.ctx, f.owner.ID, f.space.ID, team.ID, f.rest.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.database.MessageAttachmentDownload(f.ctx, f.rest.ID, f.space.ID, attachment); err != nil {
-		t.Fatalf("a member once added to the project = %v", err)
+		t.Fatalf("a member once added to the team = %v", err)
 	}
 }

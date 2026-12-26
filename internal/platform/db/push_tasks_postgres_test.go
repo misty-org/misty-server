@@ -17,11 +17,11 @@ func TestTaskNewsJoinsOneNoticeAndFollowsTheTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := "Boat"
-	project, err := f.database.CreateSpaceProject(ctx, f.user, f.space, db.SpaceProjectInput{Name: &name})
+	team, err := f.database.CreateSpaceTeam(ctx, f.user, f.space, db.SpaceTeamInput{Name: &name})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.exec(t, `INSERT INTO project_members(project_id,space_id,user_id,role) VALUES($1,$2,$3,'member')`, project.ID, f.space, f.ana)
+	f.exec(t, `INSERT INTO space_team_members(team_id,space_id,user_id,role) VALUES($1,$2,$3,'member')`, team.ID, f.space, f.ana)
 	f.filter(t, f.android, db.PushFilter{Spaces: "mentions", Tasks: "aimed", Due: "off"})
 	digest := func(session string) db.TasksPushDigest {
 		t.Helper()
@@ -32,7 +32,7 @@ func TestTaskNewsJoinsOneNoticeAndFollowsTheTask(t *testing.T) {
 		return got
 	}
 	title := "Paint the hull"
-	task, err := f.database.CreateSpaceTask(ctx, f.ana, f.space, db.SpaceTaskInput{ProjectID: &project.ID, Title: &title, AssigneeUserID: &f.user})
+	task, err := f.database.CreateSpaceTask(ctx, f.ana, f.space, db.SpaceTaskInput{TeamID: &team.ID, Title: &title, AssigneeUserID: &f.user})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,11 +94,11 @@ func TestDueTasksAreToldOnceEachMorning(t *testing.T) {
 	local := time.Now().In(zone)
 	morning := time.Date(local.Year(), local.Month(), local.Day(), 9, 5, 0, 0, zone)
 	name, title, tomorrow := "Boat", "Paint the hull", morning.AddDate(0, 0, 1).Format("2006-01-02")
-	project, err := f.database.CreateSpaceProject(ctx, f.user, f.space, db.SpaceProjectInput{Name: &name})
+	team, err := f.database.CreateSpaceTeam(ctx, f.user, f.space, db.SpaceTeamInput{Name: &name})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.database.CreateSpaceTask(ctx, f.user, f.space, db.SpaceTaskInput{ProjectID: &project.ID, Title: &title, AssigneeUserID: &f.user, DueOn: &tomorrow}); err != nil {
+	if _, err := f.database.CreateSpaceTask(ctx, f.user, f.space, db.SpaceTaskInput{TeamID: &team.ID, Title: &title, AssigneeUserID: &f.user, DueOn: &tomorrow}); err != nil {
 		t.Fatal(err)
 	}
 	for _, at := range []struct {

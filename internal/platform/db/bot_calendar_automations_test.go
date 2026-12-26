@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -306,5 +307,27 @@ func TestBotCardDelegationAndOfflineBranchSplitting(t *testing.T) {
 	stripForeignArtifactBotAttribution(&v, "usr_bob")
 	if v.ActorBotID != "" || v.ActorRunID != "" {
 		t.Errorf("teammate must NOT see Bot attribution, got %+v", v)
+	}
+}
+
+func TestCalendarRepeatSkipsDaysTakenOutOfIt(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Monday 2026-03-02 at 21:00, which is Tuesday in UTC. The clocks change on Sunday the 8th.
+	start := time.Date(2026, 3, 2, 21, 0, 0, 0, loc)
+	end := start.Add(time.Hour)
+	ev := CalendarEvent{
+		ID: "ev", Kind: "event", Title: "Practice", StartAt: &start, EndAt: &end,
+		RecurrenceJSON: []byte(`{"freq":"weekly","interval":1,"by_weekday":[1,3],"skip":["2026-03-04"]}`),
+	}
+	got := []string{}
+	for _, occ := range ExpandCalendarRecurrence(ev, start, time.Date(2026, 3, 12, 0, 0, 0, 0, loc), loc) {
+		got = append(got, occ.StartAt.In(loc).Format("2006-01-02 15:04"))
+	}
+	want := "2026-03-02 21:00, 2026-03-09 21:00, 2026-03-11 21:00"
+	if strings.Join(got, ", ") != want {
+		t.Errorf("occurrences = %s, want %s", strings.Join(got, ", "), want)
 	}
 }

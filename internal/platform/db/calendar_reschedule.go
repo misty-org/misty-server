@@ -314,6 +314,7 @@ func ComputeAvailabilitySlots(from, to time.Time, minMinutes int, settings Calen
 		return []CalendarAvailabilitySlot{}
 	}
 	busy := make([]TimeInterval, 0, len(events))
+	loc := calendarLocation(settings.Timezone)
 	for _, ev := range events {
 		if ev.TrashedAt != nil || ev.DoneAt != nil {
 			continue
@@ -322,7 +323,7 @@ func ComputeAvailabilitySlots(from, to time.Time, minMinutes int, settings Calen
 			continue
 		}
 		if len(bytes.TrimSpace(ev.RecurrenceJSON)) > 2 {
-			for _, occ := range ExpandCalendarRecurrence(ev, from, to) {
+			for _, occ := range ExpandCalendarRecurrence(ev, from, to, loc) {
 				if occ.StartAt != nil && occ.EndAt != nil && occ.EndAt.After(*occ.StartAt) {
 					busy = append(busy, TimeInterval{Start: occ.StartAt.UTC(), End: occ.EndAt.UTC()})
 				}

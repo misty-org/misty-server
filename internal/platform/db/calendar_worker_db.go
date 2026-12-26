@@ -1,9 +1,11 @@
 package db
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -16,7 +18,8 @@ func (db *Database) RescheduleMissedSessions(ctx context.Context, now time.Time)
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		ownerRows, err := tx.QueryContext(ctx, `SELECT DISTINCT owner_user_id FROM owner_calendar_events
 			WHERE kind = 'work_session' AND trashed_at IS NULL AND done_at IS NULL
-			  AND end_at IS NOT NULL AND end_at < $1 AND unscheduled_reason = ''`, now.UTC())
+			  AND end_at IS NOT NULL AND end_at < $1 AND unscheduled_reason = ''
+			  AND recurrence_json = '{}'::jsonb`, now.UTC())
 		if err != nil {
 			return err
 		}
@@ -70,7 +73,9 @@ func rescheduleOwnerMissedTx(ctx context.Context, tx *sql.Tx, userID string, now
 		if ev.DoneAt == nil && ev.StartAt != nil && ev.EndAt != nil && ev.EndAt.After(now) {
 			busy = append(busy, TimeInterval{Start: ev.StartAt.UTC(), End: ev.EndAt.UTC()})
 		}
-		if ev.Kind == "work_session" && ev.DoneAt == nil && ev.EndAt != nil && ev.EndAt.Before(now) && ev.UnscheduledReason == "" {
+		// Moving a session that repeats would move all of its repeats.
+		repeats := len(bytes.TrimSpace(ev.RecurrenceJSON)) > 2
+		if ev.Kind == "work_session" && !repeats && ev.DoneAt == nil && ev.EndAt != nil && ev.EndAt.Before(now) && ev.UnscheduledReason == "" {
 			missed = append(missed, *ev)
 		}
 	}
@@ -152,7 +157,7 @@ func (db *Database) CollectDueReminders(ctx context.Context, now time.Time) ([]C
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
 			WITH due AS (
-				SELECT e.id
+				SELECT e.id, COALESCE(s.timezone, 'UTC') AS timezone
 				FROM owner_calendar_events e
 				LEFT JOIN owner_calendar_settings s ON s.owner_user_id = e.owner_user_id
 				WHERE e.trashed_at IS NULL AND e.done_at IS NULL AND e.reminder_sent_at IS NULL
@@ -165,7 +170,7 @@ func (db *Database) CollectDueReminders(ctx context.Context, now time.Time) ([]C
 			SET reminder_sent_at = $1
 			FROM due
 			WHERE e.id = due.id
-			RETURNING e.id, e.owner_user_id, e.kind, e.title, e.start_at
+			RETURNING e.id, e.owner_user_id, e.kind, e.title, e.start_at, e.recurrence_json, due.timezone
 		`, now.UTC())
 		if err != nil {
 			return err
@@ -173,8 +178,15 @@ func (db *Database) CollectDueReminders(ctx context.Context, now time.Time) ([]C
 		defer rows.Close()
 		for rows.Next() {
 			var r CalendarReminder
-			if err := rows.Scan(&r.EventID, &r.OwnerUserID, &r.Kind, &r.Title, &r.StartAt); err != nil {
+			var recurrence []byte
+			var timezone string
+			if err := rows.Scan(&r.EventID, &r.OwnerUserID, &r.Kind, &r.Title, &r.StartAt, &recurrence, &timezone); err != nil {
 				return err
+			}
+			// Its first repeat was removed or moved, so nothing happens at this time.
+			var rule calendarRepeat
+			if json.Unmarshal(recurrence, &rule) == nil && rule.skips(r.StartAt, calendarLocation(timezone)) {
+				continue
 			}
 			out = append(out, r)
 		}

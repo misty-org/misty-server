@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/lib/pq"
@@ -174,16 +176,19 @@ func (db *Database) SpaceTasks(ctx context.Context, userID, spaceID string, quer
 				limit = closedTaskPage
 			}
 			var before *time.Time
-			if query.Before != "" {
-				at, err := time.Parse(time.RFC3339Nano, query.Before)
+			// Tasks closed together share a time, so the last one that was shown is named too.
+			when, shown, _ := strings.Cut(query.Before, ",")
+			if when != "" {
+				at, err := time.Parse(time.RFC3339Nano, when)
 				if err != nil {
 					return ErrSpaceInvalid
 				}
 				before = &at
 			}
 			rows, err = tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+` WHERE `+taskPlaceSQL+`
-				AND t.archived_at IS NULL AND t.status IN ('done','canceled') AND ($6::timestamptz IS NULL OR COALESCE(t.completed_at,t.updated_at) < $6)
-				ORDER BY COALESCE(t.completed_at,t.updated_at) DESC,t.id LIMIT $7`, append(place, before, limit+1)...)
+				AND t.archived_at IS NULL AND t.status IN ('done','canceled') AND ($6::timestamptz IS NULL OR COALESCE(t.completed_at,t.updated_at) < $6
+					OR ($7<>'' AND COALESCE(t.completed_at,t.updated_at)=$6 AND t.id > $7))
+				ORDER BY COALESCE(t.completed_at,t.updated_at) DESC,t.id LIMIT $8`, append(place, before, shown, limit+1)...)
 			if err == nil {
 				page.Tasks, err = scanSpaceTasks(rows, access, userID)
 				if err != nil {
@@ -196,21 +201,33 @@ func (db *Database) SpaceTasks(ctx context.Context, userID, spaceID string, quer
 					if last.CompletedAt != nil {
 						at = *last.CompletedAt
 					}
-					page.Next = at.Format(time.RFC3339Nano)
+					page.Next = at.Format(time.RFC3339Nano) + "," + last.ID
 				}
-				return nil
+				return noteRunTeamsOfTx(ctx, tx, spaceID, page.Tasks)
 			}
 		}
 		if err != nil {
 			return err
 		}
-		page.Tasks, err = scanSpaceTasks(rows, access, userID)
-		return err
+		if page.Tasks, err = scanSpaceTasks(rows, access, userID); err != nil {
+			return err
+		}
+		return noteRunTeamsOfTx(ctx, tx, spaceID, page.Tasks)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return page, nil
+}
+
+func noteRunTeamsOfTx(ctx context.Context, tx *sql.Tx, spaceID string, tasks []SpaceTask) error {
+	teamIDs := []string{}
+	for _, task := range tasks {
+		if !slices.Contains(teamIDs, task.TeamID) {
+			teamIDs = append(teamIDs, task.TeamID)
+		}
+	}
+	return noteRunPlacesTx(ctx, tx, spaceID, "team", teamIDs)
 }
 
 func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID string) (*SpaceTaskDetail, error) {
@@ -237,7 +254,7 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 		}
 		out.Task = *task
 		rows, err := tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+`
-			WHERE t.space_id=$1 AND t.parent_task_id=$2 AND t.archived_at IS NULL ORDER BY t.rank,t.id`, spaceID, taskID)
+			WHERE t.space_id=$1 AND t.parent_task_id=$2 AND t.archived_at IS NULL AND misty_sees_team(t.team_id,$3) ORDER BY t.rank,t.id`, spaceID, taskID, userID)
 		if err != nil {
 			return err
 		}
@@ -253,7 +270,7 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 		if out.Subscribers, err = taskSubscribersTx(ctx, tx, taskID); err != nil {
 			return err
 		}
-		if err := spaceTaskExtrasTx(ctx, tx, spaceID, taskID, out); err != nil {
+		if err := spaceTaskExtrasTx(ctx, tx, userID, spaceID, taskID, out); err != nil {
 			return err
 		}
 		if len(hidden) > 0 {
@@ -261,7 +278,17 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 				return err
 			}
 		}
-		return nil
+		shown := []string{}
+		for _, subtask := range out.Subtasks {
+			shown = append(shown, subtask.ID)
+		}
+		for _, relation := range out.Relations {
+			shown = append(shown, relation.Task.ID)
+		}
+		for _, above := range out.Ancestors {
+			shown = append(shown, above.ID)
+		}
+		return noteRunTasksTx(ctx, tx, spaceID, shown)
 	})
 	if err != nil {
 		return nil, err

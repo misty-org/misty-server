@@ -5,6 +5,8 @@ import api "github.com/misty-org/misty-server/internal/platform/httpapi"
 func (s *Server) mountOwnerRoutes(prefix string) {
 	s.mountAgentControlRoutes(prefix)
 	s.mountMemoryRoutes(prefix)
+	s.mountRunRoutes(prefix)
+	s.mountSharedWorkspaceRoutes(prefix)
 
 	s.Router.Get(prefix+"/me/workspaces/{workspaceID}/threads", api.ListOwnerWorkspaceThreads(s.Database))
 	s.Router.Put(prefix+"/me/workspaces/{workspaceID}/threads", api.PutOwnerWorkspaceThread(s.Database))
@@ -29,8 +31,12 @@ func (s *Server) mountOwnerRoutes(prefix string) {
 
 	s.Router.Get(prefix+"/me/bots", api.ListOwnerBots(s.Database))
 	s.Router.Put(prefix+"/me/bots", api.PutOwnerBot(s.Database))
+	s.Router.Get(prefix+"/me/bot-conversations", api.ListBotConversations(s.Database))
+	s.Router.Post(prefix+"/me/bot-conversations", api.StartBotConversation(s.Database))
+	s.Router.Patch(prefix+"/me/bot-conversations/{conversationID}", api.ReadBotConversation(s.Database))
+	s.Router.Get(prefix+"/me/waiting", api.ListWaiting(s.Database))
+	s.Router.Post(prefix+"/me/waiting/{itemID}/seen", api.SeenWaiting(s.Database))
 	s.Router.Get(prefix+"/me/bots/{botID}/mentions", api.ListOwnerBotMentions(s.Database))
 	s.Router.Patch(prefix+"/me/bots/{botID}/mentions/{mentionID}", api.UpdateOwnerBotMention(s.Database))
 	s.Router.Post(prefix+"/me/bots/{botID}/mentions/{mentionID}/publish", api.PublishOwnerBotMention(s.Database))
-
 }

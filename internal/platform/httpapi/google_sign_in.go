@@ -50,6 +50,9 @@ func NewGoogleSignInService(database *db.Database) (*GoogleSignInService, error)
 	}
 	clientID := strings.TrimSpace(config.Getenv("GOOGLE_CLIENT_ID"))
 	secret := strings.TrimSpace(config.Getenv("GOOGLE_CLIENT_SECRET"))
+	if clientID == "" && secret == "" {
+		return s, nil
+	}
 	if clientID == "" {
 		return nil, errors.New("GOOGLE_CLIENT_ID is required: set it in <MISTY_ROOT>/.env/server/oauth.env")
 	}
@@ -64,6 +67,15 @@ func NewGoogleSignInService(database *db.Database) (*GoogleSignInService, error)
 	s.oauth = oauth2.Config{ClientID: clientID, ClientSecret: secret, RedirectURL: callback, Endpoint: google.Endpoint, Scopes: []string{"openid", "email", "profile"}}
 	s.startURL = strings.TrimSuffix(callback, "callback") + "start"
 	return s, nil
+}
+
+func (s *GoogleSignInService) Enabled() bool {
+	return s != nil && s.oauth.ClientID != ""
+}
+
+func googleSignInConfigured() bool {
+	return strings.TrimSpace(config.Getenv("GOOGLE_CLIENT_ID")) != "" &&
+		strings.TrimSpace(config.Getenv("GOOGLE_CLIENT_SECRET")) != ""
 }
 
 func (s *GoogleSignInService) Available() http.HandlerFunc {

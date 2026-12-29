@@ -226,9 +226,17 @@ func tellMemoryFactTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, s
 	return tellMemoryTx(ctx, tx, userID)
 }
 
-// ForgetMemoryFact lets go of someone's own fact, or brings it back. What it had replaced shows again meanwhile.
+// ForgetMemoryFact lets go of someone's own fact, or brings it back. What it had replaced shows again meanwhile. An agent
+// can only let go of one it may see.
 func (db *Database) ForgetMemoryFact(ctx context.Context, userID, factID string, forget bool) error {
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
+		if runAccessFrom(ctx) != nil {
+			if seen, err := memoryFactsTx(ctx, tx, userID, runSpaceIDs(ctx), `WHERE f.id=$3`, factID); err != nil {
+				return err
+			} else if len(seen) == 0 {
+				return ErrMemoryNotFound
+			}
+		}
 		var spaceID string
 		var shared bool
 		err := tx.QueryRowContext(ctx, `UPDATE memory_facts SET forgotten_at=CASE WHEN $3 THEN now() END,revision=revision+1,updated_at=now()

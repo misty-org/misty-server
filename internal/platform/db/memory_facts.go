@@ -68,10 +68,11 @@ const memoryScope = `WITH RECURSIVE mine AS MATERIALIZED (
 	WHERE m.user_id=$1 AND s.lifecycle_state='active' AND ($2::text[] IS NULL OR m.space_id=ANY($2))
 ), places AS MATERIALIZED (
 	SELECT kind,place_id FROM misty_memory_places(ARRAY(SELECT space_id FROM mine)) WHERE remember
+		AND NOT misty_run_hides(kind,place_id,$1) AND NOT misty_run_hides('page',parent_id,$1)
 ), seen AS MATERIALIZED (
 	SELECT f.* FROM memory_facts f
 	WHERE f.forgotten_at IS NULL AND (
-		(NOT f.shared AND f.owner_user_id=$1)
+		(NOT f.shared AND f.owner_user_id=$1 AND ($2::text[] IS NULL OR COALESCE(f.space_id,'')='' OR f.space_id=ANY($2)))
 		OR (f.shared AND f.space_id IN (SELECT space_id FROM mine)
 			AND EXISTS(SELECT 1 FROM space_members o WHERE o.space_id=f.space_id AND o.user_id=f.owner_user_id)))
 	AND NOT EXISTS (SELECT 1 FROM memory_fact_sources s WHERE s.fact_id=f.id AND s.kind IN ('channel','team','page') AND NOT (
@@ -194,8 +195,10 @@ func memoryFactTx(ctx context.Context, tx *sql.Tx, userID string, spaceIDs []str
 func (db *Database) MemoryFact(ctx context.Context, userID string, spaceIDs []string, factID string) (*MemoryFact, error) {
 	var out *MemoryFact
 	err := db.serviceTx(ctx, func(tx *sql.Tx) (err error) {
-		out, err = memoryFactTx(ctx, tx, userID, spaceIDs, factID)
-		return err
+		if out, err = memoryFactTx(ctx, tx, userID, spaceIDs, factID); err != nil {
+			return err
+		}
+		return noteRunMemoryTx(ctx, tx, []string{factID})
 	})
 	return out, err
 }

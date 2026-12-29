@@ -286,7 +286,7 @@ func TestArtifactUploadCreateAndRepeat(t *testing.T) {
 	id := "art_" + uuid.NewString()
 	content := []byte("# Findings\n")
 	uploadID := f.upload(f.owner, f.base, content)
-	body := map[string]any{"id": id, "name": "findings.md", "mime": "text/markdown", "path": "reports", "upload_id": uploadID}
+	body := map[string]any{"id": id, "name": "findings.md", "mime": "text/markdown", "path": "reports", "upload_id": uploadID, "shared": true}
 	made := artifactJSON[artifactTestArtifact](t, f.call(f.owner, http.MethodPost, f.base, body), http.StatusCreated)
 	if made.ID != id || made.SpaceID != f.spaceID || made.Name != "findings.md" || made.MIME != "text/markdown" || made.Path != "reports" ||
 		made.Size != int64(len(content)) || made.CurrentVersion != 1 || made.LastVersion != 1 || made.VersionCount != 1 ||

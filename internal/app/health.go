@@ -61,6 +61,21 @@ func NewHealthMonitor(server *Server) *HealthMonitor {
 	return &HealthMonitor{server: server, startedAt: time.Now().UTC()}
 }
 
+func (monitor *HealthMonitor) Version() string {
+	version := strings.TrimSpace(serverVersion)
+	if version == "" {
+		return "development"
+	}
+	return version
+}
+
+func (monitor *HealthMonitor) StartedAt() time.Time {
+	if monitor == nil || monitor.startedAt.IsZero() {
+		return time.Now().UTC()
+	}
+	return monitor.startedAt
+}
+
 func (monitor *HealthMonitor) MarkDraining() {
 	if monitor != nil {
 		monitor.draining.Store(true)

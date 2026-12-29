@@ -2,11 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -19,59 +14,6 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/security"
 	"github.com/misty-org/misty-server/test/testkit"
 )
-
-func genDeviceKeyPair(t *testing.T) (*ecdsa.PrivateKey, string, json.RawMessage) {
-	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	point, err := priv.PublicKey.Bytes()
-	if err != nil {
-		t.Fatal(err)
-	}
-	jwkObj := map[string]string{
-		"kty": "EC", "crv": "P-256",
-		"x": base64.RawURLEncoding.EncodeToString(point[1:33]),
-		"y": base64.RawURLEncoding.EncodeToString(point[33:]),
-	}
-	jwkBytes, _ := json.Marshal(jwkObj)
-	canon, _ := json.Marshal(struct {
-		Crv string `json:"crv"`
-		Kty string `json:"kty"`
-		X   string `json:"x"`
-		Y   string `json:"y"`
-	}{"P-256", "EC", jwkObj["x"], jwkObj["y"]})
-	sum := sha256.Sum256(canon)
-	return priv, base64.RawURLEncoding.EncodeToString(sum[:]), jwkBytes
-}
-
-func seedConfirmedDevice(t *testing.T, server *Server, userID, deviceID string) (*ecdsa.PrivateKey, string) {
-	t.Helper()
-	upPriv, upJKT, upJWK := genDeviceKeyPair(t)
-	_, bgJKT, bgJWK := genDeviceKeyPair(t)
-	_, err := server.Database.Conn.Exec(`
-		INSERT INTO account_devices (user_id, device_id, name, platform, user_present_jkt, user_present_jwk, background_jkt, background_jwk, confirmed_at, last_seen_at)
-		VALUES ($1, $2, 'Test Mac', 'macos', $3, $4::jsonb, $5, $6::jsonb, now(), now())
-		ON CONFLICT (user_id, device_id) DO UPDATE SET confirmed_at = now(), revoked_at = NULL, user_present_jkt = $3, user_present_jwk = $4::jsonb
-	`, userID, deviceID, upJKT, string(upJWK), bgJKT, string(bgJWK))
-	if err != nil {
-		t.Fatalf("seed confirmed device: %v", err)
-	}
-	return upPriv, upJKT
-}
-
-func decodeBody(t *testing.T, code int, expected int, body string, out any) {
-	t.Helper()
-	if code != expected {
-		t.Fatalf("expected HTTP %d, got %d: %s", expected, code, body)
-	}
-	if out != nil {
-		if err := json.Unmarshal([]byte(body), out); err != nil {
-			t.Fatalf("decode json: %v (body=%s)", err, body)
-		}
-	}
-}
 
 const (
 	provingMacID   = "dev_11111111-1111-4111-8111-111111111111"
@@ -184,7 +126,7 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 
 	// --- MILESTONE 4: Signed Bot card + version history + Run pass ---
 	cardObj := map[string]any{
-		"allowed_sites":  []string{"canvas.example.edu"},
+		"sites":          []map[string]string{{"origin": "https://canvas.example.edu"}},
 		"allowed_spaces": []string{space.ID},
 		"job":            "Track school assignments and team research",
 	}
@@ -219,13 +161,20 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 
 	passResp := owner.do(http.MethodPost, "/v1/me/bots/bot_school/jobs/job_week1/run-pass", map[string]any{
 		"bot_id": "bot_school", "device_id": provingMacID,
-		"capabilities": []string{"*"}, "allowed_space_ids": []string{space.ID},
+		"allowed_space_ids": []string{space.ID},
 	}, nil)
 	var issuedPass struct {
 		Token string `json:"token"`
 	}
 	decodeBody(t, passResp.Code, http.StatusCreated, passResp.Body.String(), &issuedPass)
 	runPassAuth := map[string]string{"Authorization": "Bearer " + issuedPass.Token}
+
+	// Nothing opens before the page's permissions were read.
+	if early := owner.do(http.MethodGet, "/v1/me/calendar/events", nil, runPassAuth); early.Code != http.StatusPreconditionRequired || !strings.Contains(early.Body.String(), "read_document_first") {
+		t.Fatalf("calendar before its document = %d %s", early.Code, early.Body.String())
+	}
+	readAs(t, owner, runPassAuth, "", "bots", "calendar", "memory")
+	readAs(t, owner, runPassAuth, space.ID, "social", "tasks", "library")
 
 	// --- PROVING JOB 1 (School week — 2 weeks in a row + auto-move + reminder + shortfall) ---
 	pageResp := owner.do(http.MethodPost, "/v1/me/pages", map[string]any{
@@ -354,7 +303,7 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 	} {
 		rec := owner.do(tc.method, tc.path, tc.body, runPassAuth)
 		if rec.Code != http.StatusForbidden {
-			t.Fatalf("expected 403 run_pass_forbidden on %s %s, got %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
+			t.Fatalf("expected 403 on %s %s, got %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
 		}
 	}
 
@@ -398,13 +347,43 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 		ID string `json:"id"`
 	}
 	decodeBody(t, projResp.Code, http.StatusCreated, projResp.Body.String(), &proj)
-	taskResp := owner.do(http.MethodPost, "/v1/spaces/"+space.ID+"/tasks", map[string]any{
-		"team_id": proj.ID, "title": "Prepare vendor report",
+	newTask := map[string]any{"team_id": proj.ID, "title": "Prepare vendor report"}
+	// The job read its owner's calendar and notes, so putting something in front of the team waits for a yes.
+	held := owner.do(http.MethodPost, "/v1/spaces/"+space.ID+"/tasks", newTask, runPassAuth)
+	if held.Code != http.StatusForbidden || !strings.Contains(held.Body.String(), "approval_required") {
+		t.Fatalf("a task without a yes = %d %s", held.Code, held.Body.String())
+	}
+	asked := owner.do(http.MethodPost, "/v1/me/bots/questions", map[string]any{
+		"action": "teams.task_create", "summary": "Add a task for the vendor report?", "space_id": space.ID,
 	}, runPassAuth)
+	var question struct {
+		ID   string `json:"id"`
+		Page string `json:"page"`
+		Rule string `json:"rule"`
+	}
+	decodeBody(t, asked.Code, http.StatusCreated, asked.Body.String(), &question)
+	if question.Page != "tasks" || question.Rule != "create" {
+		t.Fatalf("the question is for %s %s", question.Page, question.Rule)
+	}
+	if self := owner.do(http.MethodPost, "/v1/me/bots/questions/"+question.ID+"/answer", map[string]any{"decision": "allowed_once"}, runPassAuth); self.Code != http.StatusForbidden {
+		t.Fatalf("a run answered its own question: %d %s", self.Code, self.Body.String())
+	}
+	answerSig, err := security.SignRecord(macPriv, security.DomainApprovalAnswer, db.CanonicalApprovalAnswerPayload(question.ID, "allowed_once"), 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodeBody(t, owner.do(http.MethodPost, "/v1/me/bots/questions/"+question.ID+"/answer", map[string]any{
+		"decision": "allowed_once", "device_id": provingMacID, "answer_signature": answerSig,
+	}, nil).Code, http.StatusOK, "", nil)
+	approved := map[string]string{"Authorization": runPassAuth["Authorization"], "Misty-Approval": question.ID}
+	taskResp := owner.do(http.MethodPost, "/v1/spaces/"+space.ID+"/tasks", newTask, approved)
 	var taskCreated struct {
 		ID string `json:"id"`
 	}
 	decodeBody(t, taskResp.Code, http.StatusCreated, taskResp.Body.String(), &taskCreated)
+	if again := owner.do(http.MethodPost, "/v1/spaces/"+space.ID+"/tasks", newTask, approved); again.Code != http.StatusForbidden {
+		t.Fatalf("one yes made two tasks: %d %s", again.Code, again.Body.String())
+	}
 	ownerFeed := owner.do(http.MethodGet, "/v1/spaces/"+space.ID+"/task-feed", nil, nil).Body.String()
 	mateFeed := mate.do(http.MethodGet, "/v1/spaces/"+space.ID+"/task-feed", nil, nil).Body.String()
 	if ownerFeed == "" || mateFeed == "" {

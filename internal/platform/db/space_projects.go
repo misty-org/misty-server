@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -129,7 +130,7 @@ func projectTx(ctx context.Context, tx *sql.Tx, access *memberAccess, userID, sp
 }
 
 func (db *Database) SpaceProjects(ctx context.Context, userID, spaceID string) ([]SpaceProject, error) {
-	items := []SpaceProject{}
+	items, teamIDs := []SpaceProject{}, []string{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
@@ -152,8 +153,12 @@ func (db *Database) SpaceProjects(ctx context.Context, userID, spaceID string) (
 			}
 			item.withoutTeams(hidden)
 			items = append(items, *item)
+			teamIDs = append(teamIDs, item.TeamIDs...)
 		}
-		return rows.Err()
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		return noteRunPlacesTx(ctx, tx, spaceID, "team", teamIDs)
 	})
 	return items, err
 }

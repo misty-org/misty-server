@@ -86,7 +86,7 @@ func scanTaskSummary(row interface{ Scan(...any) error }, out *SpaceTaskSummary,
 	return nil
 }
 
-func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, out *SpaceTaskDetail) error {
+func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, userID, spaceID, taskID string, out *SpaceTaskDetail) error {
 	rows, err := tx.QueryContext(ctx, `SELECT `+taskSummaryColumns+`,r.id,r.kind,CASE WHEN r.source_task_id=$2 THEN 'out' ELSE 'in' END,r.created_at
 		FROM space_task_relations r
 		JOIN space_tasks t ON t.id=CASE WHEN r.source_task_id=$2 THEN r.target_task_id ELSE r.source_task_id END
@@ -142,7 +142,8 @@ func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, 
 	ancestors, err := tx.QueryContext(ctx, `WITH RECURSIVE up(id,depth) AS (
 			SELECT parent_task_id,1 FROM space_tasks WHERE id=$1 AND parent_task_id IS NOT NULL
 			UNION ALL SELECT s.parent_task_id,u.depth+1 FROM space_tasks s JOIN up u ON s.id=u.id WHERE s.parent_task_id IS NOT NULL AND u.depth<64)
-		SELECT `+taskSummaryColumns+` FROM up JOIN space_tasks t ON t.id=up.id JOIN space_teams team ON team.id=t.team_id ORDER BY up.depth DESC`, taskID)
+		SELECT `+taskSummaryColumns+` FROM up JOIN space_tasks t ON t.id=up.id JOIN space_teams team ON team.id=t.team_id
+			WHERE misty_sees_team(t.team_id,$2) ORDER BY up.depth DESC`, taskID, userID)
 	if err != nil {
 		return err
 	}

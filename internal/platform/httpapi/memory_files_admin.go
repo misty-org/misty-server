@@ -60,7 +60,7 @@ func SetMemoryFilePublic(database *db.Database) http.HandlerFunc {
 				writeMemoryFileError(w, err, nil)
 				return
 			}
-			if cur.SpaceID == nil || !caller.allowsSpace(*cur.SpaceID) {
+			if !caller.allowsFile(cur.SpaceID) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"code": "bot_space_forbidden"})
 				return
 			}
@@ -132,7 +132,7 @@ func MoveMemoryFile(database *db.Database) http.HandlerFunc {
 				writeMemoryFileError(w, err, nil)
 				return
 			}
-			if cur.SpaceID == nil || !caller.allowsSpace(*cur.SpaceID) {
+			if !caller.allowsFile(cur.SpaceID) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"code": "bot_space_forbidden"})
 				return
 			}
@@ -167,7 +167,7 @@ func TrashMemoryFile(database *db.Database) http.HandlerFunc {
 				writeMemoryFileError(w, err, nil)
 				return
 			}
-			if cur.SpaceID == nil || !caller.allowsSpace(*cur.SpaceID) {
+			if !caller.allowsFile(cur.SpaceID) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"code": "bot_space_forbidden"})
 				return
 			}
@@ -202,7 +202,7 @@ func RestoreMemoryFile(database *db.Database) http.HandlerFunc {
 				writeMemoryFileError(w, err, nil)
 				return
 			}
-			if cur.SpaceID == nil || !caller.allowsSpace(*cur.SpaceID) {
+			if !caller.allowsFile(cur.SpaceID) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"code": "bot_space_forbidden"})
 				return
 			}

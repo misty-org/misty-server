@@ -38,7 +38,10 @@ func scanAccountBotControls(scanner interface{ Scan(...any) error }) (AccountBot
 func (db *Database) StopAllBots(ctx context.Context, userID string) (AccountBotControls, error) {
 	var ctrl AccountBotControls
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		var err error
+		err := lockTx(ctx, tx, "runs:"+userID)
+		if err != nil {
+			return err
+		}
 		ctrl, err = scanAccountBotControls(tx.QueryRowContext(ctx, `
 			INSERT INTO account_bot_controls(user_id,stop_all_bots_epoch,stop_all_bots_at,updated_at)
 			VALUES($1,1,now(),now())
@@ -51,19 +54,30 @@ func (db *Database) StopAllBots(ctx context.Context, userID string) (AccountBotC
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_run_passes SET revoked_at=now()
-			WHERE owner_user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
+		if err := stopBotRunsTx(ctx, tx, userID, "stop_all_bots"); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_jobs
-			SET state='stopped', stop_reason='stop_all_bots', finished_at=now(), updated_at=now()
-			WHERE owner_user_id=$1 AND state IN ('queued','running','waiting')`, userID); err != nil {
+		// Each Bot stays stopped until its owner signs its card again.
+		paused, err := idsTx(ctx, tx, `UPDATE owner_bots SET requires_reconfirm=true,updated_at=now()
+			WHERE owner_user_id=$1 AND NOT requires_reconfirm RETURNING id`, userID)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_questions
+		for _, id := range paused {
+			if err := notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBot, ID: id}); err != nil {
+				return err
+			}
+		}
+		canceled, err := idsTx(ctx, tx, `UPDATE owner_bot_questions
 			SET state='canceled', answered_at=now()
-			WHERE owner_user_id=$1 AND state='pending'`, userID); err != nil {
+			WHERE owner_user_id=$1 AND state='pending' AND bot_id<>'' RETURNING id`, userID)
+		if err != nil {
 			return err
+		}
+		for _, id := range canceled {
+			if err := tellQuestionTx(ctx, tx, userID, id); err != nil {
+				return err
+			}
 		}
 		return notifyAccountEventTx(ctx, tx, AccountEvent{
 			UserID: userID,

@@ -13,7 +13,7 @@ import (
 
 func GetCalendarSettings(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -48,7 +48,7 @@ func PutCalendarSettings(database *db.Database) http.HandlerFunc {
 
 func ListCalendarRange(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -219,18 +219,18 @@ func RestoreCalendarEvent(database *db.Database) http.HandlerFunc {
 		if rp != nil {
 			actorKind, actorBotID, jobID = "bot", rp.BotID, rp.JobID
 		}
-		ev, err := database.RestoreCalendarEvent(r.Context(), userID, chi.URLParam(r, "eventID"), actorKind, actorBotID, jobID)
+		res, err := database.RestoreCalendarEvent(r.Context(), userID, chi.URLParam(r, "eventID"), actorKind, actorBotID, jobID)
 		if err != nil {
 			writeBotError(w, err, nil)
 			return
 		}
-		writeJSON(w, http.StatusOK, ev)
+		writeJSON(w, http.StatusOK, res.Event)
 	}
 }
 
 func ListCalendarChanges(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -277,7 +277,7 @@ func DeclineCalendarSuggestion(database *db.Database) http.HandlerFunc {
 
 func UndoCalendarChange(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -292,7 +292,7 @@ func UndoCalendarChange(database *db.Database) http.HandlerFunc {
 
 func GetCalendarShortfalls(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -308,7 +308,7 @@ func GetCalendarShortfalls(database *db.Database) http.HandlerFunc {
 
 func GetCalendarAvailability(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}

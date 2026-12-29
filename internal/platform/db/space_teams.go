@@ -223,6 +223,13 @@ func (db *Database) SpaceTeams(ctx context.Context, userID, spaceID string) ([]S
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		ids := make([]string, 0, len(items))
+		for i := range items {
+			ids = append(ids, items[i].ID)
+		}
+		if err := noteRunPlacesTx(ctx, tx, spaceID, "team", ids); err != nil {
+			return err
+		}
 		for i := range items {
 			if items[i].Role, err = teamRoleTx(ctx, tx, items[i].ID, userID); err != nil {
 				return err

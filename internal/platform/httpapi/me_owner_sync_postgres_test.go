@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,8 @@ func newOwnerSyncTestRouter(database *db.Database) http.Handler {
 	r.Put("/v1/me/agent-sessions", PutOwnerAgentSession(database))
 	r.Get("/v1/me/bots", ListOwnerBots(database))
 	r.Put("/v1/me/bots", PutOwnerBot(database))
+	r.Get("/v1/me/work-sync", GetWorkSync(database))
+	r.Put("/v1/me/work-sync", PutWorkSync(database))
 	return r
 }
 
@@ -108,10 +111,20 @@ func TestOwnerSyncHTTPRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Every Bot's card is signed, however little it allows.
 	if rec := doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/bots", map[string]any{
 		"id": "bot_1", "default_device_id": devA, "name": "Harbor", "thread_id": "th_1",
 		"provider": "claude", "model": "opus", "instructions": "Watch the harbor.",
-	}); rec.Code != http.StatusOK {
-		t.Fatalf("PUT /v1/me/bots = %d (%s)", rec.Code, rec.Body.String())
+	}); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"card_signature_required"`) {
+		t.Fatalf("unsigned PUT /v1/me/bots = %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	// A long list of workspaces is bigger than most requests may be.
+	long := map[string]any{"expected_revision": 0, "workspaces": []map[string]string{{"id": "w1", "name": strings.Repeat("n", 9000)}}}
+	if rec := doOwnerJSON(t, router, cookie, "", http.MethodPut, "/v1/me/work-sync", long); rec.Code != http.StatusOK {
+		t.Fatalf("PUT /v1/me/work-sync with 9 KB = %d (%s)", rec.Code, rec.Body.String())
+	}
+	if rec := doOwnerJSON(t, router, cookie, "", http.MethodGet, "/v1/me/work-sync", nil); rec.Code != http.StatusOK || rec.Body.Len() < 9000 {
+		t.Fatalf("GET /v1/me/work-sync = %d with %d bytes", rec.Code, rec.Body.Len())
 	}
 }

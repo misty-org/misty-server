@@ -134,11 +134,9 @@ func (s *RealtimeService) broadcastEventPerUser(ctx context.Context, eventID int
 	}
 }
 
+// wantsEvent holds for what a connection asked to hear. A computer also takes its part in shared workspaces.
 func wantsEvent(client *RealtimeClient, eventType string) bool {
-	if client.eventPrefix == "" || strings.HasPrefix(eventType, client.eventPrefix) {
-		return true
-	}
-	return false
+	return client.eventPrefix == "" || strings.HasPrefix(eventType, client.eventPrefix) || (client.host && eventType == db.SharedWorkspaceEvent)
 }
 
 func (s *RealtimeService) ViewerSpaceCount() int {

@@ -316,3 +316,20 @@ func loadExportPages(
 		return nil
 	})
 }
+
+func loadExportAgentRules(
+	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
+) error {
+	return scanExportQuery(ctx, tx, `
+			SELECT page,rules,updated_at FROM owner_permission_documents
+			WHERE owner_user_id=$1 ORDER BY page`, userID, func(rows *sql.Rows) error {
+		var item AccountExportRules
+		var rules []byte
+		if err := rows.Scan(&item.Page, &rules, &item.UpdatedAt); err != nil {
+			return err
+		}
+		item.Rules = json.RawMessage(rules)
+		out.AgentRules = append(out.AgentRules, item)
+		return nil
+	})
+}

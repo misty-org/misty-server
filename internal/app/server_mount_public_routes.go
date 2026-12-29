@@ -19,8 +19,10 @@ func (s *Server) mountPublicAuthRoutes(prefix string, deps *mountDeps) {
 	s.Router.Get(prefix+"/health", deps.health)
 	s.Router.Get(prefix+"/livez", deps.livez)
 	s.Router.Get(prefix+"/ready", deps.ready)
+	s.Router.Get(prefix+"/server/capabilities", deps.serverCapabilities)
 	s.Router.Post(prefix+"/register", deps.register)
 	s.Router.Post(prefix+"/login", deps.login)
+	s.Router.Post(prefix+"/auth/owner-code", deps.redeemOwnerCode)
 	s.Router.Post(prefix+"/setup-keys/redeem", deps.redeemSetupKey)
 	s.Router.Post(prefix+"/auth/confirm-email", api.ConfirmEmail(s.Database))
 	s.Router.Post(prefix+"/auth/confirm-email/sign-in", api.ConfirmEmailSignIn(s.Database))
@@ -44,7 +46,9 @@ func (s *Server) mountPublicAccountRoutes(prefix string, deps *mountDeps) {
 	s.Router.Post(prefix+"/me/web-handoff", s.liveSession(api.WebHandoff(s.Database)))
 	s.Router.Get(prefix+"/me/invite-code", api.MyInviteCode(s.Database))
 	s.Router.Get(prefix+"/invites/{code}", api.InviteByCode(s.Database))
+	s.Router.Post(prefix+"/me/owner-code", deps.claimOwnerCode)
 	s.Router.Get(prefix+"/server/alerts", api.ServerAlerts(s.Database))
+	s.Router.Get(prefix+"/server/status", deps.serverStatus)
 }
 
 func (s *Server) mountPublicProfileRoutes(prefix string, deps *mountDeps) {

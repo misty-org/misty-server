@@ -10,13 +10,8 @@ import (
 
 func GetWorkSync(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, err := sessionUserID(r, database)
-		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		if userID == "" {
-			http.Error(w, "not authenticated", http.StatusUnauthorized)
+		userID, ok := authenticatedUser(w, r, database)
+		if !ok {
 			return
 		}
 
@@ -31,13 +26,8 @@ func GetWorkSync(database *db.Database) http.HandlerFunc {
 
 func PutWorkSync(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, err := sessionUserID(r, database)
-		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		if userID == "" {
-			http.Error(w, "not authenticated", http.StatusUnauthorized)
+		userID, ok := authenticatedUser(w, r, database)
+		if !ok {
 			return
 		}
 
@@ -45,7 +35,7 @@ func PutWorkSync(database *db.Database) http.HandlerFunc {
 			ExpectedRevision int64           `json:"expected_revision"`
 			Workspaces       json.RawMessage `json:"workspaces"`
 		}
-		if decodeJSON(w, r, &body) != nil {
+		if decodeJSONUpTo(w, r, &body, db.MaxWorkSyncColumnBytes+maxJSONBodyBytes) != nil {
 			return
 		}
 

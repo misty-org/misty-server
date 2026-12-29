@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"path"
 	"strings"
 
 	"github.com/misty-org/misty-server/internal/accounts"
@@ -45,6 +46,17 @@ func rejectInvalidJSON(w http.ResponseWriter) error {
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	transport.WriteJSON(w, status, payload)
+}
+
+// normalizeRoutePath turns a request's path into the route it is about, without the version in front.
+func normalizeRoutePath(rawPath string) string {
+	p := strings.ToLower(path.Clean("/" + strings.TrimSpace(rawPath)))
+	for _, prefix := range []string{"/api/v1", "/v1"} {
+		if rest, ok := strings.CutPrefix(p, prefix); ok && (rest == "" || rest[0] == '/') {
+			return path.Clean("/" + rest)
+		}
+	}
+	return p
 }
 
 func IsAllowedUnconfirmedPath(rawPath string) bool {

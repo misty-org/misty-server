@@ -71,12 +71,15 @@ func (db *Database) CreateCalendarEvent(ctx context.Context, userID string, in C
 		if err != nil {
 			return err
 		}
+		changeID := ""
 		if actorKind == "bot" {
-			if _, err := recordCalendarChangeTx(ctx, tx, userID, "bot", createdBot, in.JobID, "created "+ev.Kind, "applied", []CalendarEvent{}, []CalendarEvent{*ev}); err != nil {
+			change, err := recordCalendarChangeTx(ctx, tx, userID, "bot", createdBot, in.JobID, "created "+ev.Kind, "applied", []CalendarEvent{}, []CalendarEvent{*ev})
+			if err != nil {
 				return err
 			}
+			changeID = change.ID
 		}
-		res = &CalendarEventWriteResult{Event: ev, Applied: true}
+		res = &CalendarEventWriteResult{Event: ev, Applied: true, ChangeID: changeID}
 		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicCalendar, ID: ev.ID})
 	})
 	return res, err
@@ -117,7 +120,7 @@ func (db *Database) UpdateCalendarEvent(ctx context.Context, userID, eventID str
 			if err != nil {
 				return err
 			}
-			res = &CalendarEventWriteResult{Event: cur, Applied: false, SuggestedChange: change}
+			res = &CalendarEventWriteResult{Event: cur, Applied: false, SuggestedChange: change, ChangeID: change.ID}
 			return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicCalendar, ID: change.ID})
 		}
 		var touchedArg any = cur.OwnerTouchedAt
@@ -151,13 +154,16 @@ func (db *Database) UpdateCalendarEvent(ctx context.Context, userID, eventID str
 		if err != nil {
 			return err
 		}
+		changeID := ""
 		if actorKind == "bot" {
-			if _, err := recordCalendarChangeTx(ctx, tx, userID, "bot", strings.TrimSpace(in.ActorBotID),
-				in.JobID, "updated "+updated.Title, "applied", []CalendarEvent{*cur}, []CalendarEvent{*updated}); err != nil {
+			change, err := recordCalendarChangeTx(ctx, tx, userID, "bot", strings.TrimSpace(in.ActorBotID),
+				in.JobID, "updated "+updated.Title, "applied", []CalendarEvent{*cur}, []CalendarEvent{*updated})
+			if err != nil {
 				return err
 			}
+			changeID = change.ID
 		}
-		res = &CalendarEventWriteResult{Event: updated, Applied: true}
+		res = &CalendarEventWriteResult{Event: updated, Applied: true, ChangeID: changeID}
 		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicCalendar, ID: eventID})
 	})
 	return res, err

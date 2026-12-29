@@ -317,30 +317,6 @@ func (db *Database) GetPage(ctx context.Context, userID, pageID string) (*OwnerP
 	return out, err
 }
 
-func (db *Database) ListPages(ctx context.Context, userID, botID string, includeTrashed bool) ([]OwnerPage, error) {
-	botID = strings.TrimSpace(botID)
-	out := []OwnerPage{}
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT `+ownerPageColumns+`
-			FROM owner_pages
-			WHERE owner_user_id = $1 AND ($2 = '' OR bot_id = $2) AND ($3 = true OR trashed_at IS NULL)
-			ORDER BY updated_at DESC, id ASC`, userID, botID, includeTrashed)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			p, err := scanOwnerPage(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, *p)
-		}
-		return rows.Err()
-	})
-	return out, err
-}
-
 func (db *Database) UpdatePage(ctx context.Context, userID, pageID string, in UpdateOwnerPageInput) (*OwnerPage, error) {
 	pageID = strings.TrimSpace(pageID)
 	if pageID == "" || in.ExpectedRevision < 0 {
@@ -394,49 +370,6 @@ func (db *Database) UpdatePage(ctx context.Context, userID, pageID string, in Up
 			return err
 		}
 		out = updated
-		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicOwnerPage, ID: pageID})
-	})
-	return out, err
-}
-
-func (db *Database) TrashPage(ctx context.Context, userID, pageID string) error {
-	pageID = strings.TrimSpace(pageID)
-	if pageID == "" {
-		return ErrOwnerSyncInvalid
-	}
-	return db.serviceTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE owner_pages SET trashed_at = COALESCE(trashed_at, now()),
-			revision = revision + 1, updated_at = now()
-			WHERE id = $1 AND owner_user_id = $2`, pageID, userID)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrOwnerSyncNotFound
-		}
-		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicOwnerPage, ID: pageID})
-	})
-}
-
-func (db *Database) RestorePage(ctx context.Context, userID, pageID string) (*OwnerPage, error) {
-	pageID = strings.TrimSpace(pageID)
-	if pageID == "" {
-		return nil, ErrOwnerSyncInvalid
-	}
-	var out *OwnerPage
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		p, err := scanOwnerPage(tx.QueryRowContext(ctx, `
-			UPDATE owner_pages
-			SET trashed_at = NULL, revision = revision + 1, updated_at = now()
-			WHERE id = $1 AND owner_user_id = $2
-			RETURNING `+ownerPageColumns, pageID, userID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrOwnerSyncNotFound
-		}
-		if err != nil {
-			return err
-		}
-		out = p
 		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicOwnerPage, ID: pageID})
 	})
 	return out, err

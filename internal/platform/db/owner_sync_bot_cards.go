@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -29,181 +28,6 @@ type RestoreOwnerBotCardInput struct {
 	CardJSON         json.RawMessage
 	CardSignature    string
 	SignedByDeviceID string
-}
-
-type BotCardSnapshot struct {
-	Provider           string
-	Model              string
-	Instructions       string
-	PermissionMode     string
-	DailyMinutesLimit  int
-	DailyUSDLimitCents int
-	CardJSON           json.RawMessage
-	RequiresReconfirm  bool
-	Disabled           bool
-}
-
-func PermissionModeRank(mode string) int {
-	switch mode {
-	case "ask":
-		return 1
-	case "approved_ahead":
-		return 2
-	case "bypass":
-		return 3
-	default:
-		return 0
-	}
-}
-
-func BotCardCreateRequiresSignature(mode string, dailyMinutes, dailyUSDCents int, cardJSON []byte) bool {
-	if PermissionModeRank(mode) > PermissionModeRank("ask") {
-		return true
-	}
-	if dailyMinutes > defaultBotDailyMinutes || dailyUSDCents > defaultBotDailyUSDCents {
-		return true
-	}
-	var obj map[string]any
-	if json.Unmarshal(cardJSON, &obj) == nil && len(obj) > 0 {
-		return true
-	}
-	return false
-}
-
-func BotCardRaisesPower(cur *OwnerBot, next BotCardSnapshot) bool {
-	if cur == nil {
-		return true
-	}
-	if cur.RequiresReconfirm && !next.RequiresReconfirm {
-		return true
-	}
-	if cur.DisabledAt != nil && !next.Disabled {
-		return true
-	}
-	if PermissionModeRank(next.PermissionMode) > PermissionModeRank(cur.PermissionMode) {
-		return true
-	}
-	if next.DailyMinutesLimit > cur.DailyMinutesLimit || next.DailyUSDLimitCents > cur.DailyUSDLimitCents {
-		return true
-	}
-	if next.Provider != cur.Provider || next.Model != cur.Model || next.Instructions != cur.Instructions {
-		return true
-	}
-	return cardJSONRaisesPower(cur.CardJSON, next.CardJSON)
-}
-
-func cardJSONRaisesPower(prevRaw, nextRaw []byte) bool {
-	if bytes.Equal(bytes.TrimSpace(prevRaw), bytes.TrimSpace(nextRaw)) {
-		return false
-	}
-	var prevVal, nextVal any
-	if json.Unmarshal(prevRaw, &prevVal) != nil || json.Unmarshal(nextRaw, &nextVal) != nil {
-		return true
-	}
-	return !jsonSubset(nextVal, prevVal)
-}
-
-// jsonSubset reports whether next grants no more capability than prev.
-func jsonSubset(next, prev any) bool {
-	switch nv := next.(type) {
-	case map[string]any:
-		pv, ok := prev.(map[string]any)
-		if !ok {
-			return false
-		}
-		if _, kept := nv["allowed_projects"]; !kept && namesTeams(pv["allowed_projects"]) {
-			return false
-		}
-		for k, v := range nv {
-			oldV, exists := pv[k]
-			if !exists {
-				if !missingCardKeyPermitsValue(k, v) {
-					return false
-				}
-				continue
-			}
-			if !cardFieldSubset(k, v, oldV) {
-				return false
-			}
-		}
-		return true
-	case []any:
-		pv, ok := prev.([]any)
-		if !ok {
-			return false
-		}
-		for _, item := range nv {
-			matched := false
-			for _, oldItem := range pv {
-				if jsonEqual(item, oldItem) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				return false
-			}
-		}
-		return true
-	case bool:
-		pv, ok := prev.(bool)
-		if !ok {
-			return false
-		}
-		return !nv || pv
-	case float64:
-		pv, ok := prev.(float64)
-		if !ok {
-			return false
-		}
-		return nv <= pv
-	default:
-		return jsonEqual(next, prev)
-	}
-}
-
-func missingCardKeyPermitsValue(key string, val any) bool {
-	switch key {
-	case "has_command_line":
-		b, ok := val.(bool)
-		return ok && !b
-	case "allowed_spaces", "allowed_projects", "allowed_sites":
-		arr, ok := val.([]any)
-		return ok && len(arr) == 0
-	default:
-		return false
-	}
-}
-
-func cardFieldSubset(key string, next, prev any) bool {
-	if key == "permission_mode" {
-		ns, okN := next.(string)
-		ps, okP := prev.(string)
-		if !okN || !okP || !validBotPermissionMode(ns) || !validBotPermissionMode(ps) {
-			return false
-		}
-		return PermissionModeRank(ns) <= PermissionModeRank(ps)
-	}
-	// A card without teams on it leaves a Bot every team of its Space.
-	if key == "allowed_projects" && namesTeams(prev) && !namesTeams(next) {
-		return false
-	}
-	return jsonSubset(next, prev)
-}
-
-// namesTeams reports whether a card's list of folders and team ids keeps its Bot to certain teams.
-func namesTeams(list any) bool {
-	entries, _ := list.([]any)
-	return slices.ContainsFunc(entries, func(entry any) bool {
-		id, ok := entry.(string)
-		return ok && !strings.ContainsAny(id, `/\`) && !strings.HasPrefix(id, "ssh:")
-	})
-}
-
-func jsonEqual(a, b any) bool {
-	ab, errA := json.Marshal(a)
-	bb, errB := json.Marshal(b)
-	return errA == nil && errB == nil && bytes.Equal(ab, bb)
 }
 
 func requireActiveSpaceMemberTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) error {
@@ -229,7 +53,7 @@ func requireConfirmedDeviceTx(ctx context.Context, tx *sql.Tx, userID, deviceID 
 	var confirmed, revoked bool
 	err := tx.QueryRowContext(ctx, `SELECT confirmed_at IS NOT NULL, revoked_at IS NOT NULL
 		FROM account_devices WHERE user_id = $1 AND device_id = $2`, userID, deviceID).Scan(&confirmed, &revoked)
-	if errors.Is(err, sql.ErrNoRows) || revoked || !confirmed {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (revoked || !confirmed)) {
 		return ErrDeviceNotConfirmed
 	}
 	return err
@@ -249,7 +73,7 @@ func confirmedDeviceKeysTx(ctx context.Context, tx *sql.Tx, userID, deviceID str
 	var confirmed, revoked bool
 	err := tx.QueryRowContext(ctx, `SELECT user_present_jkt, background_jkt, confirmed_at IS NOT NULL, revoked_at IS NOT NULL
 		FROM account_devices WHERE user_id = $1 AND device_id = $2`, userID, deviceID).Scan(&upJKT, &bgJKT, &confirmed, &revoked)
-	if errors.Is(err, sql.ErrNoRows) || revoked || !confirmed || upJKT == "" {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (revoked || !confirmed || upJKT == "")) {
 		return "", "", ErrDeviceNotConfirmed
 	}
 	return upJKT, bgJKT, err
@@ -381,8 +205,7 @@ func (db *Database) RestoreOwnerBotCardVersion(ctx context.Context, userID, botI
 			}
 		}
 		raises := BotCardRaisesPower(cur, BotCardSnapshot{
-			Provider: cur.Provider, Model: cur.Model, Instructions: cur.Instructions,
-			PermissionMode: mode, DailyMinutesLimit: dailyMin, DailyUSDLimitCents: dailyUSD,
+			DefaultDeviceID: cur.DefaultDeviceID, PermissionMode: mode, DailyMinutesLimit: dailyMin, DailyUSDLimitCents: dailyUSD,
 			CardJSON: cardBytes, RequiresReconfirm: false, Disabled: cur.DisabledAt != nil,
 		})
 		if err := verifyBotCardSignatureTx(ctx, tx, userID, signerDevice, sig, botID, cardBytes, nextVersion, !raises); err != nil {
@@ -462,20 +285,30 @@ func CanonicalBotCardPayload(botID string, cardJSON []byte, cardVersion int64) (
 }
 
 func verifyBotCardSignatureTx(ctx context.Context, tx *sql.Tx, userID, deviceID, sig, botID string, cardJSON []byte, expectedVersion int64, allowBackground bool) error {
-	upJKT, bgJKT, err := confirmedDeviceKeysTx(ctx, tx, userID, deviceID)
-	if err != nil {
-		return err
-	}
 	payload, err := CanonicalBotCardPayload(botID, cardJSON, expectedVersion)
 	if err != nil {
 		return ErrInvalidCardSignature
 	}
-	verified, err := security.VerifySignedRecord(sig, security.DomainBotCard, payload, upJKT)
-	if err != nil && allowBackground && security.ValidThumbprint(bgJKT) {
-		verified, err = security.VerifySignedRecord(sig, security.DomainBotCard, payload, bgJKT)
-	}
-	if err != nil || verified.Version != expectedVersion {
+	err = verifyOwnerRecordTx(ctx, tx, userID, deviceID, sig, security.DomainBotCard, payload, expectedVersion, allowBackground)
+	if errors.Is(err, ErrInvalidSignature) {
 		return ErrInvalidCardSignature
+	}
+	return err
+}
+
+// verifyOwnerRecordTx checks that one of the owner's confirmed devices signed this version of a record, with the key
+// behind their fingerprint. allowBackground also takes the one the device uses by itself.
+func verifyOwnerRecordTx(ctx context.Context, tx *sql.Tx, userID, deviceID, sig, domain string, payload []byte, version int64, allowBackground bool) error {
+	upJKT, bgJKT, err := confirmedDeviceKeysTx(ctx, tx, userID, deviceID)
+	if err != nil {
+		return err
+	}
+	verified, err := security.VerifySignedRecord(sig, domain, payload, upJKT)
+	if err != nil && allowBackground && security.ValidThumbprint(bgJKT) {
+		verified, err = security.VerifySignedRecord(sig, domain, payload, bgJKT)
+	}
+	if err != nil || verified.Version != version {
+		return ErrInvalidSignature
 	}
 	return nil
 }

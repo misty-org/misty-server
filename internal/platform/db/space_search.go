@@ -60,12 +60,14 @@ func (db *Database) SearchSpaceMessages(ctx context.Context, userID, spaceID, te
 		if err := rows.Close(); err != nil {
 			return err
 		}
+		channelIDs := make([]string, 0, len(items))
 		for index := range items {
 			if err := loadSpaceMessageReferencesTx(ctx, tx, &items[index], userID); err != nil {
 				return err
 			}
+			channelIDs = append(channelIDs, items[index].ConversationID)
 		}
-		return nil
+		return noteRunPlacesTx(ctx, tx, spaceID, "channel", channelIDs)
 	})
 	return items, err
 }

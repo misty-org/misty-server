@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
@@ -10,7 +11,7 @@ import (
 
 func ListBotGroups(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
 		if !ok {
 			return
 		}
@@ -20,6 +21,7 @@ func ListBotGroups(database *db.Database) http.HandlerFunc {
 			writeBotError(w, err, nil)
 			return
 		}
+		groups = slices.DeleteFunc(groups, func(group db.OwnerBotGroup) bool { return !rp.allowsGroup(&group) })
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
 	}
@@ -50,15 +52,31 @@ func CreateBotGroup(database *db.Database) http.HandlerFunc {
 	}
 }
 
+// allowsGroup keeps a Bot's run to the groups the Bot is in.
+func (rp *RunPassContext) allowsGroup(group *db.OwnerBotGroup) bool {
+	return rp == nil || rp.BotID == "" || slices.Contains(group.BotIDs, rp.BotID)
+}
+
+func botGroupFor(w http.ResponseWriter, r *http.Request, database *db.Database) (*db.OwnerBotGroup, bool) {
+	userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
+	if !ok {
+		return nil, false
+	}
+	group, err := database.GetBotGroup(r.Context(), userID, chi.URLParam(r, "groupID"))
+	if err == nil && !rp.allowsGroup(group) {
+		err = db.ErrOwnerSyncNotFound
+	}
+	if err != nil {
+		writeBotError(w, err, nil)
+		return nil, false
+	}
+	return group, true
+}
+
 func GetBotGroup(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		group, ok := botGroupFor(w, r, database)
 		if !ok {
-			return
-		}
-		group, err := database.GetBotGroup(r.Context(), userID, chi.URLParam(r, "groupID"))
-		if err != nil {
-			writeBotError(w, err, nil)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -160,12 +178,12 @@ func PostBotGroupMessage(database *db.Database) http.HandlerFunc {
 
 func ListBotGroupMessages(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		group, ok := botGroupFor(w, r, database)
 		if !ok {
 			return
 		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		msgs, err := database.ListBotGroupMessages(r.Context(), userID, chi.URLParam(r, "groupID"), limit)
+		msgs, err := database.ListBotGroupMessages(r.Context(), group.OwnerUserID, group.ID, limit)
 		if err != nil {
 			writeBotError(w, err, nil)
 			return

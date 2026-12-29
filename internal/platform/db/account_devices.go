@@ -240,14 +240,12 @@ func (db *Database) HelloAccountDevice(ctx context.Context, userID, sessionID st
 		if err != nil {
 			return err
 		}
-		var autoConfirm any
-		if !hasConfirmed {
-			autoConfirm = time.Now().UTC()
-		}
+		// The first device is confirmed by the database's clock. A sign-in from before that moment is trusted, so with the
+		// server's clock running ahead a second device would be let in without anybody confirming it.
 		stored, err = scanAccountDevice(tx.QueryRowContext(ctx, `INSERT INTO account_devices(
 				user_id,device_id,name,platform,session_id,confirmed_at,user_present_jkt,user_present_jwk,background_jkt,background_jwk,capabilities
 			)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+			VALUES($1,$2,$3,$4,$5,CASE WHEN $6 THEN now() END,$7,$8,$9,$10,$11)
 			ON CONFLICT(user_id,device_id) DO UPDATE SET
 				name=EXCLUDED.name,
 				platform=EXCLUDED.platform,
@@ -260,7 +258,7 @@ func (db *Database) HelloAccountDevice(ctx context.Context, userID, sessionID st
 				capabilities=CASE WHEN EXCLUDED.capabilities<>'{}'::jsonb THEN EXCLUDED.capabilities ELSE account_devices.capabilities END,
 				last_seen_at=now()
 			RETURNING `+accountDeviceColumns,
-			userID, device.ID, device.Name, device.Platform, root, autoConfirm,
+			userID, device.ID, device.Name, device.Platform, root, !hasConfirmed,
 			upJKT, string(upJWK), bgJKT, string(bgJWK), string(capsJSON)))
 		if err != nil {
 			return err

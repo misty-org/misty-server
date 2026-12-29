@@ -46,7 +46,8 @@ func (s *SpacesService) SpaceTaskSearch() http.HandlerFunc {
 		if !ok {
 			return
 		}
-		hits, err := s.database.SearchSpaceTasks(r.Context(), userID, chi.URLParam(r, "spaceID"), r.URL.Query().Get("q"))
+		query := r.URL.Query()
+		hits, err := s.database.SearchSpaceTasks(r.Context(), userID, chi.URLParam(r, "spaceID"), query.Get("team"), query.Get("q"))
 		if err != nil {
 			writeSpaceError(w, err)
 			return

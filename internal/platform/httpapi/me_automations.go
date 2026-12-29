@@ -24,13 +24,11 @@ func ListBotAutomations(database *db.Database) http.HandlerFunc {
 		if botID == "" {
 			botID = strings.TrimSpace(q.Get("bot_id"))
 		}
-		if rp != nil {
-			if botID != "" && botID != rp.BotID {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-				return
-			}
-			botID = rp.BotID
+		if botID != "" && !rp.allowsBot(botID) {
+			refuseRunPass(w)
+			return
 		}
+		botID = rp.botOr(botID)
 		includeDeleted := q.Get("include_deleted") == "true" || q.Get("include_deleted") == "1"
 		items, err := database.ListBotAutomations(r.Context(), userID, botID, includeDeleted)
 		if err != nil {
@@ -72,11 +70,11 @@ func CreateBotAutomation(database *db.Database) http.HandlerFunc {
 		if botID == "" {
 			botID = body.BotID
 		}
+		botID = rp.botOr(botID)
 		creator := "owner"
 		approvedDev := body.ApprovedDeviceID
 		if rp != nil {
 			creator = "bot"
-			botID = rp.BotID
 			approvedDev = ""
 		} else if approvedDev == "" {
 			approvedDev = callerBoundDeviceID(r, database, userID)
@@ -84,7 +82,7 @@ func CreateBotAutomation(database *db.Database) http.HandlerFunc {
 		auto, err := database.CreateBotAutomation(r.Context(), userID, db.CreateBotAutomationInput{
 			ID: body.ID, BotID: botID, DeviceID: body.DeviceID, Name: body.Name, CronExpr: body.CronExpr,
 			Timezone: body.Timezone, Enabled: body.Enabled, Prompt: body.Prompt, ScriptText: body.ScriptText,
-			ScriptToolsJSON: body.ScriptToolsJSON, ScriptApprovalSig: body.ScriptApprovalSig,
+			ScriptToolsJSON: firstRawJSON(body.ScriptToolsJSON), ScriptApprovalSig: body.ScriptApprovalSig,
 			ApprovedDeviceID: approvedDev, TimeLimitSeconds: body.TimeLimitSeconds,
 			CreatorKind: creator, NextRunAt: body.NextRunAt, LateAfter: body.LateAfter,
 		})
@@ -130,8 +128,8 @@ func UpdateBotAutomation(database *db.Database) http.HandlerFunc {
 				writeBotError(w, err, nil)
 				return
 			}
-			if rp != nil && existing.BotID != rp.BotID {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
+			if !rp.allowsBot(existing.BotID) {
+				refuseRunPass(w)
 				return
 			}
 			if reqBotID != "" && existing.BotID != reqBotID {
@@ -149,7 +147,7 @@ func UpdateBotAutomation(database *db.Database) http.HandlerFunc {
 		}
 		auto, err := database.UpdateBotAutomation(r.Context(), userID, autoID, db.UpdateBotAutomationInput{
 			DeviceID: body.DeviceID, Name: body.Name, CronExpr: body.CronExpr, Timezone: body.Timezone,
-			Enabled: body.Enabled, Prompt: body.Prompt, ScriptText: body.ScriptText, ScriptToolsJSON: body.ScriptToolsJSON,
+			Enabled: body.Enabled, Prompt: body.Prompt, ScriptText: body.ScriptText, ScriptToolsJSON: firstRawJSON(body.ScriptToolsJSON),
 			ScriptApprovalSig: body.ScriptApprovalSig, ApprovedDeviceID: approvedDev,
 			TimeLimitSeconds: body.TimeLimitSeconds, NextRunAt: body.NextRunAt, LateAfter: body.LateAfter,
 			ExpectedRevision: body.ExpectedRevision, ActorKind: actor,
@@ -164,8 +162,8 @@ func UpdateBotAutomation(database *db.Database) http.HandlerFunc {
 
 func DeleteBotAutomation(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
-		if !ok {
+		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
+		if !ok || !allowsAutomation(w, r, database, rp, chi.URLParam(r, "automationID")) {
 			return
 		}
 		if err := database.SoftDeleteBotAutomation(r.Context(), userID, chi.URLParam(r, "automationID")); err != nil {
@@ -211,11 +209,20 @@ func ClaimAutomationRun(database *db.Database) http.HandlerFunc {
 		var body struct {
 			ScheduledFor time.Time `json:"scheduled_for"`
 			MissedCount  int       `json:"missed_count"`
+			// Requested claims the "Run now" that waits instead of a time of the automation's own.
+			Requested bool `json:"requested"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
-		run, err := database.ClaimAutomationRun(r.Context(), userID, chi.URLParam(r, "automationID"), bound.DeviceID, body.ScheduledFor, body.MissedCount)
+		autoID := chi.URLParam(r, "automationID")
+		var run *db.BotAutomationRun
+		var err error
+		if body.Requested {
+			run, err = database.ClaimRequestedAutomationRun(r.Context(), userID, autoID, bound.DeviceID)
+		} else {
+			run, err = database.ClaimAutomationRun(r.Context(), userID, autoID, bound.DeviceID, body.ScheduledFor, body.MissedCount)
+		}
 		if err != nil {
 			writeBotError(w, err, nil)
 			return
@@ -244,12 +251,8 @@ func RecordAutomationRunResult(database *db.Database) http.HandlerFunc {
 		if decodeJSONUpTo(w, r, &body, maxAutomationBodyBytes) != nil {
 			return
 		}
-		expectedBotID := ""
-		if rp != nil {
-			expectedBotID = rp.BotID
-		}
 		outcome, err := database.RecordAutomationRunResult(r.Context(), userID, chi.URLParam(r, "runID"), db.AutomationRunResultInput{
-			State: body.State, JobID: body.JobID, ExpectedBotID: expectedBotID,
+			State: body.State, JobID: body.JobID, ExpectedBotID: rp.botOr(""),
 			StdoutExcerpt: body.StdoutExcerpt, ErrorText: body.ErrorText,
 			NextRunAt: body.NextRunAt, LateAfter: body.LateAfter,
 			WatchSnapshotHash: body.WatchSnapshotHash, WatchSnapshotText: body.WatchSnapshotText,
@@ -272,16 +275,8 @@ func ListAutomationRuns(database *db.Database) http.HandlerFunc {
 			return
 		}
 		autoID := chi.URLParam(r, "automationID")
-		if rp != nil {
-			existing, err := database.GetBotAutomation(r.Context(), userID, autoID)
-			if err != nil {
-				writeBotError(w, err, nil)
-				return
-			}
-			if existing.BotID != rp.BotID {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-				return
-			}
+		if !allowsAutomation(w, r, database, rp, autoID) {
+			return
 		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		runs, err := database.ListAutomationRuns(r.Context(), userID, autoID, limit)

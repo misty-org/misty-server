@@ -26,6 +26,7 @@ type OwnerAgentSession struct {
 	Title       string     `json:"title"`
 	Status      string     `json:"status"`
 	ActiveRunID *string    `json:"active_run_id,omitempty"`
+	StartedBy   *StartedBy `json:"started_by,omitempty"`
 	Revision    int64      `json:"revision"`
 	ArchivedAt  *time.Time `json:"archived_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -41,6 +42,7 @@ type PutOwnerAgentSessionInput struct {
 	Title            string
 	Status           string
 	ActiveRunID      *string
+	StartedBy        *StartedBy
 	Archived         *bool
 	ExpectedRevision int64
 }
@@ -51,11 +53,15 @@ func scanOwnerAgentSession(scanner interface{ Scan(...any) error }) (*OwnerAgent
 		threadID    sql.NullString
 		activeRunID sql.NullString
 		archivedAt  sql.NullTime
+		startedBy   []byte
 	)
 	if err := scanner.Scan(
 		&s.ID, &s.ServerID, &s.OwnerUserID, &s.WorkspaceID, &threadID, &s.DeviceID, &s.EngineID,
-		&s.Title, &s.Status, &activeRunID, &s.Revision, &archivedAt, &s.CreatedAt, &s.UpdatedAt,
+		&s.Title, &s.Status, &activeRunID, &s.Revision, &archivedAt, &s.CreatedAt, &s.UpdatedAt, &startedBy,
 	); err != nil {
+		return nil, err
+	}
+	if err := readStartedBy(startedBy, &s.StartedBy); err != nil {
 		return nil, err
 	}
 	if threadID.Valid && threadID.String != "" {
@@ -73,25 +79,27 @@ func scanOwnerAgentSession(scanner interface{ Scan(...any) error }) (*OwnerAgent
 	return &s, nil
 }
 
+// ListOwnerAgentSessions lists chats of agents. A Bot's conversations are only listed when their workspace is asked for.
 func (db *Database) ListOwnerAgentSessions(ctx context.Context, userID, workspaceID string, threadIDFilter ...string) ([]OwnerAgentSession, error) {
 	threadFilter := ""
 	if len(threadIDFilter) > 0 {
 		threadFilter = strings.TrimSpace(threadIDFilter[0])
 	}
 	out := []OwnerAgentSession{}
+	spaces, family := runWorkArgs(ctx)
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		serverID, err := getOrInitServerIDTx(ctx, tx)
 		if err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, server_id, owner_user_id, workspace_id, thread_id, device_id, engine_id, title, status, active_run_id, revision, archived_at, created_at, updated_at
+			SELECT id, server_id, owner_user_id, workspace_id, thread_id, device_id, engine_id, title, status, active_run_id, revision, archived_at, created_at, updated_at, started_by
 			FROM owner_agent_sessions
 			WHERE owner_user_id = $1 AND server_id = $2
-			  AND ($3 = '' OR workspace_id = $3)
-			  AND ($4 = '' OR thread_id = $4)
+			  AND (workspace_id = $3 OR ($3 = '' AND workspace_id NOT LIKE 'bot:%'))
+			  AND ($4 = '' OR thread_id = $4)`+workOfChat.ownWorkSQL("owner_agent_sessions.id", "$5", "$6")+`
 			ORDER BY updated_at DESC, id ASC
-		`, userID, serverID, strings.TrimSpace(workspaceID), threadFilter)
+		`, userID, serverID, strings.TrimSpace(workspaceID), threadFilter, spaces, family)
 		if err != nil {
 			return err
 		}
@@ -121,6 +129,10 @@ func (db *Database) UpsertOwnerAgentSession(ctx context.Context, userID string, 
 		engineID == "" || len(engineID) > 128 || in.ExpectedRevision < 0 {
 		return nil, ErrOwnerSyncInvalid
 	}
+	startedBy, err := startedByArg(in.StartedBy)
+	if err != nil {
+		return nil, err
+	}
 	var threadArg any
 	if in.ThreadID != nil && strings.TrimSpace(*in.ThreadID) != "" {
 		threadArg = strings.TrimSpace(*in.ThreadID)
@@ -130,7 +142,7 @@ func (db *Database) UpsertOwnerAgentSession(ctx context.Context, userID string, 
 		activeRunArg = strings.TrimSpace(*in.ActiveRunID)
 	}
 	var out *OwnerAgentSession
-	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
+	err = db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		serverID, err := getOrInitServerIDTx(ctx, tx)
 		if err != nil {
 			return err
@@ -152,11 +164,11 @@ func (db *Database) UpsertOwnerAgentSession(ctx context.Context, userID string, 
 				archivedArg = time.Now().UTC()
 			}
 			row = tx.QueryRowContext(ctx, `
-				INSERT INTO owner_agent_sessions (id, server_id, owner_user_id, workspace_id, thread_id, device_id, engine_id, title, status, active_run_id, revision, archived_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11)
+				INSERT INTO owner_agent_sessions (id, server_id, owner_user_id, workspace_id, thread_id, device_id, engine_id, title, status, active_run_id, revision, archived_at, started_by)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11, $12)
 				ON CONFLICT (id) DO NOTHING
-				RETURNING id, server_id, owner_user_id, workspace_id, thread_id, device_id, engine_id, title, status, active_run_id, revision, archived_at, created_at, updated_at
-			`, id, serverID, userID, wsID, threadArg, deviceID, engineID, in.Title, status, activeRunArg, archivedArg)
+				RETURNING id, server_id, owner_user_id, workspace_id, thread_id, device_id, engine_id, title, status, active_run_id, revision, archived_at, created_at, updated_at, started_by
+			`, id, serverID, userID, wsID, threadArg, deviceID, engineID, in.Title, status, activeRunArg, archivedArg, startedBy)
 		} else {
 			setArchived := in.Archived != nil
 			archiveVal := setArchived && *in.Archived
@@ -169,6 +181,7 @@ func (db *Database) UpsertOwnerAgentSession(ctx context.Context, userID string, 
 					title = $8,
 					status = $9,
 					active_run_id = $10,
+					started_by = COALESCE($14::jsonb, started_by),
 					archived_at = CASE
 						WHEN $11 = false THEN archived_at
 						WHEN $12 = true THEN COALESCE(archived_at, now())
@@ -177,13 +190,13 @@ func (db *Database) UpsertOwnerAgentSession(ctx context.Context, userID string, 
 					revision = revision + 1,
 					updated_at = now()
 				WHERE id = $1 AND owner_user_id = $2 AND server_id = $3 AND revision = $13
-				RETURNING id, server_id, owner_user_id, workspace_id, thread_id, device_id, engine_id, title, status, active_run_id, revision, archived_at, created_at, updated_at
-			`, id, userID, serverID, wsID, threadArg, deviceID, engineID, in.Title, status, activeRunArg, setArchived, archiveVal, in.ExpectedRevision)
+				RETURNING id, server_id, owner_user_id, workspace_id, thread_id, device_id, engine_id, title, status, active_run_id, revision, archived_at, created_at, updated_at, started_by
+			`, id, userID, serverID, wsID, threadArg, deviceID, engineID, in.Title, status, activeRunArg, setArchived, archiveVal, in.ExpectedRevision, startedBy)
 		}
 		s, scanErr := scanOwnerAgentSession(row)
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			cur, curErr := scanOwnerAgentSession(tx.QueryRowContext(ctx, `
-				SELECT id, server_id, owner_user_id, workspace_id, thread_id, device_id, engine_id, title, status, active_run_id, revision, archived_at, created_at, updated_at
+				SELECT id, server_id, owner_user_id, workspace_id, thread_id, device_id, engine_id, title, status, active_run_id, revision, archived_at, created_at, updated_at, started_by
 				FROM owner_agent_sessions WHERE id = $1
 			`, id))
 			if errors.Is(curErr, sql.ErrNoRows) {

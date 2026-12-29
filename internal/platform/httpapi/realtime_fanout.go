@@ -14,6 +14,7 @@ const (
 	realtimeFanoutTyping       = "realtime.typing"
 	realtimeFanoutStatus       = "realtime.status"
 	realtimeFanoutProfile      = "realtime.profile"
+	realtimeFanoutLive         = "realtime.live"
 	realtimeFanoutVoice        = "realtime.voice"
 	realtimeFanoutVoiceClear   = "realtime.voice_clear"
 	realtimeFanoutDeviceRemove = "realtime.device_removed"
@@ -183,7 +184,7 @@ func (s *RealtimeService) handleFanout(payload []byte) bool {
 		return true
 	}
 	switch msg.Type {
-	case realtimeFanoutTyping, realtimeFanoutStatus, realtimeFanoutProfile:
+	case realtimeFanoutTyping, realtimeFanoutStatus, realtimeFanoutProfile, realtimeFanoutLive:
 		if len(msg.UserIDs) > 0 && len(msg.Frame) > 0 {
 			s.SendToUsers(msg.UserIDs, msg.Frame)
 		}

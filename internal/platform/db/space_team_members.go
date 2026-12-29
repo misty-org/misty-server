@@ -45,6 +45,17 @@ func teamSpaceTx(ctx context.Context, tx *sql.Tx, userID, spaceID, teamID string
 	return nil
 }
 
+// namedTeamTx says whether a list may be asked of one team. No name means every team that the person sees.
+func namedTeamTx(ctx context.Context, tx *sql.Tx, userID, spaceID, teamID string) error {
+	if teamID == "" {
+		return nil
+	}
+	if err := teamSpaceTx(ctx, tx, userID, spaceID, teamID); err != nil {
+		return err
+	}
+	return requireTeamVisibleTx(ctx, tx, userID, teamID)
+}
+
 func teamMembersListTx(ctx context.Context, tx *sql.Tx, teamID string) ([]TeamMember, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT tm.user_id,tm.role,tm.created_at FROM space_team_members tm
 		JOIN space_members m ON m.space_id=tm.space_id AND m.user_id=tm.user_id

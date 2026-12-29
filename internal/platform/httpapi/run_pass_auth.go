@@ -4,20 +4,26 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"path"
 	"slices"
 	"strings"
 
 	"github.com/misty-org/misty-server/internal/accounts"
+	"github.com/misty-org/misty-server/internal/agentrules"
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
+// RunApprovalHeader carries the question a run's owner said yes to.
+const RunApprovalHeader = "Misty-Approval"
+
+// RunPassContext is the run behind a request. BotID and JobID are empty for an ordinary agent.
 type RunPassContext struct {
-	OwnerUserID     string
-	BotID           string
-	JobID           string
-	DeviceID        string
-	Capabilities    []string
+	Run         *db.OwnerRun
+	OwnerUserID string
+	BotID       string
+	JobID       string
+	DeviceID    string
+	SessionID   string
+	// AllowedSpaceIDs is nil for every Space the owner is in.
 	AllowedSpaceIDs []string
 }
 
@@ -36,165 +42,42 @@ func WithRunPassContext(ctx context.Context, rp *RunPassContext) context.Context
 		return ctx
 	}
 	ctx = context.WithValue(ctx, runPassCtxKey{}, rp)
-	return db.WithBotActor(ctx, db.BotActor{BotID: rp.BotID, RunID: rp.JobID})
+	runID := rp.JobID
+	if runID == "" && rp.Run != nil {
+		runID = rp.Run.ID
+	}
+	return db.WithBotActor(ctx, db.BotActor{BotID: rp.BotID, RunID: runID})
 }
 
-func HasRunPassCapability(rp *RunPassContext, capability string) bool {
-	if rp == nil {
-		return true
-	}
-	return slices.Contains(rp.Capabilities, capability) || slices.Contains(rp.Capabilities, "*")
+func runPassContextOf(run *db.OwnerRun) *RunPassContext {
+	return &RunPassContext{Run: run, OwnerUserID: run.OwnerUserID, BotID: run.BotID, JobID: run.JobID, DeviceID: run.DeviceID,
+		SessionID: run.SessionID, AllowedSpaceIDs: run.SpaceIDs}
 }
 
 func RunPassAllowsSpace(rp *RunPassContext, spaceID string) bool {
-	if rp == nil || spaceID == "" {
-		return true
+	return rp == nil || spaceID == "" || rp.AllowedSpaceIDs == nil || slices.Contains(rp.AllowedSpaceIDs, spaceID)
+}
+
+// allowsBot holds for a Bot's run about that Bot itself. People, and the agents they work with, may look at them all.
+func (rp *RunPassContext) allowsBot(botID string) bool {
+	return rp == nil || rp.BotID == "" || rp.BotID == botID
+}
+
+// botOr is the Bot a request is about. A Bot's run only ever speaks for itself.
+func (rp *RunPassContext) botOr(asked string) string {
+	if rp != nil && rp.BotID != "" {
+		return rp.BotID
 	}
-	if len(rp.AllowedSpaceIDs) == 0 {
-		return false
-	}
-	return slices.Contains(rp.AllowedSpaceIDs, spaceID)
+	return asked
 }
 
 func runPassBearerToken(r *http.Request) (string, bool) {
 	token, ok := accounts.BearerTokenFromRequest(r)
-	if !ok || !strings.HasPrefix(token, db.RunPassTokenPrefix) {
-		return "", false
-	}
-	return token, true
+	return token, ok && strings.HasPrefix(token, db.RunPassTokenPrefix)
 }
 
-func cleanRoutePathPreserveCase(rawPath string) string {
-	p := strings.TrimSpace(rawPath)
-	if p == "" {
-		return "/"
-	}
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	p = path.Clean(p)
-	if len(p) > 1 {
-		p = strings.TrimSuffix(p, "/")
-	}
-	lower := strings.ToLower(p)
-	for _, prefix := range []string{"/api/v1", "/v1"} {
-		if lower == prefix {
-			return "/"
-		}
-		if strings.HasPrefix(lower, prefix+"/") {
-			return p[len(prefix):]
-		}
-	}
-	return p
-}
-
-func normalizeRoutePath(rawPath string) string {
-	return strings.ToLower(cleanRoutePathPreserveCase(rawPath))
-}
-
-// IsForbiddenForRunPass hard-blocks privileged account, security, deletion, direct-posting,
-// and memory-publishing routes whenever a Bot run pass is used.
-func IsForbiddenForRunPass(method, rawPath string) bool {
-	m := strings.ToUpper(strings.TrimSpace(method))
-	p := normalizeRoutePath(rawPath)
-
-	// Account, auth, password, 2FA, recovery, devices, sessions, operator, blocks, and remote computer control.
-	for _, seg := range []string{
-		"/operator/", "/auth/", "/login", "/register", "/logout",
-		"/password", "/2fa", "/second-factor", "/totp", "/mfa", "/recovery",
-		"/account", "/me/account", "/me/export", "/me/purge", "/me/delete", "/me/deletion",
-		"/me/settings", "/me/profile", "/me/email", "/me/password",
-		"/me/username", "/me/avatar", "/me/banner", "/me/status", "/me/blocked", "/me/invite-code", "/me/web-handoff",
-		"/me/devices", "/me/device-confirmations", "/me/device-revocations", "/devices",
-		"/me/sessions", "/sessions", "/me/computers",
-		"/me/bot-controls", "/me/bots/stop-all", "/stop-all-bots",
-		"/run-passes", "/run-pass", "/card-versions", "/blocks",
-		"/permanent", "/purge", "/add-to-library",
-	} {
-		if strings.Contains(p, seg) {
-			return true
-		}
-	}
-
-	// Redeeming Space invitations is strictly human-owner only.
-	if (p == "/space-invitations" || strings.HasPrefix(p, "/space-invitations/")) && m != http.MethodGet {
-		return true
-	}
-
-	// Mutating Bot cards or creating/deleting/administering Spaces is strictly human-owner only.
-	if (p == "/me/bots" || strings.HasPrefix(p, "/me/bots/")) &&
-		!strings.Contains(p, "/jobs") && !strings.Contains(p, "/usage") && !strings.Contains(p, "/audit") &&
-		!strings.Contains(p, "/mentions") && !strings.Contains(p, "/automations") && !strings.Contains(p, "/exchanges") &&
-		!strings.Contains(p, "/questions") &&
-		m != http.MethodGet {
-		return true
-	}
-
-	// Creating Spaces, mutating Space metadata, permanent deletes, and Space admin mutations.
-	if p == "/spaces" && m != http.MethodGet {
-		return true
-	}
-	if m == http.MethodDelete && strings.HasPrefix(p, "/spaces/") {
-		return true
-	}
-	if strings.HasPrefix(p, "/spaces/") && m != http.MethodGet {
-		// PATCH/PUT/POST directly on /spaces/{id}
-		if strings.Count(p, "/") == 2 {
-			return true
-		}
-		for _, adminSeg := range []string{
-			"/security", "/transfer", "/leave", "/members", "/roles", "/invitations",
-			"/join-requests", "/avatar", "/reports", "/reactions", "/conversations",
-			"/messages", "/task-comments",
-		} {
-			if strings.Contains(p, adminSeg) {
-				return true
-			}
-		}
-		if strings.Contains(p, "/tasks/") && strings.HasSuffix(p, "/comments") {
-			return true
-		}
-	}
-
-	// Direct message / Space chat / conversation posting and mention publishing require owner approval.
-	if strings.Contains(p, "/dm") && m != http.MethodGet {
-		return true
-	}
-	if strings.Contains(p, "/reactions") && m != http.MethodGet {
-		return true
-	}
-	if strings.HasSuffix(p, "/publish") {
-		return true
-	}
-
-	// Memory publishing / visibility sharing is strictly human-owner only.
-	if strings.Contains(p, "/memory") &&
-		(strings.Contains(p, "/public") || strings.Contains(p, "/share") || strings.Contains(p, "/publish")) {
-		return true
-	}
-
-	// Approval answers, calendar suggestion resolution, and automation script approvals are human-only.
-	if strings.HasSuffix(p, "/answer") || strings.HasSuffix(p, "/approve") ||
-		strings.HasSuffix(p, "/approve-script") || strings.HasSuffix(p, "/confirm") || strings.HasSuffix(p, "/refuse") ||
-		strings.HasSuffix(p, "/accept") || strings.HasSuffix(p, "/decline") || strings.HasSuffix(p, "/undo") {
-		return true
-	}
-
-	return false
-}
-
-func extractSpaceIDFromPath(rawPath string) string {
-	p := cleanRoutePathPreserveCase(rawPath)
-	if !strings.HasPrefix(strings.ToLower(p), "/spaces/") {
-		return ""
-	}
-	rest := p[len("/spaces/"):]
-	spaceID, _, _ := strings.Cut(rest, "/")
-	return spaceID
-}
-
-// RunPassMiddleware authenticates `Authorization: Bearer mrp_<token>` requests against owner_bot_run_passes
-// and hard-blocks forbidden routes before any downstream handler executes.
+// RunPassMiddleware is the only way in for a run's pass. It finds the request in the one table of what passes open,
+// decides it by the permissions documents, and keeps what it read. Everything else is refused before any handler runs.
 func RunPassMiddleware(database *db.Database) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -203,71 +86,112 @@ func RunPassMiddleware(database *db.Database) func(http.Handler) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			pass, err := database.VerifyRunPass(r.Context(), token)
-			if err != nil {
+			run, err := database.VerifyRunPass(r.Context(), token)
+			if errors.Is(err, db.ErrRunPassInvalid) {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "invalid_run_pass"})
 				return
 			}
-			if IsForbiddenForRunPass(r.Method, r.URL.Path) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
+			if err != nil {
+				writeBotError(w, err, nil)
 				return
 			}
-			rp := &RunPassContext{
-				OwnerUserID:     pass.OwnerUserID,
-				BotID:           pass.BotID,
-				JobID:           pass.JobID,
-				DeviceID:        pass.DeviceID,
-				Capabilities:    pass.Capabilities,
-				AllowedSpaceIDs: pass.AllowedSpaceIDs,
-			}
-			if spaceID := extractSpaceIDFromPath(r.URL.Path); spaceID != "" && !RunPassAllowsSpace(rp, spaceID) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_space_forbidden"})
-				return
-			}
-			next.ServeHTTP(w, r.WithContext(WithRunPassContext(r.Context(), rp)))
+			serveRun(w, r, database, runPassContextOf(run), next)
 		})
 	}
 }
 
-func authenticatedUserOrRunPass(w http.ResponseWriter, r *http.Request, database *db.Database) (string, *RunPassContext, bool) {
-	if rp, ok := RunPassFromContext(r.Context()); ok {
-		return rp.OwnerUserID, rp, true
+func serveRun(w http.ResponseWriter, r *http.Request, database *db.Database, rp *RunPassContext, next http.Handler) {
+	route, found, known := findRunRoute(r)
+	if !known {
+		refuseRunPass(w)
+		return
 	}
-	if token, ok := runPassBearerToken(r); ok {
-		pass, err := database.VerifyRunPass(r.Context(), token)
+	ctx := WithRunPassContext(r.Context(), rp)
+	if route.tool == "" {
+		botID, jobID := found.URLParam("botID"), found.URLParam("jobID")
+		if route.job && (rp.BotID == "" || (botID != "" && botID != rp.BotID) || (jobID != "" && jobID != rp.JobID)) {
+			refuseRunPass(w)
+			return
+		}
+		if keyed, ok := claimRunRequest(w, r, database, rp.Run, route.name); ok {
+			keyed.serve(w, r.WithContext(db.WithRunAccess(ctx, db.NewRunAccess(rp.Run))), next, func(context.Context) error { return nil })
+		}
+		return
+	}
+	request, err := runRequestOf(w, r, route, found)
+	if errors.Is(err, errRunFieldRefused) {
+		refuseRunPass(w)
+		return
+	}
+	if err != nil {
+		_ = rejectInvalidJSON(w)
+		return
+	}
+	// What was answered before is about a Space too, and another run of the family may not work in it.
+	if !RunPassAllowsSpace(rp, request.SpaceID) {
+		writeRunDecisionError(w, db.ErrSpaceForbidden)
+		return
+	}
+	keyed, ok := claimRunRequest(w, r, database, rp.Run, route.name)
+	if !ok {
+		return
+	}
+	decision, err := database.AllowRun(r.Context(), rp.Run, request)
+	if err != nil || decision.Decision != agentrules.DecidedYes {
+		keyed.release(r.Context())
 		if err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "invalid_run_pass"})
-			return "", nil, false
+			writeRunDecisionError(w, err)
+		} else {
+			writeRunRefusal(w, decision)
 		}
-		if IsForbiddenForRunPass(r.Method, r.URL.Path) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-			return "", nil, false
-		}
-		rp := &RunPassContext{
-			OwnerUserID:     pass.OwnerUserID,
-			BotID:           pass.BotID,
-			JobID:           pass.JobID,
-			DeviceID:        pass.DeviceID,
-			Capabilities:    pass.Capabilities,
-			AllowedSpaceIDs: pass.AllowedSpaceIDs,
-		}
-		if spaceID := extractSpaceIDFromPath(r.URL.Path); spaceID != "" && !RunPassAllowsSpace(rp, spaceID) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_space_forbidden"})
-			return "", nil, false
-		}
-		return rp.OwnerUserID, rp, true
+		return
 	}
+	keyed.serve(w, r.WithContext(decision.Context(ctx)), next, func(ctx context.Context) error { return database.ForgiveRun(ctx, decision) })
+}
+
+func refuseRunPass(w http.ResponseWriter) {
+	writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
+}
+
+func writeRunDecisionError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, db.ErrSpaceForbidden):
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_space_forbidden"})
+	case errors.Is(err, db.ErrSpaceNotFound):
+		writeSpaceError(w, err)
+	default:
+		writeBotError(w, err, nil)
+	}
+}
+
+func writeRunRefusal(w http.ResponseWriter, decision *db.RunDecision) {
+	answer := map[string]any{"page": decision.Page, "space_id": decision.SpaceID, "reason": decision.Reason}
+	status := http.StatusForbidden
+	switch decision.Decision {
+	case agentrules.DecidedReadFirst:
+		answer["code"], status = "read_document_first", http.StatusPreconditionRequired
+	case agentrules.DecidedLimit:
+		answer["code"], status = "limit_reached", http.StatusTooManyRequests
+	case agentrules.DecidedAsk:
+		answer["code"], answer["rule"], answer["action"], answer["from"] = "approval_required", decision.Rule, decision.Tool, decision.From
+		if decision.Place != "" {
+			answer["place"] = decision.Place
+		}
+	default:
+		answer["code"], answer["rule"] = "document_refused", decision.Rule
+	}
+	writeJSON(w, status, answer)
+}
+
+func authenticatedUserOrRunPass(w http.ResponseWriter, r *http.Request, database *db.Database) (string, *RunPassContext, bool) {
+	rp, _ := RunPassFromContext(r.Context())
 	userID, ok := authenticatedUser(w, r, database)
-	return userID, nil, ok
+	return userID, rp, ok
 }
 
 func requireHumanOwner(w http.ResponseWriter, r *http.Request, database *db.Database) (string, bool) {
-	if _, isRunPass := RunPassFromContext(r.Context()); isRunPass {
-		writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-		return "", false
-	}
-	if _, hasRunPassToken := runPassBearerToken(r); hasRunPassToken {
-		writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
+	if _, isRun := RunPassFromContext(r.Context()); isRun {
+		refuseRunPass(w)
 		return "", false
 	}
 	return authenticatedUser(w, r, database)
@@ -277,6 +201,8 @@ func writeBotError(w http.ResponseWriter, err error, current any) {
 	switch {
 	case errors.Is(err, db.ErrSpaceRequired):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "space_required"})
+	case errors.Is(err, db.ErrLeadExists):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "lead_exists"})
 	case errors.Is(err, db.ErrCardSignatureRequired):
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "card_signature_required"})
 	case errors.Is(err, db.ErrInvalidCardSignature):
@@ -315,8 +241,22 @@ func writeBotError(w http.ResponseWriter, err error, current any) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "delegation_depth_exceeded"})
 	case errors.Is(err, db.ErrSameBotExchange):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "same_bot_exchange"})
+	case errors.Is(err, db.ErrInvalidSignature):
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "invalid_signature"})
+	case errors.Is(err, db.ErrRunTooDeep):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "too_deep"})
+	case errors.Is(err, db.ErrRunStopped):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "run_stopped"})
+	case errors.Is(err, db.ErrRunLimit):
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "limit_reached"})
 	case errors.Is(err, db.ErrBotBusy):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "bot_busy"})
+	case errors.Is(err, db.ErrExchangeNotOpen):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "exchange_not_open"})
+	case errors.Is(err, db.ErrWrongComputer):
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "wrong_device"})
+	case errors.Is(err, db.ErrNotYoursToRestore):
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "not_yours_to_restore"})
 	default:
 		writeOwnerSyncError(w, err, current)
 	}

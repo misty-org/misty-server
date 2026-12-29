@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -94,6 +95,9 @@ type CompleteBotJobInput struct {
 	WorkingSeconds    int
 	CostCents         int
 	StopReason        string
+	TaintPrivate      bool
+	TaintOutside      bool
+	TaintSources      json.RawMessage
 }
 
 const ownerBotJobColumns = `id, owner_user_id, bot_id, session_id, device_id, queue_entry_id,
@@ -149,6 +153,30 @@ func normalizeJSONArray(raw json.RawMessage) ([]byte, bool) {
 	return trimmed, true
 }
 
+// moreSources adds what else was read to a list of sources. Nothing on it is ever taken off, since what an agent has read
+// it cannot unread.
+func moreSources(known, more json.RawMessage) ([]byte, bool) {
+	all, added := []any{}, []any{}
+	if len(bytes.TrimSpace(more)) > 0 && json.Unmarshal(more, &added) != nil {
+		return nil, false
+	}
+	if len(known) > 0 && json.Unmarshal(known, &all) != nil {
+		return nil, false
+	}
+	seen, merged := map[string]bool{}, []json.RawMessage{}
+	for _, source := range append(all, added...) {
+		text, err := json.Marshal(source)
+		if err != nil {
+			return nil, false
+		}
+		if !seen[string(text)] {
+			seen[string(text)], merged = true, append(merged, text)
+		}
+	}
+	out, err := json.Marshal(merged)
+	return out, err == nil
+}
+
 func normalizeJSONObject(raw json.RawMessage) ([]byte, bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -160,13 +188,14 @@ func normalizeJSONObject(raw json.RawMessage) ([]byte, bool) {
 	return trimmed, true
 }
 
-func botCanRunTx(ctx context.Context, tx *sql.Tx, userID, botID string) (int64, error) {
-	var owner string
+// botCanRunTx holds when a Bot may work on a computer: it is the owner's, it is turned on, and it lives there.
+func botCanRunTx(ctx context.Context, tx *sql.Tx, userID, botID, deviceID string) (int64, error) {
+	var owner, computer string
 	var cardVersion int64
 	var requiresReconfirm bool
 	var archivedAt, disabledAt sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT owner_user_id, card_version, requires_reconfirm, archived_at, disabled_at
-		FROM owner_bots WHERE id = $1`, botID).Scan(&owner, &cardVersion, &requiresReconfirm, &archivedAt, &disabledAt)
+	err := tx.QueryRowContext(ctx, `SELECT owner_user_id, COALESCE(default_device_id, ''), card_version, requires_reconfirm, archived_at, disabled_at
+		FROM owner_bots WHERE id = $1`, botID).Scan(&owner, &computer, &cardVersion, &requiresReconfirm, &archivedAt, &disabledAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrOwnerSyncNotFound
 	}
@@ -189,6 +218,9 @@ func botCanRunTx(ctx context.Context, tx *sql.Tx, userID, botID string) (int64, 
 	}
 	if globalReconfirm {
 		return 0, ErrBotRequiresReconfirm
+	}
+	if computer != "" && computer != strings.TrimSpace(deviceID) {
+		return 0, ErrWrongComputer
 	}
 	return cardVersion, nil
 }
@@ -228,7 +260,14 @@ func (db *Database) CreateBotJob(ctx context.Context, userID string, in CreateBo
 	}
 	var out *OwnerBotJob
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		curCardVersion, err := botCanRunTx(ctx, tx, userID, botID)
+		if err := lockTx(ctx, tx, "runs:"+userID); err != nil {
+			return err
+		}
+		curCardVersion, err := botCanRunTx(ctx, tx, userID, botID, deviceID)
+		if err != nil {
+			return err
+		}
+		parentJobID, err := parentJobTx(ctx, tx, userID, id, in)
 		if err != nil {
 			return err
 		}
@@ -238,6 +277,12 @@ func (db *Database) CreateBotJob(ctx context.Context, userID string, in CreateBo
 		}
 		if headroom.Exceeded {
 			return ErrDailyLimitExceeded
+		}
+		// What another Bot asked for is told in that Bot's conversation.
+		if origin != "bot" {
+			if err := ensureBotConversationTx(ctx, tx, userID, botID, sessionID, in.Title); err != nil {
+				return err
+			}
 		}
 		cardVer := in.CardVersion
 		if cardVer <= 0 {
@@ -259,14 +304,41 @@ func (db *Database) CreateBotJob(ctx context.Context, userID string, in CreateBo
 			) RETURNING `+ownerBotJobColumns,
 			id, userID, botID, sessionID, deviceID, strings.TrimSpace(in.QueueEntryID),
 			state, cardVer, strings.TrimSpace(in.Title), string(planBytes), string(doneBytes),
-			strings.TrimSpace(in.ParentJobID), origin, strings.TrimSpace(in.OriginBotID), startedAt))
+			parentJobID, origin, strings.TrimSpace(in.OriginBotID), startedAt))
+		if isUniqueViolation(err) {
+			return ErrOwnerSyncConflict
+		}
 		if err != nil {
 			return err
 		}
 		out = job
-		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBotJob, ID: job.ID})
+		return tellJobStateTx(ctx, tx, userID, job.ID)
 	})
 	return out, err
+}
+
+// parentJobTx is the job a new one was asked for by. What another Bot asked for says so itself, and one that was stopped
+// meanwhile isn't started anymore.
+func parentJobTx(ctx context.Context, tx *sql.Tx, userID, jobID string, in CreateBotJobInput) (string, error) {
+	asked := strings.TrimSpace(in.ParentJobID)
+	exchangeID, err := exchangeOfJobTx(ctx, tx, userID, jobID, strings.TrimSpace(in.QueueEntryID))
+	if err != nil || exchangeID == "" {
+		return asked, err
+	}
+	exchange, err := exchangeTx(ctx, tx, userID, exchangeID)
+	if errors.Is(err, ErrOwnerSyncNotFound) {
+		return asked, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if exchange.ToBotID != strings.TrimSpace(in.BotID) {
+		return "", ErrOwnerSyncForbidden
+	}
+	if exchange.State != "queued" && exchange.State != "running" {
+		return "", ErrExchangeNotOpen
+	}
+	return cmp.Or(exchange.FromJobID, asked), nil
 }
 
 func (db *Database) GetBotJob(ctx context.Context, userID, jobID string) (*OwnerBotJob, error) {
@@ -281,10 +353,16 @@ func (db *Database) GetBotJob(ctx context.Context, userID, jobID string) (*Owner
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrOwnerSyncNotFound
 		}
+		if err != nil {
+			return err
+		}
 		out = job
-		return err
+		return runSeesWorkTx(ctx, tx, workOfRun, jobID)
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (db *Database) ListBotJobsByBot(ctx context.Context, userID, botID string, limit int) ([]OwnerBotJob, error) {
@@ -296,22 +374,22 @@ func (db *Database) ListBotJobsByBot(ctx context.Context, userID, botID string, 
 		limit = 50
 	}
 	out := []OwnerBotJob{}
+	spaces, family := runWorkArgs(ctx)
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT `+ownerBotJobColumns+`
-			FROM owner_bot_jobs WHERE owner_user_id = $1 AND bot_id = $2
-			ORDER BY created_at DESC, id DESC LIMIT $3`, userID, botID, limit)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
+		ids := []string{}
+		if err := eachRowTx(ctx, tx, func(rows *sql.Rows) error {
 			j, err := scanOwnerBotJob(rows)
 			if err != nil {
 				return err
 			}
-			out = append(out, *j)
+			out, ids = append(out, *j), append(ids, j.ID)
+			return nil
+		}, `SELECT `+ownerBotJobColumns+`
+			FROM owner_bot_jobs WHERE owner_user_id = $1 AND bot_id = $2`+workOfRun.ownWorkSQL("owner_bot_jobs.id", "$4", "$5")+`
+			ORDER BY created_at DESC, id DESC LIMIT $3`, userID, botID, limit, spaces, family); err != nil {
+			return err
 		}
-		return rows.Err()
+		return noteRunWorkTx(ctx, tx, workOfRun, ids)
 	})
 	return out, err
 }

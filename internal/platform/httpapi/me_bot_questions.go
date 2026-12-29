@@ -26,13 +26,19 @@ func CreateBotQuestion(database *db.Database) http.HandlerFunc {
 			Audience      string          `json:"audience"`
 			TargetVersion int64           `json:"target_version"`
 			TTLSeconds    int             `json:"ttl_seconds"`
+			Kind          string          `json:"kind"`
+			RunID         string          `json:"run_id"`
+			SessionID     string          `json:"session_id"`
+			Page          string          `json:"page"`
+			Rule          string          `json:"rule"`
+			SpaceID       string          `json:"space_id"`
+			Place         string          `json:"place"`
 		}
 		if decodeJSONUpTo(w, r, &body, 64<<10) != nil {
 			return
 		}
 		if rp != nil {
-			body.BotID = rp.BotID
-			body.JobID = rp.JobID
+			body.BotID, body.JobID, body.RunID, body.SessionID = rp.BotID, rp.JobID, rp.Run.ID, rp.SessionID
 		}
 		q, err := database.CreateBotQuestion(r.Context(), userID, db.CreateBotQuestionInput{
 			ID:            body.ID,
@@ -45,6 +51,13 @@ func CreateBotQuestion(database *db.Database) http.HandlerFunc {
 			Audience:      body.Audience,
 			TargetVersion: body.TargetVersion,
 			TTL:           time.Duration(body.TTLSeconds) * time.Second,
+			Kind:          body.Kind,
+			RunID:         body.RunID,
+			SessionID:     body.SessionID,
+			Page:          body.Page,
+			Rule:          body.Rule,
+			SpaceID:       body.SpaceID,
+			Place:         body.Place,
 		})
 		if err != nil {
 			writeBotError(w, err, nil)
@@ -57,7 +70,7 @@ func CreateBotQuestion(database *db.Database) http.HandlerFunc {
 
 func ListPendingBotQuestions(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -73,7 +86,7 @@ func ListPendingBotQuestions(database *db.Database) http.HandlerFunc {
 
 func GetBotQuestion(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -83,6 +96,23 @@ func GetBotQuestion(database *db.Database) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, q)
+	}
+}
+
+// WithdrawBotQuestion is how a run takes back a question it no longer needs answered.
+func WithdrawBotQuestion(database *db.Database) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rp, ok := requireRunPass(w, r)
+		if !ok {
+			return
+		}
+		q, err := database.WithdrawBotQuestion(r.Context(), rp.OwnerUserID, chi.URLParam(r, "questionID"))
+		if err != nil {
+			writeBotError(w, err, nil)
+			return
+		}
+		tellAgents(r.Context(), database, rp.OwnerUserID, true)
 		writeJSON(w, http.StatusOK, q)
 	}
 }

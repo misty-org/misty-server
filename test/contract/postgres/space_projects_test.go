@@ -334,7 +334,7 @@ func TestCyclesTurnAndCarryOpenTasksOn(t *testing.T) {
 	if _, err := f.database.UpdateSpaceTeamSetup(f.ctx, f.crew.ID, f.space.ID, team.ID, SpaceTeamSetupInput{CycleWeeks: &weeks, CycleWeekday: &weekday}); err != nil {
 		t.Fatal(err)
 	}
-	cycles, err := f.database.SpaceTeamCycles(f.ctx, f.rest.ID, f.space.ID)
+	cycles, err := f.database.SpaceTeamCycles(f.ctx, f.rest.ID, f.space.ID, "")
 	today := time.Now().UTC().Format(time.DateOnly)
 	if err != nil || len(cycles) != 3 || cycles[2].Number != 1 || cycles[2].StartsOn != today || cycles[1].StartsOn <= cycles[2].EndsOn {
 		t.Fatalf("SpaceTeamCycles() = %#v, %v", cycles, err)
@@ -349,7 +349,7 @@ func TestCyclesTurnAndCarryOpenTasksOn(t *testing.T) {
 	if _, err := f.database.TurnTeamCycles(f.ctx, time.Now().AddDate(0, 0, 14)); err != nil {
 		t.Fatal(err)
 	}
-	if cycles, err = f.database.SpaceTeamCycles(f.ctx, f.crew.ID, f.space.ID); err != nil || len(cycles) != 4 || cycles[3].CompletedAt == nil || cycles[3].TaskCount != 2 || cycles[3].DoneCount != 1 {
+	if cycles, err = f.database.SpaceTeamCycles(f.ctx, f.crew.ID, f.space.ID, ""); err != nil || len(cycles) != 4 || cycles[3].CompletedAt == nil || cycles[3].TaskCount != 2 || cycles[3].DoneCount != 1 {
 		t.Fatalf("after two weeks: %#v, %v", cycles, err)
 	}
 	for task, want := range map[*SpaceTask]string{open: next.ID, done: current.ID} {
@@ -365,7 +365,7 @@ func TestCyclesTurnAndCarryOpenTasksOn(t *testing.T) {
 	if _, err := f.database.UpdateSpaceTeamSetup(f.ctx, f.crew.ID, f.space.ID, team.ID, SpaceTeamSetupInput{CycleWeeks: &none}); err != nil {
 		t.Fatal(err)
 	}
-	for _, cycle := range must(f.database.SpaceTeamCycles(f.ctx, f.crew.ID, f.space.ID)) {
+	for _, cycle := range must(f.database.SpaceTeamCycles(f.ctx, f.crew.ID, f.space.ID, "")) {
 		if cycle.CompletedAt == nil {
 			t.Fatalf("a cycle went on after they were turned off: %#v", cycle)
 		}

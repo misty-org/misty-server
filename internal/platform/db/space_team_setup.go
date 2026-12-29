@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -181,17 +182,15 @@ func (db *Database) SpaceTeamSetups(ctx context.Context, userID, spaceID string)
 		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
+		ids = slices.DeleteFunc(ids, func(id string) bool { return hidden[id] })
 		for _, id := range ids {
-			if hidden[id] {
-				continue
-			}
 			setup, err := teamSetupTx(ctx, tx, id)
 			if err != nil {
 				return err
 			}
 			out = append(out, setup)
 		}
-		return nil
+		return noteRunPlacesTx(ctx, tx, spaceID, "team", ids)
 	})
 	if err != nil {
 		return nil, err

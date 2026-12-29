@@ -130,6 +130,13 @@ type AccountExportPage struct {
 	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
+// AccountExportRules is what the account's owner lets their agents do on one page.
+type AccountExportRules struct {
+	Page      string          `json:"page"`
+	Rules     json.RawMessage `json:"rules"`
+	UpdatedAt time.Time       `json:"updated_at"`
+}
+
 type AccountPortableExport struct {
 	FormatVersion int                    `json:"format_version"`
 	ExportedAt    time.Time              `json:"exported_at"`
@@ -146,6 +153,7 @@ type AccountPortableExport struct {
 	Bots           []AccountExportBot           `json:"bots"`
 	CalendarEvents []AccountExportCalendarEvent `json:"calendar_events"`
 	Pages          []AccountExportPage          `json:"pages"`
+	AgentRules     []AccountExportRules         `json:"agent_rules"`
 }
 
 func (db *Database) AccountPortableExport(
@@ -164,6 +172,7 @@ func (db *Database) AccountPortableExport(
 		Bots:           []AccountExportBot{},
 		CalendarEvents: []AccountExportCalendarEvent{},
 		Pages:          []AccountExportPage{},
+		AgentRules:     []AccountExportRules{},
 	}
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		loaders := []func(context.Context, *sql.Tx, string, *AccountPortableExport) error{
@@ -179,6 +188,7 @@ func (db *Database) AccountPortableExport(
 			loadExportBots,
 			loadExportCalendarEvents,
 			loadExportPages,
+			loadExportAgentRules,
 		}
 		for _, load := range loaders {
 			if err := load(ctx, tx, userID, out); err != nil {

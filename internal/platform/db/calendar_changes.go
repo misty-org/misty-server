@@ -110,7 +110,7 @@ func (db *Database) TrashCalendarEvent(ctx context.Context, userID, eventID, act
 			if err != nil {
 				return err
 			}
-			res = &CalendarEventWriteResult{Event: cur, Applied: false, SuggestedChange: change}
+			res = &CalendarEventWriteResult{Event: cur, Applied: false, SuggestedChange: change, ChangeID: change.ID}
 			return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicCalendar, ID: change.ID})
 		}
 		var touchedArg any = cur.OwnerTouchedAt
@@ -129,19 +129,22 @@ func (db *Database) TrashCalendarEvent(ctx context.Context, userID, eventID, act
 		if err != nil {
 			return err
 		}
+		changeID := ""
 		if actorKind == "bot" {
-			if _, err := recordCalendarChangeTx(ctx, tx, userID, "bot", strings.TrimSpace(actorBotID),
-				jobID, "removed "+cur.Title, "applied", []CalendarEvent{*cur}, []CalendarEvent{*updated}); err != nil {
+			change, err := recordCalendarChangeTx(ctx, tx, userID, "bot", strings.TrimSpace(actorBotID),
+				jobID, "removed "+cur.Title, "applied", []CalendarEvent{*cur}, []CalendarEvent{*updated})
+			if err != nil {
 				return err
 			}
+			changeID = change.ID
 		}
-		res = &CalendarEventWriteResult{Event: updated, Applied: true}
+		res = &CalendarEventWriteResult{Event: updated, Applied: true, ChangeID: changeID}
 		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicCalendar, ID: eventID})
 	})
 	return res, err
 }
 
-func (db *Database) RestoreCalendarEvent(ctx context.Context, userID, eventID, actorKind, actorBotID, jobID string) (*CalendarEvent, error) {
+func (db *Database) RestoreCalendarEvent(ctx context.Context, userID, eventID, actorKind, actorBotID, jobID string) (*CalendarEventWriteResult, error) {
 	eventID = strings.TrimSpace(eventID)
 	if actorKind == "" {
 		actorKind = "owner"
@@ -149,7 +152,7 @@ func (db *Database) RestoreCalendarEvent(ctx context.Context, userID, eventID, a
 	if eventID == "" || (actorKind != "owner" && actorKind != "bot") {
 		return nil, ErrOwnerSyncInvalid
 	}
-	var out *CalendarEvent
+	var res *CalendarEventWriteResult
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		cur, err := scanCalendarEvent(tx.QueryRowContext(ctx, `SELECT `+calendarEventColumns+`
 			FROM owner_calendar_events WHERE id = $1 AND owner_user_id = $2 FOR UPDATE`,
@@ -179,16 +182,19 @@ func (db *Database) RestoreCalendarEvent(ctx context.Context, userID, eventID, a
 		if err != nil {
 			return err
 		}
+		changeID := ""
 		if actorKind == "bot" {
-			if _, err := recordCalendarChangeTx(ctx, tx, userID, "bot", strings.TrimSpace(actorBotID),
-				jobID, "restored "+updated.Title, "applied", []CalendarEvent{*cur}, []CalendarEvent{*updated}); err != nil {
+			change, err := recordCalendarChangeTx(ctx, tx, userID, "bot", strings.TrimSpace(actorBotID),
+				jobID, "restored "+updated.Title, "applied", []CalendarEvent{*cur}, []CalendarEvent{*updated})
+			if err != nil {
 				return err
 			}
+			changeID = change.ID
 		}
-		out = updated
+		res = &CalendarEventWriteResult{Event: updated, Applied: true, ChangeID: changeID}
 		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicCalendar, ID: eventID})
 	})
-	return out, err
+	return res, err
 }
 
 func (db *Database) ListCalendarChanges(ctx context.Context, userID, state string, limit int) ([]CalendarChange, error) {
@@ -304,6 +310,10 @@ func (db *Database) UndoCalendarChange(ctx context.Context, userID, changeID str
 		}
 		if cur.State != "applied" && cur.State != "accepted" {
 			return ErrOwnerSyncConflict
+		}
+		// An agent takes back only what it did itself.
+		if access := runAccessFrom(ctx); access != nil && (cur.ActorKind != "bot" || cur.ActorBotID != access.run.BotID) {
+			return ErrOwnerSyncForbidden
 		}
 		var beforeList, afterList []CalendarEvent
 		if err := json.Unmarshal(cur.BeforeJSON, &beforeList); err != nil {

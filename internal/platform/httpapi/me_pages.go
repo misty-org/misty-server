@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,21 +17,29 @@ import (
 
 const maxOwnerPageHTTPBody = 320 << 10
 
+// listWindow is the part of a long list a request asks for, with limit and offset. An answer says when there is more.
+func listWindow(r *http.Request) db.ListWindow {
+	query := r.URL.Query()
+	limit, _ := strconv.Atoi(query.Get("limit"))
+	offset, _ := strconv.Atoi(query.Get("offset"))
+	return db.ListWindow{Limit: limit, Offset: offset}
+}
+
 func ListOwnerPages(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
 		q := r.URL.Query()
 		includeTrashed := q.Get("include_trashed") == "true" || q.Get("include_trashed") == "1"
-		pages, err := database.ListPages(r.Context(), userID, q.Get("bot_id"), includeTrashed)
+		pages, more, err := database.ListPages(r.Context(), userID, q.Get("bot_id"), includeTrashed, listWindow(r))
 		if err != nil {
 			writeBotError(w, err, nil)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, map[string]any{"pages": pages})
+		writeJSON(w, http.StatusOK, map[string]any{"pages": pages, "more": more})
 	}
 }
 
@@ -70,7 +79,7 @@ func CreateOwnerPage(database *db.Database) http.HandlerFunc {
 			ID: body.ID, BotID: body.BotID, JobID: body.JobID,
 			CalendarEventID: body.CalendarEventID, IsBot: rp != nil,
 			Title: body.Title, Body: body.Body,
-			SourcesJSON: body.SourcesJSON, NotCheckedJSON: body.NotCheckedJSON,
+			SourcesJSON: firstRawJSON(body.SourcesJSON), NotCheckedJSON: firstRawJSON(body.NotCheckedJSON),
 			Origin: body.Origin, SourceDetail: body.SourceDetail,
 			TaintPrivate: body.TaintPrivate, TaintOutside: body.TaintOutside,
 		})
@@ -84,7 +93,7 @@ func CreateOwnerPage(database *db.Database) http.HandlerFunc {
 
 func GetOwnerPage(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -100,7 +109,7 @@ func GetOwnerPage(database *db.Database) http.HandlerFunc {
 
 func UpdateOwnerPage(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -115,8 +124,8 @@ func UpdateOwnerPage(database *db.Database) http.HandlerFunc {
 			return
 		}
 		page, err := database.UpdatePage(r.Context(), userID, chi.URLParam(r, "pageID"), db.UpdateOwnerPageInput{
-			Title: body.Title, Body: body.Body, SourcesJSON: body.SourcesJSON,
-			NotCheckedJSON: body.NotCheckedJSON, ExpectedRevision: body.ExpectedRevision,
+			Title: body.Title, Body: body.Body, SourcesJSON: firstRawJSON(body.SourcesJSON),
+			NotCheckedJSON: firstRawJSON(body.NotCheckedJSON), ExpectedRevision: body.ExpectedRevision,
 		})
 		if err != nil {
 			writeBotError(w, err, page)
@@ -128,7 +137,7 @@ func UpdateOwnerPage(database *db.Database) http.HandlerFunc {
 
 func TrashOwnerPage(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -142,7 +151,7 @@ func TrashOwnerPage(database *db.Database) http.HandlerFunc {
 
 func RestoreOwnerPage(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -169,11 +178,11 @@ func sanitizeMarkdownFilename(title string) string {
 	return clean
 }
 
-// PublishOwnerPageToLibrary copies a private owner page into a shared Space's Artifacts/Library.
-// Strictly human-owner only; run passes are rejected with 403 run_pass_forbidden.
+// PublishOwnerPageToLibrary copies a private owner page into a shared Space's Library. A run always needs its owner's
+// yes for it.
 func PublishOwnerPageToLibrary(database *db.Database, store LibraryObjectStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}

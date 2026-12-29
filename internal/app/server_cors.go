@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 )
 
 func AllowedCORSOrigins() []string {
@@ -36,6 +38,7 @@ var allowedCORSRequestHeaders = []string{
 	"X-Misty-Device",
 	"X-Misty-Device-Name",
 	"DPoP",
+	api.RunApprovalHeader,
 }
 
 func IsAllowedCORSOrigin(origin string) bool {

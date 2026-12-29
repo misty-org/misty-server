@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -59,12 +60,9 @@ func (db *Database) UpdateBotJobProgress(ctx context.Context, userID, jobID stri
 				return ErrOwnerSyncInvalid
 			}
 		}
-		taintSources := []byte(cur.TaintSources)
-		if len(bytes.TrimSpace(in.TaintSources)) > 0 {
-			var ok bool
-			if taintSources, ok = normalizeJSONArray(in.TaintSources); !ok {
-				return ErrOwnerSyncInvalid
-			}
+		taintSources, ok := moreSources(cur.TaintSources, in.TaintSources)
+		if !ok {
+			return ErrOwnerSyncInvalid
 		}
 		stuckTurns := cur.StuckTurns
 		if in.StuckTurns != nil && *in.StuckTurns >= 0 {
@@ -101,9 +99,16 @@ func (db *Database) UpdateBotJobProgress(ctx context.Context, userID, jobID stri
 			return err
 		}
 		out = updated
+		if state != cur.State {
+			return tellJobStateTx(ctx, tx, userID, jobID)
+		}
 		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBotJob, ID: jobID})
 	})
 	return out, err
+}
+
+func (j *OwnerBotJob) canEnd() bool {
+	return j.State == "queued" || j.State == "running" || j.State == "waiting" || (j.State == "interrupted" && j.StopReason == lostJobReason)
 }
 
 func (db *Database) CompleteBotJobWithReport(ctx context.Context, userID, jobID string, in CompleteBotJobInput) (*OwnerBotJob, error) {
@@ -125,6 +130,9 @@ func (db *Database) CompleteBotJobWithReport(ctx context.Context, userID, jobID 
 	}
 	var out *OwnerBotJob
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		if err := lockTx(ctx, tx, "runs:"+userID); err != nil {
+			return err
+		}
 		cur, err := scanOwnerBotJob(tx.QueryRowContext(ctx, `SELECT `+ownerBotJobColumns+`
 			FROM owner_bot_jobs WHERE id = $1 AND owner_user_id = $2 FOR UPDATE`, jobID, userID))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -133,25 +141,40 @@ func (db *Database) CompleteBotJobWithReport(ctx context.Context, userID, jobID 
 		if err != nil {
 			return err
 		}
+		// A job ends once. Saying so again, or after a stop, changes nothing. One whose computer had gone quiet can still
+		// say how it ended.
+		if !cur.canEnd() {
+			out = cur
+			return nil
+		}
 		finalSec := max(cur.WorkingSeconds, in.WorkingSeconds)
 		finalCost := max(cur.CostCents, in.CostCents)
 		if len(bytes.TrimSpace(in.RecordedFactsJSON)) == 0 {
 			factsBytes = cur.RecordedFactsJSON
 		}
+		// What the job read decides what memory and the Bot it answers may do with its report, so it only ever grows.
+		sourceBytes, ok := moreSources(cur.TaintSources, in.TaintSources)
+		if !ok {
+			return ErrOwnerSyncInvalid
+		}
 		updated, err := scanOwnerBotJob(tx.QueryRowContext(ctx, `
 			UPDATE owner_bot_jobs
 			SET state = $3, report_json = $4::jsonb, recorded_facts_json = $5::jsonb,
 				working_seconds = $6, cost_cents = $7, stop_reason = $8,
+				taint_private = taint_private OR $9, taint_outside = taint_outside OR $10, taint_sources = $11::jsonb,
 				finished_at = now(), updated_at = now()
 			WHERE id = $1 AND owner_user_id = $2
 			RETURNING `+ownerBotJobColumns,
 			jobID, userID, state, string(reportBytes), string(factsBytes),
-			finalSec, finalCost, strings.TrimSpace(in.StopReason)))
+			finalSec, finalCost, strings.TrimSpace(in.StopReason), in.TaintPrivate, in.TaintOutside, string(sourceBytes)))
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_run_passes SET revoked_at = now()
-			WHERE owner_user_id = $1 AND job_id = $2 AND revoked_at IS NULL`, userID, jobID); err != nil {
+		ended := "done"
+		if state != "completed" {
+			ended = "failed"
+		}
+		if err := endRunsTx(ctx, tx, []string{jobID}, ended); err != nil {
 			return err
 		}
 		if finalSec > 0 || finalCost > 0 {
@@ -166,10 +189,10 @@ func (db *Database) CompleteBotJobWithReport(ctx context.Context, userID, jobID 
 			}
 		}
 		out = updated
-		if err := rememberJobTx(ctx, tx, userID, updated); err != nil {
+		if err := cmp.Or(rememberJobTx(ctx, tx, userID, updated), answerGroupTx(ctx, tx, userID, updated)); err != nil {
 			return err
 		}
-		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBotJob, ID: jobID})
+		return tellJobStateTx(ctx, tx, userID, jobID)
 	})
 	return out, err
 }
@@ -184,38 +207,19 @@ func (db *Database) StopBotJob(ctx context.Context, userID, jobID, reason string
 	}
 	var out *OwnerBotJob
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		cur, err := scanOwnerBotJob(tx.QueryRowContext(ctx, `SELECT `+ownerBotJobColumns+`
-			FROM owner_bot_jobs WHERE id = $1 AND owner_user_id = $2 FOR UPDATE`, jobID, userID))
-		if errors.Is(err, sql.ErrNoRows) {
+		var known bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM owner_bot_jobs WHERE id=$1 AND owner_user_id=$2)`, jobID, userID).Scan(&known); err != nil {
+			return err
+		}
+		if !known {
 			return ErrOwnerSyncNotFound
 		}
-		if err != nil {
+		if err := stopRunFamiliesTx(ctx, tx, userID, []string{jobID}, strings.TrimSpace(reason)); err != nil {
 			return err
 		}
-		updated, err := scanOwnerBotJob(tx.QueryRowContext(ctx, `
-			UPDATE owner_bot_jobs
-			SET state = 'stopped', stop_reason = $3, finished_at = COALESCE(finished_at, now()), updated_at = now()
-			WHERE id = $1 AND owner_user_id = $2
-			RETURNING `+ownerBotJobColumns, jobID, userID, strings.TrimSpace(reason)))
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_run_passes SET revoked_at = now()
-			WHERE owner_user_id = $1 AND job_id = $2 AND revoked_at IS NULL`, userID, jobID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_questions SET state = 'canceled', answered_at = now()
-			WHERE owner_user_id = $1 AND job_id = $2 AND state = 'pending'`, userID, jobID); err != nil {
-			return err
-		}
-		if cur.QueueEntryID != "" {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM owner_queued_messages
-				WHERE owner_user_id = $1 AND id = $2 AND state = 'taken'`, userID, cur.QueueEntryID); err != nil {
-				return err
-			}
-		}
-		out = updated
-		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBotJob, ID: jobID})
+		var err error
+		out, err = scanOwnerBotJob(tx.QueryRowContext(ctx, `SELECT `+ownerBotJobColumns+` FROM owner_bot_jobs WHERE id=$1`, jobID))
+		return err
 	})
 	return out, err
 }

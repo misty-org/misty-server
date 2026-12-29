@@ -174,8 +174,8 @@ func TestAnAgentOnAnotherComputerWorksForItsOwner(t *testing.T) {
 		"location": project})
 	id := newID()
 	ana.Do(http.MethodPost, "/v1/me/queued-messages", map[string]any{
-		"id": id, "target_device_id": device, "op": db.OpBotMessage, "args": string(waiting),
-		"proof": ana.Key.HostProof(security.HostRequest{RequestID: id, Target: device, Op: db.OpBotMessage, Args: waiting}),
+		"id": id, "target_device_id": device, "op": db.OpConversationMessage, "args": string(waiting),
+		"proof": ana.Key.HostProof(security.HostRequest{RequestID: id, Target: device, Op: db.OpConversationMessage, Args: waiting}),
 	}).Want(http.StatusAccepted)
 	if heard := linux.run("cat ~/project/heard.log"); strings.Contains(heard, "once you wake") {
 		t.Fatal("the message ran while the computer was off")

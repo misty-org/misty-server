@@ -132,7 +132,7 @@ func (db *Database) ConfirmDevice(ctx context.Context, userID, confirmerDeviceID
 		err := tx.QueryRowContext(ctx, `SELECT user_present_jkt, confirmed_at FROM account_devices
 			WHERE user_id=$1 AND device_id=$2 AND revoked_at IS NULL`, userID, confirmerDeviceID).
 			Scan(&confirmerJKT, &confirmerConfirmed)
-		if errors.Is(err, sql.ErrNoRows) || !confirmerConfirmed.Valid || !security.ValidThumbprint(confirmerJKT) {
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && (!confirmerConfirmed.Valid || !security.ValidThumbprint(confirmerJKT))) {
 			return ErrSpaceForbidden
 		}
 		if err != nil {

@@ -1,10 +1,12 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -12,7 +14,8 @@ import (
 )
 
 const (
-	MaxMemoryFileBytes        = 64 << 10         // 64 KiB per file
+	MaxMemoryFileBytes        = 64 << 10 // 64 KiB per file
+	maxMemoryFilesShown       = 500
 	MaxMemoryFilesPerSpace    = 1000             // 1,000 active files per member per Space
 	MaxMemorySpaceBytes       = 20 * 1024 * 1024 // 20 MB total per member per Space
 	MaxMemoryPathLen          = 512
@@ -89,6 +92,7 @@ type ListMemoryFilesFilter struct {
 	OnlyTrashed      bool
 	OnlyDeparted     bool
 	ExcludeTeammates bool
+	Window           ListWindow
 }
 
 type WriteMemoryFileInput struct {
@@ -197,18 +201,26 @@ func scanMemoryFile(scanner interface{ Scan(...any) error }) (*MemoryFile, error
 	return &f, nil
 }
 
+// ListMemoryFiles lists the How-tos someone may read: the newest of them, their own first and then by path.
 func (db *Database) ListMemoryFiles(ctx context.Context, userID string, filter ListMemoryFilesFilter) ([]MemoryFile, error) {
+	files, _, err := db.ListMemoryFilesPart(ctx, userID, filter)
+	return files, err
+}
+
+// ListMemoryFilesPart also says whether there are more.
+func (db *Database) ListMemoryFilesPart(ctx context.Context, userID string, filter ListMemoryFilesFilter) ([]MemoryFile, bool, error) {
 	spaceID := strings.TrimSpace(filter.SpaceID)
 	prefix, err := ValidateMemoryPrefix(filter.Prefix)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	prefixLike := ""
 	if prefix != "" {
 		prefixLike = escapeLikePrefix(prefix) + "/%"
 	}
 	includeTeammates := !filter.ExcludeTeammates && !filter.OnlyTrashed && !filter.OnlyDeparted
-	out := []MemoryFile{}
+	out, ids, more := []MemoryFile{}, []string{}, false
+	window := filter.Window.within(maxMemoryFilesShown)
 	err = db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		serverID, err := getOrInitServerIDTx(ctx, tx)
 		if err != nil {
@@ -251,9 +263,10 @@ func (db *Database) ListMemoryFiles(ctx context.Context, userID string, filter L
 			          )
 			      )
 			  )
-			ORDER BY mf.owner_user_id = $5 DESC, mf.space_id NULLS LAST, mf.path ASC, mf.id ASC
+			  AND ($10::text[] IS NULL OR mf.space_id = ANY($10))
+			ORDER BY mf.updated_at DESC, mf.id ASC LIMIT $11 OFFSET $12
 		`, serverID, spaceID, prefix, prefixLike, userID,
-			filter.OnlyTrashed, filter.OnlyDeparted, filter.IncludeTrashed, includeTeammates)
+			filter.OnlyTrashed, filter.OnlyDeparted, filter.IncludeTrashed, includeTeammates, textArray(runSpaceIDs(ctx)), window.Limit+1, window.Offset)
 		if err != nil {
 			return err
 		}
@@ -263,11 +276,41 @@ func (db *Database) ListMemoryFiles(ctx context.Context, userID string, filter L
 			if err != nil {
 				return err
 			}
+			if len(out) == window.Limit {
+				more = true
+				continue
+			}
 			out = append(out, *item)
+			ids = append(ids, item.ID)
 		}
-		return rows.Err()
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		return noteRunMemoryTx(ctx, tx, ids)
 	})
-	return out, err
+	slices.SortStableFunc(out, func(a, b MemoryFile) int {
+		return cmp.Or(compareBool(a.OwnerUserID != userID, b.OwnerUserID != userID), compareBool(a.SpaceID == nil, b.SpaceID == nil),
+			cmp.Compare(textOf(a.SpaceID), textOf(b.SpaceID)), cmp.Compare(a.Path, b.Path), cmp.Compare(a.ID, b.ID))
+	})
+	return out, more, err
+}
+
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case b:
+		return -1
+	default:
+		return 1
+	}
+}
+
+func textOf(text *string) string {
+	if text == nil {
+		return ""
+	}
+	return *text
 }
 
 func (db *Database) GetMemoryFile(ctx context.Context, userID, fileID string) (*MemoryFile, error) {
@@ -311,7 +354,7 @@ func (db *Database) GetMemoryFile(ctx context.Context, userID, fileID string) (*
 			return err
 		}
 		out = item
-		return nil
+		return noteRunMemoryTx(ctx, tx, []string{item.ID})
 	})
 	return out, err
 }

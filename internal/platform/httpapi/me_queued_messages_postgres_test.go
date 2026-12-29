@@ -108,6 +108,26 @@ func (w queueWorld) turnOnTwoFactor(t *testing.T) {
 	}
 }
 
+// bot makes a Bot that lives on the laptop.
+func (w queueWorld) bot(t *testing.T, id string) {
+	t.Helper()
+	if err := w.database.WithRLSContext(t.Context(), db.ServiceRLSSettings(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO owner_bots(id,server_id,owner_user_id,name,thread_id,default_device_id) VALUES($1,'srv_test',$2,'Harbor',$1,$3)`,
+			id, w.userID, hostTestLaptop)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// laptopConnects shows the laptop as online through another copy of the server.
+func (w queueWorld) laptopConnects(t *testing.T) {
+	t.Helper()
+	if _, err := w.database.EnterDevicePresence(t.Context(), w.userID, hostTestLaptop, "elsewhere."+w.userID, db.PresenceHost); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const queuedArgs = `{"session":"sess_1","text":"Run \"the\" tests"}`
 
 func TestQueuedMessageIsRefusedUnlessTheDeviceMaySendIt(t *testing.T) {
@@ -141,7 +161,14 @@ func TestQueuedMessageIsRefusedUnlessTheDeviceMaySendIt(t *testing.T) {
 	}
 
 	w.do(t, w.phone, http.MethodPost, "queued-messages", send, http.StatusAccepted)
-	w.do(t, w.phone, http.MethodPost, "queued-messages", w.message(hostTestID("req"), db.OpBotMessage, `{"session":"bot_new","text":"hi"}`), http.StatusAccepted)
+	w.bot(t, "bot_new")
+	toBot := w.message(hostTestID("req"), db.OpBotMessage, `{"session":"bot_new","bot_id":"bot_new","text":"hi"}`)
+	w.do(t, w.phone, http.MethodPost, "queued-messages", w.message(hostTestID("req"), db.OpBotMessage, `{"session":"bot_new","text":"hi"}`), http.StatusBadRequest)
+	if refused := w.do(t, w.phone, http.MethodPost, "queued-messages", toBot, http.StatusConflict); !bytes.Contains(refused, []byte("computer_offline")) {
+		t.Fatalf("a Bot whose computer is off = %s", refused)
+	}
+	w.laptopConnects(t)
+	w.do(t, w.phone, http.MethodPost, "queued-messages", toBot, http.StatusAccepted)
 }
 
 func TestQueuedMessageWaitsForItsComputer(t *testing.T) {
@@ -242,7 +269,9 @@ func TestQueuedMessagesGoWithTheirConversationAndTheirComputer(t *testing.T) {
 		w.do(t, w.phone, http.MethodPost, "queued-messages", w.message(hostTestID("req"), op, args), http.StatusAccepted)
 	}
 	send(db.OpConversationMessage, queuedArgs)
-	send(db.OpBotMessage, `{"session":"bot_1","text":"hi"}`)
+	w.bot(t, "bot_1")
+	w.laptopConnects(t)
+	send(db.OpBotMessage, `{"session":"bot_1","bot_id":"bot_1","text":"hi"}`)
 	if err := w.database.DeleteOwnerAgentSession(t.Context(), w.userID, "sess_1"); err != nil {
 		t.Fatal(err)
 	}

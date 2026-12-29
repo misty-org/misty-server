@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,6 +26,10 @@ type SpaceTaskComment struct {
 	ResolvedByUserID string                 `json:"resolved_by_user_id,omitempty"`
 	Reactions        []TaskCommentReactions `json:"reactions"`
 	CreatedAt        time.Time              `json:"created_at"`
+	// ActorBotID and ActorRunID record which agent or Bot authored this comment, for server-side
+	// own-comment edit enforcement. Never serialized to JSON so teammates never see agent metadata.
+	ActorBotID string `json:"-"`
+	ActorRunID string `json:"-"`
 }
 
 // TaskCommentReactions is who answered a comment with one emoji.
@@ -68,7 +73,7 @@ func normalizeTaskComment(body string) (string, error) {
 func scanTaskComment(row interface{ Scan(...any) error }, out *SpaceTaskComment) error {
 	var reactions []byte
 	if err := row.Scan(&out.ID, &out.TaskID, &out.AuthorUserID, &out.Body, &out.EditedAt, &out.CreatedAt, &out.ParentID, &out.ResolvedAt,
-		&out.ResolvedByUserID, &reactions); err != nil {
+		&out.ResolvedByUserID, &reactions, &out.ActorBotID, &out.ActorRunID); err != nil {
 		return err
 	}
 	return json.Unmarshal(reactions, &out.Reactions)
@@ -78,26 +83,59 @@ const taskCommentColumns = `id,task_id,COALESCE(author_user_id,''),body,edited_a
 	COALESCE(parent_id,''),resolved_at,COALESCE(resolved_by_user_id,''),
 	COALESCE((SELECT json_agg(json_build_object('emoji',r.emoji,'user_ids',r.users) ORDER BY r.first,r.emoji) FROM (
 		SELECT emoji,min(created_at) AS first,json_agg(user_id ORDER BY created_at,user_id) AS users
-		FROM space_task_comment_reactions WHERE comment_id=space_task_comments.id GROUP BY emoji) r),'[]')`
+		FROM space_task_comment_reactions WHERE comment_id=space_task_comments.id GROUP BY emoji) r),'[]'),
+	COALESCE(actor_bot_id,''),COALESCE(actor_run_id,'')`
 
 func canEditTaskComment(comment *SpaceTaskComment, userID string) bool {
-	return comment.AuthorUserID == userID
+	return comment != nil && comment.AuthorUserID == userID
+}
+
+// canEditTaskCommentForActor enforces that a run pass may ONLY edit a comment authored by that
+// exact Bot or run — never a human's comment (even its own owner's) and never another agent's. Each
+// turn of a chat is a run of its own, so chatRuns are the other runs of the same chat and family.
+func canEditTaskCommentForActor(comment *SpaceTaskComment, userID string, actor BotActor, chatRuns ...string) bool {
+	if !canEditTaskComment(comment, userID) {
+		return false
+	}
+	if actor.BotID == "" && actor.RunID == "" {
+		return true
+	}
+	if actor.BotID != "" {
+		return comment.ActorBotID == actor.BotID
+	}
+	return comment.ActorBotID == "" && comment.ActorRunID != "" &&
+		(comment.ActorRunID == actor.RunID || slices.Contains(chatRuns, comment.ActorRunID))
+}
+
+// chatRunsTx are the runs that belong to the same chat or the same family as the asking one. It is empty for people.
+func chatRunsTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	access := runAccessFrom(ctx)
+	if access == nil || access.run.BotID != "" {
+		return nil, nil
+	}
+	return idsTx(ctx, tx, `SELECT id FROM owner_runs WHERE owner_user_id=$1 AND kind='agent' AND (root_run_id=$2 OR (session_id<>'' AND session_id=$3))`,
+		access.run.OwnerUserID, access.run.RootRunID, access.run.SessionID)
 }
 
 func spaceTaskCommentsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, userID, taskID string) ([]SpaceTaskComment, error) {
+	chatRuns, err := chatRunsTx(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT `+taskCommentColumns+` FROM space_task_comments WHERE task_id=$1 ORDER BY created_at,id LIMIT $2`,
 		taskID, maxTaskComments)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	actor := BotActorFromContext(ctx)
 	items := []SpaceTaskComment{}
 	for rows.Next() {
 		var item SpaceTaskComment
 		if err := scanTaskComment(rows, &item); err != nil {
 			return nil, err
 		}
-		item.CanEdit = canEditTaskComment(&item, userID)
+		item.CanEdit = canEditTaskCommentForActor(&item, userID, actor, chatRuns...)
 		items = append(items, item)
 	}
 	return items, rows.Err()
@@ -167,15 +205,16 @@ func (db *Database) CreateSpaceTaskComment(ctx context.Context, userID, spaceID,
 		if err != nil {
 			return err
 		}
+		actor := BotActorFromContext(ctx)
 		id := "space_task_comment_" + uuid.NewString()
-		if err := scanTaskComment(tx.QueryRowContext(ctx, `INSERT INTO space_task_comments(id,space_id,task_id,author_user_id,body,parent_id)
-			VALUES($1,$2,$3,$4,$5,NULLIF($6,'')) RETURNING `+taskCommentColumns, id, spaceID, taskID, userID, body, parent), out); err != nil {
+		if err := scanTaskComment(tx.QueryRowContext(ctx, `INSERT INTO space_task_comments(id,space_id,task_id,author_user_id,body,parent_id,actor_bot_id,actor_run_id)
+			VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8) RETURNING `+taskCommentColumns, id, spaceID, taskID, userID, body, parent, actor.BotID, actor.RunID), out); err != nil {
 			return err
 		}
 		if err := tellOfCommentTx(ctx, tx, spaceID, out); err != nil {
 			return err
 		}
-		out.CanEdit = canEditTaskComment(out, userID)
+		out.CanEdit = canEditTaskCommentForActor(out, userID, actor)
 		if _, err := tx.ExecContext(ctx, `UPDATE space_tasks SET updated_at=now() WHERE id=$1`, taskID); err != nil {
 			return err
 		}

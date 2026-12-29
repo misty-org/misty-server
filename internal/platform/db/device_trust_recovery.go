@@ -244,7 +244,7 @@ func (db *Database) CompleteLastDeviceRecovery(ctx context.Context, userID, reco
 			WHERE owner_user_id=$1 AND archived_at IS NULL`, userID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_run_passes SET revoked_at=now()
+		if _, err := tx.ExecContext(ctx, `UPDATE owner_run_passes SET revoked_at=now()
 			WHERE owner_user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
 			return err
 		}

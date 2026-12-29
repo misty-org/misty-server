@@ -217,6 +217,12 @@ func (db *Database) WriteMemoryFile(ctx context.Context, userID string, in Write
 			return tellMemoryFileTx(ctx, tx, nil, item)
 		}
 
+		if access := runAccessFrom(ctx); access != nil && cur.IsPublic {
+			if err := allowPublicMemoryWriteTx(ctx, tx, access, spaceID); err != nil {
+				return err
+			}
+		}
+
 		if in.ExpectedVersion == 0 || cur.Version != in.ExpectedVersion {
 			out = cur
 			return ErrMemoryConflict

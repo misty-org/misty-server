@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
@@ -209,6 +210,10 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 		}
 		if decodeJSONUpTo(w, r, &body, maxArtifactBodyBytes) != nil {
 			return
+		}
+		if _, ok := RunPassFromContext(r.Context()); ok && strings.TrimSpace(body.ID) == "" {
+			// An app names what it makes, so making it again is safe. An agent has its request's key for that.
+			body.ID = "art_" + uuid.NewString()
 		}
 		spaceID := chi.URLParam(r, "spaceID")
 		uploadID := strings.TrimSpace(body.UploadID)

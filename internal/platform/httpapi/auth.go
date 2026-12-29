@@ -27,6 +27,10 @@ func loginDeviceInputFromContext(r *http.Request) (db.DeviceKeyPairInput, bool) 
 }
 
 func Register(database *db.Database) http.HandlerFunc {
+	return RegisterWithGoogle(database, nil)
+}
+
+func RegisterWithGoogle(database *db.Database, googleSignIn *GoogleSignInService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Name     string `json:"name"`
@@ -68,7 +72,11 @@ func Register(database *db.Database) http.HandlerFunc {
 			http.Error(w, "email already registered", http.StatusConflict)
 			return
 		}
-		if db.IsServerOwnerEmail(body.Email) {
+		googleEnabled := googleSignInConfigured()
+		if googleSignIn != nil {
+			googleEnabled = googleSignIn.Enabled()
+		}
+		if googleEnabled && db.IsServerOwnerEmail(body.Email) {
 			writeOwnerUsesGoogle(w)
 			return
 		}

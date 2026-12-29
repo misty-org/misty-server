@@ -85,6 +85,7 @@ func (s *Server) mountAgentControlRoutes(prefix string) {
 	s.Router.Get(prefix+"/me/bots/questions", api.ListPendingBotQuestions(s.Database))
 	s.Router.Get(prefix+"/me/bots/questions/{questionID}", api.GetBotQuestion(s.Database))
 	s.Router.Post(prefix+"/me/bots/questions/{questionID}/answer", api.AnswerBotQuestion(s.Database))
+	s.Router.Post(prefix+"/me/bots/questions/{questionID}/withdraw", api.WithdrawBotQuestion(s.Database))
 
 	s.Router.Get(prefix+"/me/pages", api.ListOwnerPages(s.Database))
 	s.Router.Post(prefix+"/me/pages", api.CreateOwnerPage(s.Database))

@@ -74,16 +74,18 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 	rt := NewRealtimeService(database, "")
 	r := chi.NewRouter()
 	r.Use(accounts.SessionMiddleware)
+	r.Use(RunPassMiddleware(database))
 	r.Get("/v1/me/devices", ListDevices(database, rt))
 	r.Delete("/v1/me/devices/{deviceID}", DeleteAccountDevice(database, rt))
 	r.Post("/v1/me/second-factor", StartSecondFactor(database))
 	r.Get("/v1/me/device-confirmations/current", GetCurrentDeviceConfirmation(database))
 	r.Post("/v1/me/device-confirmations/current", GetCurrentDeviceConfirmation(database))
 	r.Get("/v1/me/recovery", ListAccountRecoveries(database))
-	r.Post("/v1/me/memory/files", WriteMemoryFile(database))
-	r.Put("/v1/me/memory/files/{fileID}/public", SetMemoryFilePublic(database))
-	r.Post("/v1/me/memory/files/{fileID}/check", CheckMemoryFile(database))
-	r.Delete("/v1/me/memory/trash", EmptyMemoryTrash(database))
+	r.Get("/v1/me/runs/document", RunDocument(database))
+	r.Post("/v1/me/memory-files", WriteMemoryFile(database))
+	r.Put("/v1/me/memory-files/{fileID}/public", SetMemoryFilePublic(database))
+	r.Post("/v1/me/memory-files/{fileID}/check", CheckMemoryFile(database))
+	r.Delete("/v1/me/memory-files/trash", EmptyMemoryTrash(database))
 
 	// Unconfirmed device is blocked with 403 device_confirmation_required on /v1/me/devices.
 	rec := doOwnerJSON(t, r, s2, dev2ID, http.MethodGet, "/v1/me/devices", nil)
@@ -147,7 +149,7 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 	}
 	issued, err := database.IssueRunPass(ctx, user.ID, db.IssueRunPassInput{
 		BotID: "bot_mem_1", JobID: "job_mem_1", DeviceID: dev1ID,
-		Capabilities: []string{"memory.write"}, AllowedSpaceIDs: []string{space.ID}, TTL: time.Hour,
+		AllowedSpaceIDs: []string{space.ID}, TTL: time.Hour,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -167,8 +169,19 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 		return rr
 	}
 
+	// Bot must read the memory permission document before writing a memory file.
+	earlyWrite := callAsBot(http.MethodPost, "/v1/me/memory-files", map[string]any{
+		"space_id": space.ID, "path": "bot-notes.md", "content": "Bot summary notes",
+	})
+	if earlyWrite.Code != http.StatusPreconditionRequired {
+		t.Fatalf("bot POST memory file before reading document = %d (%s), want 428", earlyWrite.Code, earlyWrite.Body.String())
+	}
+	if docResp := callAsBot(http.MethodGet, "/v1/me/runs/document?page=memory", nil); docResp.Code != http.StatusOK {
+		t.Fatalf("bot GET memory document = %d (%s), want 200", docResp.Code, docResp.Body.String())
+	}
+
 	// Bot can write a private memory file (always writer_kind='bot', origin='agent', is_public=false).
-	botWrite := callAsBot(http.MethodPost, "/v1/me/memory/files", map[string]any{
+	botWrite := callAsBot(http.MethodPost, "/v1/me/memory-files", map[string]any{
 		"space_id": space.ID, "path": "bot-notes.md", "content": "Bot summary notes",
 	})
 	if botWrite.Code != http.StatusCreated {
@@ -183,17 +196,17 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 	}
 
 	// Bot is hard-rejected on publish, check, and empty trash.
-	if rr := callAsBot(http.MethodPut, "/v1/me/memory/files/"+created.ID+"/public", map[string]any{
+	if rr := callAsBot(http.MethodPut, "/v1/me/memory-files/"+created.ID+"/public", map[string]any{
 		"is_public": true, "expected_version": created.Version,
 	}); rr.Code != http.StatusForbidden {
 		t.Fatalf("bot publish memory = %d (%s), want 403", rr.Code, rr.Body.String())
 	}
-	if rr := callAsBot(http.MethodPost, "/v1/me/memory/files/"+created.ID+"/check", map[string]any{
+	if rr := callAsBot(http.MethodPost, "/v1/me/memory-files/"+created.ID+"/check", map[string]any{
 		"expected_version": created.Version,
 	}); rr.Code != http.StatusForbidden {
 		t.Fatalf("bot check memory = %d (%s), want 403", rr.Code, rr.Body.String())
 	}
-	if rr := callAsBot(http.MethodDelete, "/v1/me/memory/trash", map[string]any{}); rr.Code != http.StatusForbidden {
+	if rr := callAsBot(http.MethodDelete, "/v1/me/memory-files/trash", map[string]any{}); rr.Code != http.StatusForbidden {
 		t.Fatalf("bot empty trash = %d (%s), want 403", rr.Code, rr.Body.String())
 	}
 }

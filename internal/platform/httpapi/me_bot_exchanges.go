@@ -1,8 +1,10 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -11,11 +13,21 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
-func exchangeAllowsRunPass(rp *RunPassContext, ex *db.OwnerBotExchange) bool {
-	if rp == nil {
+// allowsExchange keeps a Bot's run to the exchanges it is part of.
+func allowsExchange(w http.ResponseWriter, r *http.Request, database *db.Database, rp *RunPassContext, exchangeID string) bool {
+	if rp == nil || rp.BotID == "" {
 		return true
 	}
-	return ex != nil && (ex.FromBotID == rp.BotID || ex.ToBotID == rp.BotID)
+	found, err := database.GetBotExchange(r.Context(), rp.OwnerUserID, exchangeID)
+	if err != nil {
+		writeBotError(w, err, nil)
+		return false
+	}
+	if !rp.allowsBot(found.FromBotID) && !rp.allowsBot(found.ToBotID) {
+		refuseRunPass(w)
+		return false
+	}
+	return true
 }
 
 func ListBotExchanges(database *db.Database) http.HandlerFunc {
@@ -28,13 +40,11 @@ func ListBotExchanges(database *db.Database) http.HandlerFunc {
 		if botID == "" {
 			botID = strings.TrimSpace(r.URL.Query().Get("bot_id"))
 		}
-		if rp != nil {
-			if botID != "" && botID != rp.BotID {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-				return
-			}
-			botID = rp.BotID
+		if botID != "" && !rp.allowsBot(botID) {
+			refuseRunPass(w)
+			return
 		}
+		botID = rp.botOr(botID)
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		items, err := database.ListBotExchanges(r.Context(), userID, botID, limit)
 		if err != nil {
@@ -58,6 +68,7 @@ func CreateBotExchange(database *db.Database) http.HandlerFunc {
 			FromBotID    string          `json:"from_bot_id"`
 			ToBotID      string          `json:"to_bot_id"`
 			FromJobID    string          `json:"from_job_id"`
+			ParentRunID  string          `json:"parent_run_id"`
 			DeviceID     string          `json:"device_id"`
 			Prompt       string          `json:"request_text"`
 			State        string          `json:"state"`
@@ -70,9 +81,21 @@ func CreateBotExchange(database *db.Database) http.HandlerFunc {
 		if decodeJSONUpTo(w, r, &body, 64<<10) != nil {
 			return
 		}
+		// The path says what kind it is, so nothing hands a job over by calling it a question.
+		if last := path.Base(r.URL.Path); last == "ask" || last == "delegate" {
+			body.Kind = last
+		}
+		// The run it comes from is a Bot's job, so it is the same id. A run only ever asks for itself.
+		body.FromJobID = cmp.Or(body.FromJobID, body.ParentRunID)
 		if rp != nil {
+			// A chat's run has no job.
+			asking := cmp.Or(rp.JobID, rp.Run.ID)
+			if body.ParentRunID != "" && body.ParentRunID != asking {
+				refuseRunPass(w)
+				return
+			}
 			body.FromBotID = rp.BotID
-			body.FromJobID = rp.JobID
+			body.FromJobID = asking
 			if body.DeviceID == "" {
 				body.DeviceID = rp.DeviceID
 			}
@@ -97,13 +120,13 @@ func GetBotExchange(database *db.Database) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		ex, err := database.GetBotExchange(r.Context(), userID, chi.URLParam(r, "exchangeID"))
-		if err != nil {
-			writeBotError(w, err, nil)
+		exchangeID := chi.URLParam(r, "exchangeID")
+		if !allowsExchange(w, r, database, rp, exchangeID) {
 			return
 		}
-		if !exchangeAllowsRunPass(rp, ex) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
+		ex, err := database.GetBotExchange(r.Context(), userID, exchangeID)
+		if err != nil {
+			writeBotError(w, err, nil)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -118,16 +141,8 @@ func UpdateBotExchange(database *db.Database) http.HandlerFunc {
 			return
 		}
 		exchangeID := chi.URLParam(r, "exchangeID")
-		if rp != nil {
-			existing, err := database.GetBotExchange(r.Context(), userID, exchangeID)
-			if err != nil {
-				writeBotError(w, err, nil)
-				return
-			}
-			if !exchangeAllowsRunPass(rp, existing) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-				return
-			}
+		if !allowsExchange(w, r, database, rp, exchangeID) {
+			return
 		}
 		var body struct {
 			State          string          `json:"state"`
@@ -147,6 +162,7 @@ func UpdateBotExchange(database *db.Database) http.HandlerFunc {
 			State: body.State, ToJobID: body.ToJobID, Response: body.Response,
 			WorkingSeconds: body.WorkingSeconds, CostCents: body.CostCents, QuestionID: body.QuestionID,
 			TaintPrivate: body.TaintPrivate, TaintOutside: body.TaintOutside, TaintSources: body.TaintSources,
+			ByRun: rp != nil,
 		})
 		if err != nil {
 			writeBotError(w, err, nil)
@@ -163,16 +179,8 @@ func CancelBotExchange(database *db.Database) http.HandlerFunc {
 			return
 		}
 		exchangeID := chi.URLParam(r, "exchangeID")
-		if rp != nil {
-			existing, err := database.GetBotExchange(r.Context(), userID, exchangeID)
-			if err != nil {
-				writeBotError(w, err, nil)
-				return
-			}
-			if !exchangeAllowsRunPass(rp, existing) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-				return
-			}
+		if !allowsExchange(w, r, database, rp, exchangeID) {
+			return
 		}
 		var body struct {
 			Reason string `json:"reason"`
@@ -181,7 +189,7 @@ func CancelBotExchange(database *db.Database) http.HandlerFunc {
 			return
 		}
 		ex, err := database.UpdateBotExchange(r.Context(), userID, exchangeID, db.UpdateBotExchangeInput{
-			State: "canceled",
+			State: "canceled", ByRun: rp != nil,
 		})
 		if err != nil {
 			writeBotError(w, err, nil)

@@ -14,9 +14,11 @@ var (
 	ErrSpaceRequired         = errors.New("at least one active space is required before creating a bot")
 	ErrCardSignatureRequired = errors.New("signed bot card from a confirmed device is required")
 	ErrInvalidCardSignature  = errors.New("invalid bot card signature")
+	ErrInvalidSignature      = errors.New("the owner's device didn't sign this")
 	ErrDeviceNotConfirmed    = errors.New("device is not confirmed")
 	ErrBotRequiresReconfirm  = errors.New("bot requires re-confirmation before running")
 	ErrBotDisabled           = errors.New("bot is disabled")
+	ErrLeadExists            = errors.New("the owner already has a lead bot")
 )
 
 type OwnerBot struct {
@@ -40,6 +42,7 @@ type OwnerBot struct {
 	SignedByDeviceID   string          `json:"signed_by_device_id,omitempty"`
 	SignedAt           *time.Time      `json:"signed_at,omitempty"`
 	RequiresReconfirm  bool            `json:"requires_reconfirm"`
+	IsLead             bool            `json:"is_lead"`
 	DisabledAt         *time.Time      `json:"disabled_at,omitempty"`
 	Revision           int64           `json:"revision"`
 	ArchivedAt         *time.Time      `json:"archived_at,omitempty"`
@@ -67,6 +70,7 @@ type PutOwnerBotInput struct {
 	CallerDeviceID     string
 	RequiresReconfirm  *bool
 	Disabled           *bool
+	IsLead             *bool
 	ExpectedRevision   int64
 	Archived           *bool
 }
@@ -77,14 +81,14 @@ const (
 
 	maxOwnerBotInstructions   = 32 << 10
 	maxOwnerBotCardBytes      = 32 << 10
-	defaultBotDailyMinutes    = 120
+	defaultBotDailyMinutes    = 60
 	defaultBotDailyUSDCents   = 500
 	maxBotCardVersionsHistory = 20
 
 	ownerBotColumns = `id, server_id, owner_user_id, COALESCE(default_device_id,''), COALESCE(usual_space_id,''),
 		name, avatar, thread_id, provider, model, instructions, permission_mode, daily_minutes_limit,
 		daily_usd_limit_cents, card_version, card_json, card_signature, signed_by_device_id, signed_at,
-		requires_reconfirm, disabled_at, revision, archived_at, created_at, updated_at`
+		requires_reconfirm, disabled_at, revision, archived_at, created_at, updated_at, is_lead`
 )
 
 func scanOwnerBot(scanner interface{ Scan(...any) error }) (*OwnerBot, error) {
@@ -100,7 +104,7 @@ func scanOwnerBot(scanner interface{ Scan(...any) error }) (*OwnerBot, error) {
 		&b.Name, &b.Avatar, &b.ThreadID, &b.Provider, &b.Model, &b.Instructions,
 		&b.PermissionMode, &b.DailyMinutesLimit, &b.DailyUSDLimitCents,
 		&b.CardVersion, &cardRaw, &b.CardSignature, &b.SignedByDeviceID, &signedAt,
-		&b.RequiresReconfirm, &disabledAt, &b.Revision, &archivedAt, &b.CreatedAt, &b.UpdatedAt,
+		&b.RequiresReconfirm, &disabledAt, &b.Revision, &archivedAt, &b.CreatedAt, &b.UpdatedAt, &b.IsLead,
 	); err != nil {
 		return nil, err
 	}
@@ -253,23 +257,19 @@ func createOwnerBotTx(ctx context.Context, tx *sql.Tx, serverID, userID string, 
 	if err != nil {
 		return nil, err
 	}
-	needsSig := BotCardCreateRequiresSignature(mode, dailyMin, dailyUSD, cardBytes)
+	raises := BotCardRaisesPower(nil, BotCardSnapshot{
+		DefaultDeviceID: defaultDevice, PermissionMode: mode, DailyMinutesLimit: dailyMin, DailyUSDLimitCents: dailyUSD, CardJSON: cardBytes,
+	})
 	sig := strings.TrimSpace(in.CardSignature)
 	signerDevice := strings.TrimSpace(in.SignedByDeviceID)
 	if signerDevice == "" {
 		signerDevice = strings.TrimSpace(in.CallerDeviceID)
 	}
-	var signedAt any
-	if needsSig || sig != "" {
-		if sig == "" {
-			return nil, ErrCardSignatureRequired
-		}
-		if err := verifyBotCardSignatureTx(ctx, tx, userID, signerDevice, sig, strings.TrimSpace(in.ID), cardBytes, cardVersion, false); err != nil {
-			return nil, err
-		}
-		signedAt = time.Now().UTC()
-	} else {
-		signerDevice = ""
+	if sig == "" {
+		return nil, ErrCardSignatureRequired
+	}
+	if err := verifyBotCardSignatureTx(ctx, tx, userID, signerDevice, sig, strings.TrimSpace(in.ID), cardBytes, cardVersion, !raises); err != nil {
+		return nil, err
 	}
 	var archivedArg, disabledArg any
 	if in.Archived != nil && *in.Archived {
@@ -285,23 +285,26 @@ func createOwnerBotTx(ctx context.Context, tx *sql.Tx, serverID, userID string, 
 			name, avatar, thread_id, provider, model, instructions,
 			permission_mode, daily_minutes_limit, daily_usd_limit_cents,
 			card_version, card_json, card_signature, signed_by_device_id, signed_at,
-			requires_reconfirm, disabled_at, revision, archived_at
+			requires_reconfirm, disabled_at, revision, archived_at, is_lead
 		) VALUES (
 			$1, $2, $3, NULLIF($4,''), NULLIF($5,''),
 			$6, $7, $8, $9, $10, $11,
 			$12, $13, $14,
-			$15, $16::jsonb, $17, $18, $19,
-			$20, $21, 1, $22
+			$15, $16::jsonb, $17, $18, now(),
+			$19, $20, 1, $21, $22
 		) ON CONFLICT (id) DO NOTHING
 		RETURNING `+ownerBotColumns,
 		strings.TrimSpace(in.ID), serverID, userID, defaultDevice, usualSpace,
 		name, in.Avatar, threadID, provider, model, instructions,
 		mode, dailyMin, dailyUSD,
-		cardVersion, string(cardBytes), sig, signerDevice, signedAt,
-		requiresReconfirm, disabledArg, archivedArg)
+		cardVersion, string(cardBytes), sig, signerDevice,
+		requiresReconfirm, disabledArg, archivedArg, in.IsLead != nil && *in.IsLead)
 	b, scanErr := scanOwnerBot(row)
 	if errors.Is(scanErr, sql.ErrNoRows) {
 		return resolveOwnerBotConflictTx(ctx, tx, serverID, userID, strings.TrimSpace(in.ID))
+	}
+	if isUniqueViolation(scanErr) {
+		return nil, ErrLeadExists
 	}
 	if scanErr != nil {
 		return nil, scanErr
@@ -309,7 +312,10 @@ func createOwnerBotTx(ctx context.Context, tx *sql.Tx, serverID, userID string, 
 	if err := saveBotCardVersionTx(ctx, tx, userID, b.ID, b.CardVersion, cardBytes, sig, signerDevice); err != nil {
 		return nil, err
 	}
-	return b, nil
+	if err := ensureBotConversationTx(ctx, tx, userID, b.ID, b.ThreadID, ""); err != nil {
+		return nil, err
+	}
+	return b, tellBotConversationTx(ctx, tx, userID, b.ThreadID)
 }
 
 func updateOwnerBotTx(ctx context.Context, tx *sql.Tx, serverID, userID string, in PutOwnerBotInput,
@@ -366,8 +372,7 @@ func updateOwnerBotTx(ctx context.Context, tx *sql.Tx, serverID, userID string, 
 		nextDisabled = *in.Disabled
 	}
 	raises := BotCardRaisesPower(cur, BotCardSnapshot{
-		Provider: provider, Model: model, Instructions: instructions,
-		PermissionMode: mode, DailyMinutesLimit: dailyMin, DailyUSDLimitCents: dailyUSD,
+		DefaultDeviceID: defaultDevice, PermissionMode: mode, DailyMinutesLimit: dailyMin, DailyUSDLimitCents: dailyUSD,
 		CardJSON: cardBytes, RequiresReconfirm: nextReconfirm, Disabled: nextDisabled,
 	})
 	sig := strings.TrimSpace(in.CardSignature)
@@ -406,7 +411,7 @@ func updateOwnerBotTx(ctx context.Context, tx *sql.Tx, serverID, userID string, 
 			permission_mode = $12, daily_minutes_limit = $13, daily_usd_limit_cents = $14,
 			card_version = $15, card_json = $16::jsonb, card_signature = $17,
 			signed_by_device_id = $18, signed_at = COALESCE($19, signed_at),
-			requires_reconfirm = $20,
+			requires_reconfirm = $20, is_lead = COALESCE($26, is_lead),
 			disabled_at = CASE WHEN $21 = false THEN disabled_at WHEN $22 = true THEN COALESCE(disabled_at, now()) ELSE NULL END,
 			archived_at = CASE WHEN $23 = false THEN archived_at WHEN $24 = true THEN COALESCE(archived_at, now()) ELSE NULL END,
 			revision = revision + 1, updated_at = now()
@@ -416,9 +421,17 @@ func updateOwnerBotTx(ctx context.Context, tx *sql.Tx, serverID, userID string, 
 		name, in.Avatar, threadID, provider, model, instructions,
 		mode, dailyMin, dailyUSD,
 		nextVersion, string(cardBytes), sig, signerDevice, signedAt,
-		nextReconfirm, setDisabled, disableVal, setArchived, archiveVal, in.ExpectedRevision))
+		nextReconfirm, setDisabled, disableVal, setArchived, archiveVal, in.ExpectedRevision, in.IsLead))
+	if isUniqueViolation(scanErr) {
+		return nil, ErrLeadExists
+	}
 	if scanErr != nil {
 		return nil, scanErr
+	}
+	if defaultDevice != cur.DefaultDeviceID {
+		if err := moveBotTx(ctx, tx, updated); err != nil {
+			return nil, err
+		}
 	}
 	if err := saveBotCardVersionTx(ctx, tx, userID, updated.ID, updated.CardVersion, cardBytes, sig, signerDevice); err != nil {
 		return nil, err

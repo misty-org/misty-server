@@ -61,7 +61,9 @@ type PutOwnerAgentTurnInput struct {
 	TaintOutside   bool
 	TaintSources   json.RawMessage
 	TaintSignature string
-	StartedAt      time.Time
+	// StartedBy is kept on the conversation, once.
+	StartedBy *StartedBy
+	StartedAt time.Time
 }
 
 const ownerAgentTurnColumns = `id, state, document, device_id, parent_turn_id, job_id, bot_id,
@@ -106,6 +108,9 @@ func (db *Database) readOwnerAgentTurns(ctx context.Context, userID, sessionID, 
 	page := &OwnerAgentTurnPage{Turns: []OwnerAgentTurn{}}
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		if err := ownerAgentSessionTx(ctx, tx, userID, sessionID); err != nil {
+			return err
+		}
+		if err := runSeesWorkTx(ctx, tx, workOfChat, sessionID); err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, query, sessionID, from, ownerAgentTurnPageSize+1)
@@ -296,6 +301,18 @@ func (db *Database) PutOwnerAgentTurns(ctx context.Context, userID, sessionID st
 			touched[activeSession] = true
 			news.NeedsYou = news.NeedsYou || isNews && turn.State == "needs_you"
 			news.Finished = news.Finished || isNews && (turn.State == "completed" || turn.State == "failed")
+			if startedBy, err := startedByArg(turn.StartedBy); err != nil {
+				return err
+			} else if startedBy != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE owner_agent_sessions SET started_by=$2::jsonb WHERE id=$1 AND started_by IS NULL`, activeSession, startedBy); err != nil {
+					return err
+				}
+			}
+			if isNews && (turn.State == "completed" || turn.State == "failed") {
+				if err := noteBotAnswerTx(ctx, tx, userID, activeSession, turn); err != nil {
+					return err
+				}
+			}
 			if err := rememberChatTx(ctx, tx, userID, activeSession, turn); err != nil {
 				return err
 			}

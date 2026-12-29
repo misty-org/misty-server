@@ -26,11 +26,12 @@ const (
 	PermissionVoiceMute        = "voice.mute"
 	PermissionDirectStart      = "direct.start"
 
-	PermissionAdministrator  = "administrator"
-	PermissionRolesManage    = "roles.manage"
-	PermissionChannelsManage = "channels.manage"
-	PermissionMessagesManage = "messages.manage"
-	PermissionMembersRemove  = "members.remove"
+	PermissionAdministrator    = "administrator"
+	PermissionRolesManage      = "roles.manage"
+	PermissionChannelsManage   = "channels.manage"
+	PermissionMessagesManage   = "messages.manage"
+	PermissionMembersRemove    = "members.remove"
+	PermissionAgentRulesManage = "agent_rules.manage"
 )
 
 var retiredPermissions = map[string]bool{

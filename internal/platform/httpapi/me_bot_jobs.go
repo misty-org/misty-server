@@ -60,6 +60,7 @@ func CreateBotJob(database *db.Database) http.HandlerFunc {
 			writeBotError(w, err, nil)
 			return
 		}
+		tellAgents(r.Context(), database, userID, false)
 		writeJSON(w, http.StatusCreated, job)
 	}
 }
@@ -70,17 +71,13 @@ func GetBotJob(database *db.Database) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		if botID := chi.URLParam(r, "botID"); rp != nil && botID != "" && botID != rp.BotID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-			return
-		}
 		job, err := database.GetBotJob(r.Context(), userID, chi.URLParam(r, "jobID"))
 		if err != nil {
 			writeBotError(w, err, nil)
 			return
 		}
-		if rp != nil && job.BotID != rp.BotID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
+		if !rp.allowsBot(job.BotID) {
+			refuseRunPass(w)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -95,8 +92,8 @@ func ListBotJobs(database *db.Database) http.HandlerFunc {
 			return
 		}
 		botID := chi.URLParam(r, "botID")
-		if rp != nil && botID != rp.BotID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
+		if !rp.allowsBot(botID) {
+			refuseRunPass(w)
 			return
 		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -112,15 +109,11 @@ func ListBotJobs(database *db.Database) http.HandlerFunc {
 
 func UpdateBotJobProgress(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
 		jobID := chi.URLParam(r, "jobID")
-		if rp != nil && rp.JobID != jobID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-			return
-		}
 		var body struct {
 			State             string          `json:"state"`
 			Title             *string         `json:"title"`
@@ -159,15 +152,11 @@ func UpdateBotJobProgress(database *db.Database) http.HandlerFunc {
 
 func CompleteBotJob(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
 		jobID := chi.URLParam(r, "jobID")
-		if rp != nil && rp.JobID != jobID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-			return
-		}
 		var body struct {
 			State             string          `json:"state"`
 			ReportJSON        json.RawMessage `json:"report_json"`
@@ -177,6 +166,9 @@ func CompleteBotJob(database *db.Database) http.HandlerFunc {
 			WorkingSeconds    int             `json:"working_seconds"`
 			CostCents         int             `json:"cost_cents"`
 			StopReason        string          `json:"stop_reason"`
+			TaintPrivate      bool            `json:"taint_private"`
+			TaintOutside      bool            `json:"taint_outside"`
+			TaintSources      json.RawMessage `json:"taint_sources"`
 		}
 		if decodeJSONUpTo(w, r, &body, maxBotJobBodyBytes) != nil {
 			return
@@ -186,11 +178,13 @@ func CompleteBotJob(database *db.Database) http.HandlerFunc {
 			ReportJSON:        firstRawJSON(body.ReportJSON, body.Report),
 			RecordedFactsJSON: firstRawJSON(body.RecordedFactsJSON, body.RecordedFacts),
 			WorkingSeconds:    body.WorkingSeconds, CostCents: body.CostCents, StopReason: body.StopReason,
+			TaintPrivate: body.TaintPrivate, TaintOutside: body.TaintOutside, TaintSources: body.TaintSources,
 		})
 		if err != nil {
 			writeBotError(w, err, nil)
 			return
 		}
+		tellAgents(r.Context(), database, userID, job.State == "failed" || job.State == "stuck")
 		writeJSON(w, http.StatusOK, job)
 	}
 }
@@ -212,6 +206,7 @@ func StopBotJob(database *db.Database) http.HandlerFunc {
 			writeBotError(w, err, nil)
 			return
 		}
+		tellAgents(r.Context(), database, userID, false)
 		writeJSON(w, http.StatusOK, job)
 	}
 }
@@ -222,18 +217,11 @@ func HeartbeatBotJob(database *db.Database) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		jobID := chi.URLParam(r, "jobID")
-		deviceID := ""
+		deviceID := callerBoundDeviceID(r, database, userID)
 		if rp != nil {
-			if rp.JobID != jobID {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-				return
-			}
 			deviceID = rp.DeviceID
-		} else {
-			deviceID = callerBoundDeviceID(r, database, userID)
 		}
-		if err := database.HeartbeatBotJob(r.Context(), userID, jobID, deviceID); err != nil {
+		if err := database.HeartbeatBotJob(r.Context(), userID, chi.URLParam(r, "jobID"), deviceID); err != nil {
 			writeBotError(w, err, nil)
 			return
 		}
@@ -248,8 +236,9 @@ func IssueBotRunPass(database *db.Database) http.HandlerFunc {
 			return
 		}
 		var body struct {
-			BotID           string   `json:"bot_id"`
-			DeviceID        string   `json:"device_id"`
+			BotID    string `json:"bot_id"`
+			DeviceID string `json:"device_id"`
+			// The permissions documents say what a run may do. Older computers still send a list.
 			Capabilities    []string `json:"capabilities"`
 			AllowedSpaceIDs []string `json:"allowed_space_ids"`
 			TTLSeconds      int      `json:"ttl_seconds"`
@@ -265,7 +254,6 @@ func IssueBotRunPass(database *db.Database) http.HandlerFunc {
 			BotID:           body.BotID,
 			JobID:           chi.URLParam(r, "jobID"),
 			DeviceID:        deviceID,
-			Capabilities:    body.Capabilities,
 			AllowedSpaceIDs: body.AllowedSpaceIDs,
 			TTL:             time.Duration(body.TTLSeconds) * time.Second,
 		})
@@ -285,8 +273,8 @@ func GetBotDailyUsage(database *db.Database) http.HandlerFunc {
 			return
 		}
 		botID := chi.URLParam(r, "botID")
-		if rp != nil && botID != rp.BotID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
+		if !rp.allowsBot(botID) {
+			refuseRunPass(w)
 			return
 		}
 		day := r.URL.Query().Get("day")
@@ -328,11 +316,6 @@ func AppendBotAuditLog(database *db.Database) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		botID := chi.URLParam(r, "botID")
-		if rp != nil && rp.BotID != botID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-			return
-		}
 		var body struct {
 			JobID       string          `json:"job_id"`
 			DeviceID    string          `json:"device_id"`
@@ -348,7 +331,7 @@ func AppendBotAuditLog(database *db.Database) http.HandlerFunc {
 			body.DeviceID = rp.DeviceID
 		}
 		ev, err := database.AppendBotAuditEvent(r.Context(), userID, db.AppendBotAuditEventInput{
-			BotID: botID, JobID: body.JobID, DeviceID: body.DeviceID,
+			BotID: chi.URLParam(r, "botID"), JobID: body.JobID, DeviceID: body.DeviceID,
 			EventKind: body.EventKind, Summary: body.Summary, DetailsJSON: body.DetailsJSON,
 		})
 		if err != nil {

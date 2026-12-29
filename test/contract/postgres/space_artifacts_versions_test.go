@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -60,6 +61,49 @@ func TestArtifactSavesKeepEveryVersionAndRestoreAny(t *testing.T) {
 	for _, event := range changed {
 		if event.EntityID != made.ID || event.EventType != "artifact.changed" {
 			t.Fatalf("event = %+v", event)
+		}
+	}
+}
+
+// Whoever has a file open takes in what an agent saved, so everyone hears which saves were an agent's.
+func TestAnAgentsSaveSaysSo(t *testing.T) {
+	f := newArtifactsFixture(t, "by-agent")
+	f.confirmDevice(t, f.crew, memoryDevice)
+	f.bot(t, f.crew, "bot_saves")
+	f.botJob(t, f.crew, "bot_saves", "job_saves", nil)
+	job := f.botRun(t, f.crew, "bot_saves", "job_saves", nil)
+	chat, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_saves", Kind: "agent", SessionID: "chat_saves", DeviceID: memoryDevice})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := f.lastEventID(t, f.crew.ID)
+	made := f.create(t, f.crew.ID, "plan.md", "one")
+	f.save(t, f.crew.ID, made.ID, "two")
+	for _, by := range []struct {
+		run     *OwnerRun
+		content string
+	}{{chat.Run, "three"}, {job, "four"}} {
+		agent := f
+		agent.ctx = f.inside(by.run)
+		agent.save(t, f.crew.ID, made.ID, by.content)
+	}
+	f.save(t, f.crew.ID, made.ID, "five")
+
+	// Another member hears the same as the one whose agent it was.
+	for _, listener := range []*User{f.crew, f.rest} {
+		said := []any{}
+		for _, event := range f.artifactEvents(t, listener.ID, cursor) {
+			var payload map[string]any
+			if err := json.Unmarshal(event.Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			if saved, _ := payload["artifact"].(map[string]any); saved["id"] != made.ID {
+				t.Fatalf("an event of %v, want %s", saved["id"], made.ID)
+			}
+			said = append(said, payload["by_agent"])
+		}
+		if !slices.Equal(said, []any{nil, nil, true, true, nil}) {
+			t.Fatalf("whose saves they were = %v", said)
 		}
 	}
 }

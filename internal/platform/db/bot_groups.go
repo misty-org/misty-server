@@ -1,8 +1,10 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -16,6 +18,7 @@ const (
 	MinBotGroupMembers   = 2
 	MaxBotGroupMembers   = 10
 	maxBotGroupBodyBytes = 64 << 10
+	maxBotGroupReport    = 12_000
 	AccountTopicBotGroup = "bot_group"
 )
 
@@ -31,17 +34,19 @@ type OwnerBotGroup struct {
 }
 
 type OwnerBotGroupMessage struct {
-	ID           string    `json:"id"`
-	GroupID      string    `json:"group_id"`
-	OwnerUserID  string    `json:"owner_user_id"`
-	SenderKind   string    `json:"sender_kind"`
-	SenderBotID  string    `json:"sender_bot_id,omitempty"`
-	TargetBotID  string    `json:"target_bot_id,omitempty"`
-	ExchangeID   string    `json:"exchange_id,omitempty"`
-	Body         string    `json:"body"`
-	TaintPrivate bool      `json:"taint_private"`
-	TaintOutside bool      `json:"taint_outside"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           string `json:"id"`
+	GroupID      string `json:"group_id"`
+	OwnerUserID  string `json:"owner_user_id"`
+	SenderKind   string `json:"sender_kind"`
+	SenderBotID  string `json:"sender_bot_id,omitempty"`
+	TargetBotID  string `json:"target_bot_id,omitempty"`
+	ExchangeID   string `json:"exchange_id,omitempty"`
+	Body         string `json:"body"`
+	TaintPrivate bool   `json:"taint_private"`
+	TaintOutside bool   `json:"taint_outside"`
+	// TaintSources names what the Bot had read when it said this.
+	TaintSources json.RawMessage `json:"taint_sources"`
+	CreatedAt    time.Time       `json:"created_at"`
 }
 
 type CreateBotGroupInput struct {
@@ -66,6 +71,7 @@ type PostBotGroupMessageInput struct {
 	Body         string
 	TaintPrivate bool
 	TaintOutside bool
+	TaintSources json.RawMessage
 }
 
 const ownerBotGroupColumns = `id, owner_user_id, name, bot_ids, revision, archived_at, created_at, updated_at`
@@ -223,61 +229,126 @@ func (db *Database) UpdateBotGroup(ctx context.Context, userID, groupID string, 
 }
 
 func (db *Database) PostBotGroupMessage(ctx context.Context, userID, groupID string, in PostBotGroupMessageInput) (*OwnerBotGroupMessage, error) {
-	groupID = strings.TrimSpace(groupID)
+	var out *OwnerBotGroupMessage
+	err := db.serviceTx(ctx, func(tx *sql.Tx) (err error) {
+		out, err = postBotGroupMessageTx(ctx, tx, userID, strings.TrimSpace(groupID), in)
+		return err
+	})
+	return out, err
+}
+
+func postBotGroupMessageTx(ctx context.Context, tx *sql.Tx, userID, groupID string, in PostBotGroupMessageInput) (*OwnerBotGroupMessage, error) {
 	body := strings.TrimSpace(in.Body)
-	senderKind := strings.TrimSpace(in.SenderKind)
-	if senderKind == "" {
-		senderKind = "owner"
-	}
-	if groupID == "" || body == "" || len(body) > maxBotGroupBodyBytes || (senderKind != "owner" && senderKind != "bot") {
-		return nil, ErrOwnerSyncInvalid
-	}
+	senderKind := cmp.Or(strings.TrimSpace(in.SenderKind), "owner")
 	senderBot := strings.TrimSpace(in.SenderBotID)
 	targetBot := strings.TrimSpace(in.TargetBotID)
-	if senderKind == "bot" && senderBot == "" {
+	if groupID == "" || body == "" || len(body) > maxBotGroupBodyBytes || (senderKind != "owner" && senderKind != "bot") ||
+		(senderKind == "bot" && senderBot == "") {
 		return nil, ErrOwnerSyncInvalid
 	}
-	id := strings.TrimSpace(in.ID)
-	if id == "" {
-		id = "bgmsg_" + uuid.NewString()
+	group, err := scanOwnerBotGroup(tx.QueryRowContext(ctx, `SELECT `+ownerBotGroupColumns+`
+		FROM owner_bot_groups WHERE id = $1 AND owner_user_id = $2 AND archived_at IS NULL`, groupID, userID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrOwnerSyncNotFound
 	}
-	var out *OwnerBotGroupMessage
+	if err != nil {
+		return nil, err
+	}
+	if senderKind == "bot" && !slices.Contains(group.BotIDs, senderBot) {
+		return nil, ErrOwnerSyncForbidden
+	}
+	if targetBot != "" && !slices.Contains(group.BotIDs, targetBot) {
+		return nil, ErrOwnerSyncInvalid
+	}
+	sources, ok := normalizeJSONArray(in.TaintSources)
+	if !ok {
+		return nil, ErrOwnerSyncInvalid
+	}
+	var msg OwnerBotGroupMessage
+	if err := tx.QueryRowContext(ctx, `
+		INSERT INTO owner_bot_group_messages (
+			id, group_id, owner_user_id, sender_kind, sender_bot_id, target_bot_id,
+			exchange_id, body, taint_private, taint_outside, taint_sources
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+		RETURNING id, group_id, owner_user_id, sender_kind, sender_bot_id, target_bot_id,
+			exchange_id, body, taint_private, taint_outside, taint_sources, created_at
+	`, cmp.Or(strings.TrimSpace(in.ID), "bgmsg_"+uuid.NewString()), groupID, userID, senderKind, senderBot, targetBot,
+		strings.TrimSpace(in.ExchangeID), body, in.TaintPrivate, in.TaintOutside, string(sources)).Scan(
+		&msg.ID, &msg.GroupID, &msg.OwnerUserID, &msg.SenderKind, &msg.SenderBotID, &msg.TargetBotID,
+		&msg.ExchangeID, &msg.Body, &msg.TaintPrivate, &msg.TaintOutside, &msg.TaintSources, &msg.CreatedAt); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_groups SET updated_at = now() WHERE id = $1`, groupID); err != nil {
+		return nil, err
+	}
+	return &msg, notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBotGroup, ID: groupID})
+}
+
+// BotGroupConversation answers the one conversation a Bot has for a group, and makes it under id when there is none yet.
+func (db *Database) BotGroupConversation(ctx context.Context, userID, groupID, botID, id string) (*BotConversation, error) {
+	var out *BotConversation
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		group, err := scanOwnerBotGroup(tx.QueryRowContext(ctx, `SELECT `+ownerBotGroupColumns+`
-			FROM owner_bot_groups WHERE id = $1 AND owner_user_id = $2 AND archived_at IS NULL`, groupID, userID))
+			FROM owner_bot_groups WHERE id = $1 AND owner_user_id = $2 AND archived_at IS NULL FOR UPDATE`, groupID, userID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrOwnerSyncNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if senderKind == "bot" && !slices.Contains(group.BotIDs, senderBot) {
-			return ErrOwnerSyncForbidden
-		}
-		if targetBot != "" && !slices.Contains(group.BotIDs, targetBot) {
+		if !slices.Contains(group.BotIDs, botID) {
 			return ErrOwnerSyncInvalid
 		}
-		var msg OwnerBotGroupMessage
-		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO owner_bot_group_messages (
-				id, group_id, owner_user_id, sender_kind, sender_bot_id, target_bot_id,
-				exchange_id, body, taint_private, taint_outside
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-			RETURNING id, group_id, owner_user_id, sender_kind, sender_bot_id, target_bot_id,
-				exchange_id, body, taint_private, taint_outside, created_at
-		`, id, groupID, userID, senderKind, senderBot, targetBot, strings.TrimSpace(in.ExchangeID),
-			body, in.TaintPrivate, in.TaintOutside).Scan(
-			&msg.ID, &msg.GroupID, &msg.OwnerUserID, &msg.SenderKind, &msg.SenderBotID, &msg.TargetBotID,
-			&msg.ExchangeID, &msg.Body, &msg.TaintPrivate, &msg.TaintOutside, &msg.CreatedAt); err != nil {
+		known, err := idsTx(ctx, tx, `UPDATE owner_bot_conversations SET archived_at=NULL
+			WHERE owner_user_id=$1 AND group_id=$2 AND bot_id=$3 RETURNING id`, userID, groupID, botID)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_groups SET updated_at = now() WHERE id = $1`, groupID); err != nil {
+		if len(known) > 0 {
+			id = known[0]
+		} else {
+			id = strings.TrimSpace(id)
+			if err := ensureBotConversationTx(ctx, tx, userID, botID, id, group.Name); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_conversations SET group_id=$3 WHERE owner_user_id=$1 AND id=$2`,
+				userID, id, groupID); err != nil {
+				return err
+			}
+		}
+		if out, err = botConversationTx(ctx, tx, userID, id); err != nil {
 			return err
 		}
-		out = &msg
-		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBotGroup, ID: groupID})
+		return tellBotConversationTx(ctx, tx, userID, id)
 	})
 	return out, err
+}
+
+// answerGroupTx posts what a Bot reports in the group its conversation belongs to.
+func answerGroupTx(ctx context.Context, tx *sql.Tx, userID string, job *OwnerBotJob) error {
+	var groupID string
+	err := tx.QueryRowContext(ctx, `SELECT c.group_id FROM owner_bot_conversations c
+		JOIN owner_bot_groups g ON g.id=c.group_id AND g.archived_at IS NULL AND c.bot_id=ANY(g.bot_ids)
+		WHERE c.owner_user_id=$1 AND c.id=$2 AND c.bot_id=$3`, userID, job.SessionID, job.BotID).Scan(&groupID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var report struct {
+		Done string `json:"done"`
+	}
+	_ = json.Unmarshal(job.ReportJSON, &report)
+	said := []rune(strings.TrimSpace(report.Done))
+	if len(said) > maxBotGroupReport {
+		said = append(said[:maxBotGroupReport-1], '…')
+	}
+	_, err = postBotGroupMessageTx(ctx, tx, userID, groupID, PostBotGroupMessageInput{
+		SenderKind: "bot", SenderBotID: job.BotID, Body: cmp.Or(string(said), "I couldn't finish this."),
+		TaintPrivate: job.TaintPrivate, TaintOutside: job.TaintOutside, TaintSources: job.TaintSources,
+	})
+	return err
 }
 
 func (db *Database) ListBotGroupMessages(ctx context.Context, userID, groupID string, limit int) ([]OwnerBotGroupMessage, error) {
@@ -298,15 +369,32 @@ func (db *Database) ListBotGroupMessages(ctx context.Context, userID, groupID st
 		if !exists {
 			return ErrOwnerSyncNotFound
 		}
+		// A Bot's words were found in its conversation of the group, so they are left out when that read a Space the run
+		// doesn't work in.
+		spaces, family := runWorkArgs(ctx)
+		seen := []string{}
+		seenBots := []string{}
+		if err := eachRowTx(ctx, tx, func(rows *sql.Rows) error {
+			var chatID, botID string
+			err := rows.Scan(&chatID, &botID)
+			seen, seenBots = append(seen, chatID), append(seenBots, botID)
+			return err
+		}, `SELECT c.id, c.bot_id FROM owner_bot_conversations c WHERE c.owner_user_id = $1 AND c.group_id = $2`+
+			workOfChat.ownWorkSQL("c.id", "$3", "$4"), userID, groupID, spaces, family); err != nil {
+			return err
+		}
+		if err := noteRunWorkTx(ctx, tx, workOfChat, seen); err != nil {
+			return err
+		}
 		rows, err := tx.QueryContext(ctx, `
 			SELECT id, group_id, owner_user_id, sender_kind, sender_bot_id, target_bot_id,
-				exchange_id, body, taint_private, taint_outside, created_at
+				exchange_id, body, taint_private, taint_outside, taint_sources, created_at
 			FROM (
 				SELECT * FROM owner_bot_group_messages
-				WHERE group_id = $1 AND owner_user_id = $2
+				WHERE group_id = $1 AND owner_user_id = $2 AND ($4::text[] IS NULL OR sender_bot_id = '' OR sender_bot_id = ANY($5))
 				ORDER BY created_at DESC, id DESC LIMIT $3
 			) newest
-			ORDER BY created_at ASC, id ASC`, groupID, userID, limit)
+			ORDER BY created_at ASC, id ASC`, groupID, userID, limit, spaces, pq.Array(seenBots))
 		if err != nil {
 			return err
 		}
@@ -314,7 +402,7 @@ func (db *Database) ListBotGroupMessages(ctx context.Context, userID, groupID st
 		for rows.Next() {
 			var m OwnerBotGroupMessage
 			if err := rows.Scan(&m.ID, &m.GroupID, &m.OwnerUserID, &m.SenderKind, &m.SenderBotID, &m.TargetBotID,
-				&m.ExchangeID, &m.Body, &m.TaintPrivate, &m.TaintOutside, &m.CreatedAt); err != nil {
+				&m.ExchangeID, &m.Body, &m.TaintPrivate, &m.TaintOutside, &m.TaintSources, &m.CreatedAt); err != nil {
 				return err
 			}
 			out = append(out, m)

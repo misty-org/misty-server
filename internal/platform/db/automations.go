@@ -20,6 +20,7 @@ const (
 	AutomationSoftDeleteRetention = 30 * 24 * time.Hour
 	maxAutomationScriptBytes      = 32 << 10
 	maxAutomationStdoutBytes      = 16 << 10
+	maxAutomationsShown           = 1000
 	AccountTopicAutomation        = "bot_automation"
 )
 
@@ -29,6 +30,7 @@ var (
 	ErrAutomationWrongDevice     = errors.New("automation belongs to another device")
 	ErrAutomationDisabled        = errors.New("automation is disabled")
 	ErrAutomationScriptUnapprove = errors.New("automation script requires owner device approval")
+	ErrNotYoursToRestore         = errors.New("an agent can only restore what it deleted itself")
 )
 
 var validAutoRunStates = map[string]bool{
@@ -53,23 +55,32 @@ type BotAutomation struct {
 	ScriptApprovalSig        string          `json:"script_approval_sig,omitempty"`
 	PendingScriptText        string          `json:"pending_script_text,omitempty"`
 	PendingScriptSHA256      string          `json:"pending_script_sha256,omitempty"`
-	TimeLimitSeconds         int             `json:"time_limit_seconds"`
-	CreatorKind              string          `json:"creator_kind"`
-	CardVersion              int64           `json:"card_version"`
-	LastClaimedTime          *time.Time      `json:"last_claimed_time,omitempty"`
-	NextRunAt                *time.Time      `json:"next_run_at,omitempty"`
-	LateAfter                *time.Time      `json:"late_after,omitempty"`
-	LateNotifiedAt           *time.Time      `json:"late_notified_at,omitempty"`
-	LastRunAt                *time.Time      `json:"last_run_at,omitempty"`
-	LastResult               string          `json:"last_result,omitempty"`
-	ConsecutiveFailures      int             `json:"consecutive_failures"`
-	WatchSnapshotHash        string          `json:"watch_snapshot_hash,omitempty"`
-	WatchSnapshotText        string          `json:"watch_snapshot_text,omitempty"`
-	QuietStreak              int             `json:"quiet_streak"`
-	Revision                 int64           `json:"revision"`
-	DeletedAt                *time.Time      `json:"deleted_at,omitempty"`
-	CreatedAt                time.Time       `json:"created_at"`
-	UpdatedAt                time.Time       `json:"updated_at"`
+	// PendingScriptToolsJSON are the tools that come with a Bot's edit of the script. Approving it takes both.
+	PendingScriptToolsJSON json.RawMessage `json:"pending_script_tools_json,omitempty"`
+	TimeLimitSeconds       int             `json:"time_limit_seconds"`
+	CreatorKind            string          `json:"creator_kind"`
+	CardVersion            int64           `json:"card_version"`
+	LastClaimedTime        *time.Time      `json:"last_claimed_time,omitempty"`
+	NextRunAt              *time.Time      `json:"next_run_at,omitempty"`
+	LateAfter              *time.Time      `json:"late_after,omitempty"`
+	LateNotifiedAt         *time.Time      `json:"late_notified_at,omitempty"`
+	LastRunAt              *time.Time      `json:"last_run_at,omitempty"`
+	LastResult             string          `json:"last_result,omitempty"`
+	ConsecutiveFailures    int             `json:"consecutive_failures"`
+	WatchSnapshotHash      string          `json:"watch_snapshot_hash,omitempty"`
+	WatchSnapshotText      string          `json:"watch_snapshot_text,omitempty"`
+	QuietStreak            int             `json:"quiet_streak"`
+	Revision               int64           `json:"revision"`
+	DeletedAt              *time.Time      `json:"deleted_at,omitempty"`
+	CreatedAt              time.Time       `json:"created_at"`
+	UpdatedAt              time.Time       `json:"updated_at"`
+	// Carried is what the run behind this had read. A person's own edit clears it.
+	Carried AutomationCarried `json:"carried"`
+	// RunRequestedAt is set while someone's "Run now" waits for the Bot's computer to claim it.
+	RunRequestedAt *time.Time `json:"run_requested_at,omitempty"`
+
+	carried   []carriedSource
+	deletedBy string
 }
 
 type BotAutomationRun struct {
@@ -86,6 +97,8 @@ type BotAutomationRun struct {
 	ErrorText     string     `json:"error_text,omitempty"`
 	StartedAt     time.Time  `json:"started_at"`
 	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	// Carried comes with a run that was just claimed, for the run that does it to start with.
+	Carried *AutomationCarried `json:"carried,omitempty"`
 }
 
 type CreateBotAutomationInput struct {
@@ -149,7 +162,9 @@ const botAutomationColumns = `id, owner_user_id, bot_id, device_id, name, cron_e
 	script_approved_by_device_id, script_approval_sig, pending_script_text, pending_script_sha256,
 	time_limit_seconds, creator_kind, card_version, last_claimed_time, next_run_at, late_after,
 	late_notified_at, last_run_at, last_result, consecutive_failures, watch_snapshot_hash,
-	watch_snapshot_text, quiet_streak, revision, deleted_at, created_at, updated_at`
+	watch_snapshot_text, quiet_streak, revision, deleted_at, created_at, updated_at,
+	pending_script_tools_json, carried, deleted_by,
+	(SELECT r.scheduled_for FROM owner_bot_automation_runs r WHERE r.automation_id = owner_bot_automations.id AND r.state = 'waiting')`
 
 func scanBotAutomation(scanner interface{ Scan(...any) error }) (*BotAutomation, error) {
 	var (
@@ -157,6 +172,7 @@ func scanBotAutomation(scanner interface{ Scan(...any) error }) (*BotAutomation,
 		toolsRaw                                           []byte
 		lastClaimed, nextRun, lateAfter, lateNote, lastRun sql.NullTime
 		deletedAt                                          sql.NullTime
+		pendingTools, carried                              []byte
 	)
 	if err := scanner.Scan(
 		&a.ID, &a.OwnerUserID, &a.BotID, &a.DeviceID, &a.Name, &a.CronExpr, &a.Timezone, &a.Enabled,
@@ -165,10 +181,14 @@ func scanBotAutomation(scanner interface{ Scan(...any) error }) (*BotAutomation,
 		&a.TimeLimitSeconds, &a.CreatorKind, &a.CardVersion, &lastClaimed, &nextRun, &lateAfter,
 		&lateNote, &lastRun, &a.LastResult, &a.ConsecutiveFailures, &a.WatchSnapshotHash,
 		&a.WatchSnapshotText, &a.QuietStreak, &a.Revision, &deletedAt, &a.CreatedAt, &a.UpdatedAt,
+		&pendingTools, &carried, &a.deletedBy, &a.RunRequestedAt,
 	); err != nil {
 		return nil, err
 	}
-	a.ScriptToolsJSON = json.RawMessage(toolsRaw)
+	if err := json.Unmarshal(carried, &a.carried); err != nil {
+		return nil, err
+	}
+	a.ScriptToolsJSON, a.PendingScriptToolsJSON, a.Carried = json.RawMessage(toolsRaw), json.RawMessage(pendingTools), carriedSummary(a.carried)
 	if lastClaimed.Valid {
 		t := lastClaimed.Time
 		a.LastClaimedTime = &t
@@ -249,13 +269,27 @@ func NextAutomationFailureState(currentFailures int, runState string) (nextFailu
 	return currentFailures, false
 }
 
+// roomForAutomationTx holds the Bot's list of automations until the end of the transaction, so that two at once can't
+// both take the last place.
+func roomForAutomationTx(ctx context.Context, tx *sql.Tx, userID, botID string) error {
+	if err := lockTx(ctx, tx, "automations:"+botID); err != nil {
+		return err
+	}
+	kept, err := countedTx(ctx, tx, `SELECT count(*) FROM owner_bot_automations
+		WHERE owner_user_id = $1 AND bot_id = $2 AND deleted_at IS NULL`, userID, botID)
+	if err == nil && kept >= MaxActiveAutomationsPerBot {
+		return ErrAutomationLimit
+	}
+	return err
+}
+
 func (db *Database) ListBotAutomations(ctx context.Context, userID, botID string, includeDeleted bool) ([]BotAutomation, error) {
 	out := []BotAutomation{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT `+botAutomationColumns+`
 			FROM owner_bot_automations
 			WHERE owner_user_id = $1 AND ($2 = '' OR bot_id = $2) AND ($3 = true OR deleted_at IS NULL)
-			ORDER BY created_at DESC, id ASC`, userID, strings.TrimSpace(botID), includeDeleted)
+			ORDER BY deleted_at IS NOT NULL, created_at DESC, id ASC LIMIT $4`, userID, strings.TrimSpace(botID), includeDeleted, maxAutomationsShown)
 		if err != nil {
 			return err
 		}
@@ -314,31 +348,26 @@ func (db *Database) CreateBotAutomation(ctx context.Context, userID string, in C
 	}
 	var out *BotAutomation
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
-		var botOwner string
-		var cardVer int64
-		if err := tx.QueryRowContext(ctx, `SELECT owner_user_id, card_version FROM owner_bots
-			WHERE id = $1 AND archived_at IS NULL`, botID).Scan(&botOwner, &cardVer); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrOwnerSyncNotFound
-			}
+		if err := roomForAutomationTx(ctx, tx, userID, botID); err != nil {
 			return err
 		}
-		if botOwner != userID {
-			return ErrOwnerSyncForbidden
-		}
-		var activeCount int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM owner_bot_automations
-			WHERE owner_user_id = $1 AND bot_id = $2 AND deleted_at IS NULL`, userID, botID).Scan(&activeCount); err != nil {
+		cardVer, err := botCanRunTx(ctx, tx, userID, botID, deviceID)
+		if err != nil {
 			return err
 		}
-		if activeCount >= MaxActiveAutomationsPerBot {
-			return ErrAutomationLimit
+		if err := requireConfirmedDeviceTx(ctx, tx, userID, deviceID); err != nil {
+			return err
+		}
+		carried, err := carriedByRunTx(ctx, tx, nil)
+		if err != nil {
+			return err
 		}
 		approvedSHA, approvedDev, approvalSig := "", "", ""
 		pendingText, pendingSHA := "", ""
+		var pendingTools any
 		if in.ScriptText != "" {
 			if creator == "bot" {
-				pendingText, pendingSHA = in.ScriptText, scriptSHA
+				pendingText, pendingSHA, pendingTools = in.ScriptText, scriptSHA, string(canonicalTools)
 				enabled = false
 			} else if strings.TrimSpace(in.ScriptApprovalSig) != "" {
 				dev := strings.TrimSpace(in.ApprovedDeviceID)
@@ -357,17 +386,20 @@ func (db *Database) CreateBotAutomation(ctx context.Context, userID string, in C
 				id, owner_user_id, bot_id, device_id, name, cron_expr, timezone, enabled,
 				prompt, script_text, script_tools_json, script_sha256, script_approved_sha256,
 				script_approved_by_device_id, script_approval_sig, pending_script_text, pending_script_sha256,
-				time_limit_seconds, creator_kind, card_version, next_run_at, late_after
+				time_limit_seconds, creator_kind, card_version, next_run_at, late_after, pending_script_tools_json, carried
 			) VALUES (
 				$1, $2, $3, $4, $5, $6, $7, $8,
 				$9, $10, $11::jsonb, $12, $13,
 				$14, $15, $16, $17,
-				$18, $19, $20, $21, $22
+				$18, $19, $20, $21, $22, $23::jsonb, $24::jsonb
 			) RETURNING `+botAutomationColumns,
 			id, userID, botID, deviceID, name, cronExpr, tz, enabled,
 			in.Prompt, in.ScriptText, string(canonicalTools), scriptSHA, approvedSHA,
 			approvedDev, approvalSig, pendingText, pendingSHA,
-			timeLimit, creator, cardVer, in.NextRunAt, in.LateAfter))
+			timeLimit, creator, cardVer, in.NextRunAt, in.LateAfter, pendingTools, carriedJSON(carried)))
+		if isUniqueViolation(err) {
+			return ErrOwnerSyncConflict
+		}
 		if err != nil {
 			return err
 		}

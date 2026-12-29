@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -22,7 +23,8 @@ func likePattern(words string) string {
 	return "%" + escaped + "%"
 }
 
-func (db *Database) SearchSpaceTasks(ctx context.Context, userID, spaceID, query string) ([]SpaceTaskSearchHit, error) {
+// SearchSpaceTasks looks in one team when it is named, and otherwise in every team that the person sees.
+func (db *Database) SearchSpaceTasks(ctx context.Context, userID, spaceID, teamID, query string) ([]SpaceTaskSearchHit, error) {
 	words := strings.TrimSpace(query)
 	out := []SpaceTaskSearchHit{}
 	if utf8.RuneCountInString(words) < 2 || utf8.RuneCountInString(words) > 200 {
@@ -30,6 +32,9 @@ func (db *Database) SearchSpaceTasks(ctx context.Context, userID, spaceID, query
 	}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
+			return err
+		}
+		if err := namedTeamTx(ctx, tx, userID, spaceID, teamID); err != nil {
 			return err
 		}
 		hidden, err := hiddenTeamsTx(ctx, tx, userID, spaceID)
@@ -43,10 +48,10 @@ func (db *Database) SearchSpaceTasks(ctx context.Context, userID, spaceID, query
 				CASE WHEN t.title ILIKE $2 OR (team.key||'-'||t.number)=$3 THEN '' WHEN t.description ILIKE $2 THEN left(t.description,400)
 					ELSE COALESCE((SELECT left(c.body,400) FROM space_task_comments c WHERE c.task_id=t.id AND c.body ILIKE $2 ORDER BY c.created_at DESC LIMIT 1),'') END
 			FROM space_tasks t JOIN space_teams team ON team.id=t.team_id
-			WHERE t.space_id=$1 AND t.archived_at IS NULL AND team.archived_at IS NULL AND NOT (t.team_id=ANY($4)) AND (
+			WHERE t.space_id=$1 AND t.archived_at IS NULL AND team.archived_at IS NULL AND NOT (t.team_id=ANY($4)) AND ($5='' OR t.team_id=$5) AND (
 				t.title ILIKE $2 OR t.description ILIKE $2 OR (team.key||'-'||t.number)=$3
 				OR EXISTS(SELECT 1 FROM space_task_comments c WHERE c.task_id=t.id AND c.body ILIKE $2))
-			ORDER BY ((team.key||'-'||t.number)=$3) DESC,(t.title ILIKE $2) DESC,t.updated_at DESC LIMIT 25`, spaceID, pattern, key, pq.Array(hiddenList(hidden)))
+			ORDER BY ((team.key||'-'||t.number)=$3) DESC,(t.title ILIKE $2) DESC,t.updated_at DESC LIMIT 25`, spaceID, pattern, key, pq.Array(hiddenList(hidden)), teamID)
 		if err != nil {
 			return err
 		}
@@ -58,7 +63,14 @@ func (db *Database) SearchSpaceTasks(ctx context.Context, userID, spaceID, query
 			}
 			out = append(out, hit)
 		}
-		return rows.Err()
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		taskIDs := make([]string, 0, len(out))
+		for _, hit := range out {
+			taskIDs = append(taskIDs, hit.Task.ID)
+		}
+		return noteRunTasksTx(ctx, tx, spaceID, taskIDs)
 	})
 	if err != nil {
 		return nil, err

@@ -117,6 +117,9 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 			return
 		}
 		go s.writeLoop(client)
+		if client.host {
+			go s.followAccount(client)
+		}
 		s.readLoop(client)
 	}
 }

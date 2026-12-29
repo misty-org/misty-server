@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"strings"
@@ -41,7 +42,7 @@ func (db *Database) SearchMemoryFiles(
 	if limit > 50 {
 		limit = 50
 	}
-	out := []MemoryFileSearchHit{}
+	out, ids := []MemoryFileSearchHit{}, []string{}
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		serverID, err := getOrInitServerIDTx(ctx, tx)
 		if err != nil {
@@ -114,8 +115,12 @@ func (db *Database) SearchMemoryFiles(
 			}
 			hit.IsChecked = hit.CheckedVersion > 0 && hit.CheckedVersion == hit.Version && hit.CheckedAt != nil
 			out = append(out, hit)
+			ids = append(ids, hit.ID)
 		}
-		return rows.Err()
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		return noteRunMemoryTx(ctx, tx, ids)
 	})
 	return out, err
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -154,12 +155,12 @@ func TestRemediationSecurityTrustAndCanonicalPayloads(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	v1Card := json.RawMessage(`{"allowed_sites":["a.example","b.example"],"allowed_spaces":["` + spaceA.ID + `"],"has_command_line":false,"permission_mode":"approved_ahead"}`)
+	v1Card := json.RawMessage(`{"sites":[{"origin":"https://a.example"},{"origin":"https://b.example"}],"allowed_spaces":["` + spaceA.ID + `"],"command_line_enabled":false,"permission_mode":"approved_ahead"}`)
 	v1Payload, _ := db.CanonicalBotCardPayload("bot_a", v1Card, 1)
 	bgV1Sig, _ := security.SignRecord(bgPriv, security.DomainBotCard, v1Payload, 1, time.Now())
 	upV1Sig, _ := security.SignRecord(upPriv, security.DomainBotCard, v1Payload, 1, time.Now())
 
-	// Creation with background_jkt MUST be rejected (403)!
+	// A new Bot with more than the starting card can't be signed with background_jkt (403)!
 	if rec := owner.do(http.MethodPut, "/v1/me/bots", map[string]any{
 		"id": "bot_a", "default_device_id": macID, "usual_space_id": spaceA.ID,
 		"name": "Bot A", "thread_id": "thr_a", "provider": "claude", "model": "sonnet",
@@ -179,7 +180,7 @@ func TestRemediationSecurityTrustAndCanonicalPayloads(t *testing.T) {
 	}, nil).Code, http.StatusOK, "", nil)
 
 	// Verified downgrade signed with background_jkt succeeds!
-	v2Card := json.RawMessage(`{"allowed_sites":["a.example"],"allowed_spaces":["` + spaceA.ID + `"],"has_command_line":false,"permission_mode":"ask"}`)
+	v2Card := json.RawMessage(`{"sites":[{"origin":"https://a.example"}],"allowed_spaces":["` + spaceA.ID + `"],"command_line_enabled":false,"permission_mode":"ask"}`)
 	v2Payload, _ := db.CanonicalBotCardPayload("bot_a", v2Card, 2)
 	bgV2Sig, _ := security.SignRecord(bgPriv, security.DomainBotCard, v2Payload, 2, time.Now())
 	decodeBody(t, owner.do(http.MethodPut, "/v1/me/bots", map[string]any{
@@ -191,7 +192,7 @@ func TestRemediationSecurityTrustAndCanonicalPayloads(t *testing.T) {
 	}, nil).Code, http.StatusOK, "", nil)
 
 	// Power elevation (has_command_line: true) signed with background_jkt MUST be rejected (403)!
-	v3Card := json.RawMessage(`{"allowed_sites":["a.example"],"allowed_spaces":["` + spaceA.ID + `"],"has_command_line":true,"permission_mode":"ask"}`)
+	v3Card := json.RawMessage(`{"sites":[{"origin":"https://a.example"}],"allowed_spaces":["` + spaceA.ID + `"],"command_line_enabled":true,"permission_mode":"ask"}`)
 	v3Payload, _ := db.CanonicalBotCardPayload("bot_a", v3Card, 3)
 	bgV3Sig, _ := security.SignRecord(bgPriv, security.DomainBotCard, v3Payload, 3, time.Now())
 	if rec := owner.do(http.MethodPut, "/v1/me/bots", map[string]any{
@@ -204,172 +205,41 @@ func TestRemediationSecurityTrustAndCanonicalPayloads(t *testing.T) {
 		t.Fatalf("elevation signed with background_jkt = %d (%s), want 403", rec.Code, rec.Body.String())
 	}
 
-	// Create second Bot B to test H10 cross-Bot run-pass isolation + B7 zero-space Bot memory 403.
-	botBCard := json.RawMessage(`{}`)
-	botBPayload, _ := db.CanonicalBotCardPayload("bot_b", botBCard, 1)
-	botBSig, _ := security.SignRecord(upPriv, security.DomainBotCard, botBPayload, 1, time.Now())
-	decodeBody(t, owner.do(http.MethodPut, "/v1/me/bots", map[string]any{
-		"id": "bot_b", "default_device_id": macID, "usual_space_id": spaceB.ID,
-		"name": "Bot B", "thread_id": "thr_b", "provider": "claude", "model": "sonnet",
-		"instructions": "Helper", "permission_mode": "ask", "card_version": 1,
-		"card_json": botBCard, "card_signature": botBSig, "signed_by_device_id": macID, "expected_revision": 0,
-	}, nil).Code, http.StatusOK, "", nil)
-
-	// Create jobs and run passes: Bot A gets spaceA; Bot B gets ZERO spaces ([]).
-	decodeBody(t, owner.do(http.MethodPost, "/v1/me/bots/bot_a/jobs", map[string]any{
-		"id": "job_a1", "session_id": "thr_a", "device_id": macID, "state": "running", "title": "A job",
-		"plan": []string{"step 1"}, "done_when": []string{"done 1"},
-	}, nil).Code, http.StatusCreated, "", nil)
-	decodeBody(t, owner.do(http.MethodPost, "/v1/me/bots/bot_b/jobs", map[string]any{
-		"id": "job_b1", "session_id": "thr_b", "device_id": macID, "state": "running", "title": "B job",
-	}, nil).Code, http.StatusCreated, "", nil)
-
-	var passA, passB struct {
-		Token string `json:"token"`
-	}
-	rpA := owner.do(http.MethodPost, "/v1/me/bots/bot_a/jobs/job_a1/run-pass", map[string]any{
-		"bot_id": "bot_a", "device_id": macID, "capabilities": []string{"*"}, "allowed_space_ids": []string{spaceA.ID},
-	}, nil)
-	decodeBody(t, rpA.Code, http.StatusCreated, rpA.Body.String(), &passA)
-	rpB := owner.do(http.MethodPost, "/v1/me/bots/bot_b/jobs/job_b1/run-pass", map[string]any{
-		"bot_id": "bot_b", "device_id": macID, "capabilities": []string{"*"}, "allowed_space_ids": []string{},
-	}, nil)
-	decodeBody(t, rpB.Code, http.StatusCreated, rpB.Body.String(), &passB)
-
-	authA := map[string]string{"Authorization": "Bearer " + passA.Token}
-	authB := map[string]string{"Authorization": "Bearer " + passB.Token}
-
-	// Owner writes a memory file in spaceA; zero-space Bot B gets 403 on list/get/search/write/request-public!
-	memRec := owner.do(http.MethodPut, "/v1/me/memory-files", map[string]any{
-		"space_id": spaceA.ID, "path": "notes.md", "content": "secret notes",
-	}, nil)
-	var mem struct {
-		ID      string `json:"id"`
-		Version int64  `json:"version"`
-	}
-	decodeBody(t, memRec.Code, http.StatusCreated, memRec.Body.String(), &mem)
-
-	for _, tc := range []struct {
-		method, path string
-		body         any
-	}{
-		{http.MethodGet, "/v1/me/memory-files", nil},
-		{http.MethodGet, "/v1/me/memory-files?space_id=" + spaceA.ID, nil},
-		{http.MethodGet, "/v1/me/memory-files/" + mem.ID, nil},
-		{http.MethodGet, "/v1/me/memory-files/search?q=secret", nil},
-		{http.MethodPut, "/v1/me/memory-files", map[string]any{"space_id": spaceA.ID, "path": "x.md", "content": "x"}},
-		{http.MethodPost, "/v1/me/memory-files/" + mem.ID + "/trash", map[string]any{"expected_version": mem.Version}},
-		{http.MethodPost, "/v1/me/memory-files/" + mem.ID + "/request-public", map[string]any{"expected_version": mem.Version}},
-	} {
-		if rec := owner.do(tc.method, tc.path, tc.body, authB); rec.Code != http.StatusForbidden {
-			t.Fatalf("zero-space Bot B %s %s = %d (%s), want 403", tc.method, tc.path, rec.Code, rec.Body.String())
-		}
-	}
-
-	// Raw X-Misty-Run-Pass header MUST NOT authenticate without Bearer!
-	rawReq := httptest.NewRequest(http.MethodGet, "/v1/me/memory-files/"+mem.ID, nil)
-	rawReq.Header.Set("X-Misty-Run-Pass", passA.Token)
-	rawRec := httptest.NewRecorder()
-	server.Router.ServeHTTP(rawRec, rawReq)
-	if rawRec.Code != http.StatusUnauthorized {
-		t.Fatalf("raw X-Misty-Run-Pass header = %d (%s), want 401", rawRec.Code, rawRec.Body.String())
-	}
-
-	// B7: Run pass blocked on message edit, task comments, space invitations, PATCH space, POST conversations.
-	for _, tc := range []struct {
-		method, path string
-		body         any
-	}{
-		{http.MethodPut, "/v1/spaces/" + spaceA.ID + "/messages/msg_1", map[string]any{"body": "edited"}},
-		{http.MethodPut, "/v1/spaces/" + spaceA.ID + "/conversations/conv_1/messages/msg_1", map[string]any{"body": "edited"}},
-		{http.MethodPost, "/v1/spaces/" + spaceA.ID + "/tasks/tsk_1/comments", map[string]any{"body": "comment"}},
-		{http.MethodPatch, "/v1/spaces/" + spaceA.ID + "/task-comments/cmt_1", map[string]any{"body": "edit"}},
-		{http.MethodPost, "/v1/space-invitations/tok_xyz", nil},
-		{http.MethodPatch, "/v1/spaces/" + spaceA.ID, map[string]any{"name": "Renamed"}},
-		{http.MethodPost, "/v1/spaces/" + spaceA.ID + "/conversations", map[string]any{"title": "New"}},
-	} {
-		if rec := owner.do(tc.method, tc.path, tc.body, authA); rec.Code != http.StatusForbidden {
-			t.Fatalf("run pass %s %s = %d (%s), want 403", tc.method, tc.path, rec.Code, rec.Body.String())
-		}
-	}
-
-	// H10 + B3 + B4 + B10: Cross-Bot run-pass 403 + automation script canonical sig + approval answer canonical sig.
-	autoRec := owner.do(http.MethodPost, "/v1/me/automations", map[string]any{
-		"bot_id": "bot_a", "device_id": macID, "name": "Scripted Check",
-		"cron_expr": "0 * * * *", "timezone": "UTC",
-		"script_text": "echo ok", "script_tools_json": []string{"web.fetch"},
-	}, nil)
-	var auto struct {
-		ID           string `json:"id"`
-		ScriptSHA256 string `json:"script_sha256"`
-	}
-	decodeBody(t, autoRec.Code, http.StatusCreated, autoRec.Body.String(), &auto)
-
-	// B3: raw hex rejected; canonical JSON accepted.
-	badScriptSig, _ := security.SignRecord(upPriv, security.DomainAutomationScript, []byte(auto.ScriptSHA256), 1, time.Now())
-	if rec := owner.do(http.MethodPost, "/v1/me/automations/"+auto.ID+"/approve-script", map[string]any{
-		"device_id": macID, "script_approval_sig": badScriptSig,
+	// No dollar limit is more than any limit, so background_jkt can't sign it either.
+	v3Payload, _ = db.CanonicalBotCardPayload("bot_a", v2Card, 3)
+	bgV3Sig, _ = security.SignRecord(bgPriv, security.DomainBotCard, v3Payload, 3, time.Now())
+	if rec := owner.do(http.MethodPut, "/v1/me/bots", map[string]any{
+		"id": "bot_a", "default_device_id": macID, "usual_space_id": spaceA.ID,
+		"name": "Bot A", "thread_id": "thr_a", "provider": "claude", "model": "sonnet",
+		"instructions": "Work", "permission_mode": "ask", "daily_minutes_limit": 60,
+		"daily_usd_limit_cents": 0, "card_version": 3, "card_json": v2Card,
+		"card_signature": bgV3Sig, "signed_by_device_id": macID, "expected_revision": 2,
 	}, nil); rec.Code != http.StatusForbidden {
-		t.Fatalf("raw-hex script approval = %d, want 403", rec.Code)
+		t.Fatalf("no dollar limit signed with background_jkt = %d (%s), want 403", rec.Code, rec.Body.String())
 	}
-	goodScriptSig, _ := security.SignRecord(upPriv, security.DomainAutomationScript,
-		db.CanonicalAutomationScriptPayload(auto.ScriptSHA256), 1, time.Now())
-	decodeBody(t, owner.do(http.MethodPost, "/v1/me/automations/"+auto.ID+"/approve-script", map[string]any{
-		"device_id": macID, "script_approval_sig": goodScriptSig,
-	}, nil).Code, http.StatusOK, "", nil)
 
-	// H10: Bot B cannot read/update/toggle/run Bot A's automation or read Bot A's jobs!
-	if rec := owner.do(http.MethodGet, "/v1/me/automations/"+auto.ID, nil, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot GET automation = %d, want 403", rec.Code)
+	// A new Bot that only gets the starting card is signed by the computer itself, but never unsigned.
+	starting := map[string]any{
+		"id": "bot_start", "default_device_id": macID, "name": "Starter", "thread_id": "thr_start", "provider": "claude",
+		"model": "sonnet", "instructions": "Help", "permission_mode": "ask", "daily_minutes_limit": 60, "daily_usd_limit_cents": 500,
+		"card_version": 1, "card_json": json.RawMessage(`{"job":"Help","manner":"Short"}`), "signed_by_device_id": macID, "expected_revision": 0,
 	}
-	if rec := owner.do(http.MethodPatch, "/v1/me/automations/"+auto.ID, map[string]any{"name": "Hijack"}, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot PATCH automation = %d, want 403", rec.Code)
+	if rec := owner.do(http.MethodPut, "/v1/me/bots", starting, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("unsigned new Bot = %d (%s), want 403", rec.Code, rec.Body.String())
 	}
-	if rec := owner.do(http.MethodPost, "/v1/me/automations/"+auto.ID+"/enabled", map[string]any{"enabled": false}, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot enabled automation = %d, want 403", rec.Code)
+	startPayload, _ := db.CanonicalBotCardPayload("bot_start", []byte(`{"job":"Help","manner":"Short"}`), 1)
+	startSig, _ := security.SignRecord(bgPriv, security.DomainBotCard, startPayload, 1, time.Now())
+	starting["card_signature"] = startSig
+	unlimited := maps.Clone(starting)
+	unlimited["daily_usd_limit_cents"] = 0
+	if rec := owner.do(http.MethodPut, "/v1/me/bots", unlimited, nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("new Bot without a dollar limit signed with background_jkt = %d (%s), want 403", rec.Code, rec.Body.String())
 	}
-	if rec := owner.do(http.MethodPost, "/v1/me/automations/"+auto.ID+"/run-now", nil, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot run-now automation = %d, want 403", rec.Code)
-	}
-	if rec := owner.do(http.MethodGet, "/v1/me/bots/bot_a/jobs", nil, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot list jobs = %d, want 403", rec.Code)
-	}
-	if rec := owner.do(http.MethodGet, "/v1/me/bot-jobs/job_a1", nil, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot get job = %d, want 403", rec.Code)
-	}
-	// B10: PATCH automation with mismatched bot_id rejected 403; matching bot_id succeeds.
-	if rec := owner.do(http.MethodPatch, "/v1/me/automations/"+auto.ID, map[string]any{"bot_id": "bot_b", "name": "Mismatch"}, nil); rec.Code != http.StatusForbidden {
-		t.Fatalf("mismatched bot_id on PATCH automation = %d, want 403", rec.Code)
-	}
-	decodeBody(t, owner.do(http.MethodPatch, "/v1/me/automations/"+auto.ID, map[string]any{"bot_id": "bot_a", "name": "Scripted Check v2"}, nil).Code, http.StatusOK, "", nil)
+	starting["is_lead"] = true
+	decodeBody(t, owner.do(http.MethodPut, "/v1/me/bots", starting, nil).Code, http.StatusOK, "", nil)
+	checkBotConversations(t, owner, upPriv, macID)
 
-	// B10: RecordAutomationRunResult accepts scheduled_for + rejects cross-Bot run pass.
-	runNowRec := owner.do(http.MethodPost, "/v1/me/automations/"+auto.ID+"/run-now", nil, authA)
-	var autoRun struct {
-		ID string `json:"id"`
-	}
-	decodeBody(t, runNowRec.Code, http.StatusCreated, runNowRec.Body.String(), &autoRun)
-	if rec := owner.do(http.MethodPost, "/v1/me/automations/runs/"+autoRun.ID+"/result", map[string]any{
-		"state": "completed", "scheduled_for": time.Now().UTC(),
-	}, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot automation run result = %d, want 403", rec.Code)
-	}
-	decodeBody(t, owner.do(http.MethodPost, "/v1/me/automations/runs/"+autoRun.ID+"/result", map[string]any{
-		"state": "completed", "scheduled_for": time.Now().UTC(),
-	}, authA).Code, http.StatusOK, "", nil)
-
-	// B4: Question approval answer verified strictly against canonical {"decision":...,"question_id":...}.
-	qRec := owner.do(http.MethodPost, "/v1/me/bots/questions", map[string]any{
-		"action": "memory.request_public", "summary": "Publish?",
-	}, authA)
-	var q struct {
-		ID string `json:"id"`
-	}
-	decodeBody(t, qRec.Code, http.StatusCreated, qRec.Body.String(), &q)
-	qSig, _ := security.SignRecord(upPriv, security.DomainApprovalAnswer, db.CanonicalApprovalAnswerPayload(q.ID, "allowed_once"), 1, time.Now())
-	decodeBody(t, owner.do(http.MethodPost, "/v1/me/bots/questions/"+q.ID+"/answer", map[string]any{
-		"decision": "allowed_once", "device_id": macID, "answer_signature": qSig,
-	}, nil).Code, http.StatusOK, "", nil)
+	authA := checkBotPasses(t, server, owner, hostSess, upPriv, macID, spaceA, spaceB)
 
 	// B10 + H6: Job field aliases, Exchange cancel, Bot Group archive, Page calendar_event_id & restore.
 	decodeBody(t, owner.do(http.MethodPatch, "/v1/me/bot-jobs/job_a1/progress", map[string]any{

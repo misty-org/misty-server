@@ -152,9 +152,6 @@ const artifactAround = ` LEFT JOIN space_artifacts p ON p.id=a.page_id LEFT JOIN
 // artifactOpen holds for what everyone in the Space may see.
 const artifactOpen = `(COALESCE(p.shared,a.shared) AND COALESCE(n.shared,true))`
 
-// artifactMaker is whose private thing it is.
-const artifactMaker = `COALESCE(p.created_by,a.created_by)`
-
 func scanArtifact(row interface{ Scan(...any) error }) (Artifact, error) {
 	var out Artifact
 	err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.MIME, &out.Path, &out.Size, &out.CurrentVersion, &out.LastVersion, &out.VersionCount,
@@ -197,8 +194,8 @@ func artifactTx(ctx context.Context, tx *sql.Tx, userID, spaceID, artifactID str
 			return Artifact{}, err
 		}
 	}
-	out, err := scanArtifact(tx.QueryRowContext(ctx, artifactSelect+` WHERE a.id=$1 AND a.space_id=$2
-		AND (`+artifactMaker+`=$3 OR `+artifactOpen+`)`, artifactID, spaceID, userID))
+	out, err := scanArtifact(tx.QueryRowContext(ctx, artifactSelect+` WHERE a.id=$1 AND a.space_id=$2 AND misty_sees_artifact(a.id,$3)`,
+		artifactID, spaceID, userID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Artifact{}, ErrArtifactNotFound
 	}
@@ -334,7 +331,12 @@ func dropArtifactVersionsTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID
 }
 
 func recordArtifactChangedTx(ctx context.Context, tx *sql.Tx, spaceID, userID string, artifact Artifact) error {
-	_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "artifact.changed", artifact.ID, map[string]any{"artifact": artifact})
+	payload := map[string]any{"artifact": artifact}
+	// Whoever has the file open takes in what an agent saved, which didn't pass through their live room.
+	if agentKey(ctx) != "" {
+		payload["by_agent"] = true
+	}
+	_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "artifact.changed", artifact.ID, payload)
 	return err
 }
 

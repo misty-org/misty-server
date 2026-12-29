@@ -6,6 +6,8 @@ import (
 	"log"
 	"math/rand/v2"
 	"time"
+
+	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
 const (
@@ -86,6 +88,11 @@ func retentionTasks(server *Server) []retentionTask {
 		{"automations-retention", 500, func(ctx context.Context) (int, error) {
 			return server.Database.PurgeDeletedBotAutomations(ctx, time.Now().UTC().Add(-30*24*time.Hour))
 		}},
+	}
+	for _, name := range db.BotHistory() {
+		tasks = append(tasks, retentionTask{name, 500, func(ctx context.Context) (int, error) {
+			return server.Database.PurgeBotHistory(ctx, name, time.Now().UTC(), 500)
+		}})
 	}
 	if server.Spaces != nil {
 		tasks = append(tasks, retentionTask{"deleted-spaces", 25, func(ctx context.Context) (int, error) {

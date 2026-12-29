@@ -15,13 +15,17 @@ import (
 )
 
 type mountDeps struct {
-	health         http.HandlerFunc
-	livez          http.HandlerFunc
-	ready          http.HandlerFunc
-	register       http.HandlerFunc
-	login          http.HandlerFunc
-	redeemSetupKey http.HandlerFunc
-	logout         http.HandlerFunc
+	health             http.HandlerFunc
+	livez              http.HandlerFunc
+	ready              http.HandlerFunc
+	register           http.HandlerFunc
+	login              http.HandlerFunc
+	redeemSetupKey     http.HandlerFunc
+	logout             http.HandlerFunc
+	serverCapabilities http.HandlerFunc
+	redeemOwnerCode    http.HandlerFunc
+	claimOwnerCode     http.HandlerFunc
+	serverStatus       http.HandlerFunc
 
 	googleSignIn *api.GoogleSignInService
 }
@@ -65,7 +69,7 @@ func (s *Server) mountRequestMiddleware() error {
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   allowedCORSRequestHeaders,
 		AllowCredentials: true,
-		ExposedHeaders: []string{"X-Misty-Signed-Download", "X-Request-ID", "Retry-After", "X-Misty-RateLimit-Scope",
+		ExposedHeaders: []string{"Date", "X-Misty-Signed-Download", "X-Request-ID", "Retry-After", "X-Misty-RateLimit-Scope",
 			"X-Misty-Server-Id", security.DPoPNonceHeader, "WWW-Authenticate"},
 		MaxAge: 300,
 	}))
@@ -101,10 +105,19 @@ func (s *Server) wireAccountHandlers(deps *mountDeps) error {
 		return err
 	}
 	deps.googleSignIn = googleSignIn
-	deps.register = api.Register(s.Database)
+	deps.register = api.RegisterWithGoogle(s.Database, googleSignIn)
 	deps.login = api.Login(s.Database)
 	deps.redeemSetupKey = api.RedeemSetupKey(s.Database)
 	deps.logout = api.Logout(s.Database)
+	deps.serverCapabilities = api.ServerCapabilities(s.Database, googleSignIn)
+	deps.redeemOwnerCode = api.RedeemOwnerCode(s.Database)
+	deps.claimOwnerCode = s.liveSession(api.ClaimOwnerCode(s.Database))
+	deps.serverStatus = api.NewServerStatusService(api.ServerStatusDeps{
+		Database:     s.Database,
+		LibraryStore: s.LibraryStore,
+		Version:      s.HealthMonitor.Version,
+		StartedAt:    s.HealthMonitor.StartedAt(),
+	}).Handler()
 	deps.health = s.HealthMonitor.Handler()
 	deps.livez = s.HealthMonitor.LivezHandler()
 	deps.ready = s.HealthMonitor.ReadyHandler()

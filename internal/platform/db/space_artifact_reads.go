@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -16,7 +17,7 @@ func (db *Database) Artifacts(ctx context.Context, userID, spaceID string, filte
 	if limit < 1 || limit > MaxArtifactPage {
 		return nil, ErrLibraryInvalid
 	}
-	query := artifactSelect + ` WHERE a.space_id=$1 AND a.page_id IS NULL AND (a.created_by=$2 OR ` + artifactOpen + `)`
+	query := artifactSelect + ` WHERE a.space_id=$1 AND a.page_id IS NULL AND misty_sees_artifact(a.id,$2)`
 	if filter.Trash {
 		query += ` AND a.trashed_at IS NOT NULL`
 	} else {
@@ -50,7 +51,14 @@ func (db *Database) Artifacts(ctx context.Context, userID, spaceID string, filte
 			}
 			page.Artifacts = append(page.Artifacts, artifact)
 		}
-		return rows.Err()
+		if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(page.Artifacts))
+		for _, artifact := range page.Artifacts {
+			ids = append(ids, artifact.ID)
+		}
+		return noteRunPlacesTx(ctx, tx, spaceID, "page", ids)
 	})
 	if err != nil {
 		return nil, err
@@ -153,6 +161,8 @@ func messageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []s
 		JOIN space_artifacts a ON a.id=asked.id AND a.space_id=$1
 		JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version`+artifactAround+`
 		WHERE `+artifactOpen+` AND a.trashed_at IS NULL AND p.trashed_at IS NULL AND n.trashed_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY[a.id,p.id,n.id]) AS around(id)
+				WHERE misty_run_hides('page',around.id,current_setting('app.run_owner',true)))
 		ORDER BY asked.ord`, spaceID, pq.Array(ids))
 	if err != nil {
 		return nil, err

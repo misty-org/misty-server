@@ -14,7 +14,7 @@ const maxBotCardBodyBytes = 64 << 10
 
 func ListOwnerBots(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -65,6 +65,7 @@ func PutOwnerBot(database *db.Database) http.HandlerFunc {
 			SignedByDeviceID   string          `json:"signed_by_device_id"`
 			RequiresReconfirm  *bool           `json:"requires_reconfirm"`
 			Disabled           *bool           `json:"disabled"`
+			IsLead             *bool           `json:"is_lead"`
 			ExpectedRevision   int64           `json:"expected_revision"`
 			Archived           *bool           `json:"archived"`
 		}
@@ -92,6 +93,7 @@ func PutOwnerBot(database *db.Database) http.HandlerFunc {
 			CallerDeviceID:     callerDevice,
 			RequiresReconfirm:  body.RequiresReconfirm,
 			Disabled:           body.Disabled,
+			IsLead:             body.IsLead,
 			ExpectedRevision:   body.ExpectedRevision,
 			Archived:           body.Archived,
 		})

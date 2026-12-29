@@ -19,6 +19,9 @@ type CalendarWorkerReport struct {
 	RemindersSent        int
 	MissedRescheduled    int
 	StaleJobsInterrupted int
+	LostRunsEnded        int
+	ExchangesExpired     int
+	AutomationRunsClosed int
 	QuestionsTimedOut    int
 	LateAutomationsSent  int
 	DueTasksTold         int
@@ -109,11 +112,30 @@ func (w *CalendarWorker) RunOnce(ctx context.Context) (CalendarWorkerReport, err
 		report.StaleJobsInterrupted = n
 	}
 
+	// A run whose computer is gone ends, so nothing shows it as working and its pass stays dead.
+	if n, err := w.Database.TidyRuns(ctx, now); err != nil {
+		errs = append(errs, err)
+	} else {
+		report.LostRunsEnded = n
+	}
+
 	// 4. Expired approval question timeout
 	if n, err := w.Database.TimeoutExpiredBotQuestions(ctx, now); err != nil {
 		errs = append(errs, err)
 	} else {
 		report.QuestionsTimedOut = n
+	}
+
+	// What a Bot asked another one for and nobody did in time, and automation runs that never said how they went
+	if n, err := w.Database.ExpireBotExchanges(ctx, now); err != nil {
+		errs = append(errs, err)
+	} else {
+		report.ExchangesExpired = n
+	}
+	if n, err := w.Database.CloseOldAutomationRuns(ctx, now); err != nil {
+		errs = append(errs, err)
+	} else {
+		report.AutomationRunsClosed = n
 	}
 
 	// 5. Automation late-run notices -> push_outbox

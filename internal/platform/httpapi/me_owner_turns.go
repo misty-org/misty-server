@@ -24,7 +24,7 @@ func ownerSessionParam(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 func ListOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}
@@ -55,7 +55,7 @@ func ListOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 
 func PutOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
+		userID, ok := requireHumanOwner(w, r, database)
 		if !ok {
 			return
 		}
@@ -76,6 +76,7 @@ func PutOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 				TaintOutside   bool            `json:"taint_outside"`
 				TaintSources   json.RawMessage `json:"taint_sources"`
 				TaintSignature string          `json:"taint_signature"`
+				StartedBy      *db.StartedBy   `json:"started_by"`
 				StartedAt      time.Time       `json:"started_at"`
 			} `json:"turns"`
 		}
@@ -96,18 +97,8 @@ func PutOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 				TaintOutside:   turn.TaintOutside,
 				TaintSources:   turn.TaintSources,
 				TaintSignature: turn.TaintSignature,
+				StartedBy:      turn.StartedBy,
 				StartedAt:      turn.StartedAt,
-			}
-			if rp != nil {
-				if in.DeviceID == "" {
-					in.DeviceID = rp.DeviceID
-				}
-				if in.JobID == "" {
-					in.JobID = rp.JobID
-				}
-				if in.BotID == "" {
-					in.BotID = rp.BotID
-				}
 			}
 			turns = append(turns, in)
 		}

@@ -88,48 +88,6 @@ func normalizeTaskTitle(title string) (string, error) {
 	return title, nil
 }
 
-func taskRankAfterTx(ctx context.Context, tx *sql.Tx, teamID, status, afterID, selfID string) (string, error) {
-	var low, high string
-	if afterID == "" {
-		err := tx.QueryRowContext(ctx, `SELECT COALESCE(min(rank),'') FROM space_tasks WHERE team_id=$1 AND status=$2 AND id<>$3 AND archived_at IS NULL`,
-			teamID, status, selfID).Scan(&high)
-		if err != nil {
-			return "", err
-		}
-	} else {
-		err := tx.QueryRowContext(ctx, `SELECT rank FROM space_tasks WHERE team_id=$1 AND id=$2`, teamID, afterID).Scan(&low)
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", ErrSpaceInvalid
-		}
-		if err != nil {
-			return "", err
-		}
-		err = tx.QueryRowContext(ctx, `SELECT COALESCE(min(rank),'') FROM space_tasks WHERE team_id=$1 AND status=$2 AND id<>$3 AND rank>$4 AND archived_at IS NULL`,
-			teamID, status, selfID, low).Scan(&high)
-		if err != nil {
-			return "", err
-		}
-	}
-	rank := taskRankBetween(low, high)
-	if rank == "" {
-		return "", ErrSpaceConflict
-	}
-	return rank, nil
-}
-
-func taskRankLastTx(ctx context.Context, tx *sql.Tx, teamID, status string) (string, error) {
-	var last string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(max(rank),'') FROM space_tasks WHERE team_id=$1 AND status=$2 AND archived_at IS NULL`,
-		teamID, status).Scan(&last); err != nil {
-		return "", err
-	}
-	rank := taskRankBetween(last, "")
-	if rank == "" {
-		return "", ErrSpaceConflict
-	}
-	return rank, nil
-}
-
 func (db *Database) CreateSpaceTask(ctx context.Context, userID, spaceID string, input SpaceTaskInput) (*SpaceTask, error) {
 	if input.TeamID == nil || input.Title == nil {
 		return nil, ErrSpaceInvalid

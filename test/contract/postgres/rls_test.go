@@ -67,6 +67,20 @@ func TestTablesHaveRowLevelSecurityEnabled(t *testing.T) {
 		"memory_refresh",
 		"memory_refresh_reads",
 		"memory_offers",
+		"space_permission_documents",
+		"owner_permission_documents",
+		"owner_runs",
+		"owner_run_passes",
+		"owner_run_documents",
+		"owner_run_sources",
+		"owner_run_changes",
+		"owner_bot_conversations",
+		"space_shared_workspaces",
+		"space_shared_members",
+		"space_shared_chats",
+		"space_shared_turns",
+		"server_owner",
+		"server_owner_codes",
 	}
 
 	for _, table := range tables {

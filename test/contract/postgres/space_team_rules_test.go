@@ -15,7 +15,7 @@ func TestStartedAndFinishedTasksJoinTheCurrentCycle(t *testing.T) {
 	if _, err := f.database.UpdateSpaceTeamSetup(f.ctx, f.owner.ID, f.space.ID, home.ID, SpaceTeamSetupInput{CycleWeeks: &weeks, CycleWeekday: &weekday}); err != nil {
 		t.Fatal(err)
 	}
-	cycles := must(f.database.SpaceTeamCycles(f.ctx, f.crew.ID, f.space.ID))
+	cycles := must(f.database.SpaceTeamCycles(f.ctx, f.crew.ID, f.space.ID, ""))
 	current, next := cycles[2].ID, cycles[1].ID
 	move := func(input SpaceTaskInput, status string) string {
 		t.Helper()

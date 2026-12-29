@@ -81,7 +81,7 @@ func TestEverySettingIsRequired(t *testing.T) {
 		t.Fatalf("a complete configuration = %v", err)
 	}
 	for name, value := range productionSettings() {
-		if value == "" {
+		if value == "" || name == "MISTY_OWNER_EMAIL" {
 			continue
 		}
 		t.Setenv(name, "")
@@ -90,10 +90,18 @@ func TestEverySettingIsRequired(t *testing.T) {
 		}
 		t.Setenv(name, value)
 	}
-	t.Setenv("MISTY_ENVIRONMENT", "development")
+	// Owner email and Google OAuth are both optional when omitted cleanly.
+	t.Setenv("MISTY_OWNER_EMAIL", "")
 	t.Setenv("GOOGLE_CLIENT_ID", "")
+	t.Setenv("GOOGLE_CLIENT_SECRET", "")
+	if err := ValidateSettings(); err != nil {
+		t.Fatalf("without owner email and Google sign-in = %v", err)
+	}
+	// Half-configured Google sign-in is refused even in development.
+	t.Setenv("MISTY_ENVIRONMENT", "development")
+	t.Setenv("GOOGLE_CLIENT_SECRET", "secret")
 	if err := ValidateSettings(); err == nil || !strings.Contains(err.Error(), "GOOGLE_CLIENT_ID") {
-		t.Fatalf("development without Google sign-in = %v", err)
+		t.Fatalf("development with half-configured Google sign-in = %v", err)
 	}
 }
 

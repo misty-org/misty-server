@@ -169,6 +169,7 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 			LEFT JOIN space_conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2
 			LEFT JOIN users lu ON lu.id=c.left_user_id
 			WHERE c.space_id=$1 AND (c.audience='space' OR cm.user_id=$2) AND (c.audience NOT IN ('direct','group') OR cm.hidden_at IS NULL)
+			  AND NOT misty_run_hides('channel',c.id,$2)
 			ORDER BY c.updated_at DESC,c.id`, args...)
 		if err != nil {
 			return err
@@ -199,6 +200,13 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 			readable = append(readable, item)
 		}
 		items = readable
+		ids := make([]string, 0, len(items))
+		for _, item := range items {
+			ids = append(ids, item.ID)
+		}
+		if err := noteRunPlacesTx(ctx, tx, spaceID, "channel", ids); err != nil {
+			return err
+		}
 		readers, err := channelReadersTx(ctx, tx, spaceID)
 		if err != nil {
 			return err

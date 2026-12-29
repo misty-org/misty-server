@@ -203,7 +203,7 @@ func (g *AbuseGuard) Middleware(next http.Handler) http.Handler {
 			writeAbuseRejection(w, retryAfter, "temporarily blocked")
 			return
 		}
-		if isComputerRequest(r) {
+		if isComputerRequest(r) || isAgentRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

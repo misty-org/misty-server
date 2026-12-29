@@ -157,6 +157,9 @@ func humanConversationParticipantTx(ctx context.Context, tx *sql.Tx, userID, spa
 var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "team.", "task.", "task_comment.", "task_label."}
 
 func spaceWideEvent(eventType string) bool {
+	if eventType == PermissionsEvent || eventType == SharedWorkspaceEvent {
+		return true
+	}
 	for _, family := range spaceWideEventFamilies {
 		if strings.HasPrefix(eventType, family) {
 			return true

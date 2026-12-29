@@ -24,15 +24,12 @@ const (
 
 var requiredSettings = []struct{ Name, Where string }{
 	{"MISTY_URL", inMistyConf},
-	{"MISTY_OWNER_EMAIL", inMistyConf},
 	{"MISTY_OPEN_SIGNUP", inStack},
 	{"MISTY_EMAIL", inMistyConf},
 	{"MISTY_SIGNUP_LIMITS", inStack},
 	{"MISTY_SPACE_LEVELS", inStack},
 	{"MISTY_MIN_APP_VERSION", inMistyConf},
 	{"MISTY_PORT", inAPIEnv},
-	{"GOOGLE_CLIENT_ID", inOAuthEnv},
-	{"GOOGLE_CLIENT_SECRET", inOAuthEnv},
 	{"MISTY_ENVIRONMENT", inStack},
 	{"DB_HOST", inStack},
 	{"DB_PORT", inStack},
@@ -89,9 +86,17 @@ func ValidateSettings() error {
 	if port, err := strconv.Atoi(setting("MISTY_PORT")); err != nil || port < 1 || port > 65535 {
 		return fmt.Errorf("MISTY_PORT must be a port number such as 8080: %s", inAPIEnv)
 	}
-	owner := setting("MISTY_OWNER_EMAIL")
-	if address, err := mail.ParseAddress(owner); err != nil || address.Address != owner {
-		return fmt.Errorf("MISTY_OWNER_EMAIL must be a plain email address, such as owner@example.com: %s", inMistyConf)
+	if owner := setting("MISTY_OWNER_EMAIL"); owner != "" {
+		if address, err := mail.ParseAddress(owner); err != nil || address.Address != owner {
+			return fmt.Errorf("MISTY_OWNER_EMAIL must be a plain email address, such as owner@example.com: %s", inMistyConf)
+		}
+	}
+	googleID, googleSecret := setting("GOOGLE_CLIENT_ID"), setting("GOOGLE_CLIENT_SECRET")
+	if (googleID == "") != (googleSecret == "") {
+		if googleID == "" {
+			return fmt.Errorf("GOOGLE_CLIENT_ID is required when GOOGLE_CLIENT_SECRET is set: %s", inOAuthEnv)
+		}
+		return fmt.Errorf("GOOGLE_CLIENT_SECRET is required when GOOGLE_CLIENT_ID is set: %s", inOAuthEnv)
 	}
 	if _, err := email.FromEnv(); err != nil {
 		return err

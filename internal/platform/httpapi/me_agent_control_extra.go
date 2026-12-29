@@ -2,12 +2,14 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/misty-org/misty-server/internal/agentrules"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
@@ -42,15 +44,12 @@ func firstPositiveInt64(values ...int64) int64 {
 
 func GetOwnerBot(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
+		// A Bot may see who else there is, as in the list of them, or it couldn't ask another for anything.
+		userID, _, ok := authenticatedUserOrRunPass(w, r, database)
 		if !ok {
 			return
 		}
 		botID := strings.TrimSpace(chi.URLParam(r, "botID"))
-		if rp != nil && botID != rp.BotID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-			return
-		}
 		bots, err := database.ListOwnerBots(r.Context(), userID)
 		if err != nil {
 			writeBotError(w, err, nil)
@@ -79,14 +78,31 @@ func GetBotAutomation(database *db.Database) http.HandlerFunc {
 			writeBotError(w, err, nil)
 			return
 		}
-		if rp != nil && auto.BotID != rp.BotID {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
+		if !rp.allowsBot(auto.BotID) {
+			refuseRunPass(w)
 			return
 		}
 		runs, _ := database.ListAutomationRuns(r.Context(), userID, autoID, 20)
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]any{"automation": auto, "runs": runs})
 	}
+}
+
+// allowsAutomation keeps a Bot's run to its own schedules.
+func allowsAutomation(w http.ResponseWriter, r *http.Request, database *db.Database, rp *RunPassContext, automationID string) bool {
+	if rp == nil || rp.BotID == "" {
+		return true
+	}
+	found, err := database.GetBotAutomation(r.Context(), rp.OwnerUserID, automationID)
+	if err != nil {
+		writeBotError(w, err, nil)
+		return false
+	}
+	if !rp.allowsBot(found.BotID) {
+		refuseRunPass(w)
+		return false
+	}
+	return true
 }
 
 func SetBotAutomationEnabled(database *db.Database) http.HandlerFunc {
@@ -96,16 +112,8 @@ func SetBotAutomationEnabled(database *db.Database) http.HandlerFunc {
 			return
 		}
 		autoID := chi.URLParam(r, "automationID")
-		if rp != nil {
-			existing, err := database.GetBotAutomation(r.Context(), userID, autoID)
-			if err != nil {
-				writeBotError(w, err, nil)
-				return
-			}
-			if existing.BotID != rp.BotID {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-				return
-			}
+		if !allowsAutomation(w, r, database, rp, autoID) {
+			return
 		}
 		var body struct {
 			Enabled          bool  `json:"enabled"`
@@ -133,8 +141,8 @@ func SetBotAutomationEnabled(database *db.Database) http.HandlerFunc {
 
 func RestoreBotAutomation(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
-		if !ok {
+		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
+		if !ok || !allowsAutomation(w, r, database, rp, chi.URLParam(r, "automationID")) {
 			return
 		}
 		auto, err := database.RestoreBotAutomation(r.Context(), userID, chi.URLParam(r, "automationID"))
@@ -153,16 +161,8 @@ func RunBotAutomationNow(database *db.Database, realtime *RealtimeService) http.
 			return
 		}
 		autoID := chi.URLParam(r, "automationID")
-		if rp != nil {
-			existing, err := database.GetBotAutomation(r.Context(), userID, autoID)
-			if err != nil {
-				writeBotError(w, err, nil)
-				return
-			}
-			if existing.BotID != rp.BotID {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "run_pass_forbidden"})
-				return
-			}
+		if !allowsAutomation(w, r, database, rp, autoID) {
+			return
 		}
 		run, err := database.RunBotAutomationNow(r.Context(), userID, autoID)
 		if err != nil {
@@ -200,7 +200,7 @@ func MoveQueuedMessage(database *db.Database, realtime *RealtimeService) http.Ha
 		target := strings.ToLower(strings.TrimSpace(body.TargetDeviceID))
 		op := strings.TrimSpace(body.Op)
 		if op == "" {
-			op = "bot.message"
+			op = db.OpConversationMessage
 		}
 		if !db.ValidDeviceID(target) || len(body.Args) > db.MaxQueuedMessageArgs || !json.Valid([]byte(body.Args)) {
 			writeQueueError(w, db.ErrOwnerSyncInvalid)
@@ -210,6 +210,9 @@ func MoveQueuedMessage(database *db.Database, realtime *RealtimeService) http.Ha
 			RequestID: id, Target: target, Op: op, Args: []byte(body.Args),
 		}, from.JKT, time.Now(), nil); err != nil {
 			writeJSON(w, http.StatusForbidden, map[string]string{"code": "invalid_proof"})
+			return
+		}
+		if !mayReachDevice(w, r, database, userID, from, target) {
 			return
 		}
 		found, err := database.HostControlTarget(r.Context(), userID, target)
@@ -261,14 +264,28 @@ func RequestMemoryFilePublic(database *db.Database) http.HandlerFunc {
 				writeJSON(w, http.StatusForbidden, map[string]string{"code": "bot_space_forbidden"})
 				return
 			}
+			decision, err := database.CheckRun(r.Context(), rp.Run, db.RunRequest{
+				Tool: "memory.remember", SpaceID: *file.SpaceID, Audience: agentrules.Space,
+			})
+			if err != nil {
+				writeRunDecisionError(w, err)
+				return
+			}
+			if decision.Decision == agentrules.DecidedNo || decision.Decision == agentrules.DecidedReadFirst || decision.Decision == agentrules.DecidedLimit {
+				writeRunRefusal(w, decision)
+				return
+			}
 		}
 		if body.ExpectedVersion > 0 && file.Version != body.ExpectedVersion {
 			writeJSON(w, http.StatusConflict, map[string]any{"code": "version_conflict", "current": file})
 			return
 		}
-		botID, jobID := body.BotID, body.JobID
+		botID, jobID, runID, spaceID := body.BotID, body.JobID, "", ""
+		if file.SpaceID != nil {
+			spaceID = *file.SpaceID
+		}
 		if rp != nil {
-			botID, jobID = rp.BotID, rp.JobID
+			botID, jobID, runID = rp.BotID, rp.JobID, rp.Run.ID
 		}
 		details, _ := json.Marshal(map[string]any{
 			"file_id":          file.ID,
@@ -280,6 +297,10 @@ func RequestMemoryFilePublic(database *db.Database) http.HandlerFunc {
 		q, err := database.CreateBotQuestion(r.Context(), userID, db.CreateBotQuestionInput{
 			BotID:         botID,
 			JobID:         jobID,
+			RunID:         runID,
+			Page:          agentrules.Memory,
+			Rule:          agentrules.Read,
+			SpaceID:       spaceID,
 			Action:        "memory.request_public",
 			Summary:       firstNonEmpty(body.Reason, "Make memory file public: "+file.Path),
 			DetailsJSON:   details,
@@ -338,96 +359,99 @@ func ApplyCalendarChanges(database *db.Database) http.HandlerFunc {
 			actorKind, actorBotID, jobID = "bot", rp.BotID, rp.JobID
 		}
 		results := make([]any, 0, len(body.Items))
-		for _, item := range body.Items {
-			itemID := firstNonEmpty(item.ID, item.EventID)
-			recJSON := firstRawJSON(item.RecurrenceJSON, item.Recurrence)
-			expRev := firstPositiveInt64(item.ExpectedRevision, item.Revision)
-			op := strings.ToLower(strings.TrimSpace(item.Op))
-			if op == "" {
-				if itemID != "" {
-					op = "update"
-				} else {
-					op = "create"
+		// All of them are made, or none.
+		err := database.Together(r.Context(), func(ctx context.Context) error {
+			for _, item := range body.Items {
+				itemID := firstNonEmpty(item.ID, item.EventID)
+				recJSON := firstRawJSON(item.RecurrenceJSON, item.Recurrence)
+				expRev := firstPositiveInt64(item.ExpectedRevision, item.Revision)
+				op := strings.ToLower(strings.TrimSpace(item.Op))
+				if op == "" {
+					if itemID != "" {
+						op = "update"
+					} else {
+						op = "create"
+					}
+				}
+				switch op {
+				case "create":
+					title := ""
+					if item.Title != nil {
+						title = *item.Title
+					}
+					allDay := item.AllDay != nil && *item.AllDay
+					est := 0
+					if item.EstimatedMinutes != nil {
+						est = *item.EstimatedMinutes
+					}
+					link, linkedDue, linkedTask, attachedPage, note, movedNote, unschReason := "", "", "", "", body.Note, "", ""
+					if item.Link != nil {
+						link = *item.Link
+					}
+					if item.LinkedDueID != nil {
+						linkedDue = *item.LinkedDueID
+					}
+					if item.LinkedTaskID != nil {
+						linkedTask = *item.LinkedTaskID
+					}
+					if item.AttachedPageID != nil {
+						attachedPage = *item.AttachedPageID
+					}
+					if item.Note != nil {
+						note = *item.Note
+					}
+					if item.MovedNote != nil {
+						movedNote = *item.MovedNote
+					}
+					if item.UnscheduledReason != nil {
+						unschReason = *item.UnscheduledReason
+					}
+					res, err := database.CreateCalendarEvent(ctx, userID, db.CreateCalendarEventInput{
+						ID: itemID, Kind: item.Kind, Title: title, StartAt: item.StartAt, EndAt: item.EndAt,
+						DueAt: item.DueAt, AllDay: allDay, RecurrenceJSON: recJSON,
+						Link: link, SourceSite: item.SourceSite, SourceID: item.SourceID,
+						LinkedDueID: linkedDue, LinkedTaskID: linkedTask, AttachedPageID: attachedPage,
+						EstimatedMinutes: est, Note: note, MovedNote: movedNote, UnscheduledReason: unschReason,
+						ActorKind: actorKind, ActorBotID: actorBotID, JobID: jobID,
+					})
+					if err != nil {
+						return err
+					}
+					results = append(results, res)
+				case "update":
+					res, err := database.UpdateCalendarEvent(ctx, userID, itemID, db.UpdateCalendarEventInput{
+						Title: item.Title, StartAt: item.StartAt, EndAt: item.EndAt, DueAt: item.DueAt, AllDay: item.AllDay,
+						RecurrenceJSON: recJSON, Link: item.Link, LinkedDueID: item.LinkedDueID,
+						LinkedTaskID: item.LinkedTaskID, AttachedPageID: item.AttachedPageID,
+						EstimatedMinutes: item.EstimatedMinutes, Done: item.Done, Note: item.Note,
+						MovedNote: item.MovedNote, UnscheduledReason: item.UnscheduledReason,
+						ExpectedRevision: expRev, ActorKind: actorKind, ActorBotID: actorBotID, JobID: jobID,
+					})
+					if err != nil {
+						return err
+					}
+					results = append(results, res)
+				case "trash":
+					res, err := database.TrashCalendarEvent(ctx, userID, itemID, actorKind, actorBotID, jobID, expRev)
+					if err != nil {
+						return err
+					}
+					results = append(results, res)
+				case "restore":
+					res, err := database.RestoreCalendarEvent(ctx, userID, itemID, actorKind, actorBotID, jobID)
+					if err != nil {
+						return err
+					}
+					results = append(results, res)
+				default:
+					return db.ErrOwnerSyncInvalid
 				}
 			}
-			switch op {
-			case "create":
-				title := ""
-				if item.Title != nil {
-					title = *item.Title
-				}
-				allDay := item.AllDay != nil && *item.AllDay
-				est := 0
-				if item.EstimatedMinutes != nil {
-					est = *item.EstimatedMinutes
-				}
-				link, linkedDue, linkedTask, attachedPage, note, movedNote, unschReason := "", "", "", "", body.Note, "", ""
-				if item.Link != nil {
-					link = *item.Link
-				}
-				if item.LinkedDueID != nil {
-					linkedDue = *item.LinkedDueID
-				}
-				if item.LinkedTaskID != nil {
-					linkedTask = *item.LinkedTaskID
-				}
-				if item.AttachedPageID != nil {
-					attachedPage = *item.AttachedPageID
-				}
-				if item.Note != nil {
-					note = *item.Note
-				}
-				if item.MovedNote != nil {
-					movedNote = *item.MovedNote
-				}
-				if item.UnscheduledReason != nil {
-					unschReason = *item.UnscheduledReason
-				}
-				res, err := database.CreateCalendarEvent(r.Context(), userID, db.CreateCalendarEventInput{
-					ID: itemID, Kind: item.Kind, Title: title, StartAt: item.StartAt, EndAt: item.EndAt,
-					DueAt: item.DueAt, AllDay: allDay, RecurrenceJSON: recJSON,
-					Link: link, SourceSite: item.SourceSite, SourceID: item.SourceID,
-					LinkedDueID: linkedDue, LinkedTaskID: linkedTask, AttachedPageID: attachedPage,
-					EstimatedMinutes: est, Note: note, MovedNote: movedNote, UnscheduledReason: unschReason,
-					ActorKind: actorKind, ActorBotID: actorBotID, JobID: jobID,
-				})
-				if err != nil {
-					writeBotError(w, err, nil)
-					return
-				}
-				results = append(results, res)
-			case "update":
-				res, err := database.UpdateCalendarEvent(r.Context(), userID, itemID, db.UpdateCalendarEventInput{
-					Title: item.Title, StartAt: item.StartAt, EndAt: item.EndAt, DueAt: item.DueAt, AllDay: item.AllDay,
-					RecurrenceJSON: recJSON, Link: item.Link, LinkedDueID: item.LinkedDueID,
-					LinkedTaskID: item.LinkedTaskID, AttachedPageID: item.AttachedPageID,
-					EstimatedMinutes: item.EstimatedMinutes, Done: item.Done, Note: item.Note,
-					MovedNote: item.MovedNote, UnscheduledReason: item.UnscheduledReason,
-					ExpectedRevision: expRev, ActorKind: actorKind, ActorBotID: actorBotID, JobID: jobID,
-				})
-				if err != nil {
-					writeBotError(w, err, nil)
-					return
-				}
-				results = append(results, res)
-			case "trash":
-				res, err := database.TrashCalendarEvent(r.Context(), userID, itemID, actorKind, actorBotID, jobID, expRev)
-				if err != nil {
-					writeBotError(w, err, nil)
-					return
-				}
-				results = append(results, res)
-			case "restore":
-				res, err := database.RestoreCalendarEvent(r.Context(), userID, itemID, actorKind, actorBotID, jobID)
-				if err != nil {
-					writeBotError(w, err, nil)
-					return
-				}
-				results = append(results, res)
-			default:
-				writeBotError(w, db.ErrOwnerSyncInvalid, nil)
-				return
-			}
+			return nil
+		})
+		if err != nil {
+			writeBotError(w, err, nil)
+			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"results": results})
 	}

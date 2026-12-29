@@ -90,6 +90,7 @@ type CalendarSpaceTaskDue struct {
 }
 
 type CalendarRangeResult struct {
+	ServerTime    time.Time              `json:"server_time"`
 	Settings      CalendarSettings       `json:"settings"`
 	Events        []CalendarEvent        `json:"events"`
 	Expanded      []CalendarEvent        `json:"expanded"`
@@ -148,6 +149,8 @@ type CalendarEventWriteResult struct {
 	Event           *CalendarEvent  `json:"event"`
 	Applied         bool            `json:"applied"`
 	SuggestedChange *CalendarChange `json:"suggested_change,omitempty"`
+	// ChangeID is what a Bot undoes, or what its owner accepts, by.
+	ChangeID string `json:"change_id,omitempty"`
 }
 
 const calendarEventColumns = `id, owner_user_id, kind, title, start_at, end_at, due_at, all_day,
@@ -306,6 +309,7 @@ func (db *Database) ListCalendarRange(ctx context.Context, userID string, from, 
 		if err != nil {
 			return err
 		}
+		out.ServerTime = time.Now().UTC()
 		out.Settings = settings
 		loc := calendarLocation(settings.Timezone)
 		rows, err := tx.QueryContext(ctx, `SELECT `+calendarEventColumns+`
@@ -337,7 +341,7 @@ func (db *Database) ListCalendarRange(ctx context.Context, userID string, from, 
 			SELECT t.id, t.space_id, t.team_id, t.title, t.status, t.priority, to_char(t.due_on, 'YYYY-MM-DD')
 			FROM space_tasks t
 			JOIN space_members sm ON sm.space_id = t.space_id AND sm.user_id = $1
-			WHERE t.assignee_user_id = $1 AND t.archived_at IS NULL
+			WHERE t.assignee_user_id = $1 AND t.archived_at IS NULL AND NOT misty_run_hides('team', t.team_id, $1)
 			  AND t.status NOT IN ('done', 'canceled')
 			  AND t.due_on IS NOT NULL AND t.due_on >= $2::date AND t.due_on <= $3::date
 			ORDER BY t.due_on ASC, t.id ASC
@@ -355,6 +359,9 @@ func (db *Database) ListCalendarRange(ctx context.Context, userID string, from, 
 			out.AssignedTasks = append(out.AssignedTasks, td)
 		}
 		if err := cmp.Or(taskRows.Err(), taskRows.Close()); err != nil {
+			return err
+		}
+		if out.AssignedTasks, err = runAssignedTasksTx(ctx, tx, out.AssignedTasks); err != nil {
 			return err
 		}
 		sugRows, err := tx.QueryContext(ctx, `SELECT `+calendarChangeColumns+`

@@ -143,6 +143,10 @@ func (db *Database) CompleteAccountDeletion(
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id=$1`, userID); err != nil {
 			return err
 		}
+		// Someone else can become the server's owner then.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM server_owner WHERE user_id=$1`, userID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM device_sign_in_requests WHERE approved_user_id=$1`, userID); err != nil {
 			return err
 		}

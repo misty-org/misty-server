@@ -59,8 +59,14 @@ func (db *Database) SpaceProjectUpdates(ctx context.Context, userID, spaceID str
 			return err
 		}
 		var err error
-		items, err = projectUpdatesTx(ctx, tx, userID, `u.space_id=$1 AND misty_sees_project(u.project_id,$2)`, spaceID, userID)
-		return err
+		if items, err = projectUpdatesTx(ctx, tx, userID, `u.space_id=$1 AND misty_sees_project(u.project_id,$2)`, spaceID, userID); err != nil {
+			return err
+		}
+		projectIDs := make([]string, 0, len(items))
+		for _, item := range items {
+			projectIDs = append(projectIDs, item.ProjectID)
+		}
+		return noteRunProjectsTx(ctx, tx, spaceID, projectIDs)
 	})
 	return items, err
 }

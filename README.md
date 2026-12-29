@@ -18,14 +18,15 @@ server holds no model keys.
 
 ## Run your own
 
-You need a Linux or macOS machine with Docker (Compose 2.26 or later), a domain on Cloudflare and a Google
-Cloud account. Every setting is required, and the stack reads them itself: a `settings` service mounts `~/.misty`
-read-only, checks everything and tells each service only what it needs. What Misty decides goes in the `[server]`
-section of `~/.misty/misty.conf` (`MISTY_URL`, `MISTY_OWNER_EMAIL`, `MISTY_EMAIL` and `MISTY_MIN_APP_VERSION`).
-Everything about a provider goes in its file in the root's `.env/server`: `oauth.env` (the Google client's ID and
-secret), `cloudflare.env`, `database.env` (`DB_NAME`, `DB_USER`, `DB_MIGRATION_USER`), `mailjet.env` while
-`MISTY_EMAIL` is on. Anyone who can reach the server's address can sign up. A setup container generates the server's
-secret and provisions the tunnel, DNS and R2 buckets on first start.
+You need a Linux or macOS machine with Docker (Compose 2.26 or later) and a domain on Cloudflare. The stack reads
+its settings itself: a `settings` service mounts `~/.misty` read-only, checks everything and tells each service only
+what it needs. What Misty decides goes in the `[server]` section of `~/.misty/misty.conf`: `MISTY_URL`, `MISTY_EMAIL`,
+`MISTY_MIN_APP_VERSION`, and `MISTY_OWNER_EMAIL`, which you can leave out to claim the server with a one-time code.
+Everything about a provider goes in its file in the root's `.env/server`: `cloudflare.env`, `database.env` (`DB_NAME`,
+`DB_USER`, `DB_MIGRATION_USER`) and `mailjet.env` while `MISTY_EMAIL` is on. Two files are optional: `oauth.env` (the
+Google client's ID and secret) for signing in with Google, and `apns.env` for notifications on phones. Anyone who can
+reach the server's address can sign up. A setup container generates the server's secret on the first start, and
+provisions the tunnel, DNS and R2 buckets on every start.
 
 ```sh
 git clone https://github.com/misty-org/misty-server.git && cd misty-server

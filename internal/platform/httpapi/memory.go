@@ -13,7 +13,7 @@ const maxMemoryChangesBytes = 1 << 20
 
 // spaces narrows memory to the Spaces a Bot's run may read. A person reads all of theirs.
 func (c memoryCaller) spaces() []string {
-	if !c.IsBot {
+	if !c.IsBot || c.AllowedSpaceIDs == nil {
 		return nil
 	}
 	return append([]string{}, c.AllowedSpaceIDs...)
@@ -38,22 +38,6 @@ func MemoryGraph(database *db.Database) http.HandlerFunc {
 			graph, err := database.MemoryGraph(r.Context(), userID, chi.URLParam(r, "spaceID"))
 			answerMemory(w, graph, err)
 		}
-	}
-}
-
-func PermissionDocuments(database *db.Database) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		caller, ok := authenticateMemoryCaller(w, r, database)
-		if !ok {
-			return
-		}
-		spaceID := chi.URLParam(r, "spaceID")
-		if !caller.allowsSpace(spaceID) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "bot_space_forbidden"})
-			return
-		}
-		documents, err := database.PermissionDocuments(r.Context(), caller.UserID, spaceID)
-		answerMemory(w, map[string]any{"documents": documents}, err)
 	}
 }
 
@@ -107,8 +91,8 @@ func RememberFact(database *db.Database) http.HandlerFunc {
 		}
 		if caller.JobID != "" {
 			fact.Sources = []db.MemorySource{{Kind: "job", PlaceID: caller.JobID, HappenedAt: time.Now().UTC()}}
-		} else if in.SessionID != "" {
-			fact.Sources = []db.MemorySource{{Kind: "chat", PlaceID: in.SessionID, HappenedAt: time.Now().UTC()}}
+		} else if session := firstNonEmpty(caller.SessionID, in.SessionID); session != "" {
+			fact.Sources = []db.MemorySource{{Kind: "chat", PlaceID: session, HappenedAt: time.Now().UTC()}}
 		}
 		kept, err := database.RememberFact(r.Context(), caller.UserID, fact)
 		answerMemory(w, kept, err)
@@ -187,6 +171,8 @@ type memoryAsk struct {
 	Limit     int    `json:"limit"`
 	// SpaceIDs narrows a computer's own question to the Spaces of the Bot it starts.
 	SpaceIDs *[]string `json:"space_ids"`
+	// SharedOnly leaves out of a brief what only its owner knows.
+	SharedOnly bool `json:"shared_only"`
 }
 
 func (c memoryCaller) memorySpaces(in memoryAsk) []string {
@@ -198,7 +184,7 @@ func (c memoryCaller) memorySpaces(in memoryAsk) []string {
 
 func (c memoryCaller) memorySession(in memoryAsk) string {
 	if c.IsBot {
-		return c.JobID
+		return firstNonEmpty(c.JobID, c.SessionID)
 	}
 	return in.SessionID
 }
@@ -232,7 +218,7 @@ func MemoryBrief(database *db.Database) http.HandlerFunc {
 		if decodeJSON(w, r, &in) != nil {
 			return
 		}
-		brief, err := database.MemoryBrief(r.Context(), caller.UserID, caller.memorySpaces(in), caller.memorySession(in), in.Asked)
+		brief, err := database.MemoryBrief(r.Context(), caller.UserID, caller.memorySpaces(in), caller.memorySession(in), in.Asked, in.SharedOnly)
 		answerMemory(w, brief, err)
 	}
 }
@@ -260,7 +246,7 @@ func UpdateMemoryRefresh(database *db.Database, realtime *RealtimeService) http.
 		refresh, err := database.UpdateMemoryRefresh(r.Context(), userID, patch)
 		if err == nil && refresh.DeviceID != "" {
 			if found, err := database.HostControlTarget(r.Context(), userID, refresh.DeviceID); err == nil && found.Known {
-				realtime.wakeHost(found)
+				realtime.nudgeHost(found, "host.memory")
 			}
 		}
 		answerMemory(w, refresh, err)

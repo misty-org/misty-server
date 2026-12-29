@@ -26,6 +26,9 @@ func sessionDevice(w http.ResponseWriter, r *http.Request, database *db.Database
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "internal_error"})
 		return "", false
 	}
+	if rp, isRun := RunPassFromContext(r.Context()); isRun {
+		return rp.DeviceID, true
+	}
 	device, err := database.SessionDevice(r.Context(), userID, currentSessionHash(r))
 	if err != nil {
 		log.Printf("Reading the device of a session for user %s failed: %v", userID, err)

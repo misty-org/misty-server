@@ -72,6 +72,15 @@ func NormalizeRateLimitPath(path string) string {
 	if parts[0] == "me" && len(parts) == 4 && parts[1] == "computers" && parts[3] == "requests" {
 		return "/me/computers/{id}/requests"
 	}
+	if parts[0] == "me" {
+		// One limiter for each kind of request, not for each thing it is about.
+		for index := 2; index < len(parts); index++ {
+			if looksLikeRatePathIdentifier(parts[index]) {
+				parts[index] = "{id}"
+			}
+		}
+		return "/" + strings.Join(parts, "/")
+	}
 	if parts[0] == "people" && len(parts) >= 2 {
 		parts[1] = "{userID}"
 		return "/" + strings.Join(parts, "/")

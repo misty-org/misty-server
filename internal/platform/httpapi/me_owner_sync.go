@@ -19,6 +19,7 @@ func writeOwnerSyncError(w http.ResponseWriter, err error, current any) {
 		writeJSON(w, http.StatusInsufficientStorage, map[string]string{"code": "conversations_full"})
 	case errors.Is(err, db.ErrOwnerSyncConflict):
 		writeJSON(w, http.StatusConflict, map[string]any{
+			"code":    "conflict",
 			"error":   "conflict",
 			"current": current,
 		})
@@ -50,16 +51,17 @@ func PutOwnerAgentSession(database *db.Database) http.HandlerFunc {
 			return
 		}
 		var body struct {
-			ID               string  `json:"id"`
-			WorkspaceID      string  `json:"workspace_id"`
-			ThreadID         *string `json:"thread_id"`
-			DeviceID         string  `json:"device_id"`
-			EngineID         string  `json:"engine_id"`
-			Title            string  `json:"title"`
-			Status           string  `json:"status"`
-			ActiveRunID      *string `json:"active_run_id"`
-			Archived         *bool   `json:"archived"`
-			ExpectedRevision int64   `json:"expected_revision"`
+			ID               string        `json:"id"`
+			WorkspaceID      string        `json:"workspace_id"`
+			ThreadID         *string       `json:"thread_id"`
+			DeviceID         string        `json:"device_id"`
+			EngineID         string        `json:"engine_id"`
+			Title            string        `json:"title"`
+			Status           string        `json:"status"`
+			ActiveRunID      *string       `json:"active_run_id"`
+			Archived         *bool         `json:"archived"`
+			StartedBy        *db.StartedBy `json:"started_by"`
+			ExpectedRevision int64         `json:"expected_revision"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
@@ -73,6 +75,7 @@ func PutOwnerAgentSession(database *db.Database) http.HandlerFunc {
 			Title:            body.Title,
 			Status:           body.Status,
 			ActiveRunID:      body.ActiveRunID,
+			StartedBy:        body.StartedBy,
 			Archived:         body.Archived,
 			ExpectedRevision: body.ExpectedRevision,
 		})

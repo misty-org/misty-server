@@ -26,6 +26,16 @@ func writeQueueError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "already_started"})
 	case errors.Is(err, db.ErrBotBusy):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "bot_busy"})
+	case errors.Is(err, db.ErrWrongComputer):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "wrong_computer"})
+	case errors.Is(err, db.ErrComputerOffline):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "computer_offline"})
+	case errors.Is(err, db.ErrExchangeNotOpen):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "exchange_not_open"})
+	case errors.Is(err, db.ErrRunStopped):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "run_stopped"})
+	case errors.Is(err, db.ErrNotForBots):
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "not_for_bots"})
 	case errors.Is(err, db.ErrDeviceNotConfirmed):
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "device_not_confirmed"})
 	default:
@@ -128,6 +138,22 @@ func secondFactorOn(ctx context.Context, database *db.Database, userID string) (
 	return found && factor.Confirmed, err
 }
 
+// mayReachDevice holds for a message to the computer it is sent from. Reaching another one takes a second factor.
+func mayReachDevice(w http.ResponseWriter, r *http.Request, database *db.Database, userID string, from db.SessionBinding, target string) bool {
+	if from.DeviceID == target {
+		return true
+	}
+	on, err := secondFactorOn(r.Context(), database, userID)
+	if err != nil {
+		writeQueueError(w, err)
+		return false
+	}
+	if !on {
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "two_factor_required"})
+	}
+	return on
+}
+
 func SendQueuedMessage(database *db.Database, realtime *RealtimeService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, from, ok := queueRequester(w, r, database)
@@ -159,21 +185,25 @@ func SendQueuedMessage(database *db.Database, realtime *RealtimeService) http.Ha
 			writeQueueError(w, db.ErrOwnerSyncInvalid)
 			return
 		}
-		if _, err := security.VerifyHostProof(body.Proof, security.HostRequest{RequestID: body.ID, Target: target, Op: body.Op,
-			Args: []byte(body.Args)}, from.JKT, time.Now(), nil); err != nil {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "invalid_proof"})
-			return
+		proofReq := security.HostRequest{RequestID: body.ID, Target: target, Op: body.Op, Args: []byte(body.Args)}
+		fromJKT := from.JKT
+		if _, err := security.VerifyHostProof(body.Proof, proofReq, fromJKT, time.Now(), nil); err != nil {
+			verified := false
+			if from.Client == db.SessionClientHost && (body.Op == db.OpBotDelegate || body.Op == db.OpBotAnswer) {
+				if bgJKT, bgErr := database.ConfirmedDeviceBackgroundJKT(r.Context(), userID, from.DeviceID); bgErr == nil && bgJKT != "" {
+					if _, bgVerifyErr := security.VerifyHostProof(body.Proof, proofReq, bgJKT, time.Now(), nil); bgVerifyErr == nil {
+						fromJKT = bgJKT
+						verified = true
+					}
+				}
+			}
+			if !verified {
+				writeJSON(w, http.StatusForbidden, map[string]string{"code": "invalid_proof"})
+				return
+			}
 		}
-		if from.DeviceID != target {
-			on, err := secondFactorOn(r.Context(), database, userID)
-			if err != nil {
-				writeQueueError(w, err)
-				return
-			}
-			if !on {
-				writeJSON(w, http.StatusForbidden, map[string]string{"code": "two_factor_required"})
-				return
-			}
+		if !mayReachDevice(w, r, database, userID, from, target) {
+			return
 		}
 		found, err := database.HostControlTarget(r.Context(), userID, target)
 		switch {
@@ -191,28 +221,38 @@ func SendQueuedMessage(database *db.Database, realtime *RealtimeService) http.Ha
 		if botID == "" {
 			botID = db.QueuedMessageBotID([]byte(body.Args))
 		}
+		online := realtime.liveHostConnection(found.Connections) != ""
 		if err := database.QueueMessage(r.Context(), userID, db.QueuedMessage{
 			ID: body.ID, SessionID: session, BotID: botID, TargetDeviceID: target,
-			FromDeviceID: from.DeviceID, FromJKT: from.JKT,
+			FromDeviceID: from.DeviceID, FromJKT: fromJKT,
 			Op: body.Op, Args: body.Args, Proof: strings.TrimSpace(body.Proof),
 			OriginKind: body.OriginKind, OriginBotID: body.OriginBotID,
 			CardVersion: body.CardVersion, InterruptNow: body.InterruptNow,
+			ComputerOnline: online,
 		}, body.Attachments); err != nil {
 			writeQueueError(w, err)
 			return
 		}
 		realtime.wakeHost(found)
-		w.WriteHeader(http.StatusAccepted)
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"id":               body.ID,
+			"state":            "waiting",
+			"target_device_id": target,
+			"computer_online":  online,
+		})
 	}
 }
 
-func (s *RealtimeService) wakeHost(target db.HostTarget) {
+func (s *RealtimeService) wakeHost(target db.HostTarget) { s.nudgeHost(target, "host.queue") }
+
+// nudgeHost tells a computer that something of one kind waits for it: a message, or a look at what is new for memory.
+func (s *RealtimeService) nudgeHost(target db.HostTarget, kind string) {
 	connection := s.liveHostConnection(target.Connections)
 	if connection == "" {
 		return
 	}
-	if err := s.routeHost(hostRoute{Kind: hostRouteQueue, To: connection, Frame: json.RawMessage(`{"type":"host.queue"}`)}); err != nil {
-		log.Printf("telling a computer about a waiting message: %v", err)
+	if err := s.routeHost(hostRoute{Kind: hostRouteQueue, To: connection, Frame: json.RawMessage(`{"type":"` + kind + `"}`)}); err != nil {
+		log.Printf("telling a computer about %s: %v", kind, err)
 	}
 }
 

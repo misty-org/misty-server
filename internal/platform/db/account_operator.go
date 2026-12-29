@@ -83,22 +83,24 @@ func (db *Database) CreateOperatorAccount(ctx context.Context, email string, lim
 
 const operatorAccountColumns = `u.id,u.email,u.username,u.created_at,
 	u.provider,
+	(so.user_id IS NOT NULL),
 	c.suspended_at,c.delete_at,c.period_anchor,c.storage_bytes,c.devices,c.shared_spaces,c.space_members,c.spaces,c.upload_bytes,c.tasks_per_space,
 	c.call_seconds,c.call_video_height
-	FROM users u LEFT JOIN account_controls c ON c.user_id=u.id`
+	FROM users u LEFT JOIN server_owner so ON so.user_id=u.id LEFT JOIN account_controls c ON c.user_id=u.id`
 
 func scanOperatorAccount(row interface{ Scan(...any) error }) (OperatorAccount, error) {
 	var a OperatorAccount
 	var provider string
+	var dbOwner bool
 	var suspended, deleteAt, anchor sql.NullTime
 	var storage, devices, sharedSpaces, spaceMembers, spaces, uploads, tasks sql.NullInt64
 	var callSeconds, callVideoHeight sql.NullInt64
-	if err := row.Scan(&a.ID, &a.Email, &a.Username, &a.CreatedAt, &provider, &suspended, &deleteAt, &anchor,
+	if err := row.Scan(&a.ID, &a.Email, &a.Username, &a.CreatedAt, &provider, &dbOwner, &suspended, &deleteAt, &anchor,
 		&storage, &devices, &sharedSpaces, &spaceMembers, &spaces, &uploads, &tasks,
 		&callSeconds, &callVideoHeight); err != nil {
 		return a, err
 	}
-	a.Owner = IsServerOwnerAccount(a.Email, provider)
+	a.Owner = dbOwner || IsServerOwnerAccount(a.Email, provider)
 	if deleteAt.Valid {
 		a.DeleteAt = &deleteAt.Time
 	}

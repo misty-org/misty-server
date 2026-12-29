@@ -44,8 +44,25 @@ func TestSettingsReadsMistyConfAndTheEnvFolder(t *testing.T) {
 
 func TestSettingsNamesWhatIsMissingAndWhereItGoes(t *testing.T) {
 	_, err := gather(settingsHome(t, map[string]string{"cloudflare.env": "CLOUDFLARE_API_TOKEN=x\n"}))
-	if err == nil || !strings.Contains(err.Error(), "GOOGLE_CLIENT_ID in oauth.env") || !strings.Contains(err.Error(), "DB_NAME in database.env") {
+	if err == nil || !strings.Contains(err.Error(), "DB_NAME in database.env") {
 		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(err.Error(), "GOOGLE_CLIENT_ID") {
+		t.Fatalf("Google OAuth should be optional when both keys are omitted: %v", err)
+	}
+	_, err = gather(settingsHome(t, map[string]string{
+		"cloudflare.env": "CLOUDFLARE_API_TOKEN=x\n",
+		"database.env":   serverFiles["database.env"],
+		"oauth.env":      "GOOGLE_CLIENT_ID=id\n",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "GOOGLE_CLIENT_SECRET") {
+		t.Fatalf("half-configured Google OAuth = %v", err)
+	}
+	if _, err := gather(settingsHome(t, map[string]string{
+		"cloudflare.env": "CLOUDFLARE_API_TOKEN=x\n",
+		"database.env":   serverFiles["database.env"],
+	})); err != nil {
+		t.Fatalf("without oauth.env = %v", err)
 	}
 	if _, err := gather(t.TempDir()); err == nil || !strings.Contains(err.Error(), "misty.conf is not in") {
 		t.Fatalf("err = %v", err)

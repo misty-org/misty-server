@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/platform/db"
@@ -19,6 +20,12 @@ func (s *SpacesService) Spaces() http.HandlerFunc {
 			spaces, err := s.database.ListSpaces(r.Context(), userID)
 			if err != nil {
 				writeSpaceError(w, fmt.Errorf("list spaces: %w", err))
+				return
+			}
+			// A run only hears of the Spaces it works in, and nothing about invitations or storage.
+			if rp, isRun := RunPassFromContext(r.Context()); isRun {
+				spaces = slices.DeleteFunc(spaces, func(space db.Space) bool { return !RunPassAllowsSpace(rp, space.ID) })
+				writeJSON(w, http.StatusOK, map[string]any{"spaces": spaces})
 				return
 			}
 			invites, err := s.database.IncomingSpaceInvites(r.Context(), userID)

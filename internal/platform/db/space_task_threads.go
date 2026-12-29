@@ -49,9 +49,21 @@ func (db *Database) UpdateSpaceTaskComment(ctx context.Context, userID, spaceID,
 			return nil, err
 		}
 	}
+	actor := BotActorFromContext(ctx)
+	isAgentRun := actor.BotID != "" || actor.RunID != ""
+	if isAgentRun && input.Resolved != nil {
+		return nil, ErrSpaceForbidden
+	}
 	return db.changeTaskComment(ctx, userID, spaceID, commentID, func(tx *sql.Tx, comment *SpaceTaskComment) error {
 		if body != "" {
-			if !canEditTaskComment(comment, userID) {
+			chatRuns, err := chatRunsTx(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if !canEditTaskCommentForActor(comment, userID, actor, chatRuns...) {
+				if isAgentRun {
+					return ErrSpaceForbidden
+				}
 				return ErrSpaceNotFound
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE space_task_comments SET body=$2,edited_at=now() WHERE id=$1`, commentID, body); err != nil {
@@ -118,7 +130,11 @@ func (db *Database) changeTaskComment(ctx context.Context, userID, spaceID, comm
 		if err := read(``); err != nil {
 			return err
 		}
-		out.CanEdit = canEditTaskComment(out, userID)
+		chatRuns, err := chatRunsTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		out.CanEdit = canEditTaskCommentForActor(out, userID, BotActorFromContext(ctx), chatRuns...)
 		return commentEventTx(ctx, tx, spaceID, userID, "task_comment.updated", out)
 	})
 	if err != nil {

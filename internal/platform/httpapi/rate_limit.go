@@ -27,6 +27,7 @@ type APIRateLimiter struct {
 	defaultWrite  RateLimitPolicy
 	RoutePolicies map[string]RateLimitPolicy
 	Limiters      map[string]*SlidingWindowLimiter
+	agents        agentLimiter
 	abuse         *AbuseGuard
 }
 
@@ -61,6 +62,10 @@ func NewAPIRateLimiter() *APIRateLimiter {
 		RoutePolicies: map[string]RateLimitPolicy{
 			"POST /register":                            {Limit: 10, Window: time.Minute},
 			"POST /login":                               {Limit: 20, Window: time.Minute},
+			"GET /server/capabilities":                  {Limit: 60, Window: time.Minute},
+			"GET /server/status":                        {Limit: 30, Window: time.Minute},
+			"POST /auth/owner-code":                     {Limit: 10, Window: 15 * time.Minute},
+			"POST /me/owner-code":                       {Limit: 10, Window: 15 * time.Minute},
 			"POST /auth/second-factor":                  {Limit: 10, Window: time.Minute},
 			"POST /me/second-factor/confirm":            {Limit: 10, Window: time.Minute},
 			"POST /auth/confirm-email":                  {Limit: 20, Window: time.Minute},
@@ -95,6 +100,7 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			computerRequestRoute:                        {Limit: computerRequestLimit, Window: time.Minute},
 		},
 		Limiters: make(map[string]*SlidingWindowLimiter),
+		agents:   newAgentLimiter(),
 	}
 	addSignInRoutePolicies(limiter.RoutePolicies)
 	return limiter
@@ -151,6 +157,10 @@ func (l *APIRateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions || operatorRequest(r) {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if isAgentRequest(r) {
+			l.serveAgent(w, r, next)
 			return
 		}
 

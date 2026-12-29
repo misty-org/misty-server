@@ -129,7 +129,7 @@ func (s *SpacesService) DeleteSpaceTaskResource() http.HandlerFunc {
 
 func (s *SpacesService) SpaceTeamCycles() http.HandlerFunc {
 	return s.taskSpaceAction(http.StatusOK, func(r *http.Request, userID, spaceID string) (any, error) {
-		cycles, err := s.database.SpaceTeamCycles(r.Context(), userID, spaceID)
+		cycles, err := s.database.SpaceTeamCycles(r.Context(), userID, spaceID, r.URL.Query().Get("team"))
 		return map[string]any{"cycles": cycles}, err
 	})
 }

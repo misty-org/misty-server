@@ -26,6 +26,7 @@ const (
 	DomainAutomationScript = "misty.bot.automation.script.v1"
 	DomainTurnTaint        = "misty.bot.taint.v1"
 	DomainApprovalAnswer   = "misty.bot.approval.v1"
+	DomainPermissions      = "misty.permissions.v1"
 )
 
 type SignedRecord struct {

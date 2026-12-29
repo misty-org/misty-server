@@ -1,7 +1,6 @@
 package db
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,25 +12,24 @@ import (
 )
 
 const (
-	AccountTopicBotExchange = "bot_exchange"
-	defaultExchangeTTL      = 15 * time.Minute
+	AccountTopicBotExchange    = "bot_exchange"
+	defaultExchangeTTL         = 15 * time.Minute
+	defaultDelegateExchangeTTL = 24 * time.Hour
+	maxExchangeTTL             = 24 * time.Hour
 )
 
 var (
 	ErrBotToBotDisabled   = errors.New("bot-to-bot exchanges are disabled for this account")
-	ErrBotDelegationDepth = errors.New("bot delegation depth limit of 1 exceeded")
+	ErrBotDelegationDepth = errors.New("bots hand work on two levels deep at most")
 	ErrSameBotExchange    = errors.New("a bot cannot exchange with itself")
+	ErrExchangeNotOpen    = errors.New("the exchange was stopped, refused, answered or ran out")
 )
 
-var validExchangeStates = map[string]bool{
-	"pending_approval": true, "queued": true, "running": true, "completed": true,
-	"refused": true, "expired": true, "canceled": true,
-}
-
 type OwnerBotExchange struct {
-	ID             string          `json:"id"`
-	OwnerUserID    string          `json:"owner_user_id"`
-	Kind           string          `json:"kind"`
+	ID          string `json:"id"`
+	OwnerUserID string `json:"owner_user_id"`
+	Kind        string `json:"kind"`
+	// FromBotID is empty when one of the owner's chats asked. FromJobID says which run it was.
 	FromBotID      string          `json:"from_bot_id"`
 	ToBotID        string          `json:"to_bot_id"`
 	FromJobID      string          `json:"from_job_id,omitempty"`
@@ -78,9 +76,11 @@ type UpdateBotExchangeInput struct {
 	TaintPrivate   *bool
 	TaintOutside   *bool
 	TaintSources   json.RawMessage
+	// ByRun holds when a run asks for the change. What waits for its owner's yes, it can only call off.
+	ByRun bool
 }
 
-const ownerBotExchangeColumns = `id, owner_user_id, kind, from_bot_id, to_bot_id, from_job_id, to_job_id,
+const ownerBotExchangeColumns = `id, owner_user_id, kind, COALESCE(from_bot_id, ''), to_bot_id, from_job_id, to_job_id,
 	device_id, prompt, response, state, effective_mode, taint_private, taint_outside, taint_sources,
 	working_seconds, cost_cents, question_id, expires_at, created_at, finished_at`
 
@@ -116,12 +116,26 @@ func EffectiveBotExchangeMode(fromMode, toMode string) string {
 	return "ask"
 }
 
-// ValidateDelegationDepth enforces depth-1 delegation: a delegated job cannot delegate again.
-func ValidateDelegationDepth(kind, fromJobParentJobID string) error {
-	if kind == "delegate" && strings.TrimSpace(fromJobParentJobID) != "" {
+// ValidateDelegationDepth keeps Bots to the same two levels as every run. depth is how far down the asking job is.
+func ValidateDelegationDepth(kind string, depth int) error {
+	if kind == "delegate" && depth >= maxRunDepth {
 		return ErrBotDelegationDepth
 	}
 	return nil
+}
+
+// requireAskingChatTx holds while a chat's run, or that of an agent it started, may ask a Bot.
+func requireAskingChatTx(ctx context.Context, tx *sql.Tx, userID, runID, kind string) error {
+	run, err := ownerRunTx(ctx, tx, userID, runID)
+	switch {
+	case err != nil:
+		return err
+	case run.Kind != "agent":
+		return ErrOwnerSyncForbidden
+	case run.Stopped:
+		return ErrRunStopped
+	}
+	return ValidateDelegationDepth(kind, run.Depth)
 }
 
 func (db *Database) CreateBotExchange(ctx context.Context, userID string, in CreateBotExchangeInput) (*OwnerBotExchange, error) {
@@ -129,7 +143,8 @@ func (db *Database) CreateBotExchange(ctx context.Context, userID string, in Cre
 	fromBot := strings.TrimSpace(in.FromBotID)
 	toBot := strings.TrimSpace(in.ToBotID)
 	prompt := strings.TrimSpace(in.Prompt)
-	if (kind != "ask" && kind != "delegate") || fromBot == "" || toBot == "" || prompt == "" {
+	fromJobID := strings.TrimSpace(in.FromJobID)
+	if (kind != "ask" && kind != "delegate") || (fromBot == "" && fromJobID == "") || toBot == "" || prompt == "" {
 		return nil, ErrOwnerSyncInvalid
 	}
 	if fromBot == toBot {
@@ -148,14 +163,23 @@ func (db *Database) CreateBotExchange(ctx context.Context, userID string, in Cre
 	}
 	ttl := in.TTL
 	if ttl <= 0 {
-		ttl = defaultExchangeTTL
+		if kind == "delegate" {
+			ttl = defaultDelegateExchangeTTL
+		} else {
+			ttl = defaultExchangeTTL
+		}
 	}
+	ttl = min(ttl, maxExchangeTTL)
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		id = "bxch_" + uuid.NewString()
 	}
 	var out *OwnerBotExchange
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		// The same lock as a stop, so a run that is being stopped asks for nothing more.
+		if err := lockTx(ctx, tx, "runs:"+userID); err != nil {
+			return err
+		}
 		var enabled bool
 		err := tx.QueryRowContext(ctx, `SELECT bot_to_bot_enabled FROM account_bot_controls WHERE user_id = $1`, userID).Scan(&enabled)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -165,12 +189,17 @@ func (db *Database) CreateBotExchange(ctx context.Context, userID string, in Cre
 			return ErrBotToBotDisabled
 		}
 		var fromMode, toMode string
-		if err := tx.QueryRowContext(ctx, `SELECT permission_mode FROM owner_bots
-			WHERE id = $1 AND owner_user_id = $2 AND archived_at IS NULL AND disabled_at IS NULL`,
-			fromBot, userID).Scan(&fromMode); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrOwnerSyncNotFound
-			}
+		if fromBot == "" {
+			err = requireAskingChatTx(ctx, tx, userID, fromJobID, kind)
+		} else {
+			err = tx.QueryRowContext(ctx, `SELECT permission_mode FROM owner_bots
+				WHERE id = $1 AND owner_user_id = $2 AND archived_at IS NULL AND disabled_at IS NULL`,
+				fromBot, userID).Scan(&fromMode)
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrOwnerSyncNotFound
+		}
+		if err != nil {
 			return err
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT permission_mode FROM owner_bots
@@ -181,11 +210,17 @@ func (db *Database) CreateBotExchange(ctx context.Context, userID string, in Cre
 			}
 			return err
 		}
-		fromJobID := strings.TrimSpace(in.FromJobID)
-		if fromJobID != "" {
-			var parentJobID, jobBotID string
-			err := tx.QueryRowContext(ctx, `SELECT parent_job_id, bot_id FROM owner_bot_jobs
-				WHERE id = $1 AND owner_user_id = $2`, fromJobID, userID).Scan(&parentJobID, &jobBotID)
+		if fromBot != "" && fromJobID != "" {
+			var jobBotID string
+			var depth int
+			var stopped bool
+			err := tx.QueryRowContext(ctx, `WITH RECURSIVE up(id, parent, depth) AS (
+					SELECT id, parent_job_id, 0 FROM owner_bot_jobs WHERE id = $1 AND owner_user_id = $2
+					UNION ALL SELECT j.id, j.parent_job_id, up.depth + 1 FROM owner_bot_jobs j
+						JOIN up ON j.id = up.parent WHERE j.owner_user_id = $2 AND up.depth < 5)
+				SELECT j.bot_id, GREATEST((SELECT max(depth) FROM up), COALESCE((SELECT r.depth FROM owner_runs r WHERE r.id = j.id), 0)),
+					j.state = 'stopped' OR EXISTS (SELECT 1 FROM owner_runs r WHERE r.id = j.id AND r.stopped_at IS NOT NULL)
+				FROM owner_bot_jobs j WHERE j.id = $1 AND j.owner_user_id = $2`, fromJobID, userID).Scan(&jobBotID, &depth, &stopped)
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrOwnerSyncNotFound
 			}
@@ -195,7 +230,10 @@ func (db *Database) CreateBotExchange(ctx context.Context, userID string, in Cre
 			if jobBotID != fromBot {
 				return ErrOwnerSyncForbidden
 			}
-			if err := ValidateDelegationDepth(kind, parentJobID); err != nil {
+			if stopped {
+				return ErrRunStopped
+			}
+			if err := ValidateDelegationDepth(kind, depth); err != nil {
 				return err
 			}
 		}
@@ -205,11 +243,14 @@ func (db *Database) CreateBotExchange(ctx context.Context, userID string, in Cre
 				id, owner_user_id, kind, from_bot_id, to_bot_id, from_job_id, device_id,
 				prompt, state, effective_mode, taint_private, taint_outside, taint_sources,
 				question_id, expires_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15)
+			) VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15)
 			RETURNING `+ownerBotExchangeColumns,
 			id, userID, kind, fromBot, toBot, fromJobID, strings.TrimSpace(in.DeviceID),
 			prompt, state, effectiveMode, in.TaintPrivate, in.TaintOutside, string(taint),
 			strings.TrimSpace(in.QuestionID), time.Now().UTC().Add(ttl)))
+		if isUniqueViolation(err) {
+			return ErrOwnerSyncConflict
+		}
 		if err != nil {
 			return err
 		}
@@ -226,23 +267,24 @@ func (db *Database) ListBotExchanges(ctx context.Context, userID, botID string, 
 		limit = 50
 	}
 	out := []OwnerBotExchange{}
+	spaces, family := runWorkArgs(ctx)
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT `+ownerBotExchangeColumns+`
-			FROM owner_bot_exchanges
-			WHERE owner_user_id = $1 AND ($2 = '' OR from_bot_id = $2 OR to_bot_id = $2)
-			ORDER BY created_at DESC, id DESC LIMIT $3`, userID, botID, limit)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
+		ids := []string{}
+		if err := eachRowTx(ctx, tx, func(rows *sql.Rows) error {
 			ex, err := scanOwnerBotExchange(rows)
 			if err != nil {
 				return err
 			}
-			out = append(out, *ex)
+			out, ids = append(out, *ex), append(ids, ex.FromJobID, ex.ToJobID)
+			return nil
+		}, `SELECT `+ownerBotExchangeColumns+`
+			FROM owner_bot_exchanges
+			WHERE owner_user_id = $1 AND ($2 = '' OR from_bot_id = $2 OR to_bot_id = $2)`+
+			workOfRun.ownWorkSQL("owner_bot_exchanges.from_job_id", "$4", "$5")+workOfRun.ownWorkSQL("owner_bot_exchanges.to_job_id", "$4", "$5")+`
+			ORDER BY created_at DESC, id DESC LIMIT $3`, userID, botID, limit, spaces, family); err != nil {
+			return err
 		}
-		return rows.Err()
+		return noteRunWorkTx(ctx, tx, workOfRun, ids)
 	})
 	return out, err
 }
@@ -259,84 +301,14 @@ func (db *Database) GetBotExchange(ctx context.Context, userID, exchangeID strin
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrOwnerSyncNotFound
 		}
+		if err != nil {
+			return err
+		}
 		out = ex
-		return err
+		return runSeesWorkTx(ctx, tx, workOfRun, ex.FromJobID, ex.ToJobID)
 	})
-	return out, err
-}
-
-func (db *Database) UpdateBotExchange(ctx context.Context, userID, exchangeID string, in UpdateBotExchangeInput) (*OwnerBotExchange, error) {
-	exchangeID = strings.TrimSpace(exchangeID)
-	if exchangeID == "" || (in.State != "" && !validExchangeStates[in.State]) {
-		return nil, ErrOwnerSyncInvalid
+	if err != nil {
+		return nil, err
 	}
-	var out *OwnerBotExchange
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		cur, err := scanOwnerBotExchange(tx.QueryRowContext(ctx, `SELECT `+ownerBotExchangeColumns+`
-			FROM owner_bot_exchanges WHERE id = $1 AND owner_user_id = $2 FOR UPDATE`, exchangeID, userID))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrOwnerSyncNotFound
-		}
-		if err != nil {
-			return err
-		}
-		state := cur.State
-		if in.State != "" {
-			state = in.State
-		}
-		toJobID := cur.ToJobID
-		if in.ToJobID != nil {
-			toJobID = strings.TrimSpace(*in.ToJobID)
-		}
-		resp := cur.Response
-		if in.Response != nil {
-			resp = *in.Response
-		}
-		workSec := cur.WorkingSeconds
-		if in.WorkingSeconds != nil && *in.WorkingSeconds >= 0 {
-			workSec = *in.WorkingSeconds
-		}
-		cost := cur.CostCents
-		if in.CostCents != nil && *in.CostCents >= 0 {
-			cost = *in.CostCents
-		}
-		qid := cur.QuestionID
-		if in.QuestionID != nil {
-			qid = strings.TrimSpace(*in.QuestionID)
-		}
-		tPriv := cur.TaintPrivate
-		if in.TaintPrivate != nil {
-			tPriv = tPriv || *in.TaintPrivate
-		}
-		tOut := cur.TaintOutside
-		if in.TaintOutside != nil {
-			tOut = tOut || *in.TaintOutside
-		}
-		tSources := []byte(cur.TaintSources)
-		if len(bytes.TrimSpace(in.TaintSources)) > 0 {
-			var ok bool
-			if tSources, ok = normalizeJSONArray(in.TaintSources); !ok {
-				return ErrOwnerSyncInvalid
-			}
-		}
-		var finishedArg any = cur.FinishedAt
-		if state == "completed" || state == "refused" || state == "expired" || state == "canceled" {
-			now := time.Now().UTC()
-			finishedArg = &now
-		}
-		updated, err := scanOwnerBotExchange(tx.QueryRowContext(ctx, `
-			UPDATE owner_bot_exchanges
-			SET state = $3, to_job_id = $4, response = $5, working_seconds = $6, cost_cents = $7,
-				question_id = $8, taint_private = $9, taint_outside = $10, taint_sources = $11::jsonb,
-				finished_at = $12
-			WHERE id = $1 AND owner_user_id = $2
-			RETURNING `+ownerBotExchangeColumns,
-			exchangeID, userID, state, toJobID, resp, workSec, cost, qid, tPriv, tOut, string(tSources), finishedArg))
-		if err != nil {
-			return err
-		}
-		out = updated
-		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBotExchange, ID: exchangeID})
-	})
-	return out, err
+	return out, nil
 }

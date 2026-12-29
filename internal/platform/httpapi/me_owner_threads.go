@@ -34,13 +34,14 @@ func PutOwnerWorkspaceThread(database *db.Database) http.HandlerFunc {
 		}
 		workspaceID := strings.TrimSpace(chi.URLParam(r, "workspaceID"))
 		var body struct {
-			ID               string  `json:"id"`
-			Name             string  `json:"name"`
-			GitBranch        *string `json:"git_branch"`
-			WorktreePath     *string `json:"worktree_path"`
-			IsDefault        *bool   `json:"is_default"`
-			Archived         *bool   `json:"archived"`
-			ExpectedRevision int64   `json:"expected_revision"`
+			ID               string        `json:"id"`
+			Name             string        `json:"name"`
+			GitBranch        *string       `json:"git_branch"`
+			WorktreePath     *string       `json:"worktree_path"`
+			IsDefault        *bool         `json:"is_default"`
+			Archived         *bool         `json:"archived"`
+			StartedBy        *db.StartedBy `json:"started_by"`
+			ExpectedRevision int64         `json:"expected_revision"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
@@ -53,6 +54,7 @@ func PutOwnerWorkspaceThread(database *db.Database) http.HandlerFunc {
 			IsDefault:        body.IsDefault,
 			Archived:         body.Archived,
 			ExpectedRevision: body.ExpectedRevision,
+			StartedBy:        body.StartedBy,
 		})
 		if err != nil {
 			writeOwnerSyncError(w, err, thread)

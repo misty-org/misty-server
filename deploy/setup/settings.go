@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,17 +23,18 @@ type setting struct{ Name, Where string }
 var (
 	confSettings = []setting{
 		{"MISTY_URL", "misty.conf [server]"},
-		{"MISTY_OWNER_EMAIL", "misty.conf [server]"},
 		{"MISTY_EMAIL", "misty.conf [server]"},
 		{"MISTY_MIN_APP_VERSION", "misty.conf [server]"},
 	}
 	fileSettings = []setting{
-		{"GOOGLE_CLIENT_ID", "oauth.env"},
-		{"GOOGLE_CLIENT_SECRET", "oauth.env"},
 		{"DB_NAME", "database.env"},
 		{"DB_USER", "database.env"},
 		{"DB_MIGRATION_USER", "database.env"},
 		{"CLOUDFLARE_API_TOKEN", "cloudflare.env"},
+	}
+	googleSettings = []setting{
+		{"GOOGLE_CLIENT_ID", "oauth.env"},
+		{"GOOGLE_CLIENT_SECRET", "oauth.env"},
 	}
 	mailSettings  = []string{"MAILJET_API_KEY", "MAILJET_SECRET_KEY", "MISTY_EMAIL_FROM"}
 	appleSettings = []setting{
@@ -162,6 +164,12 @@ func gather(home string) (map[string]string, error) {
 			}
 		}
 	}
+	if owner := strings.TrimSpace(all["MISTY_OWNER_EMAIL"]); owner != "" {
+		if address, err := mail.ParseAddress(owner); err != nil || address.Address != owner {
+			return nil, fmt.Errorf("MISTY_OWNER_EMAIL must be a plain email address, not %q, in misty.conf [server]", owner)
+		}
+	}
+	missing = append(missing, checkGoogleSettings(all)...)
 	switch all["MISTY_EMAIL"] {
 	case "on":
 		for _, name := range mailSettings {
@@ -182,6 +190,26 @@ func gather(home string) (map[string]string, error) {
 		return nil, fmt.Errorf("missing %s", strings.Join(missing, ", "))
 	}
 	return all, nil
+}
+
+func checkGoogleSettings(all map[string]string) []string {
+	var anySet bool
+	for _, s := range googleSettings {
+		if strings.TrimSpace(all[s.Name]) != "" {
+			anySet = true
+			break
+		}
+	}
+	if !anySet {
+		return nil
+	}
+	var missing []string
+	for _, s := range googleSettings {
+		if strings.TrimSpace(all[s.Name]) == "" {
+			missing = append(missing, fmt.Sprintf("%s in %s", s.Name, s.Where))
+		}
+	}
+	return missing
 }
 
 func checkPushSettings(all map[string]string) ([]string, error) {

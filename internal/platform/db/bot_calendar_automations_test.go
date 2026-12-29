@@ -200,86 +200,14 @@ func TestAutomationSingleClaimAndFailureDisable(t *testing.T) {
 }
 
 func TestBotCardDelegationAndOfflineBranchSplitting(t *testing.T) {
-	cur := &OwnerBot{
-		Provider:           "claude",
-		Model:              "sonnet",
-		Instructions:       "Be helpful.",
-		PermissionMode:     "approved_ahead",
-		DailyMinutesLimit:  120,
-		DailyUSDLimitCents: 500,
-		CardJSON:           json.RawMessage(`{"tools":["read","write"],"spaces":["spc_1","spc_2"]}`),
+	// Work is handed on two levels deep at most.
+	if err := ValidateDelegationDepth("delegate", 1); err != nil {
+		t.Errorf("a delegated job handing on should succeed, got %v", err)
 	}
-
-	// Lowering powers does NOT require re-signing.
-	lowered := BotCardSnapshot{
-		Provider:           "claude",
-		Model:              "sonnet",
-		Instructions:       "Be helpful.",
-		PermissionMode:     "ask",
-		DailyMinutesLimit:  60,
-		DailyUSDLimitCents: 200,
-		CardJSON:           json.RawMessage(`{"tools":["read"],"spaces":["spc_1"]}`),
-		Disabled:           true,
+	if err := ValidateDelegationDepth("delegate", 2); !errors.Is(err, ErrBotDelegationDepth) {
+		t.Errorf("a third level = %v, want ErrBotDelegationDepth", err)
 	}
-	if BotCardRaisesPower(cur, lowered) {
-		t.Error("lowering powers should not be flagged as raising power")
-	}
-
-	// Raising permission mode requires signature.
-	raisedMode := lowered
-	raisedMode.Disabled = false
-	raisedMode.PermissionMode = "bypass"
-	if !BotCardRaisesPower(cur, raisedMode) {
-		t.Error("raising permission_mode must require signature")
-	}
-
-	// Adding a tool in card_json requires signature.
-	addedTool := BotCardSnapshot{
-		Provider: "claude", Model: "sonnet", Instructions: "Be helpful.",
-		PermissionMode: "approved_ahead", DailyMinutesLimit: 120, DailyUSDLimitCents: 500,
-		CardJSON: json.RawMessage(`{"tools":["read","write","shell"],"spaces":["spc_1"]}`),
-	}
-	if !BotCardRaisesPower(cur, addedTool) {
-		t.Error("adding a tool in card_json must require signature")
-	}
-
-	// Re-confirming a Bot requires signature.
-	cur.RequiresReconfirm = true
-	reconfirm := BotCardSnapshot{
-		Provider: "claude", Model: "sonnet", Instructions: "Be helpful.",
-		PermissionMode: "approved_ahead", DailyMinutesLimit: 120, DailyUSDLimitCents: 500,
-		CardJSON: cur.CardJSON, RequiresReconfirm: false,
-	}
-	if !BotCardRaisesPower(cur, reconfirm) {
-		t.Error("clearing requires_reconfirm must require signature")
-	}
-
-	// Turning has_command_line from false -> true raises power; true -> false does not.
-	cur.RequiresReconfirm = false
-	cur.CardJSON = json.RawMessage(`{"allowed_spaces":["spc_1"],"has_command_line":false,"permission_mode":"approved_ahead"}`)
-	if !BotCardRaisesPower(cur, BotCardSnapshot{
-		Provider: "claude", Model: "sonnet", Instructions: "Be helpful.",
-		PermissionMode: "approved_ahead", DailyMinutesLimit: 120, DailyUSDLimitCents: 500,
-		CardJSON: json.RawMessage(`{"allowed_spaces":["spc_1"],"has_command_line":true,"permission_mode":"approved_ahead"}`),
-	}) {
-		t.Error("turning has_command_line from false to true must raise power")
-	}
-	if BotCardRaisesPower(cur, BotCardSnapshot{
-		Provider: "claude", Model: "sonnet", Instructions: "Be helpful.",
-		PermissionMode: "ask", DailyMinutesLimit: 60, DailyUSDLimitCents: 250,
-		CardJSON: json.RawMessage(`{"allowed_spaces":[],"has_command_line":false,"permission_mode":"ask"}`),
-	}) {
-		t.Error("downgrading permission_mode and clearing allowed_spaces must not raise power")
-	}
-
-	// Depth-1 Bot delegation guard.
-	if err := ValidateDelegationDepth("delegate", ""); err != nil {
-		t.Errorf("depth-0 delegation should succeed, got %v", err)
-	}
-	if err := ValidateDelegationDepth("delegate", "bjob_parent"); !errors.Is(err, ErrBotDelegationDepth) {
-		t.Errorf("depth-2 delegation = %v, want ErrBotDelegationDepth", err)
-	}
-	if err := ValidateDelegationDepth("ask", "bjob_parent"); err != nil {
+	if err := ValidateDelegationDepth("ask", 2); err != nil {
 		t.Errorf("ask exchange from child job should be allowed, got %v", err)
 	}
 	if mode := EffectiveBotExchangeMode("bypass", "ask"); mode != "ask" {

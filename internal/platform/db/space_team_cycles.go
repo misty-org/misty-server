@@ -29,20 +29,28 @@ type SpaceTeamCycleInput struct {
 	Name *string `json:"name"`
 }
 
-const maxTeamCycles = 1000
-
 // upcomingCycles is how many cycles after the current one are ready to plan.
 const upcomingCycles = 2
 
-func (db *Database) SpaceTeamCycles(ctx context.Context, userID, spaceID string) ([]SpaceTeamCycle, error) {
+// SpaceTeamCycles are those of one team when it is named, and otherwise of every team that the person sees.
+func (db *Database) SpaceTeamCycles(ctx context.Context, userID, spaceID, teamID string) ([]SpaceTeamCycle, error) {
 	items := []SpaceTeamCycle{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		var err error
-		items, err = teamCyclesTx(ctx, tx, `c.space_id=$1 AND misty_sees_team(c.team_id,$2)`, spaceID, userID)
-		return err
+		err := namedTeamTx(ctx, tx, userID, spaceID, teamID)
+		if err != nil {
+			return err
+		}
+		if items, err = teamCyclesTx(ctx, tx, `c.space_id=$1 AND misty_sees_team(c.team_id,$2) AND ($3='' OR c.team_id=$3)`, spaceID, userID, teamID); err != nil {
+			return err
+		}
+		teamIDs := make([]string, 0, len(items))
+		for _, item := range items {
+			teamIDs = append(teamIDs, item.TeamID)
+		}
+		return noteRunPlacesTx(ctx, tx, spaceID, "team", teamIDs)
 	})
 	return items, err
 }

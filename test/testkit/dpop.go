@@ -27,6 +27,15 @@ func NewProofKey() *ProofKey {
 	return &ProofKey{private: private}
 }
 
+// Secret is the key as Misty's app keeps it.
+func (k *ProofKey) Secret() string {
+	raw, err := k.private.Bytes()
+	if err != nil {
+		panic(err)
+	}
+	return base64.RawStdEncoding.EncodeToString(raw)
+}
+
 func (k *ProofKey) Thumbprint() string { return security.Thumbprint(&k.private.PublicKey) }
 
 type ProofClaims struct {

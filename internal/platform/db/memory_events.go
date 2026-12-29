@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -68,9 +69,19 @@ func firstSentence(text string) string {
 // savedTurn is what memory may use of a turn. Private means the agent opened something of a Space or a calendar on the
 // way, so its answer could repeat a private page, and Outside that it read the web.
 type savedTurn struct {
-	Asked, Answered  string
+	Asked, Answered string
+	// Said is the answer even when it is private, for the owner's own lists only.
+	Said string
+
 	Private, Outside bool
+	// ByItself means that Misty started the turn, because an agent finished or an answer came. Its prompt is Misty's own
+	// report, so nobody asked, said or decided what is in it, and Asked is empty.
+	ByItself bool
 }
+
+// wakePrompt is how the background program starts a prompt nobody typed. A Bot's turns, and those from before turns said
+// so themselves, are known by it.
+const wakePrompt = "[WAKE EVENTS"
 
 // spaceDomains are the tools whose answers may hold what someone marked private.
 var spaceDomains = []string{"spaces", "teams", "library", "calendar", "pages", "docs", "sheets", "slides", "canvas", "notebook", "chats", "bots"}
@@ -128,7 +139,15 @@ func readSavedTurn(document, sources []byte, outside bool) savedTurn {
 		}
 	}
 	asked, _ := turn.Run["prompt"].(string)
-	out.Asked = strings.TrimSpace(asked)
+	asked = strings.TrimSpace(asked)
+	byItself, _ := turn.Run["by_itself"].(bool)
+	if out.ByItself = byItself || strings.HasPrefix(asked, wakePrompt); !out.ByItself {
+		out.Asked = asked
+	} else {
+		// A report says what the agent behind it had read, and the answer could repeat that.
+		out.Private, out.Outside = out.Private || strings.Contains(asked, ` taint="private`), out.Outside || strings.Contains(asked, `outside">`)
+	}
+	out.Said = out.Answered
 	if out.Private {
 		out.Answered = ""
 	}
@@ -162,6 +181,13 @@ func rememberChatTx(ctx context.Context, tx *sql.Tx, userID, sessionID string, t
 	if strings.TrimSpace(title) == "" {
 		title = firstSentence(saved.Asked)
 	}
+	if title == "" && saved.ByItself {
+		// The chat goes on being about what the person asked before.
+		err := tx.QueryRowContext(ctx, `SELECT title FROM memory_events WHERE owner_user_id=$1 AND kind='chat' AND source_id=$2`, userID, sessionID).Scan(&title)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
 	return saveMemoryEventTx(ctx, tx, userID, MemoryEvent{Kind: "chat", SourceID: sessionID, Title: title,
 		Line: firstSentence(saved.Answered), State: turn.State, HappenedAt: time.Now().UTC()})
 }
@@ -179,8 +205,10 @@ func rememberJobTx(ctx context.Context, tx *sql.Tx, userID string, job *OwnerBot
 }
 
 // MemoryEventTurn is what was asked in one turn of a past chat, and the answer when nothing of a Space was read for it.
+// Nobody asked for a turn that went on by itself.
 type MemoryEventTurn struct {
 	Asked      string    `json:"asked"`
+	ByItself   bool      `json:"by_itself,omitempty"`
 	Answered   string    `json:"answered,omitempty"`
 	HappenedAt time.Time `json:"happened_at"`
 }
@@ -194,10 +222,24 @@ type MemoryEventDetail struct {
 
 const memoryEventTurns = 6
 
+// eventInSpacesSQL keeps a run that works in some Spaces from what was talked about while another Space was read. $2 are
+// its Spaces, or NULL for all of them.
+const eventInSpacesSQL = ` AND ($2::text[] IS NULL OR NOT EXISTS (SELECT 1 FROM owner_runs r JOIN owner_run_sources s ON s.root_run_id=r.root_run_id
+	WHERE r.owner_user_id=$1 AND CASE e.kind WHEN 'job' THEN r.job_id=e.source_id ELSE r.session_id=e.source_id AND r.job_id='' END
+		AND s.space_id<>'' AND NOT s.space_id=ANY($2)))`
+
+// runSpaceIDs are the Spaces of the run behind a request. Nil is all of them, as it is for a person.
+func runSpaceIDs(ctx context.Context) []string {
+	if access := runAccessFrom(ctx); access != nil {
+		return access.run.SpaceIDs
+	}
+	return nil
+}
+
 func (db *Database) MemoryEvent(ctx context.Context, userID, eventID string) (*MemoryEventDetail, error) {
 	out := &MemoryEventDetail{Turns: []MemoryEventTurn{}}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		found, err := memoryEventsTx(ctx, tx, `AND e.id=$2`, userID, eventID)
+		found, err := memoryEventsTx(ctx, tx, `AND e.id=$3`+eventInSpacesSQL, userID, textArray(runSpaceIDs(ctx)), eventID)
 		if err != nil {
 			return err
 		}
@@ -213,7 +255,7 @@ func (db *Database) MemoryEvent(ctx context.Context, userID, eventID string) (*M
 				return err
 			}
 			saved := readSavedTurn(document, sources, outside)
-			turn.Asked, turn.Answered = clipText(saved.Asked, 600), clipText(saved.Answered, 1200)
+			turn.Asked, turn.Answered, turn.ByItself = clipText(saved.Asked, 600), clipText(saved.Answered, 1200), saved.ByItself
 			out.Turns, out.Outside = append(out.Turns, turn), out.Outside || saved.Outside
 			return nil
 		}, `SELECT document,COALESCE(taint_sources,'[]'::jsonb),taint_outside,started_at FROM owner_agent_turns

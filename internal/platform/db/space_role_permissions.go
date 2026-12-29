@@ -10,21 +10,22 @@ import (
 )
 
 const (
-	PermissionAdministrator  = spaces.PermissionAdministrator
-	PermissionRolesManage    = spaces.PermissionRolesManage
-	PermissionChannelsManage = spaces.PermissionChannelsManage
-	PermissionMessagesManage = spaces.PermissionMessagesManage
-	PermissionMembersRemove  = spaces.PermissionMembersRemove
-	PermissionSpaceInvite    = spaces.PermissionSpaceInvite
-	PermissionSpaceRename    = spaces.PermissionSpaceRename
-	PermissionMessagesReact  = spaces.PermissionMessagesReact
-	PermissionMessagesPin    = spaces.PermissionMessagesPin
-	PermissionThreadsCreate  = spaces.PermissionThreadsCreate
-	PermissionVoiceConnect   = spaces.PermissionVoiceConnect
-	PermissionVoiceSpeak     = spaces.PermissionVoiceSpeak
-	PermissionVoiceVideo     = spaces.PermissionVoiceVideo
-	PermissionVoiceScreen    = spaces.PermissionVoiceScreen
-	PermissionVoiceMute      = spaces.PermissionVoiceMute
+	PermissionAdministrator    = spaces.PermissionAdministrator
+	PermissionRolesManage      = spaces.PermissionRolesManage
+	PermissionChannelsManage   = spaces.PermissionChannelsManage
+	PermissionMessagesManage   = spaces.PermissionMessagesManage
+	PermissionMembersRemove    = spaces.PermissionMembersRemove
+	PermissionAgentRulesManage = spaces.PermissionAgentRulesManage
+	PermissionSpaceInvite      = spaces.PermissionSpaceInvite
+	PermissionSpaceRename      = spaces.PermissionSpaceRename
+	PermissionMessagesReact    = spaces.PermissionMessagesReact
+	PermissionMessagesPin      = spaces.PermissionMessagesPin
+	PermissionThreadsCreate    = spaces.PermissionThreadsCreate
+	PermissionVoiceConnect     = spaces.PermissionVoiceConnect
+	PermissionVoiceSpeak       = spaces.PermissionVoiceSpeak
+	PermissionVoiceVideo       = spaces.PermissionVoiceVideo
+	PermissionVoiceScreen      = spaces.PermissionVoiceScreen
+	PermissionVoiceMute        = spaces.PermissionVoiceMute
 
 	PermissionDirectStart = spaces.PermissionDirectStart
 )
@@ -108,16 +109,19 @@ func spacePermissionListTx(ctx context.Context, tx *sql.Tx, spaceID, userID stri
 
 func channelPermissionsForTx(ctx context.Context, tx *sql.Tx, access *memberAccess, userID, spaceID, conversationID string) (spaces.PermissionSet, string, error) {
 	var kind, audience string
-	var member, left bool
+	var member, left, hidden bool
 	err := tx.QueryRowContext(ctx, `SELECT c.kind,c.audience,c.left_at IS NOT NULL,EXISTS(
-		SELECT 1 FROM space_conversation_members cm WHERE cm.conversation_id=c.id AND cm.user_id=$3)
+		SELECT 1 FROM space_conversation_members cm WHERE cm.conversation_id=c.id AND cm.user_id=$3),misty_run_hides('channel',c.id,$3)
 		FROM space_conversations c WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID, userID).
-		Scan(&kind, &audience, &left, &member)
+		Scan(&kind, &audience, &left, &member, &hidden)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", ErrSpaceForbidden
 	}
 	if err != nil {
 		return nil, "", err
+	}
+	if hidden {
+		return nil, "", ErrSpaceNotFound
 	}
 	if !rolesApply(audience) {
 		if !member {

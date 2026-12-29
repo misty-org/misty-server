@@ -174,6 +174,9 @@ func (db *Database) RemoveSpaceMember(ctx context.Context, ownerID, spaceID, mem
 		if err := MarkSpaceMemoryFilesDepartedTx(ctx, tx, spaceID, memberID); err != nil {
 			return err
 		}
+		if err := archiveSpaceWorkspacesTx(ctx, tx, spaceID, memberID); err != nil {
+			return err
+		}
 
 		if _, err = recordSpaceEventTx(ctx, tx, spaceID, ownerID, "member.removed", memberID, map[string]any{}); err != nil {
 			return err
@@ -202,6 +205,9 @@ func (db *Database) LeaveSpace(ctx context.Context, userID, spaceID string) erro
 			return err
 		}
 		if err := MarkSpaceMemoryFilesDepartedTx(ctx, tx, spaceID, userID); err != nil {
+			return err
+		}
+		if err := archiveSpaceWorkspacesTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
 

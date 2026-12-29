@@ -20,6 +20,24 @@ func testDevice(n int) AccountDevice {
 	}
 }
 
+// Sign-ins from before the first confirmation are trusted, and those are dated by the database. A confirmation dated by the
+// server's own clock let a second device in whenever that clock ran a few milliseconds ahead.
+func TestTheFirstDeviceIsConfirmedByTheDatabasesClock(t *testing.T) {
+	database := openTestDatabase(t)
+	ctx := context.Background()
+	user, err := database.CreateUser("devices-clock@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.HelloAccountDevice(ctx, user.ID, "", testDevice(1)); err != nil {
+		t.Fatal(err)
+	}
+	var same bool
+	if err := database.Conn.QueryRow(`SELECT confirmed_at=created_at FROM account_devices WHERE user_id=$1`, user.ID).Scan(&same); err != nil || !same {
+		t.Fatalf("confirmed in the same moment as the device was made = %v, %v", same, err)
+	}
+}
+
 func TestAccountDevicesRegisterOnHelloAndKeepOneRowPerComputer(t *testing.T) {
 	database := openTestDatabase(t)
 	ctx := context.Background()

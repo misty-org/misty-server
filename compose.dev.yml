@@ -72,7 +72,8 @@ services:
     env_file:
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/storage.env
       - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/observability.env
-      - ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/oauth.env
+      - path: ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/oauth.env
+        required: false
       - path: ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/mailjet.env
         required: false
       - path: ${MISTY_ENV_DIR:?set MISTY_ENV_DIR to <MISTY_ROOT>/.env/server}/apns.env
@@ -85,13 +86,13 @@ services:
       MISTY_ENVIRONMENT: development
       # misty.conf's [server] settings, loaded into the shell.
       MISTY_URL: ${MISTY_URL:?set MISTY_URL in misty.conf [server]}
-      MISTY_OWNER_EMAIL: ${MISTY_OWNER_EMAIL:?set MISTY_OWNER_EMAIL in misty.conf [server]}
+      MISTY_OWNER_EMAIL: ${MISTY_OWNER_EMAIL:-}
       MISTY_OPEN_SIGNUP: "on"
       MISTY_EMAIL: ${MISTY_EMAIL:?set MISTY_EMAIL to on or off in misty.conf [server]}
       MISTY_SIGNUP_LIMITS: unlimited
       MISTY_SPACE_LEVELS: unlimited
       MISTY_MIN_APP_VERSION: ${MISTY_MIN_APP_VERSION:?set MISTY_MIN_APP_VERSION in misty.conf [server]}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in oauth.env in MISTY_ENV_DIR}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}
       # The development bucket; its keys are in storage.env.
       R2_ENDPOINT: ${R2_ENDPOINT:?set R2_ENDPOINT in storage.env in MISTY_ENV_DIR}

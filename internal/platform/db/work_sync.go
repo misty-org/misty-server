@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -159,4 +160,56 @@ func (db *Database) PutWorkSync(
 		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicWorkspaces})
 	})
 	return out, err
+}
+
+// archiveSpaceWorkspacesTx puts away the workspaces a person had in a Space they are no longer in.
+// They keep the Space's name, so they can still be read and restored into another Space. An empty
+// userID means everyone's, for a Space that is deleted. A list that would grow past its limit is
+// left as it is: the person's own devices put those away.
+func archiveSpaceWorkspacesTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
+	rows, err := tx.QueryContext(ctx, `
+		WITH put_away AS (
+			SELECT w.user_id, (
+				SELECT jsonb_agg(
+					CASE WHEN item->>'spaceId' = $1 THEN
+						(item - 'sleeping') || jsonb_build_object(
+							'archived', true,
+							'leftSpace', left(COALESCE((SELECT name FROM spaces WHERE id = $1), ''), 80),
+							'lastActivityAt', (extract(epoch FROM clock_timestamp()) * 1000)::bigint
+						)
+					ELSE item END ORDER BY place)
+				FROM jsonb_array_elements(w.workspaces) WITH ORDINALITY AS listed(item, place)
+			) AS workspaces
+			FROM user_work_sync w
+			WHERE ($2 = '' OR w.user_id::text = $2)
+			  AND w.workspaces @> jsonb_build_array(jsonb_build_object('spaceId', $1::text))
+			FOR UPDATE OF w
+		)
+		UPDATE user_work_sync w
+		SET revision = w.revision + 1, workspaces = p.workspaces, updated_at = now()
+		FROM put_away p
+		WHERE w.user_id = p.user_id AND octet_length(p.workspaces::text) <= $3
+		RETURNING w.user_id
+	`, spaceID, userID, MaxWorkSyncColumnBytes)
+	if err != nil {
+		return err
+	}
+	owners := []string{}
+	for rows.Next() {
+		var owner string
+		if err := rows.Scan(&owner); err != nil {
+			rows.Close()
+			return err
+		}
+		owners = append(owners, owner)
+	}
+	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, owner := range owners {
+		if err := notifyAccountEventTx(ctx, tx, AccountEvent{UserID: owner, Topic: AccountTopicWorkspaces}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

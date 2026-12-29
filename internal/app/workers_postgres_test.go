@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/misty-org/misty-server/internal/platform/db"
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/test/testkit"
 )
@@ -42,13 +43,62 @@ func TestEveryRetentionTaskRunsAgainstTheRealSchema(t *testing.T) {
 	for _, task := range tasks {
 		names[task.name] = true
 	}
-	for _, want := range []string{"library-expired", "space-data", "device-sign-in", "reports", "deleted-spaces", "library-objects"} {
+	for _, want := range []string{"library-expired", "space-data", "device-sign-in", "reports", "deleted-spaces", "library-objects",
+		"bot-audit-log"} {
+		if !names[want] {
+			t.Errorf("retention has no %s task", want)
+		}
+	}
+	for _, want := range db.BotHistory() {
 		if !names[want] {
 			t.Errorf("retention has no %s task", want)
 		}
 	}
 	if err := runRetentionPass(context.Background(), tasks); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTheMinuteWorkClosesWhatNobodyFinished(t *testing.T) {
+	server := startedServer(t)
+	ctx := context.Background()
+	// Nothing else may be over yet, so the numbers below are this test's own.
+	worker := NewCalendarWorker(server.Database)
+	if _, err := worker.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	user, err := server.Database.CreateUserWithUsername("minute_work", "minute_work@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const mac = "dev_b1111111-1111-4111-8111-111111111111"
+	for _, query := range []string{
+		`INSERT INTO account_devices(user_id,device_id,name,platform,confirmed_at,last_seen_at) VALUES($1,$2,'Mac','macos',now(),now())`,
+		`INSERT INTO owner_bots(id,server_id,owner_user_id,name,thread_id,default_device_id) SELECT id,'srv_test',$1,id,id,$2 FROM unnest(ARRAY['minute_a','minute_b']) id`,
+		`INSERT INTO owner_bot_exchanges(id,owner_user_id,kind,from_bot_id,to_bot_id,from_job_id,prompt,state,expires_at)
+			SELECT 'minute_ex',$1,'ask','minute_a','minute_b','minute_a','Do it','queued',now()-interval '1 minute' WHERE $2<>''`,
+		`INSERT INTO owner_bot_questions(id,owner_user_id,bot_id,kind,action,summary,state,expires_at) SELECT 'minute_q',$1,'','approval','x','May I?','pending',now()-interval '1 minute' WHERE $2<>''`,
+		`INSERT INTO owner_runs(id,owner_user_id,device_id,kind,session_id,root_run_id,title,started_at) VALUES('minute_run',$1,$2,'agent','','minute_run','',now()-interval '1 day')`,
+		`INSERT INTO owner_bot_automations(id,owner_user_id,bot_id,device_id,name,cron_expr,prompt) VALUES('minute_auto',$1,'minute_a',$2,'Report','0 9 * * *','Do it')`,
+		`INSERT INTO owner_bot_automation_runs(id,owner_user_id,automation_id,bot_id,device_id,scheduled_for,state,started_at)
+			VALUES('minute_arun',$1,'minute_auto','minute_a',$2,now()-interval '3 days','running',now()-interval '3 days')`,
+	} {
+		if _, err := server.Database.Conn.Exec(query, user.ID, mac); err != nil {
+			t.Fatalf("%.80s = %v", query, err)
+		}
+	}
+	report, err := worker.RunOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.ExchangesExpired != 1 || report.AutomationRunsClosed != 1 || report.QuestionsTimedOut != 1 || report.LostRunsEnded != 1 {
+		t.Fatalf("the minute's work = %+v", report)
+	}
+	for table, want := range map[string]string{"owner_bot_exchanges": "expired", "owner_bot_automation_runs": "failed", "owner_bot_questions": "timed_out", "owner_runs": "failed"} {
+		var state string
+		if err := server.Database.Conn.QueryRow(`SELECT state FROM `+table+` WHERE owner_user_id=$1`, user.ID).Scan(&state); err != nil || state != want {
+			t.Errorf("%s is %s, %v, want %s", table, state, err, want)
+		}
 	}
 }
 

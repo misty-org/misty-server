@@ -16,106 +16,26 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
-func TestRunPassForbiddenRoutesBlocked(t *testing.T) {
-	forbidden := []struct {
-		method string
-		path   string
-	}{
-		{http.MethodGet, "/v1/me/account"},
-		{http.MethodPost, "/v1/me/password"},
-		{http.MethodPost, "/v1/auth/second-factor/verify"},
-		{http.MethodGet, "/v1/me/2fa"},
-		{http.MethodGet, "/v1/me/devices"},
-		{http.MethodDelete, "/v1/me/devices/dev_1"},
-		{http.MethodGet, "/v1/me/sessions"},
-		{http.MethodDelete, "/v1/spaces/spc_123"},
-		{http.MethodPost, "/v1/me/purge"},
-		{http.MethodDelete, "/v1/me/memory/mf_1/permanent"},
-		{http.MethodPost, "/v1/spaces/spc_123/messages"},
-		{http.MethodPost, "/v1/spaces/spc_123/conversations/conv_1/messages"},
-		{http.MethodPost, "/v1/me/bots/bot_1/mentions/men_1/publish"},
-		{http.MethodPost, "/v1/me/memory/mf_1/publish"},
-		{http.MethodPut, "/v1/me/memory/mf_1/public"},
-		{http.MethodPost, "/v1/me/pages/page_1/add-to-library"},
-		{http.MethodPost, "/v1/me/bot-questions/q_1/answer"},
-		{http.MethodPut, "/v1/me/bots"},
-		{http.MethodPost, "/v1/me/bot-jobs/job_1/run-passes"},
-		{http.MethodPost, "/v1/me/calendar/changes/c_1/accept"},
-		{http.MethodPost, "/v1/me/calendar/changes/c_1/undo"},
-		{http.MethodPost, "/v1/me/automations/a_1/approve"},
-		{http.MethodPost, "/v1/me/automations/a_1/approve-script"},
-		{http.MethodPut, "/v1/spaces/spc_123/messages/msg_1"},
-		{http.MethodPut, "/v1/spaces/spc_123/conversations/conv_1/messages/msg_1"},
-		{http.MethodPatch, "/v1/spaces/spc_123/messages/msg_1"},
-		{http.MethodPost, "/v1/spaces/spc_123/tasks/tsk_1/comments"},
-		{http.MethodPatch, "/v1/spaces/spc_123/task-comments/cmt_1"},
-		{http.MethodPost, "/v1/space-invitations/tok_abc"},
-		{http.MethodPut, "/v1/spaces/spc_123/messages/msg_1/reactions/wave"},
-		{http.MethodPatch, "/v1/spaces/spc_123"},
-		{http.MethodPost, "/v1/spaces/spc_123/conversations"},
-		{http.MethodGet, "/v1/me/blocked"},
-		{http.MethodPut, "/v1/me/status"},
-		{http.MethodPut, "/V1/me/bots/"},
-		{http.MethodPost, "/API/V1/spaces//spc_123/messages/../messages/"},
-	}
-	for _, tc := range forbidden {
-		if !IsForbiddenForRunPass(tc.method, tc.path) {
-			t.Errorf("IsForbiddenForRunPass(%s, %s) = false, want true", tc.method, tc.path)
-		}
-	}
-
-	if got := extractSpaceIDFromPath("/V1/spaces/Spc_MixedCase_123/tasks/"); got != "Spc_MixedCase_123" {
-		t.Errorf("extractSpaceIDFromPath preserved case = %q, want Spc_MixedCase_123", got)
-	}
-
-	allowed := []struct {
-		method string
-		path   string
-	}{
-		{http.MethodGet, "/v1/me/bots"},
-		{http.MethodGet, "/v1/me/pages"},
-		{http.MethodPost, "/v1/me/pages"},
-		{http.MethodGet, "/v1/me/calendar/events"},
-		{http.MethodPost, "/v1/me/calendar/events"},
-		{http.MethodPatch, "/v1/me/bot-jobs/job_1/progress"},
-		{http.MethodPost, "/v1/me/bot-exchanges"},
-		{http.MethodPost, "/v1/me/bot-groups/grp_1/messages"},
-		{http.MethodGet, "/v1/spaces/spc_123/tasks"},
-		{http.MethodPost, "/v1/spaces/spc_123/tasks"},
-	}
-	for _, tc := range allowed {
-		if IsForbiddenForRunPass(tc.method, tc.path) {
-			t.Errorf("IsForbiddenForRunPass(%s, %s) = true, want false", tc.method, tc.path)
-		}
-	}
-
-	// Verify human-only HTTP handlers reject RunPassContext with 403 run_pass_forbidden.
-	rp := &RunPassContext{
-		OwnerUserID:     "usr_1",
-		BotID:           "bot_1",
-		JobID:           "job_1",
-		DeviceID:        "dev_1",
-		Capabilities:    []string{"pages.write", "calendar.write"},
-		AllowedSpaceIDs: []string{"spc_allowed"},
-	}
-	if !RunPassAllowsSpace(rp, "spc_allowed") || RunPassAllowsSpace(rp, "spc_other") {
-		t.Error("RunPassAllowsSpace failed space boundary check")
-	}
-	if !HasRunPassCapability(rp, "pages.write") || HasRunPassCapability(rp, "admin") {
-		t.Error("HasRunPassCapability failed capability check")
-	}
-
+func TestHandlersForPeopleRefuseARunsPass(t *testing.T) {
+	rp := &RunPassContext{Run: &db.OwnerRun{ID: "job_1"}, OwnerUserID: "usr_1", BotID: "bot_1", JobID: "job_1", DeviceID: "dev_1",
+		AllowedSpaceIDs: []string{"spc_allowed"}}
 	handlers := map[string]http.HandlerFunc{
-		"PublishOwnerPageToLibrary": PublishOwnerPageToLibrary(&db.Database{}, NewMemoryLibraryObjectStore()),
-		"PutOwnerBot":               PutOwnerBot(&db.Database{}),
-		"AnswerBotQuestion":         AnswerBotQuestion(&db.Database{}),
-		"AcceptCalendarSuggestion":  AcceptCalendarSuggestion(&db.Database{}),
-		"DeclineCalendarSuggestion": DeclineCalendarSuggestion(&db.Database{}),
-		"UndoCalendarChange":        UndoCalendarChange(&db.Database{}),
-		"ApproveAutomationScript":   ApproveAutomationScript(&db.Database{}),
-		"IssueBotRunPass":           IssueBotRunPass(&db.Database{}),
-		"StopBotJob":                StopBotJob(&db.Database{}),
-		"CreateBotGroup":            CreateBotGroup(&db.Database{}),
+		"PutOwnerBot":                 PutOwnerBot(&db.Database{}),
+		"AnswerBotQuestion":           AnswerBotQuestion(&db.Database{}),
+		"AcceptCalendarSuggestion":    AcceptCalendarSuggestion(&db.Database{}),
+		"DeclineCalendarSuggestion":   DeclineCalendarSuggestion(&db.Database{}),
+		"ApproveAutomationScript":     ApproveAutomationScript(&db.Database{}),
+		"IssueBotRunPass":             IssueBotRunPass(&db.Database{}),
+		"StopBotJob":                  StopBotJob(&db.Database{}),
+		"CreateBotGroup":              CreateBotGroup(&db.Database{}),
+		"StartRun":                    StartRun(&db.Database{}),
+		"RenewRunPass":                RenewRunPass(&db.Database{}),
+		"StopRun":                     StopRun(&db.Database{}),
+		"ListRuns":                    ListRuns(&db.Database{}),
+		"PermissionDocuments":         PermissionDocuments(&db.Database{}),
+		"ChangePermissionDocument":    ChangePermissionDocument(&db.Database{}),
+		"ChangeOwnPermissionDocument": ChangeOwnPermissionDocument(&db.Database{}),
+		"SetMemoryPlace":              SetMemoryPlace(&db.Database{}),
 	}
 	for name, h := range handlers {
 		req := httptest.NewRequest(http.MethodPost, "http://example.test/v1/test", strings.NewReader(`{}`))
@@ -194,8 +114,7 @@ func TestAutomationGuardsAndScriptSigning(t *testing.T) {
 }
 
 func TestBotDelegationCardSigningAndOfflineBranch(t *testing.T) {
-	// Depth-1 delegation guard.
-	if err := db.ValidateDelegationDepth("delegate", "bjob_root"); !errors.Is(err, db.ErrBotDelegationDepth) {
+	if err := db.ValidateDelegationDepth("delegate", 2); !errors.Is(err, db.ErrBotDelegationDepth) {
 		t.Fatalf("nested delegation = %v, want ErrBotDelegationDepth", err)
 	}
 	// Approval answer canonical payload signing.

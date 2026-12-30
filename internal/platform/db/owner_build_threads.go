@@ -17,7 +17,6 @@ const (
 	MaxOwnerBuildDeviceNameLen  = 128
 	MaxOwnerBuildFolderIDLen    = 128
 	MaxOwnerBuildFolderNameLen  = 256
-	MaxOwnerBuildPathLen        = 1024
 	MaxOwnerBuildBranchLen      = 256
 	MaxOwnerBuildTitleLen       = 256
 	MaxOwnerBuildEngineLen      = 64
@@ -32,11 +31,12 @@ const AccountTopicBuildThreads = "build_threads"
 var ErrOwnerBuildThreadInvalid = errors.New("invalid owner build thread")
 
 type OwnerBuildThread struct {
-	ThreadID       string    `json:"thread_id"`
-	HostDeviceID   string    `json:"host_device_id"`
-	HostDeviceName string    `json:"host_device_name"`
-	FolderID       string    `json:"folder_id"`
-	FolderName     string    `json:"folder_name"`
+	ThreadID       string `json:"thread_id"`
+	HostDeviceID   string `json:"host_device_id"`
+	HostDeviceName string `json:"host_device_name"`
+	FolderID       string `json:"folder_id"`
+	FolderName     string `json:"folder_name"`
+	// Paths on the person's computer are never kept here (SECURITY.md §5), so apps always get these two empty.
 	FolderPath     string    `json:"folder_path"`
 	CheckoutPath   string    `json:"checkout_path"`
 	WorktreeMode   string    `json:"worktree_mode"`
@@ -54,8 +54,6 @@ type UpsertOwnerBuildThreadInput struct {
 	HostDeviceName string
 	FolderID       string
 	FolderName     string
-	FolderPath     string
-	CheckoutPath   string
 	WorktreeMode   string
 	WorktreeBranch string
 	Title          string
@@ -78,8 +76,6 @@ func scanOwnerBuildThread(scanner interface{ Scan(...any) error }) (*OwnerBuildT
 		&t.HostDeviceName,
 		&t.FolderID,
 		&t.FolderName,
-		&t.FolderPath,
-		&t.CheckoutPath,
 		&t.WorktreeMode,
 		&t.WorktreeBranch,
 		&t.Title,
@@ -90,9 +86,6 @@ func scanOwnerBuildThread(scanner interface{ Scan(...any) error }) (*OwnerBuildT
 	); err != nil {
 		return nil, err
 	}
-	// Never expose raw local filesystem paths from server storage (SECURITY.md §5).
-	t.FolderPath = ""
-	t.CheckoutPath = ""
 	return &t, nil
 }
 
@@ -102,7 +95,7 @@ func (db *Database) ListOwnerBuildThreads(ctx context.Context, userID string) ([
 	err := db.WithRLSContext(ctx, userRLSSettings(userID), func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
 			SELECT thread_id, host_device_id, host_device_name, folder_id, folder_name,
-			       folder_path, checkout_path, worktree_mode, worktree_branch, title,
+			       worktree_mode, worktree_branch, title,
 			       engine, note, archived, updated_at
 			FROM owner_build_threads
 			WHERE owner_user_id = $1
@@ -148,9 +141,6 @@ func (db *Database) UpsertOwnerBuildThread(
 	hostDeviceName := sanitizeMeta(in.HostDeviceName, MaxOwnerBuildDeviceNameLen)
 	folderID := sanitizeMeta(in.FolderID, MaxOwnerBuildFolderIDLen)
 	folderName := sanitizeMeta(in.FolderName, MaxOwnerBuildFolderNameLen)
-	// Raw local filesystem paths must never be persisted on the server (SECURITY.md §5).
-	folderPath := ""
-	checkoutPath := ""
 	worktreeBranch := sanitizeMeta(in.WorktreeBranch, MaxOwnerBuildBranchLen)
 	title := sanitizeMeta(in.Title, MaxOwnerBuildTitleLen)
 	if title == "" {
@@ -178,36 +168,34 @@ func (db *Database) UpsertOwnerBuildThread(
 		row := tx.QueryRowContext(ctx, `
 			INSERT INTO owner_build_threads (
 				owner_user_id, thread_id, host_device_id, host_device_name, folder_id, folder_name,
-				folder_path, checkout_path, worktree_mode, worktree_branch, title, engine, archived, updated_at,
+				worktree_mode, worktree_branch, title, engine, archived, updated_at,
 				note
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, COALESCE($15::text, ''))
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::text, ''))
 			ON CONFLICT (owner_user_id, thread_id) DO UPDATE
 			SET host_device_id = COALESCE(NULLIF(EXCLUDED.host_device_id, ''), owner_build_threads.host_device_id),
 			    host_device_name = COALESCE(NULLIF(EXCLUDED.host_device_name, ''), owner_build_threads.host_device_name),
 			    folder_id = COALESCE(NULLIF(EXCLUDED.folder_id, ''), owner_build_threads.folder_id),
 			    folder_name = COALESCE(NULLIF(EXCLUDED.folder_name, ''), owner_build_threads.folder_name),
-			    folder_path = '',
-			    checkout_path = '',
 			    worktree_mode = EXCLUDED.worktree_mode,
 			    worktree_branch = EXCLUDED.worktree_branch,
 			    title = EXCLUDED.title,
 			    engine = COALESCE(NULLIF(EXCLUDED.engine, ''), owner_build_threads.engine),
-			    note = COALESCE($15::text, owner_build_threads.note),
+			    note = COALESCE($13::text, owner_build_threads.note),
 			    archived = EXCLUDED.archived,
 			    updated_at = EXCLUDED.updated_at
 			WHERE EXCLUDED.updated_at >= owner_build_threads.updated_at
 			RETURNING thread_id, host_device_id, host_device_name, folder_id, folder_name,
-			          folder_path, checkout_path, worktree_mode, worktree_branch, title,
+			          worktree_mode, worktree_branch, title,
 			          engine, note, archived, updated_at
 		`, userID, threadID, hostDeviceID, hostDeviceName, folderID, folderName,
-			folderPath, checkoutPath, mode, worktreeBranch, title, engine, in.Archived, updatedAt, note)
+			mode, worktreeBranch, title, engine, in.Archived, updatedAt, note)
 
 		saved, scanErr := scanOwnerBuildThread(row)
 		if errors.Is(scanErr, sql.ErrNoRows) {
 			existing, curErr := scanOwnerBuildThread(tx.QueryRowContext(ctx, `
 				SELECT thread_id, host_device_id, host_device_name, folder_id, folder_name,
-				       folder_path, checkout_path, worktree_mode, worktree_branch, title,
+				       worktree_mode, worktree_branch, title,
 				       engine, note, archived, updated_at
 				FROM owner_build_threads
 				WHERE owner_user_id = $1 AND thread_id = $2

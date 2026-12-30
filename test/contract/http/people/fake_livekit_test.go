@@ -83,11 +83,6 @@ func (f *fakeLiveKit) serve(w http.ResponseWriter, r *http.Request) {
 			rooms = append(rooms, map[string]any{"sid": "RM_" + name, "name": name, "num_participants": len(f.rooms[name])})
 		}
 		writeFake(w, map[string]any{"rooms": rooms})
-	case "CreateRoom":
-		if !open {
-			f.rooms[room] = map[string]bool{}
-		}
-		writeFake(w, map[string]any{"name": room})
 	case "ListParticipants":
 		if !open {
 			http.Error(w, `{"code":"not_found"}`, http.StatusNotFound)

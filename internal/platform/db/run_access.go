@@ -48,6 +48,12 @@ func agentKey(ctx context.Context) string {
 	}
 }
 
+// runHides says what misty_run_hides does in the database.
+func runHides(ctx context.Context, userID, kind, placeID string) bool {
+	access := runAccessFrom(ctx)
+	return access != nil && access.run.OwnerUserID == userID && slices.Contains(access.hidden, kind+":"+placeID)
+}
+
 // settings adds what misty_run_hides reads.
 func (a *RunAccess) settings(settings map[string]string) (map[string]string, error) {
 	hidden, err := json.Marshal(append([]string{}, a.hidden...))
@@ -80,8 +86,8 @@ func hiddenPlacesTx(ctx context.Context, tx *sql.Tx, userID string, spaceIDs []s
 			hidden = append(hidden, rules.Kept(rule)...)
 		}
 		return nil
-	}, `SELECT page,rules FROM space_permission_documents WHERE space_id=ANY($1) AND rules->'places'<>'{}'::jsonb
-		UNION ALL SELECT d.page,d.rules FROM owner_permission_documents d
+	}, `SELECT page,rules FROM permissions WHERE space_id=ANY($1) AND rules->'places'<>'{}'::jsonb
+		UNION ALL SELECT d.page,d.rules FROM permissions d
 		WHERE d.owner_user_id=$2 AND d.signature<>'' AND d.rules->'places'<>'{}'::jsonb`,
 		pq.Array(spaceIDs), userID)
 	if err != nil {

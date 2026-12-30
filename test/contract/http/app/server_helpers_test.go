@@ -29,7 +29,6 @@ func productionSettings() map[string]string {
 		"MAILJET_API_KEY":           "",
 		"MAILJET_SECRET_KEY":        "",
 		"MISTY_SIGNUP_LIMITS":       "unlimited",
-		"MISTY_SPACE_LEVELS":        "unlimited",
 		"MISTY_MIN_APP_VERSION":     "0.1.0",
 		"MISTY_PORT":                "8080",
 		"GOOGLE_CLIENT_ID":          "configured",

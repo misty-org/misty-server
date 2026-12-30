@@ -66,7 +66,7 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 			return
 		}
 		client := &RealtimeClient{sessionClient: sessionClient, UserID: userID, SessionID: sessionID, DeviceID: deviceID, jkt: ticket.JKT, conn: conn,
-			Send: make(chan []byte, 256), Done: make(chan struct{})}
+			Send: make(chan []byte, 256), First: make(chan []byte, 64), Done: make(chan struct{})}
 		client.presenceRole = db.PresenceApp
 		if sessionClient == db.SessionClientHost {
 			client.presenceRole = db.PresenceHost
@@ -238,10 +238,24 @@ func (s *RealtimeService) writeLoop(client *RealtimeClient) {
 	ticker := time.NewTicker(realtimePingPeriod)
 	defer ticker.Stop()
 	for {
+		var payload []byte
 		select {
+		case payload = <-client.First:
+		default:
+		}
+		if payload != nil {
+			if !s.write(client, payload) {
+				return
+			}
+			continue
+		}
+		select {
+		case payload := <-client.First:
+			if !s.write(client, payload) {
+				return
+			}
 		case payload := <-client.Send:
-			_ = client.conn.SetWriteDeadline(time.Now().Add(realtimeWriteWait))
-			if err := client.conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+			if !s.write(client, payload) {
 				return
 			}
 		case <-ticker.C:
@@ -255,6 +269,11 @@ func (s *RealtimeService) writeLoop(client *RealtimeClient) {
 			return
 		}
 	}
+}
+
+func (s *RealtimeService) write(client *RealtimeClient, payload []byte) bool {
+	_ = client.conn.SetWriteDeadline(time.Now().Add(realtimeWriteWait))
+	return client.conn.WriteMessage(websocket.TextMessage, payload) == nil
 }
 
 func (s *RealtimeService) ConnectionCount() int {

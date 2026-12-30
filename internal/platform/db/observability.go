@@ -9,7 +9,7 @@ func (db *Database) ActiveUploadReservations(ctx context.Context) (int64, error)
 	var count int64
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		return tx.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM space_upload_reservations WHERE state='active'`).Scan(&count)
+			`SELECT COUNT(*) FROM space_library_uploads WHERE `+uploadUnderWaySQL).Scan(&count)
 	})
 	return count, err
 }

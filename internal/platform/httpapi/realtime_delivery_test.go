@@ -106,7 +106,7 @@ func TestRealtimeFanoutPreservesAccountAndResourceBoundaries(t *testing.T) {
 	first := testRealtimeClient(s, member, 4)
 	second := testRealtimeClient(s, member, 4)
 	away := testRealtimeClient(s, outsider, 4)
-	s.BroadcastEvent(updated)
+	s.BroadcastEvents(updated)
 	if len(realtimeEvents(away)) != 0 {
 		t.Fatal("event delivered outside its Space")
 	}
@@ -127,7 +127,7 @@ func TestRealtimeFanoutPreservesAccountAndResourceBoundaries(t *testing.T) {
 	exec(`INSERT INTO space_members(space_id,user_id,role) VALUES($1,$2,'member')`, space.ID, participant)
 	exec(`INSERT INTO space_conversation_members(conversation_id,user_id) VALUES($1,$2)`, private, participant)
 	joined := testRealtimeClient(s, participant, 4)
-	s.BroadcastEvent(message)
+	s.BroadcastEvents(message)
 	if len(realtimeEvents(first)) != 0 || len(realtimeEvents(second)) != 0 || len(realtimeEvents(away)) != 0 {
 		t.Fatal("unauthorized event delivered")
 	}
@@ -136,16 +136,7 @@ func TestRealtimeFanoutPreservesAccountAndResourceBoundaries(t *testing.T) {
 	}
 	exec(`DELETE FROM space_conversation_members WHERE conversation_id=$1`, private)
 	exec(`DELETE FROM space_members WHERE space_id=$1 AND user_id IN ($2,$3)`, space.ID, member, participant)
-	candidates, err := database.SpaceEventCandidateUsers(ctx, updated)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, candidate := range candidates {
-		if candidate == member || candidate == participant {
-			t.Fatal("candidate membership was cached", candidates)
-		}
-	}
-	s.BroadcastEvent(updated)
+	s.BroadcastEvents(updated)
 	if len(realtimeEvents(first)) != 0 || len(realtimeEvents(second)) != 0 || len(realtimeEvents(joined)) != 0 {
 		t.Fatal("revoked member received event")
 	}

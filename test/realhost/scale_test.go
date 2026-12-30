@@ -228,7 +228,7 @@ func TestManyAtOnce(t *testing.T) {
 		w.count(`SELECT count(DISTINCT title) FROM space_tasks WHERE space_id=$1 AND status='done'`, w.space); made != total || titles != total {
 		t.Errorf("%d tasks with %d titles, not %d", made, titles, total)
 	}
-	if n := w.count(`SELECT count(*) FROM space_task_comments c JOIN space_tasks s ON s.id=c.task_id WHERE s.space_id=$1`, w.space); n != total {
+	if n := w.count(`SELECT count(*) FROM comments c JOIN space_tasks s ON s.id=c.task_id WHERE s.space_id=$1`, w.space); n != total {
 		t.Errorf("%d comments, not %d", n, total)
 	}
 	if n := w.count(`SELECT count(*) FROM owner_bot_questions WHERE owner_user_id=$1 AND state='allowed_once'`, w.person.ID); n != total {

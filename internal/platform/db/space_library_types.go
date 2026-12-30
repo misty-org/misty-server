@@ -59,7 +59,6 @@ type SpaceStorageUsage struct {
 type LibraryUpload struct {
 	ID                     string    `json:"id"`
 	SpaceID                string    `json:"space_id"`
-	SecurityDomainID       string    `json:"security_domain_id"`
 	UserID                 string    `json:"user_id"`
 	ObjectKey              string    `json:"-"`
 	OriginalFilename       string    `json:"original_filename"`
@@ -83,7 +82,6 @@ type LibraryUpload struct {
 type LibraryFile struct {
 	ID                 string          `json:"id"`
 	BlobID             string          `json:"blob_id"`
-	SecurityDomainID   string          `json:"security_domain_id"`
 	UploaderUserID     string          `json:"uploader_user_id"`
 	OriginalFilename   string          `json:"original_filename"`
 	IntrinsicMetadata  json.RawMessage `json:"intrinsic_metadata"`

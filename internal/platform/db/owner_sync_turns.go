@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -174,15 +175,6 @@ func OfflineForkTitle(deviceName string) string {
 	return "Continued offline on " + name
 }
 
-// DetectParentDivergence reports whether a turn's parent_turn_id already has a different child.
-func DetectParentDivergence(existingChildren map[string]string, parentTurnID, turnID string) bool {
-	if parentTurnID == "" {
-		return false
-	}
-	child, exists := existingChildren[parentTurnID]
-	return exists && child != "" && child != turnID
-}
-
 // OwnerAgentNews says which kinds of news saving turns brought, plus any offline fork created.
 type OwnerAgentNews struct {
 	NeedsYou        bool
@@ -242,11 +234,13 @@ func (db *Database) PutOwnerAgentTurns(ctx context.Context, userID, sessionID st
 		}
 	}
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('owner_agent_turns:' || $1, 0))`, userID); err != nil {
+		// Only saves to this one chat wait for each other, so that two computers can't both follow the same turn.
+		held, err := tx.ExecContext(ctx, `SELECT 1 FROM owner_agent_sessions WHERE id=$1 AND owner_user_id=$2 FOR NO KEY UPDATE`, sessionID, userID)
+		if err != nil {
 			return err
 		}
-		if err := ownerAgentSessionTx(ctx, tx, userID, sessionID); err != nil {
-			return err
+		if found, err := held.RowsAffected(); err != nil || found == 0 {
+			return cmp.Or(err, ErrOwnerSyncNotFound)
 		}
 		activeSession := sessionID
 		touched := map[string]bool{}
@@ -348,7 +342,7 @@ func (db *Database) PutOwnerAgentTurns(ctx context.Context, userID, sessionID st
 			news.HostDeviceID = strings.TrimSpace(sessionDeviceID)
 		}
 		var used int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(byte_size), 0) FROM owner_agent_turns WHERE owner_user_id = $1`, userID).Scan(&used); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT turn_bytes FROM account_totals WHERE user_id = $1), 0)`, userID).Scan(&used); err != nil {
 			return err
 		}
 		if used > maxOwnerAgentTurnsBytes {

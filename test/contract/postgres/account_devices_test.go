@@ -212,7 +212,6 @@ func TestRemovingAnAccountDeviceSignsItOut(t *testing.T) {
 	if !removed.SignedOut || removed.SessionID != sessionID {
 		t.Fatalf("removed = %#v", removed)
 	}
-	TestingClearSessionCache()
 	if userID, err := database.GetSessionUserID(hash); err != nil || userID != "" {
 		t.Fatalf("the removed computer's session still signs in: %q, %v", userID, err)
 	}

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"net/http"
 	"strings"
 	"time"
 )
@@ -23,7 +22,7 @@ func (l *APIRateLimiter) limiterFor(method, path string, policy RateLimitPolicy)
 			return overflow
 		}
 	}
-	limiter = NewSlidingWindowLimiter(policy.Limit, policy.Window)
+	limiter = NewSlidingWindowLimiter(policy.Limit, policy.Window).Named(key)
 	l.Limiters[key] = limiter
 	return limiter
 }
@@ -32,20 +31,6 @@ const overflowRouteKey = "{overflow}"
 
 var costBearingRoutes = map[string]bool{
 	"/spaces/{spaceID}/attachments/{id}/download": true,
-}
-
-// computerRequestLimit is for each address, with room for a few people there. What one person may ask is limited in
-// hostControl.allowRequest.
-const (
-	computerRequestRoute = "POST /me/computers/{id}/requests"
-	computerRequestLimit = 3000
-)
-
-// isComputerRequest tells whether only computerRequestLimit counts a request. A phone's Work screens and a file sent
-// to an agent make many, and they must neither use up the total for all requests nor get everyone at the address
-// blocked.
-func isComputerRequest(r *http.Request) bool {
-	return r.Method+" "+NormalizeRateLimitPath(r.URL.Path) == computerRequestRoute
 }
 
 func NormalizeRateLimitPath(path string) string {
@@ -68,9 +53,6 @@ func NormalizeRateLimitPath(path string) string {
 			}
 		}
 		return "/" + strings.Join(parts, "/")
-	}
-	if parts[0] == "me" && len(parts) == 4 && parts[1] == "computers" && parts[3] == "requests" {
-		return "/me/computers/{id}/requests"
 	}
 	if parts[0] == "me" {
 		// One limiter for each kind of request, not for each thing it is about.

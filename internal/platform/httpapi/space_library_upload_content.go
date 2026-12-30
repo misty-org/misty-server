@@ -34,7 +34,7 @@ func (s *SpaceLibraryService) finalizeUpload(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if upload.State == "ready" {
-		result, err := s.database.CompleteLibraryUpload(r.Context(), userID, spaceID, uploadID, tokenHash, upload.RequestedByteSize, upload.ClientSHA256, upload.DetectedMIMEType, nil)
+		result, err := s.database.CompleteLibraryUpload(r.Context(), userID, spaceID, uploadID, tokenHash, upload.RequestedByteSize, upload.ClientSHA256, upload.DetectedMIMEType)
 		if err != nil {
 			writeLibraryError(w, err)
 			return
@@ -86,12 +86,7 @@ func (s *SpaceLibraryService) finalizeUpload(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	intrinsic, _ := json.Marshal(map[string]any{
-		"byte_size":                 metadata.ByteSize,
-		"sha256":                    metadata.SHA256,
-		"client_declared_mime_type": upload.ClientDeclaredMIMEType,
-	})
-	result, err := s.database.CompleteLibraryUpload(r.Context(), userID, spaceID, uploadID, tokenHash, metadata.ByteSize, metadata.SHA256, upload.ClientDeclaredMIMEType, intrinsic)
+	result, err := s.database.CompleteLibraryUpload(r.Context(), userID, spaceID, uploadID, tokenHash, metadata.ByteSize, metadata.SHA256, upload.ClientDeclaredMIMEType)
 	if err != nil {
 		writeLibraryError(w, err)
 		return

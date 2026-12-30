@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/platform/db"
@@ -233,43 +232,6 @@ func HeartbeatBotJob(database *db.Database) http.HandlerFunc {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
-	}
-}
-
-func IssueBotRunPass(database *db.Database) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
-		if !ok {
-			return
-		}
-		var body struct {
-			BotID    string `json:"bot_id"`
-			DeviceID string `json:"device_id"`
-			// The permissions documents say what a run may do. Older computers still send a list.
-			Capabilities    []string `json:"capabilities"`
-			AllowedSpaceIDs []string `json:"allowed_space_ids"`
-			TTLSeconds      int      `json:"ttl_seconds"`
-		}
-		if decodeJSON(w, r, &body) != nil {
-			return
-		}
-		deviceID := body.DeviceID
-		if deviceID == "" {
-			deviceID = callerBoundDeviceID(r, database, userID)
-		}
-		issued, err := database.IssueRunPass(r.Context(), userID, db.IssueRunPassInput{
-			BotID:           body.BotID,
-			JobID:           chi.URLParam(r, "jobID"),
-			DeviceID:        deviceID,
-			AllowedSpaceIDs: body.AllowedSpaceIDs,
-			TTL:             time.Duration(body.TTLSeconds) * time.Second,
-		})
-		if err != nil {
-			writeBotError(w, err, nil)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusCreated, issued)
 	}
 }
 

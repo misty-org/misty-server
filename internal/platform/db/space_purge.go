@@ -50,9 +50,9 @@ func (db *Database) SpacePurgeObjectKeys(ctx context.Context, spaceID string) ([
 	keys := []string{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		keys, err = spacePurgeIDsTx(ctx, tx, `SELECT b.r2_object_key FROM library_blobs b JOIN spaces s ON s.security_domain_id=b.security_domain_id
+		keys, err = spacePurgeIDsTx(ctx, tx, `SELECT b.r2_object_key FROM library_blobs b JOIN spaces s ON s.id=b.space_id
 			WHERE s.id=$1 AND s.lifecycle_state='pending_deletion'
-			UNION SELECT u.object_key FROM space_library_uploads u JOIN spaces s ON s.id=u.space_id OR s.security_domain_id=u.security_domain_id
+			UNION SELECT u.object_key FROM space_library_uploads u JOIN spaces s ON s.id=u.space_id
 			WHERE s.id=$1 AND s.lifecycle_state='pending_deletion'
 			UNION SELECT 'avatars/space-'||s.id FROM spaces s
 			WHERE s.id=$1 AND s.lifecycle_state='pending_deletion' AND s.avatar_version>0`, spaceID)
@@ -63,15 +63,12 @@ func (db *Database) SpacePurgeObjectKeys(ctx context.Context, spaceID string) ([
 
 func (db *Database) DeleteSpaceData(ctx context.Context, spaceID string) error {
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
-		var domain string
-		err := tx.QueryRowContext(ctx, `SELECT security_domain_id FROM spaces WHERE id=$1 AND lifecycle_state='pending_deletion' FOR UPDATE`, spaceID).Scan(&domain)
+		var deleting bool
+		err := tx.QueryRowContext(ctx, `SELECT TRUE FROM spaces WHERE id=$1 AND lifecycle_state='pending_deletion' FOR UPDATE`, spaceID).Scan(&deleting)
 		if err == sql.ErrNoRows {
 			return nil
 		}
 		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `SET CONSTRAINTS security_domains_space_fk, spaces_security_domain_fk DEFERRED`); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_artifacts WHERE space_id=$1`, spaceID); err != nil {
@@ -80,16 +77,7 @@ func (db *Database) DeleteSpaceData(ctx context.Context, spaceID string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM spaces WHERE id=$1`, spaceID); err != nil {
 			return err
 		}
-		for _, statement := range []string{
-			`DELETE FROM space_library_uploads WHERE security_domain_id=$1`,
-			`DELETE FROM library_files WHERE security_domain_id=$1`,
-			`DELETE FROM library_blobs WHERE security_domain_id=$1`,
-			`DELETE FROM security_domains WHERE id=$1`,
-		} {
-			if _, err := tx.ExecContext(ctx, statement, domain); err != nil {
-				return err
-			}
-		}
-		return nil
+		_, err = tx.ExecContext(ctx, `DELETE FROM library_blobs WHERE space_id=$1`, spaceID)
+		return err
 	})
 }

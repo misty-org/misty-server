@@ -151,28 +151,6 @@ func TestLiveKitRemovesMembersFromTheirSpacesVoiceRooms(t *testing.T) {
 	}
 }
 
-func TestLiveKitCallRoomIsCappedAndCounted(t *testing.T) {
-	h := newLiveKitHarness(t)
-	full, err := h.watcher.prepareCallRoom(context.Background(), "space:s1:voice:general", "user-PA", maxVoicePeople)
-	if err != nil || full {
-		t.Fatalf("new room full=%v err=%v", full, err)
-	}
-	h.fake.setRoom("space:s1:voice:general", "P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8")
-	full, err = h.watcher.prepareCallRoom(context.Background(), "space:s1:voice:general", "user-P9", maxVoicePeople)
-	if err != nil || !full {
-		t.Fatalf("eight others full=%v err=%v", full, err)
-	}
-	full, err = h.watcher.prepareCallRoom(context.Background(), "space:s1:voice:general", "user-P1", maxVoicePeople)
-	if err != nil || full {
-		t.Fatalf("rejoining member full=%v err=%v", full, err)
-	}
-	h.fake.mu.Lock()
-	defer h.fake.mu.Unlock()
-	if len(h.fake.created) != 3 {
-		t.Fatalf("created %v, want three CreateRoom calls", h.fake.created)
-	}
-}
-
 type fakeCallAccess map[string]bool
 
 func (f fakeCallAccess) CallGrant(_ context.Context, userID, room string) (db.CallGrant, error) {

@@ -1,8 +1,6 @@
 package api
 
 import (
-	"context"
-	"log"
 	"net/http"
 	"net/url"
 	"time"
@@ -12,8 +10,6 @@ import (
 
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
-
-const callRoomCheckTimeout = 3 * time.Second
 
 func (s *SocialService) CallConfig() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -55,25 +51,6 @@ func (s *SocialService) CallToken() http.HandlerFunc {
 		}
 		if s.realtime != nil && s.realtime.VoiceRoomFull(room, userID) {
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "room_full"})
-			return
-		}
-		checking, cancel := context.WithTimeout(r.Context(), callRoomCheckTimeout)
-		full, err := callAdmin().prepareCallRoom(checking, room, userID, maxVoicePeople)
-		cancel()
-		if err != nil {
-			log.Printf("calls: prepare room before a token: %v", err)
-		}
-		if full {
-			writeJSON(w, http.StatusConflict, map[string]string{"code": "room_full"})
-			return
-		}
-		grant, err = s.database.CallGrant(r.Context(), userID, room)
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		if !grant.Join {
-			writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
 			return
 		}
 		sources := callPublishSources(grant)

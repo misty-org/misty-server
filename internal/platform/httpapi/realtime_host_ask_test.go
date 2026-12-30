@@ -12,11 +12,71 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/accounts"
 	"github.com/misty-org/misty-server/internal/platform/db"
+	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
-// askTestClient is what AskComputer makes of the phone's session, before the request has a connection.
+// askComputerRoute puts a host.request behind a route, so that a test can ask and wait for the answer.
+func askComputerRoute(database *db.Database, realtime *RealtimeService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, from, ok := queueRequester(w, r, database)
+		if !ok {
+			return
+		}
+		realtime.askComputer(w, r, &RealtimeClient{
+			UserID: userID, SessionID: security.SessionPublicID(accounts.SessionID(r)),
+			DeviceID: from.DeviceID, jkt: from.JKT, host: from.Client == db.SessionClientHost,
+		}, chi.URLParam(r, "deviceID"))
+	}
+}
+
+func (s *RealtimeService) askComputer(w http.ResponseWriter, r *http.Request, client *RealtimeClient, target string) {
+	var body struct {
+		RequestID string          `json:"request_id"`
+		Op        string          `json:"op"`
+		Args      json.RawMessage `json:"args"`
+		Proof     string          `json:"proof"`
+	}
+	if decodeJSONUpTo(w, r, &body, 16<<10) != nil {
+		return
+	}
+	// The server's own limits are as long as the wait, and a read that times out also ends the request's context.
+	control, latest := http.NewResponseController(w), time.Now().Add(hostRequestTTL+hostAskWriteTimeout)
+	_ = control.SetReadDeadline(latest)
+	_ = control.SetWriteDeadline(latest)
+
+	result, failure, err := s.ask(r.Context(), client, hostFrame{
+		RequestID: body.RequestID, Target: target, Op: body.Op, Args: body.Args, Proof: body.Proof,
+	})
+	switch {
+	case errors.Is(err, errAskerGone):
+	case errors.Is(err, errAskSignedOut):
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"code": "not_authenticated"})
+	case err != nil:
+		writeServerStopping(w)
+	case failure != nil:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false,
+			"error": map[string]string{"code": failure.Code, "message": failure.Message}})
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		for _, part := range [][]byte{[]byte(`{"ok":true,"result":`), result, []byte("}\n")} {
+			if _, err := w.Write(part); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// ask sends frame as host.request does on the socket and waits for its answer. The client exists for this one request.
+func (s *RealtimeService) ask(ctx context.Context, client *RealtimeClient, frame hostFrame) (json.RawMessage, *hostError, error) {
+	return s.askWith(ctx, client, frame.RequestID, func() { s.hostRequest(client, frame) })
+}
+
+// askTestClient is what askComputerRoute makes of the phone's session, before the request has a connection.
 func (w *hostTestWorld) askTestClient() *RealtimeClient {
 	return &RealtimeClient{UserID: "ana", SessionID: "ses_http", DeviceID: hostTestPhone, jkt: w.key.jkt}
 }

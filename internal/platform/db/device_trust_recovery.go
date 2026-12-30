@@ -234,9 +234,9 @@ func (db *Database) CompleteLastDeviceRecovery(ctx context.Context, userID, reco
 		if err := markDeviceSessionsConfirmedTx(ctx, tx, userID, req.NewDeviceID, ""); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO account_bot_controls(user_id,bots_require_reconfirm,updated_at)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO account_controls(user_id,bots_require_reconfirm,bots_changed_at)
 			VALUES($1,true,now())
-			ON CONFLICT(user_id) DO UPDATE SET bots_require_reconfirm=true, updated_at=now()`, userID); err != nil {
+			ON CONFLICT(user_id) DO UPDATE SET bots_require_reconfirm=true, bots_changed_at=now()`, userID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE owner_bots

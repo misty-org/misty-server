@@ -81,7 +81,7 @@ var placesOf = map[string]string{
 	"message": `SELECT 'channel:'||m.conversation_id FROM space_messages m WHERE m.space_id=$1 AND m.id=ANY($2) AND m.conversation_id IS NOT NULL`,
 	"team":    `SELECT 'team:'||t.id FROM space_teams t WHERE t.space_id=$1 AND t.id=ANY($2)`,
 	"task":    `SELECT 'team:'||t.team_id FROM space_tasks t WHERE t.space_id=$1 AND t.id=ANY($2)`,
-	"comment": `SELECT 'team:'||t.team_id FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id WHERE t.space_id=$1 AND c.id=ANY($2)`,
+	"comment": `SELECT 'team:'||t.team_id FROM comments c JOIN space_tasks t ON t.id=c.task_id WHERE t.space_id=$1 AND c.id=ANY($2)`,
 	"project": `SELECT 'team:'||w.team_id FROM space_project_teams w WHERE w.space_id=$1 AND w.project_id=ANY($2)`,
 	"page": `WITH RECURSIVE anc AS (
 		SELECT a.id, a.page_id, a.parent_artifact_id, a.notebook_id, 0 AS depth
@@ -99,7 +99,7 @@ var placesOf = map[string]string{
 	WHERE around.id IS NOT NULL`,
 	"artifact_comment": `WITH RECURSIVE anc AS (
 		SELECT a.id, a.page_id, a.parent_artifact_id, a.notebook_id, 0 AS depth
-		FROM space_artifact_comments c
+		FROM comments c
 		JOIN space_artifacts a ON a.id = c.artifact_id AND a.space_id = c.space_id
 		WHERE c.space_id=$1 AND c.id=ANY($2) AND c.deleted_at IS NULL
 		UNION ALL

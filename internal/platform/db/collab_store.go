@@ -104,7 +104,7 @@ func (s *CollabStore) lockConnLocked(ctx context.Context) (*sql.Conn, error) {
 	if s.lockConn != nil {
 		return s.lockConn, nil
 	}
-	conn, err := s.db.Conn.Conn(ctx)
+	conn, err := s.db.OwnConnection(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +213,7 @@ func (s *CollabStore) SaveDocument(ctx context.Context, roomID string, state []b
 		if _, err := tx.ExecContext(ctx, `INSERT INTO collab_documents(room_id,state,byte_size,checksum,saved_at)
 			VALUES($1,$2,$3,$4,NOW())
 			ON CONFLICT (room_id) DO UPDATE SET state=EXCLUDED.state,byte_size=EXCLUDED.byte_size,
-				checksum=EXCLUDED.checksum,saved_at=EXCLUDED.saved_at`, roomID, state, len(state), checksum); err != nil {
+				checksum=EXCLUDED.checksum,saved_at=EXCLUDED.saved_at`, roomID, Bytes(state), len(state), checksum); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE collab_rooms SET updated_at=NOW() WHERE id=$1`, roomID)

@@ -197,26 +197,3 @@ func spaceEventsJustBeforeTx(ctx context.Context, tx *sql.Tx, userID string, thr
 	}
 	return out, nil
 }
-
-func (db *Database) EventByIDForUser(ctx context.Context, userID string, eventID int64) (*SpaceEvent, error) {
-	out := &SpaceEvent{}
-	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `SELECT e.id,e.space_id,e.event_type,COALESCE(e.actor_user_id,''),COALESCE(e.entity_id,''),e.payload,e.created_at
-			FROM space_events e JOIN space_members m ON m.space_id=e.space_id
-			WHERE e.id=$1 AND m.user_id=$2`, eventID, userID).Scan(&out.ID, &out.SpaceID, &out.EventType, &out.ActorUserID, &out.EntityID, &out.Payload, &out.CreatedAt); err != nil {
-			return err
-		}
-		visible, err := spaceEventVisibleToUserTx(ctx, tx, userID, *out, map[string]bool{})
-		if err != nil {
-			return err
-		}
-		if !visible {
-			return sql.ErrNoRows
-		}
-		return nil
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrSpaceNotFound
-	}
-	return out, err
-}

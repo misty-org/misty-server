@@ -136,7 +136,7 @@ func summarizeRulesChange(before, after agentrules.Rules) string {
 	return joined
 }
 
-// recordPermissionDocumentHistoryTx appends a revision snapshot into space_permission_document_history.
+// recordPermissionDocumentHistoryTx appends a revision snapshot into the history.
 func recordPermissionDocumentHistoryTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -153,7 +153,7 @@ func recordPermissionDocumentHistoryTx(
 	if err != nil {
 		return SpacePermissionHistoryEntry{}, err
 	}
-	var plainArg any
+	data := string(canonicalRules)
 	if plainPolicy != nil {
 		encoded, err := json.Marshal(plainPolicy)
 		if err != nil {
@@ -163,7 +163,7 @@ func recordPermissionDocumentHistoryTx(
 		if err != nil {
 			return SpacePermissionHistoryEntry{}, err
 		}
-		plainArg = string(canonicalPlain)
+		data = string(canonicalPlain)
 	}
 	var updatedByArg any
 	if strings.TrimSpace(updatedBy) != "" {
@@ -171,13 +171,12 @@ func recordPermissionDocumentHistoryTx(
 	}
 	id := "pdhist_" + uuid.NewString()
 	var createdAt time.Time
-	err = tx.QueryRowContext(ctx, `INSERT INTO space_permission_document_history(
-			id, space_id, page, revision, rules, plain_policy, summary, updated_by
-		) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-		ON CONFLICT(space_id, page, revision) DO UPDATE SET
-			rules = space_permission_document_history.rules
+	err = tx.QueryRowContext(ctx, `INSERT INTO history(
+			about, kind, id, space_id, page, revision, data, note, actor_user_id
+		) VALUES('rules','changed',$1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT(space_id, page, revision) DO UPDATE SET data = history.data
 		RETURNING id, created_at`,
-		id, spaceID, page, revision, string(canonicalRules), plainArg, summary, updatedByArg,
+		id, spaceID, page, revision, data, summary, updatedByArg,
 	).Scan(&id, &createdAt)
 	if err != nil {
 		return SpacePermissionHistoryEntry{}, err
@@ -200,24 +199,6 @@ func recordPermissionDocumentHistoryTx(
 	}, nil
 }
 
-func backfillPermissionDocumentHistoryTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	spaceID, page string,
-	before savedRules,
-) error {
-	if before.revision <= 0 || len(before.raw) == 0 {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO space_permission_document_history(
-			id, space_id, page, revision, rules, plain_policy, summary, updated_by, created_at
-		) VALUES($1,$2,$3,$4,$5,NULL,$6,NULL,COALESCE($7, now()))
-		ON CONFLICT(space_id, page, revision) DO NOTHING`,
-		"pdhist_"+uuid.NewString(), spaceID, page, before.revision, string(before.raw), "Previous saved revision", before.updatedAt,
-	)
-	return err
-}
-
 func approvalPolicyTx(ctx context.Context, tx *sql.Tx, spaceID string, canEdit bool) (SpaceTeamApprovalPolicy, error) {
 	out := SpaceTeamApprovalPolicy{
 		SpaceID:     spaceID,
@@ -229,9 +210,9 @@ func approvalPolicyTx(ctx context.Context, tx *sql.Tx, spaceID string, canEdit b
 	var updatedBy sql.NullString
 	var updatedByName string
 	var updatedAt time.Time
-	err := tx.QueryRowContext(ctx, `SELECT p.revision, p.plain_policy, p.summary, p.updated_by, COALESCE(u.username,''), p.updated_at
-		FROM space_team_approval_policies p LEFT JOIN users u ON u.id=p.updated_by
-		WHERE p.space_id=$1`, spaceID).Scan(&out.Revision, &raw, &out.Summary, &updatedBy, &updatedByName, &updatedAt)
+	err := tx.QueryRowContext(ctx, `SELECT p.revision, p.rules, p.summary, p.updated_by, COALESCE(u.username,''), p.updated_at
+		FROM permissions p LEFT JOIN users u ON u.id=p.updated_by
+		WHERE p.space_id=$1 AND p.page='plain_policy'`, spaceID).Scan(&out.Revision, &raw, &out.Summary, &updatedBy, &updatedByName, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
@@ -304,12 +285,12 @@ func (db *Database) SaveSpaceTeamApprovalPolicy(
 		if !canManageTeamEnv(access) {
 			return ErrSpaceForbidden
 		}
-		query := `UPDATE space_team_approval_policies
-			SET revision=revision+1, plain_policy=$3, summary=$4, updated_by=$5, updated_at=now()
-			WHERE space_id=$1 AND revision=$2`
+		query := `UPDATE permissions
+			SET revision=revision+1, rules=$3, summary=$4, updated_by=$5, updated_at=now()
+			WHERE space_id=$1 AND page='plain_policy' AND revision=$2`
 		if expectedRevision == 0 {
-			query = `INSERT INTO space_team_approval_policies(space_id, revision, plain_policy, summary, updated_by)
-				VALUES($1, $2::bigint+1, $3, $4, $5) ON CONFLICT DO NOTHING`
+			query = `INSERT INTO permissions(space_id, page, revision, rules, summary, updated_by)
+				VALUES($1, 'plain_policy', $2::bigint+1, $3, $4, $5) ON CONFLICT DO NOTHING`
 		}
 		res, err := tx.ExecContext(ctx, query, spaceID, expectedRevision, string(canonicalPolicy), cleanSum, userID)
 		if err != nil {

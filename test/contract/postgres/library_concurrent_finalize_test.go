@@ -46,7 +46,7 @@ func TestConcurrentLibraryFinalizationIsIdempotent(t *testing.T) {
 			<-start
 			results[index], errors[index] = database.CompleteLibraryUpload(
 				ctx, owner.ID, spaceID, upload.ID, "concurrent-token",
-				128, digest, "image/png", nil,
+				128, digest, "image/png",
 			)
 		}(index)
 	}
@@ -65,21 +65,15 @@ func TestConcurrentLibraryFinalizationIsIdempotent(t *testing.T) {
 		t.Fatalf("concurrent finalization created two attachments: %s and %s",
 			results[0].Attachment.ID, results[1].Attachment.ID)
 	}
-	var items, contributions int
+	var items int
 	if err := database.Conn.QueryRowContext(
-		ctx, `SELECT COUNT(*) FROM space_message_attachments WHERE file_id=$1`,
+		ctx, `SELECT COUNT(*) FROM space_message_attachments WHERE blob_id=$1`,
 		results[0].File.ID,
 	).Scan(&items); err != nil {
 		t.Fatal(err)
 	}
-	if err := database.Conn.QueryRowContext(
-		ctx, `SELECT COUNT(*) FROM space_storage_contributions WHERE source_id=$1`,
-		results[0].Attachment.ID,
-	).Scan(&contributions); err != nil {
-		t.Fatal(err)
-	}
-	if items != 1 || contributions != 1 {
-		t.Fatalf("attachments=%d contributions=%d, want exactly one of each", items, contributions)
+	if items != 1 {
+		t.Fatalf("attachments=%d, want exactly one", items)
 	}
 	usage, err := database.SpaceStorageUsage(ctx, owner.ID, spaceID)
 	if err != nil {

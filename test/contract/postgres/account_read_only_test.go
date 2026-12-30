@@ -2,11 +2,9 @@ package db
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
-	. "github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/test/testkit"
 )
 
@@ -46,15 +44,8 @@ func TestClosingAccountIsReadOnlyUntilResumed(t *testing.T) {
 		t.Fatalf("export while closing: %v", err)
 	}
 
-	var closingErr AccountClosingError
-	if err := database.RequireAccountWritable(ctx, user.ID); !errors.As(err, &closingErr) || !closingErr.DeleteAt.Equal(want) || !errors.Is(err, ErrAccountClosing) {
-		t.Fatalf("writable while closing = %v", err)
-	}
 	if err := database.ResumeAccount(ctx, user.ID); err != nil {
 		t.Fatal(err)
-	}
-	if err := database.RequireAccountWritable(ctx, user.ID); err != nil {
-		t.Fatalf("writable after resume = %v", err)
 	}
 	if closing, err := database.ClosingAccounts(ctx); err != nil || len(closing) != 0 {
 		t.Fatalf("closing list after resume = %v %v", closing, err)

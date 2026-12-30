@@ -16,7 +16,7 @@ func threadTopTx(ctx context.Context, tx *sql.Tx, taskID, parentID string) (stri
 		return "", nil
 	}
 	var top string
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(parent_id,id) FROM space_task_comments WHERE id=$1 AND task_id=$2`, parentID, taskID).Scan(&top)
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(parent_id,id) FROM comments WHERE id=$1 AND task_id=$2`, parentID, taskID).Scan(&top)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrSpaceInvalid
 	}
@@ -66,7 +66,7 @@ func (db *Database) UpdateSpaceTaskComment(ctx context.Context, userID, spaceID,
 				}
 				return ErrSpaceNotFound
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE space_task_comments SET body=$2,edited_at=now() WHERE id=$1`, commentID, body); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE comments SET body=$2,edited_at=now() WHERE id=$1`, commentID, body); err != nil {
 				return err
 			}
 		}
@@ -76,7 +76,7 @@ func (db *Database) UpdateSpaceTaskComment(ctx context.Context, userID, spaceID,
 		if comment.ParentID != "" {
 			return ErrSpaceInvalid
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE space_task_comments SET resolved_at=CASE WHEN $2 THEN COALESCE(resolved_at,now()) END,
+		_, err := tx.ExecContext(ctx, `UPDATE comments SET resolved_at=CASE WHEN $2 THEN COALESCE(resolved_at,now()) END,
 			resolved_by_user_id=CASE WHEN $2 THEN COALESCE(resolved_by_user_id,$3) END WHERE id=$1`, commentID, *input.Resolved, userID)
 		return err
 	})
@@ -89,11 +89,11 @@ func (db *Database) ReactToSpaceTaskComment(ctx context.Context, userID, spaceID
 	}
 	return db.changeTaskComment(ctx, userID, spaceID, commentID, func(tx *sql.Tx, comment *SpaceTaskComment) error {
 		if !input.On {
-			_, err := tx.ExecContext(ctx, `DELETE FROM space_task_comment_reactions WHERE comment_id=$1 AND user_id=$2 AND emoji=$3`, commentID, userID, emoji)
+			_, err := tx.ExecContext(ctx, `DELETE FROM reactions WHERE target_id=$1 AND user_id=$2 AND emoji=$3`, commentID, userID, emoji)
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO space_task_comment_reactions(comment_id,user_id,space_id,emoji)
-			SELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM space_task_comment_reactions WHERE comment_id=$1)<$5 ON CONFLICT DO NOTHING`,
+		res, err := tx.ExecContext(ctx, `INSERT INTO reactions(comment_id,user_id,space_id,emoji)
+			SELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM reactions WHERE target_id=$1)<$5 ON CONFLICT DO NOTHING`,
 			commentID, userID, spaceID, emoji, maxCommentReactions)
 		if err != nil {
 			return err
@@ -115,7 +115,7 @@ func (db *Database) changeTaskComment(ctx context.Context, userID, spaceID, comm
 		}
 		read := func(lock string) error {
 			*out = SpaceTaskComment{}
-			err := scanTaskComment(tx.QueryRowContext(ctx, `SELECT `+taskCommentColumns+` FROM space_task_comments WHERE space_id=$1 AND id=$2`+lock, spaceID, commentID), out)
+			err := scanTaskComment(tx.QueryRowContext(ctx, `SELECT `+taskCommentColumns+` FROM comments WHERE space_id=$1 AND id=$2`+lock, spaceID, commentID), out)
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrSpaceNotFound
 			}

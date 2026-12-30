@@ -171,17 +171,13 @@ func notifyInviteeTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) er
 		return nil
 	}
 	return notifySpaceControlTx(ctx, tx, map[string]any{
-		"type": "invitation.changed", "space_id": spaceID, "user_ids": []string{userID}, "keep_connection": true,
+		"type": "invitation.changed", "space_id": spaceID, "user_ids": []string{userID},
 	})
 }
 
 func (db *Database) IncomingSpaceInvites(ctx context.Context, userID string) ([]SpaceInvitation, error) {
 	items := []SpaceInvitation{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE space_invitations SET revoked_at=COALESCE(revoked_at,NOW())
-			WHERE expires_at<=NOW() AND consumed_at IS NULL`); err != nil {
-			return err
-		}
 		rows, err := tx.QueryContext(ctx, `SELECT i.id,i.space_id,s.name,i.invited_user_id,
 			invited.username,i.invited_email,i.invited_by_user_id,inviter.username,
 			i.expires_at,i.created_at

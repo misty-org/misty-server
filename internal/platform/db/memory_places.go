@@ -110,7 +110,7 @@ func memoryPlacesTx(ctx context.Context, tx *sql.Tx, spaceID string) ([]MemoryPl
 func controlsMemoryPlaceTx(ctx context.Context, tx *sql.Tx, access *memberAccess, spaceID, kind, placeID string) (bool, error) {
 	switch kind {
 	case "channel":
-		permissions, _, err := channelPermissionsForTx(ctx, tx, access, access.userID, spaceID, placeID)
+		permissions, _, err := channelPermissionsForTx(ctx, tx, access, placeID)
 		if err != nil {
 			return false, err
 		}

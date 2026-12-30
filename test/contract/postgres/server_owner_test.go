@@ -96,7 +96,7 @@ func TestServerOwnerCodeSingleUseAndRefusesOnceOwned(t *testing.T) {
 	if isOwner, err := database.IsServerOwner(ctx, people[0].ID); err != nil || !isOwner {
 		t.Fatalf("IsServerOwner(owner) = %v, %v; want true, nil", isOwner, err)
 	}
-	if isOwner, err := database.IsServerOwnerUser(ctx, people[1].ID); err != nil || isOwner {
+	if isOwner, err := database.IsServerOwner(ctx, people[1].ID); err != nil || isOwner {
 		t.Fatalf("IsServerOwnerUser(other) = %v, %v; want false, nil", isOwner, err)
 	}
 	acct, err := database.OperatorAccountByID(ctx, people[0].ID)

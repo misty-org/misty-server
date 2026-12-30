@@ -26,10 +26,10 @@ type agentLimiter struct{ run, host, address, refused *SlidingWindowLimiter }
 
 func newAgentLimiter() agentLimiter {
 	return agentLimiter{
-		run:     NewSlidingWindowLimiter(agentRequestLimit, time.Minute),
-		host:    NewSlidingWindowLimiter(agentHostRequestLimit, time.Minute),
-		address: NewSlidingWindowLimiter(agentAddressRequestLimit, time.Minute),
-		refused: NewSlidingWindowLimiter(agentRefusedLimit, time.Minute),
+		run:     NewSlidingWindowLimiter(agentRequestLimit, time.Minute).Named("agent-run"),
+		host:    NewSlidingWindowLimiter(agentHostRequestLimit, time.Minute).Named("agent-host"),
+		address: NewSlidingWindowLimiter(agentAddressRequestLimit, time.Minute).Named("agent-address"),
+		refused: NewSlidingWindowLimiter(agentRefusedLimit, time.Minute).Named("agent-refused"),
 	}
 }
 

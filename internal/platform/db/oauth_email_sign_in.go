@@ -36,6 +36,8 @@ type OAuthSignInFlow struct {
 	UserID    string
 	ErrorCode string
 	ExpiresAt time.Time
+	// ReauthenticateUserID is set when someone signed in proves who they are again.
+	ReauthenticateUserID string
 }
 
 func (db *Database) CreateOAuthSignInFlow(ctx context.Context, flow OAuthSignInFlow) error {
@@ -45,8 +47,8 @@ func (db *Database) CreateOAuthSignInFlow(ctx context.Context, flow OAuthSignInF
 		}
 		_, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO oauth_sign_in_flows(state_hash,provider,poll_hash,nonce,verifier,to_website,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-			flow.StateHash, flow.Provider, flow.PollHash, flow.Nonce, flow.Verifier, flow.ToWebsite, flow.ExpiresAt,
+			`INSERT INTO oauth_sign_in_flows(state_hash,provider,poll_hash,nonce,verifier,to_website,expires_at,reauthenticate_user_id) VALUES($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''))`,
+			flow.StateHash, flow.Provider, flow.PollHash, flow.Nonce, flow.Verifier, flow.ToWebsite, flow.ExpiresAt, flow.ReauthenticateUserID,
 		)
 		return err
 	})
@@ -58,9 +60,9 @@ func (db *Database) AdvanceOAuthSignInFlow(ctx context.Context, provider, stateH
 		return tx.QueryRowContext(
 			ctx,
 			`UPDATE oauth_sign_in_flows SET phase=$4 WHERE provider=$1 AND state_hash=$2 AND phase=$3 AND expires_at>NOW()
-			 RETURNING state_hash,provider,nonce,verifier,to_website,expires_at`,
+			 RETURNING state_hash,provider,nonce,verifier,to_website,expires_at,COALESCE(reauthenticate_user_id,'')`,
 			provider, stateHash, from, to,
-		).Scan(&flow.StateHash, &flow.Provider, &flow.Nonce, &flow.Verifier, &flow.ToWebsite, &flow.ExpiresAt)
+		).Scan(&flow.StateHash, &flow.Provider, &flow.Nonce, &flow.Verifier, &flow.ToWebsite, &flow.ExpiresAt, &flow.ReauthenticateUserID)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrOAuthFlowInvalid
@@ -96,12 +98,12 @@ func (db *Database) ConsumeOAuthSignInFlow(ctx context.Context, provider, pollHa
 		var phase, storedCompletion string
 		err := tx.QueryRowContext(
 			ctx,
-			`SELECT provider,phase,COALESCE(user_id,''),error_code,to_website,completion_hash
+			`SELECT provider,phase,COALESCE(user_id,''),error_code,to_website,completion_hash,COALESCE(reauthenticate_user_id,'')
 			 FROM oauth_sign_in_flows
 			 WHERE provider=$1 AND poll_hash=$2 AND expires_at>NOW()
 			 FOR UPDATE`,
 			provider, pollHash,
-		).Scan(&flow.Provider, &phase, &flow.UserID, &flow.ErrorCode, &flow.ToWebsite, &storedCompletion)
+		).Scan(&flow.Provider, &phase, &flow.UserID, &flow.ErrorCode, &flow.ToWebsite, &storedCompletion, &flow.ReauthenticateUserID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrOAuthFlowInvalid
 		}

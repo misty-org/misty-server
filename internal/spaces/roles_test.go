@@ -216,10 +216,6 @@ func TestNormalizeRolesAndOverwrites(t *testing.T) {
 	if !ok || !reflect.DeepEqual(permissions, []string{PermissionMessagesRead, PermissionMessagesWrite}) {
 		t.Errorf("NormalizeRolePermissions = %v, %v", permissions, ok)
 	}
-	permissions, ok = NormalizeRolePermissions([]string{"library.view", PermissionMessagesRead, "library.upload"})
-	if !ok || !reflect.DeepEqual(permissions, []string{PermissionMessagesRead}) {
-		t.Errorf("NormalizeRolePermissions with retired permissions = %v, %v", permissions, ok)
-	}
 	for _, bad := range [][]Overwrite{
 		{{RoleID: "a", Allow: []string{PermissionDirectStart}}},
 		{{RoleID: "a", Allow: []string{PermissionMessagesRead}, Deny: []string{PermissionMessagesRead}}},

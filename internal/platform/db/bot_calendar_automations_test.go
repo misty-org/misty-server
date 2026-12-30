@@ -152,14 +152,7 @@ func TestBotCardDelegationAndOfflineBranchSplitting(t *testing.T) {
 		t.Errorf("EffectiveBotExchangeMode = %q, want ask", mode)
 	}
 
-	// Offline branch splitting detection & canonical title.
-	children := map[string]string{"turn_1": "turn_2a"}
-	if DetectParentDivergence(children, "turn_1", "turn_2a") {
-		t.Error("idempotent retry of same child turn must not diverge")
-	}
-	if !DetectParentDivergence(children, "turn_1", "turn_2b") {
-		t.Error("second different child of turn_1 must trigger offline divergence")
-	}
+	// The title of a chat that went on offline.
 	if title := OfflineForkTitle("MacBook Air"); title != "Continued offline on MacBook Air" {
 		t.Errorf("OfflineForkTitle = %q", title)
 	}

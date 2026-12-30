@@ -25,9 +25,7 @@ func hiddenTeamsTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) (map
 
 // userSeesTeamTx holds for an open team of someone's Space, and for a private one they are in.
 func userSeesTeamTx(ctx context.Context, tx *sql.Tx, userID, teamID string) (bool, error) {
-	var sees bool
-	err := tx.QueryRowContext(ctx, `SELECT misty_sees_team($1,$2)`, teamID, userID).Scan(&sees)
-	return sees, err
+	return seesTx(ctx, tx, "misty_sees_team", teamID, userID)
 }
 
 func requireTeamVisibleTx(ctx context.Context, tx *sql.Tx, userID, teamID string) error {
@@ -50,7 +48,7 @@ func requireTeamContentMemberTx(ctx context.Context, tx *sql.Tx, userID, spaceID
 	case "task":
 		query = `SELECT team_id FROM space_tasks WHERE space_id=$1 AND id=$2`
 	case "comment":
-		query = `SELECT t.team_id FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.space_id=$1 AND c.id=$2`
+		query = `SELECT t.team_id FROM comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.space_id=$1 AND c.id=$2`
 	default:
 		return ErrSpaceInvalid
 	}
@@ -83,7 +81,7 @@ func (db *Database) RequireTaskContentVisible(ctx context.Context, userID, space
 		case "task":
 			query = `SELECT team_id FROM space_tasks WHERE space_id=$1 AND id=$2`
 		case "comment":
-			query = `SELECT t.team_id FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.space_id=$1 AND c.id=$2`
+			query = `SELECT t.team_id FROM comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.space_id=$1 AND c.id=$2`
 		default:
 			return ErrSpaceInvalid
 		}
@@ -143,8 +141,8 @@ func unassignOutsidersTx(ctx context.Context, tx *sql.Tx, spaceID, teamID string
 		}
 		raw, _ := json.Marshal(map[string]any{"user_id": ""})
 		for _, taskID := range taskIDs {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_task_activity(space_id,task_id,actor_user_id,kind,data)
-				VALUES($1,$2,NULLIF($3,''),'assignee',$4)`, spaceID, taskID, actorID, raw); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO history(about,space_id,task_id,actor_user_id,kind,data)
+				VALUES('task',$1,$2,NULLIF($3,''),'assignee',$4)`, spaceID, taskID, actorID, raw); err != nil {
 				return err
 			}
 			task, err := spaceTaskRowForEventTx(ctx, tx, spaceID, taskID)
@@ -184,10 +182,22 @@ func taskEventTeamID(ctx context.Context, tx *sql.Tx, event SpaceEvent) (string,
 	if payload.TaskID == "" {
 		return "", nil
 	}
+	answers := sharedAnswersIn(ctx)
+	if answers != nil {
+		if teamID, ok := answers.teams[payload.TaskID]; ok {
+			return teamID, nil
+		}
+	}
 	var teamID string
 	err := tx.QueryRowContext(ctx, `SELECT team_id FROM space_tasks WHERE id=$1`, payload.TaskID).Scan(&teamID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "gone:" + payload.TaskID, nil
+		teamID, err = "gone:"+payload.TaskID, nil
+	}
+	if err == nil && answers != nil {
+		if answers.teams == nil {
+			answers.teams = map[string]string{}
+		}
+		answers.teams[payload.TaskID] = teamID
 	}
 	return teamID, err
 }

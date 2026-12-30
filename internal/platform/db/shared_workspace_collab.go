@@ -60,7 +60,7 @@ func sharedTurnReactionsTx(ctx context.Context, tx *sql.Tx, turnID, viewerUserID
 		out = append(out, item)
 		return nil
 	}, `SELECT emoji,count(*),ARRAY_AGG(user_id ORDER BY created_at,user_id),bool_or(user_id=$2)
-		FROM space_shared_turn_reactions WHERE turn_id=$1
+		FROM reactions WHERE target_id=$1
 		GROUP BY emoji ORDER BY min(created_at),emoji`, turnID, viewerUserID)
 	return out, err
 }
@@ -85,9 +85,9 @@ func (db *Database) ListSharedTurnReactions(ctx context.Context, userID, spaceID
 	out := SharedTurnReactionMap{}
 	err := db.readShared(ctx, userID, spaceID, workspaceID, func(tx *sql.Tx) error {
 		query := `SELECT r.turn_id,r.emoji,count(*),ARRAY_AGG(r.user_id ORDER BY r.created_at,r.user_id),bool_or(r.user_id=$2)
-			FROM space_shared_turn_reactions r
+			FROM reactions r
 			JOIN space_shared_turns t ON t.id=r.turn_id
-			WHERE r.workspace_id=$1`
+			WHERE t.workspace_id=$1`
 		args := []any{workspaceID, userID}
 		if chatID != "" {
 			query += ` AND t.chat_id=$3`
@@ -128,13 +128,13 @@ func (db *Database) SetSharedTurnReaction(ctx context.Context, userID, spaceID, 
 			return err
 		}
 		if add {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_shared_turn_reactions(turn_id,workspace_id,space_id,user_id,emoji)
-				SELECT $1,$2,$3,$4,$5 WHERE (SELECT count(*) FROM space_shared_turn_reactions WHERE turn_id=$1)<$6
-				ON CONFLICT(turn_id,user_id,emoji) DO NOTHING`,
-				turnID, w.ID, spaceID, userID, cleanEmoji, maxSharedTurnReactions); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO reactions(turn_id,space_id,user_id,emoji)
+				SELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM reactions WHERE target_id=$1)<$5
+				ON CONFLICT DO NOTHING`,
+				turnID, spaceID, userID, cleanEmoji, maxSharedTurnReactions); err != nil {
 				return err
 			}
-		} else if _, err := tx.ExecContext(ctx, `DELETE FROM space_shared_turn_reactions WHERE turn_id=$1 AND user_id=$2 AND emoji=$3`,
+		} else if _, err := tx.ExecContext(ctx, `DELETE FROM reactions WHERE target_id=$1 AND user_id=$2 AND emoji=$3`,
 			turnID, userID, cleanEmoji); err != nil {
 			return err
 		}
@@ -175,22 +175,22 @@ func (db *Database) ToggleSharedTurnReaction(ctx context.Context, userID, spaceI
 			return err
 		}
 		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_shared_turn_reactions WHERE turn_id=$1 AND user_id=$2 AND emoji=$3)`,
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM reactions WHERE target_id=$1 AND user_id=$2 AND emoji=$3)`,
 			turnID, userID, cleanEmoji).Scan(&exists); err != nil {
 			return err
 		}
 		if exists {
 			added = false
-			if _, err := tx.ExecContext(ctx, `DELETE FROM space_shared_turn_reactions WHERE turn_id=$1 AND user_id=$2 AND emoji=$3`,
+			if _, err := tx.ExecContext(ctx, `DELETE FROM reactions WHERE target_id=$1 AND user_id=$2 AND emoji=$3`,
 				turnID, userID, cleanEmoji); err != nil {
 				return err
 			}
 		} else {
 			added = true
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_shared_turn_reactions(turn_id,workspace_id,space_id,user_id,emoji)
-				SELECT $1,$2,$3,$4,$5 WHERE (SELECT count(*) FROM space_shared_turn_reactions WHERE turn_id=$1)<$6
-				ON CONFLICT(turn_id,user_id,emoji) DO NOTHING`,
-				turnID, w.ID, spaceID, userID, cleanEmoji, maxSharedTurnReactions); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO reactions(turn_id,space_id,user_id,emoji)
+				SELECT $1,$2,$3,$4 WHERE (SELECT count(*) FROM reactions WHERE target_id=$1)<$5
+				ON CONFLICT DO NOTHING`,
+				turnID, spaceID, userID, cleanEmoji, maxSharedTurnReactions); err != nil {
 				return err
 			}
 		}

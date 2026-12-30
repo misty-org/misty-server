@@ -34,7 +34,7 @@ func (s *CollabStore) Versions(ctx context.Context, roomID string) ([]history.Ve
 func (s *CollabStore) AddVersion(ctx context.Context, roomID string, version history.Version, state []byte) error {
 	return s.db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO collab_history(id,room_id,created_at,byte_size,checksum,made_by,state)
-			VALUES($1,$2,$3,$4,$5,$6,$7)`, version.ID, roomID, version.At, len(state), version.Checksum, version.By, state)
+			VALUES($1,$2,$3,$4,$5,$6,$7)`, version.ID, roomID, version.At, len(state), version.Checksum, version.By, Bytes(state))
 		return err
 	})
 }
@@ -68,19 +68,4 @@ func (s *CollabStore) DeleteVersions(ctx context.Context, roomID string, version
 		_, err := tx.ExecContext(ctx, `DELETE FROM collab_history WHERE room_id=$1 AND id=ANY($2)`, roomID, pq.Array(versionIDs))
 		return err
 	})
-}
-
-func (s *CollabStore) HistoryDays(ctx context.Context, spaceID string) (int, error) {
-	var days int
-	err := s.db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		limits, err := spaceItemLimitsTx(ctx, tx, spaceID)
-		if err != nil {
-			return err
-		}
-		if limits.HistoryDays != nil {
-			days = int(*limits.HistoryDays)
-		}
-		return nil
-	})
-	return days, err
 }

@@ -16,7 +16,6 @@ func (s *Server) mountOwnerRoutes(prefix string) {
 	s.Router.Get(prefix+"/me/build-threads", api.ListOwnerBuildThreads(s.Database))
 	s.Router.Put(prefix+"/me/build-threads", api.PutOwnerBuildThread(s.Database))
 	s.Router.Delete(prefix+"/me/build-threads", api.DeleteOwnerBuildThread(s.Database))
-	s.Router.Delete(prefix+"/me/build-threads/{threadID}", api.DeleteOwnerBuildThread(s.Database))
 
 	// Cross-computer owner agent-to-agent message relay (TEAM-34).
 	s.Router.Post(prefix+"/me/agent-messages", api.SendOwnerAgentMessage(s.Database))
@@ -59,8 +58,6 @@ func (s *Server) mountOwnerRoutes(prefix string) {
 	s.Router.Post(prefix+"/me/queued-messages/{messageID}/finish", api.FinishQueuedMessage(s.Database))
 	s.Router.Get(prefix+"/me/queued-attachments/{attachmentID}", api.GetQueuedAttachment(s.Database))
 	s.Router.Put(prefix+"/me/queued-attachments/{attachmentID}", api.PutQueuedAttachment(s.Database))
-
-	s.Router.Post(prefix+"/me/computers/{deviceID}/requests", api.AskComputer(s.Database, s.Realtime))
 
 	s.Router.Get(prefix+"/me/bots", api.ListOwnerBots(s.Database))
 	s.Router.Put(prefix+"/me/bots", api.PutOwnerBot(s.Database))

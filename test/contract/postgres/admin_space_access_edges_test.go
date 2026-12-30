@@ -24,7 +24,7 @@ func TestAdminANonReaderCannotDeleteOrPinAPrivateChannelsMessages(t *testing.T) 
 	if got := count(t, f.database, `SELECT count(*) FROM space_messages WHERE id=$1`, message.ID); got != 1 {
 		t.Fatalf("messages left = %d, want the crew's", got)
 	}
-	if got := count(t, f.database, `SELECT count(*) FROM space_message_pins WHERE message_id=$1`, message.ID); got != 0 {
+	if got := count(t, f.database, `SELECT count(*) FROM space_messages WHERE id=$1 AND pinned_at IS NOT NULL`, message.ID); got != 0 {
 		t.Fatalf("pins = %d, want none", got)
 	}
 }

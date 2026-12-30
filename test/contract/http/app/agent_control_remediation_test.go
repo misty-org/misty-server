@@ -121,7 +121,7 @@ func TestRemediationSecurityTrustAndCanonicalPayloads(t *testing.T) {
 
 	_, pUpJKT, pUpJWK := genDeviceKeyPair(t)
 	_, pBgJKT, pBgJWK := genDeviceKeyPair(t)
-	confRec := unconf.do(http.MethodPost, "/v1/me/devices/confirmations", map[string]any{
+	confRec := unconf.do(http.MethodPost, "/v1/me/device-confirmations/current", map[string]any{
 		"device_id": phoneID, "name": "Rem iPhone", "platform": "ios",
 		"user_present_jkt": pUpJKT, "user_present_jwk": json.RawMessage(pUpJWK),
 		"background_jkt": pBgJKT, "background_jwk": json.RawMessage(pBgJWK),
@@ -242,14 +242,14 @@ func TestRemediationSecurityTrustAndCanonicalPayloads(t *testing.T) {
 	authA := checkBotPasses(t, server, owner, hostSess, upPriv, macID, spaceA, spaceB)
 
 	// B10 + H6: Job field aliases, Exchange cancel, Bot Group archive, Page calendar_event_id & restore.
-	decodeBody(t, owner.do(http.MethodPatch, "/v1/me/bot-jobs/job_a1/progress", map[string]any{
+	decodeBody(t, owner.do(http.MethodPatch, "/v1/me/bots/bot_a/jobs/job_a1/progress", map[string]any{
 		"plan": []string{"s1", "s2"}, "done_when": []string{"d1"}, "recorded_facts": []string{"f1"},
 	}, authA).Code, http.StatusOK, "", nil)
-	decodeBody(t, owner.do(http.MethodPost, "/v1/me/bot-jobs/job_a1/complete", map[string]any{
+	decodeBody(t, owner.do(http.MethodPost, "/v1/me/bots/bot_a/jobs/job_a1/complete", map[string]any{
 		"report": map[string]any{"summary": "all good"}, "recorded_facts": []string{"f1"},
 	}, authA).Code, http.StatusOK, "", nil)
 
-	exRec := owner.do(http.MethodPost, "/v1/me/bots/exchanges", map[string]any{
+	exRec := owner.do(http.MethodPost, "/v1/me/bots/exchanges/ask", map[string]any{
 		"kind": "ask", "from_bot_id": "bot_a", "to_bot_id": "bot_b", "request_text": "Need status",
 	}, nil)
 	var ex struct {

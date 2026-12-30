@@ -29,14 +29,14 @@ func (db *Database) ListArtifactComments(ctx context.Context, userID, spaceID, a
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT c.id, c.space_id, c.artifact_id, c.artifact_type, c.anchor,
 				COALESCE(c.author_user_id,''), COALESCE(au.username,''),
-				c.body, COALESCE(c.mentions,'{}'::text[]), c.status,
-				COALESCE(c.resolved_by,''), COALESCE(ru.username,''),
+				c.body, c.mentions, CASE WHEN c.resolved_at IS NULL THEN 'open' ELSE 'resolved' END,
+				COALESCE(c.resolved_by_user_id,''), COALESCE(ru.username,''),
 				c.resolved_at, c.created_at, c.updated_at, c.actor_bot_id, c.actor_run_id
-			FROM space_artifact_comments c
+			FROM comments c
 			LEFT JOIN users au ON au.id = c.author_user_id
-			LEFT JOIN users ru ON ru.id = c.resolved_by
-			WHERE c.space_id = $1 AND c.artifact_id = $2 AND c.deleted_at IS NULL
-			  AND ($3 = 'all' OR c.status = $3)
+			LEFT JOIN users ru ON ru.id = c.resolved_by_user_id
+			WHERE c.space_id = $1 AND c.artifact_id = $2 AND c.parent_id IS NULL AND c.deleted_at IS NULL
+			  AND ($3 = 'all' OR (c.resolved_at IS NULL) = ($3 = 'open'))
 			ORDER BY c.created_at ASC, c.id ASC
 			LIMIT $4`, spaceID, artifact.ID, status, maxArtifactCommentsPerArtifact)
 		if err != nil {
@@ -104,18 +104,18 @@ func (db *Database) ListSpaceArtifactComments(ctx context.Context, userID, space
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT c.id, c.space_id, c.artifact_id, a.name, c.artifact_type, c.anchor,
 				COALESCE(c.author_user_id,''), COALESCE(au.username,''),
-				c.body, COALESCE(c.mentions,'{}'::text[]), c.status,
-				COALESCE(c.resolved_by,''), COALESCE(ru.username,''),
+				c.body, c.mentions, CASE WHEN c.resolved_at IS NULL THEN 'open' ELSE 'resolved' END,
+				COALESCE(c.resolved_by_user_id,''), COALESCE(ru.username,''),
 				c.resolved_at, c.created_at, c.updated_at, c.actor_bot_id, c.actor_run_id
-			FROM space_artifact_comments c
+			FROM comments c
 			JOIN space_artifacts a ON a.id = c.artifact_id AND a.space_id = c.space_id`+artifactAround+`
 			LEFT JOIN users au ON au.id = c.author_user_id
-			LEFT JOIN users ru ON ru.id = c.resolved_by
-			WHERE c.space_id = $1 AND c.deleted_at IS NULL
+			LEFT JOIN users ru ON ru.id = c.resolved_by_user_id
+			WHERE c.space_id = $1 AND c.artifact_id IS NOT NULL AND c.parent_id IS NULL AND c.deleted_at IS NULL
 			  AND a.trashed_at IS NULL AND NOT anc_info.ancestor_trashed
 			  AND misty_sees_artifact(a.id, $2)
 			  AND NOT anc_info.run_hidden
-			  AND ($3 = 'all' OR c.status = $3)
+			  AND ($3 = 'all' OR (c.resolved_at IS NULL) = ($3 = 'open'))
 			ORDER BY c.updated_at DESC, c.id DESC
 			LIMIT $4`, spaceID, userID, status, limit)
 		if err != nil {

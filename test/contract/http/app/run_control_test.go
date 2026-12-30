@@ -277,7 +277,7 @@ func TestABotStartsOnWhatAnotherAskedFor(t *testing.T) {
 
 	// One that was canceled first starts nothing, whether its job was made already or not.
 	f.ask(f.mac, http.MethodPatch, "/me/runs/job_taken", map[string]any{"state": "done"}, http.StatusOK, nil)
-	f.ask(f.mac, http.MethodPost, "/me/bot-jobs/job_taken/complete", map[string]any{"state": "completed"}, http.StatusOK, nil)
+	f.ask(f.mac, http.MethodPost, "/me/bots/"+helper+"/jobs/job_taken/complete", map[string]any{"state": "completed"}, http.StatusOK, nil)
 	give("ex_canceled")
 	job("job_canceled", helper, http.StatusCreated, nil)
 	f.ask(f.phone, http.MethodPost, "/me/bots/exchanges/ex_canceled/cancel", nil, http.StatusOK, nil)
@@ -300,7 +300,7 @@ func TestABotStartsOnWhatAnotherAskedFor(t *testing.T) {
 	var stopped struct {
 		State string `json:"state"`
 	}
-	if f.ask(f.mac, http.MethodGet, "/me/bot-jobs/job_stopped", nil, http.StatusOK, &stopped); stopped.State != "stopped" {
+	if f.ask(f.mac, http.MethodGet, "/me/bots/"+helper+"/jobs/job_stopped", nil, http.StatusOK, &stopped); stopped.State != "stopped" {
 		t.Fatalf("the job of a stopped run = %+v", stopped)
 	}
 }

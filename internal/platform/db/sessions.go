@@ -6,7 +6,6 @@ import (
 
 const SessionTTL = accounts.SessionTTL
 
-func TestingClearSessionCache() {}
 func (db *Database) CreateSession(hash, user, jkt string) error {
 	return db.accountStore().CreateSession(hash, user, jkt)
 }

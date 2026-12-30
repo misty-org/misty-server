@@ -48,20 +48,18 @@ func checkBotPasses(t *testing.T, server *Server, owner *attackClient, mac testk
 		"id": "job_b1", "session_id": "thr_b", "device_id": macID, "state": "running", "title": "B job",
 	}, nil).Code, http.StatusCreated, "", nil)
 
-	var passA, passB struct {
-		Token string `json:"token"`
+	pass := func(botID, jobID string, spaceIDs []string) map[string]string {
+		t.Helper()
+		issued, err := server.Database.IssueRunPass(t.Context(), owner.id(), db.IssueRunPassInput{
+			BotID: botID, JobID: jobID, DeviceID: macID, AllowedSpaceIDs: spaceIDs,
+		})
+		if err != nil {
+			t.Fatalf("IssueRunPass(%s) = %v", jobID, err)
+		}
+		return map[string]string{"Authorization": "Bearer " + issued.Token}
 	}
-	rpA := owner.do(http.MethodPost, "/v1/me/bots/bot_a/jobs/job_a1/run-pass", map[string]any{
-		"bot_id": "bot_a", "device_id": macID, "capabilities": []string{"*"}, "allowed_space_ids": []string{spaceA.ID},
-	}, nil)
-	decodeBody(t, rpA.Code, http.StatusCreated, rpA.Body.String(), &passA)
-	rpB := owner.do(http.MethodPost, "/v1/me/bots/bot_b/jobs/job_b1/run-pass", map[string]any{
-		"bot_id": "bot_b", "device_id": macID, "capabilities": []string{"*"}, "allowed_space_ids": []string{},
-	}, nil)
-	decodeBody(t, rpB.Code, http.StatusCreated, rpB.Body.String(), &passB)
-
-	authA := map[string]string{"Authorization": "Bearer " + passA.Token}
-	authB := map[string]string{"Authorization": "Bearer " + passB.Token}
+	authA := pass("bot_a", "job_a1", []string{spaceA.ID})
+	authB := pass("bot_b", "job_b1", []string{})
 
 	// Owner writes a memory file in spaceA; zero-space Bot B gets 403 on list/get/search/write/request-public!
 	memRec := owner.do(http.MethodPut, "/v1/me/memory-files", map[string]any{
@@ -93,7 +91,7 @@ func checkBotPasses(t *testing.T, server *Server, owner *attackClient, mac testk
 
 	// Raw X-Misty-Run-Pass header MUST NOT authenticate without Bearer!
 	rawReq := httptest.NewRequest(http.MethodGet, "/v1/me/memory-files/"+mem.ID, nil)
-	rawReq.Header.Set("X-Misty-Run-Pass", passA.Token)
+	rawReq.Header.Set("X-Misty-Run-Pass", strings.TrimPrefix(authA["Authorization"], "Bearer "))
 	rawRec := httptest.NewRecorder()
 	server.Router.ServeHTTP(rawRec, rawReq)
 	if rawRec.Code != http.StatusUnauthorized {
@@ -125,7 +123,7 @@ func checkBotPasses(t *testing.T, server *Server, owner *attackClient, mac testk
 	if rec := owner.do(http.MethodGet, "/v1/me/bots/bot_a/jobs", nil, authB); rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-Bot list jobs = %d, want 403", rec.Code)
 	}
-	if rec := owner.do(http.MethodGet, "/v1/me/bot-jobs/job_a1", nil, authB); rec.Code != http.StatusForbidden {
+	if rec := owner.do(http.MethodGet, "/v1/me/bots/bot_a/jobs/job_a1", nil, authB); rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-Bot get job = %d, want 403", rec.Code)
 	}
 	// B4: Question approval answer verified strictly against canonical {"decision":...,"question_id":...}.

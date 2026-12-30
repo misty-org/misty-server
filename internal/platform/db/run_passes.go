@@ -195,7 +195,7 @@ func (db *Database) VerifyRunPass(ctx context.Context, rawToken string) (*OwnerR
 			AND EXISTS (SELECT 1 FROM users u WHERE u.id=r.owner_user_id AND u.lifecycle_state='active')
 			AND NOT EXISTS (SELECT 1 FROM account_controls a WHERE a.user_id=r.owner_user_id AND a.suspended_at IS NOT NULL)
 			AND NOT EXISTS (SELECT 1 FROM account_devices d WHERE d.user_id=r.owner_user_id AND d.device_id=r.device_id AND d.revoked_at IS NOT NULL)
-			AND NOT EXISTS (SELECT 1 FROM owner_runs m JOIN owner_bots b ON b.id=m.bot_id LEFT JOIN account_bot_controls c ON c.user_id=m.owner_user_id
+			AND NOT EXISTS (SELECT 1 FROM owner_runs m JOIN owner_bots b ON b.id=m.bot_id LEFT JOIN account_controls c ON c.user_id=m.owner_user_id
 				WHERE m.id IN (r.id,r.parent_run_id,r.root_run_id) AND (b.archived_at IS NOT NULL OR b.disabled_at IS NOT NULL OR b.requires_reconfirm
 					OR COALESCE(c.bots_require_reconfirm,false)))
 			AND (r.job_id='' OR EXISTS (SELECT 1 FROM owner_bot_jobs j WHERE j.id=r.job_id AND j.state IN ('queued','running','waiting')))`,

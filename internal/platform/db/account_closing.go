@@ -107,7 +107,6 @@ func handOverSharedSpacesTx(ctx context.Context, tx *sql.Tx, userID string) erro
 			{`UPDATE space_members SET role='member' WHERE space_id=$1 AND user_id=$2`, []any{item.space, userID}},
 			{`UPDATE space_members SET role='owner' WHERE space_id=$1 AND user_id=$2`, []any{item.space, item.member}},
 			{`UPDATE spaces SET owner_user_id=$2,updated_at=NOW() WHERE id=$1`, []any{item.space, item.member}},
-			{`UPDATE security_domains SET owner_user_id=$2,version=version+1,updated_at=NOW() WHERE space_id=$1 AND kind='space'`, []any{item.space, item.member}},
 		} {
 			if _, err := tx.ExecContext(ctx, step.query, step.args...); err != nil {
 				return err

@@ -327,13 +327,13 @@ func loadRepliesForThreadsTx(
 	if len(threadIDs) == 0 {
 		return out, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT r.id, r.thread_id, r.space_id, r.artifact_id,
+	rows, err := tx.QueryContext(ctx, `SELECT r.id, r.parent_id, r.space_id, r.artifact_id,
 			COALESCE(r.author_user_id,''), COALESCE(u.username,''),
-			r.body, COALESCE(r.mentions,'{}'::text[]), r.created_at, r.updated_at,
+			r.body, r.mentions, r.created_at, r.updated_at,
 			r.actor_bot_id, r.actor_run_id
-		FROM space_artifact_comment_replies r
+		FROM comments r
 		LEFT JOIN users u ON u.id = r.author_user_id
-		WHERE r.thread_id = ANY($1) AND r.deleted_at IS NULL
+		WHERE r.parent_id = ANY($1) AND r.deleted_at IS NULL
 		ORDER BY r.created_at ASC, r.id ASC`, pq.Array(threadIDs))
 	if err != nil {
 		return nil, err

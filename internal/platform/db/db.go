@@ -1,6 +1,8 @@
 package db
 
 import (
+	"cmp"
+	"context"
 	"database/sql"
 	"embed"
 	"fmt"
@@ -13,15 +15,16 @@ import (
 
 	"github.com/misty-org/misty-server/internal/platform/config"
 	"github.com/misty-org/misty-server/internal/platform/security"
-
-	_ "github.com/lib/pq" // the "postgres" driver
 )
 
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
 type Database struct {
-	Conn      *sql.DB
+	Conn *sql.DB
+	// direct holds the few connections that must reach Postgres itself: a lock lives as long as its connection, which a pool
+	// in between would hand to someone else.
+	direct    *sql.DB
 	DSN       string
 	eventsMu  sync.Mutex
 	events    *accountEventHub
@@ -31,14 +34,28 @@ type Database struct {
 	atRestOnce sync.Once
 	atRest     *security.AtRest
 	atRestErr  error
+
+	confirmedSessions remembered
 }
 
+// GetDSN reaches Postgres itself.
 func (db *Database) GetDSN() string {
 	if db.DSN != "" {
 		return db.DSN
 	}
-	host := config.Getenv("DB_HOST")
-	port := config.Getenv("DB_PORT")
+	return dsnTo(config.Getenv("DB_HOST"), config.Getenv("DB_PORT"))
+}
+
+// poolDSN reaches the pool that all copies of the server share, such as PgBouncer, when there is one.
+func (db *Database) poolDSN() string {
+	host := strings.TrimSpace(config.Getenv("DB_POOL_HOST"))
+	if host == "" || db.DSN != "" {
+		return db.GetDSN()
+	}
+	return dsnTo(host, cmp.Or(strings.TrimSpace(config.Getenv("DB_POOL_PORT")), "6432"))
+}
+
+func dsnTo(host, port string) string {
 	user := config.Getenv("DB_USER")
 	password := config.Getenv("DB_PASSWORD")
 	name := config.Getenv("DB_NAME")
@@ -99,11 +116,16 @@ func (db *Database) Start() error {
 	if err != nil {
 		return err
 	}
-	conn, err := sql.Open("postgres", db.GetDSN())
+	connector, err := newConnector(db.poolDSN())
 	if err != nil {
 		log.Println("Failed to open database:", err)
 		return err
 	}
+	direct, err := newConnector(db.GetDSN())
+	if err != nil {
+		return err
+	}
+	conn := sql.OpenDB(connector)
 
 	if err := conn.Ping(); err != nil {
 		_ = conn.Close()
@@ -114,6 +136,9 @@ func (db *Database) Start() error {
 	warnIfRoleBypassesRLS(conn)
 
 	db.Conn = conn
+	db.direct = sql.OpenDB(direct)
+	db.direct.SetMaxIdleConns(2)
+	db.direct.SetConnMaxIdleTime(time.Minute)
 	if err := db.CheckSchemaVersion(); err != nil {
 		return err
 	}
@@ -190,9 +215,19 @@ func (db *Database) Stop() {
 		db.events = nil
 	}
 	db.eventsMu.Unlock()
-	if db.Conn != nil {
-		db.Conn.Close()
+	for _, conn := range []*sql.DB{db.Conn, db.direct} {
+		if conn != nil {
+			_ = conn.Close()
+		}
 	}
+}
+
+// OwnConnection is a connection to Postgres itself that stays the caller's until closed.
+func (db *Database) OwnConnection(ctx context.Context) (*sql.Conn, error) {
+	if db.direct == nil {
+		return db.Conn.Conn(ctx)
+	}
+	return db.direct.Conn(ctx)
 }
 
 func warnIfRoleBypassesRLS(conn *sql.DB) {

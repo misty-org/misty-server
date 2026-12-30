@@ -209,7 +209,7 @@ func TestAgentsShareOneNoticeUntilTheOwnerLooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	turn("s1", "completed")
-	if err := f.database.QueueAgentsPush(ctx, f.user, false, agents); err != nil {
+	if err := f.database.QueueAgentsPushWithSeverity(ctx, f.user, "", db.NotificationSeverityDone, agents); err != nil {
 		t.Fatal(err)
 	}
 	if ios, android := f.waiting(t, f.iphone), f.waiting(t, f.android); ios != 1 || android != 0 {
@@ -219,7 +219,7 @@ func TestAgentsShareOneNoticeUntilTheOwnerLooks(t *testing.T) {
 		t.Fatalf("one finished: %+v", got)
 	}
 	turn("s2", "needs_you")
-	if err := f.database.QueueAgentsPush(ctx, f.user, true, agents); err != nil {
+	if err := f.database.QueueAgentsPushWithSeverity(ctx, f.user, "", db.NotificationSeverityNeedsAction, agents); err != nil {
 		t.Fatal(err)
 	}
 	if ios, android := f.waiting(t, f.iphone), f.waiting(t, f.android); ios != 1 || android != 1 {

@@ -15,16 +15,13 @@ func cleanupSpaceMessagesTx(ctx context.Context, tx *sql.Tx, spaceID string, mes
 		return nil
 	}
 
-	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.file_id,a.upload_id,
-		COALESCE(c.logical_bytes,0)
+	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.blob_id,a.upload_id
 		FROM space_message_attachments a
-		LEFT JOIN space_storage_contributions c ON c.space_id=a.space_id AND c.source_kind='attachment'
-			AND c.source_id=a.id AND c.state IN ('active','recovery')
 		WHERE a.space_id=$1 AND a.message_id=ANY($2::text[]) FOR UPDATE OF a`, spaceID, pqStringArray(messageIDs))
 	if err != nil {
 		return err
 	}
-	if err := releaseMessageAttachmentsTx(ctx, tx, spaceID, rows); err != nil {
+	if err := releaseMessageAttachmentsTx(ctx, tx, rows); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM space_events WHERE entity_id=ANY($1::text[])`, pqStringArray(messageIDs)); err != nil {
@@ -34,15 +31,14 @@ func cleanupSpaceMessagesTx(ctx context.Context, tx *sql.Tx, spaceID string, mes
 	return err
 }
 
-func releaseMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, spaceID string, rows *sql.Rows) error {
+func releaseMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, rows *sql.Rows) error {
 	type attachmentCleanup struct {
-		id, fileID, uploadID string
-		bytes                int64
+		id, blobID, uploadID string
 	}
 	items := []attachmentCleanup{}
 	for rows.Next() {
 		var item attachmentCleanup
-		if err := rows.Scan(&item.id, &item.fileID, &item.uploadID, &item.bytes); err != nil {
+		if err := rows.Scan(&item.id, &item.blobID, &item.uploadID); err != nil {
 			rows.Close()
 			return err
 		}
@@ -52,45 +48,22 @@ func releaseMessageAttachmentsTx(ctx context.Context, tx *sql.Tx, spaceID string
 		return err
 	}
 
-	var released int64
 	for _, item := range items {
-		if _, err := tx.ExecContext(ctx, `UPDATE space_storage_contributions SET state='released',released_at=NOW(),updated_at=NOW()
-			WHERE space_id=$1 AND source_kind='attachment' AND source_id=$2 AND state IN ('active','recovery')`, spaceID, item.id); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_message_attachments SET lifecycle_state='deleted',deleted_at=NOW(),recover_until=NULL WHERE id=$1`, item.id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_library_uploads SET state='deleted',version=version+1,updated_at=NOW() WHERE id=$1`, item.uploadID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE library_files f SET lifecycle_state='deleted',deleted_at=NOW(),version=version+1,updated_at=NOW()
-			WHERE f.id=$1
-			  AND NOT EXISTS(SELECT 1 FROM space_message_attachments a WHERE a.file_id=f.id AND a.id<>$2 AND a.lifecycle_state IN ('ready','recovery'))`, item.fileID, item.id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE library_blobs b SET lifecycle_state='deleted',deleted_at=NOW(),version=version+1,updated_at=NOW()
-			WHERE b.id=(SELECT blob_id FROM library_files WHERE id=$1)
-			  AND NOT EXISTS(SELECT 1 FROM library_files f WHERE f.blob_id=b.id AND f.lifecycle_state<>'deleted')
-			  AND NOT EXISTS(SELECT 1 FROM space_artifact_versions av WHERE av.blob_key=b.r2_object_key)
-			  AND NOT EXISTS(SELECT 1 FROM space_report_files rf WHERE rf.blob_id=b.id)`, item.fileID); err != nil {
-			return err
-		}
-		released += item.bytes
-	}
-	if released > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE space_storage_usage SET used_bytes=GREATEST(0,used_bytes-$1),version=version+1,updated_at=NOW() WHERE space_id=$2`, released, spaceID); err != nil {
+		if _, err := retireLibraryBlobsIfUnusedTx(ctx, tx, []string{item.blobID}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-const unsentAttachmentQuery = `SELECT a.id,a.file_id,a.upload_id,
-		COALESCE(c.logical_bytes,0)
+const unsentAttachmentQuery = `SELECT a.id,a.blob_id,a.upload_id
 		FROM space_message_attachments a
-		LEFT JOIN space_storage_contributions c ON c.space_id=a.space_id AND c.source_kind='attachment'
-			AND c.source_id=a.id AND c.state IN ('active','recovery')
 		WHERE a.space_id=$1 AND a.message_id IS NULL AND a.task_id IS NULL AND a.lifecycle_state='ready'`
 
 func (db *Database) DiscardUnsentAttachment(ctx context.Context, userID, spaceID, uploadID string) error {
@@ -99,7 +72,7 @@ func (db *Database) DiscardUnsentAttachment(ctx context.Context, userID, spaceID
 		if err != nil {
 			return err
 		}
-		return releaseMessageAttachmentsTx(ctx, tx, spaceID, rows)
+		return releaseMessageAttachmentsTx(ctx, tx, rows)
 	})
 }
 
@@ -132,7 +105,7 @@ func (db *Database) DiscardStaleUnsentAttachments(ctx context.Context, olderThan
 			if err != nil {
 				return err
 			}
-			if err := releaseMessageAttachmentsTx(ctx, tx, item.spaceID, attachment); err != nil {
+			if err := releaseMessageAttachmentsTx(ctx, tx, attachment); err != nil {
 				return err
 			}
 		}

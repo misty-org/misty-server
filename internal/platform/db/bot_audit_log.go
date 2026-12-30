@@ -48,9 +48,9 @@ func (db *Database) AppendBotAuditEvent(ctx context.Context, userID string, in A
 		var ev OwnerBotAuditEvent
 		var raw []byte
 		err := tx.QueryRowContext(ctx, `
-			INSERT INTO owner_bot_audit_log (id, owner_user_id, bot_id, job_id, device_id, event_kind, summary, details_json)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
-			RETURNING id, owner_user_id, bot_id, job_id, device_id, event_kind, summary, details_json, created_at
+			INSERT INTO history (about, id, owner_user_id, actor_bot_id, run_id, device_id, kind, note, data)
+			VALUES ('bot', $1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+			RETURNING id, owner_user_id, actor_bot_id, run_id, device_id, kind, note, data, created_at
 		`, id, userID, botID, strings.TrimSpace(in.JobID), strings.TrimSpace(in.DeviceID), kind, summary, string(details)).Scan(
 			&ev.ID, &ev.OwnerUserID, &ev.BotID, &ev.JobID, &ev.DeviceID, &ev.EventKind, &ev.Summary, &raw, &ev.CreatedAt)
 		if err != nil {
@@ -74,9 +74,9 @@ func (db *Database) ListBotAuditEvents(ctx context.Context, userID, botID string
 	out := []OwnerBotAuditEvent{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `
-			SELECT id, owner_user_id, bot_id, job_id, device_id, event_kind, summary, details_json, created_at
-			FROM owner_bot_audit_log
-			WHERE owner_user_id = $1 AND bot_id = $2
+			SELECT id, owner_user_id, actor_bot_id, run_id, device_id, kind, note, data, created_at
+			FROM history
+			WHERE about = 'bot' AND owner_user_id = $1 AND actor_bot_id = $2
 			ORDER BY created_at DESC, id DESC LIMIT $3
 		`, userID, botID, limit)
 		if err != nil {

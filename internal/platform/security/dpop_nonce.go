@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"io"
 	"sync"
 	"time"
 
 	"golang.org/x/crypto/hkdf"
+
+	"github.com/misty-org/misty-server/internal/platform/shared"
 )
 
 const (
@@ -87,8 +90,17 @@ const (
 	replayFull
 )
 
+// remember holds for a proof that no copy of the server has seen.
 func (c *ReplayCache) remember(jkt, jti string, now time.Time) replayAnswer {
 	key := sha256.Sum256([]byte(jkt + "\x00" + jti))
+	answer := c.rememberHere(key, now)
+	if answer == replayFresh && !shared.First(hex.EncodeToString(key[:]), dpopReplayTTL) {
+		return replaySeen
+	}
+	return answer
+}
+
+func (c *ReplayCache) rememberHere(key [32]byte, now time.Time) replayAnswer {
 	shard := &c.shards[key[0]%dpopReplayShards]
 	shard.mu.Lock()
 	defer shard.mu.Unlock()

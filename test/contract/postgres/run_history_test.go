@@ -33,7 +33,7 @@ func TestOldHistoryGoesAndOpenWorkStays(t *testing.T) {
 			VALUES($1,$2,'','approval','x','May I?',$3,$5,now()+interval '1 day',now()-$4::interval)`, id, f.crew.ID, question[0], question[1], question[2])
 	}
 	for id, age := range map[string]string{"log_old": "370 days", "log_new": "360 days"} {
-		f.exec(t, `INSERT INTO owner_bot_audit_log(id,owner_user_id,bot_id,event_kind,summary,created_at) VALUES($1,$2,$3,'x','Did it',now()-$4::interval)`, id, f.crew.ID, asker, age)
+		f.exec(t, `INSERT INTO history(about,id,owner_user_id,actor_bot_id,kind,note,created_at) VALUES('bot',$1,$2,$3,'x','Did it',now()-$4::interval)`, id, f.crew.ID, asker, age)
 	}
 	for _, age := range []int{500, 100} {
 		f.exec(t, `INSERT INTO owner_bot_usage_daily(owner_user_id,bot_id,day_key,working_seconds) VALUES($1,$2,$3,60)`,
@@ -45,7 +45,7 @@ func TestOldHistoryGoesAndOpenWorkStays(t *testing.T) {
 		}
 	}
 	for table, want := range map[string][]string{"owner_bot_jobs": {"job_new", "job_open"}, "owner_bot_exchanges": {"ex_new", "ex_open"},
-		"owner_bot_questions": {"q_new", "q_open", "q_run"}, "owner_bot_audit_log": {"log_new"}} {
+		"owner_bot_questions": {"q_new", "q_open", "q_run"}, "history": {"log_new"}} {
 		left := []string{}
 		rows, err := f.database.Conn.Query(`SELECT id FROM ` + table + ` ORDER BY id`)
 		if err != nil {
@@ -68,7 +68,7 @@ func TestOldHistoryGoesAndOpenWorkStays(t *testing.T) {
 
 	// It works in small steps.
 	for n := range 7 {
-		f.exec(t, `INSERT INTO owner_bot_audit_log(id,owner_user_id,bot_id,event_kind,summary,created_at) VALUES($1,$2,$3,'x','Did it',now()-interval '2 years')`, fmt.Sprintf("log_%d", n), f.crew.ID, asker)
+		f.exec(t, `INSERT INTO history(about,id,owner_user_id,actor_bot_id,kind,note,created_at) VALUES('bot',$1,$2,$3,'x','Did it',now()-interval '2 years')`, fmt.Sprintf("log_%d", n), f.crew.ID, asker)
 	}
 	steps := []int{}
 	for range 3 {

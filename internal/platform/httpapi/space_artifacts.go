@@ -86,7 +86,7 @@ func writeArtifactError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "version_conflict", "last_version": stale.Revision})
 	case errors.Is(err, db.ErrArtifactNotFound), errors.Is(err, db.ErrLibraryNotFound), errors.Is(err, ErrLibraryObjectNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
-	case errors.Is(err, db.ErrSpaceStorageLimit), errors.Is(err, db.ErrLibraryQuota):
+	case errors.Is(err, db.ErrLibraryQuota):
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "storage_limit", "code": "storage_limit"})
 	case errors.Is(err, ErrLibraryDirectTransferUnavailable), errors.Is(err, errLibraryMultipartUnavailable):
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "direct_transfer_unavailable"})

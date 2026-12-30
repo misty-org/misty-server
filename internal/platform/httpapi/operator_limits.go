@@ -17,8 +17,6 @@ type operatorLimits struct {
 	fields map[string]json.RawMessage
 }
 
-var retiredLimits = map[string]bool{"searches_per_month": true, "app_actions_per_month": true, "friend_requests_per_day": true, "core_allowance_cents": true, "core_models": true}
-
 func (l *operatorLimits) UnmarshalJSON(data []byte) error {
 	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 		return nil
@@ -39,9 +37,6 @@ func (l operatorLimits) apply(base db.AccountLimits) (db.AccountLimits, error) {
 		"call_video_height": &base.CallVideoHeight,
 	}
 	for name, raw := range l.fields {
-		if retiredLimits[name] {
-			continue
-		}
 		null := bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 		target, known := targets[name]
 		if !known {

@@ -62,7 +62,7 @@ func (db *Database) QueueArtifactCommentMentionPush(ctx context.Context, mention
 				FROM session_push_targets t
 				JOIN sessions s ON s.token_hash = t.session_hash AND s.user_id = t.user_id
 				JOIN space_members m ON m.space_id = $6 AND m.user_id = t.user_id
-				LEFT JOIN session_push_filters f ON f.session_hash = t.session_hash
+				LEFT JOIN notification_settings f ON f.session_hash = t.session_hash
 				WHERE t.user_id = ANY($7)
 				  AND t.user_id <> $8
 				  AND t.kind = ANY($5)

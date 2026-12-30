@@ -247,7 +247,7 @@ var teamEstimates = map[string]bool{"": true, "points": true, "linear": true, "s
 // applyTeamHabitsTx sets how a team works: its color, whether it triages and sizes tasks, and its cycles.
 func applyTeamHabitsTx(ctx context.Context, tx *sql.Tx, teamID string, input SpaceTeamSetupInput) error {
 	set := func(query string, value any) error {
-		_, err := tx.ExecContext(ctx, `UPDATE space_team_setups SET `+query+`,updated_at=now() WHERE team_id=$1`, teamID, value)
+		_, err := tx.ExecContext(ctx, `UPDATE space_teams SET `+query+`,updated_at=now() WHERE id=$1`, teamID, value)
 		return err
 	}
 	within := func(column string, value *int, least, most int) error {

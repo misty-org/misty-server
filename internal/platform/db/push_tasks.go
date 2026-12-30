@@ -55,7 +55,7 @@ func queueTasksPushTx(ctx context.Context, tx *sql.Tx, users []string, wait time
 	_, err = tx.ExecContext(ctx, `WITH due AS (
 			SELECT t.id,now()+make_interval(secs => $7) AS at FROM session_push_targets t
 			JOIN sessions s ON s.token_hash=t.session_hash AND s.user_id=t.user_id
-			LEFT JOIN session_push_filters f ON f.session_hash=t.session_hash
+			LEFT JOIN notification_settings f ON f.session_hash=t.session_hash
 			WHERE t.user_id=ANY($6) AND t.kind=ANY($5)
 				AND s.expires_at>now() AND s.last_used_at>now()-make_interval(secs => $8)
 				AND EXISTS (SELECT 1 FROM task_push_news n WHERE n.user_id=t.user_id AND n.at>t.tasks_seen_at AND `+taskNewsWanted+`)
@@ -134,7 +134,7 @@ func (db *Database) QueueDueTasksPush(ctx context.Context, now time.Time, messag
 		rows, err := tx.QueryContext(ctx, `WITH phones AS (
 				SELECT DISTINCT t.user_id,($1::timestamptz AT TIME ZONE COALESCE(zone.name,'UTC')) AS local
 				FROM session_push_targets t
-				LEFT JOIN session_push_filters f ON f.session_hash=t.session_hash
+				LEFT JOIN notification_settings f ON f.session_hash=t.session_hash
 				LEFT JOIN owner_calendar_settings c ON c.owner_user_id=t.user_id
 				LEFT JOIN pg_timezone_names zone ON zone.name=COALESCE(NULLIF(f.timezone,''),c.timezone)
 				WHERE COALESCE(f.due,'day_before')<>'off'
@@ -198,7 +198,7 @@ func (db *Database) TasksPushDigest(ctx context.Context, targetID string) (Tasks
 				SELECT n.* FROM target JOIN task_push_news n ON n.user_id=target.user_id
 				JOIN space_tasks task ON task.id=n.task_id AND task.archived_at IS NULL
 				JOIN space_members m ON m.space_id=task.space_id AND m.user_id=n.user_id AND misty_sees_team(task.team_id,n.user_id)
-				LEFT JOIN session_push_filters f ON f.session_hash=target.session_hash
+				LEFT JOIN notification_settings f ON f.session_hash=target.session_hash
 				WHERE n.at>GREATEST(target.seen,now()-make_interval(secs => $3)) AND `+taskNewsWanted+`
 					AND (n.kind<>'assigned' OR task.assignee_user_id=n.user_id)
 					AND (n.kind<>'due' OR task.assignee_user_id=n.user_id AND task.completed_at IS NULL)

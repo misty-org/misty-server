@@ -90,7 +90,6 @@ services:
       MISTY_OPEN_SIGNUP: "on"
       MISTY_EMAIL: ${MISTY_EMAIL:?set MISTY_EMAIL to on or off in misty.conf [server]}
       MISTY_SIGNUP_LIMITS: unlimited
-      MISTY_SPACE_LEVELS: unlimited
       MISTY_MIN_APP_VERSION: ${MISTY_MIN_APP_VERSION:?set MISTY_MIN_APP_VERSION in misty.conf [server]}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       MISTY_PORT: ${MISTY_PORT:?set MISTY_PORT in misty.env in MISTY_ENV_DIR}

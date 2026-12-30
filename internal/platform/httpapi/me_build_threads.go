@@ -33,11 +33,12 @@ func PutOwnerBuildThread(database *db.Database) http.HandlerFunc {
 			return
 		}
 		var body struct {
-			ThreadID       string  `json:"thread_id"`
-			HostDeviceID   string  `json:"host_device_id"`
-			HostDeviceName string  `json:"host_device_name"`
-			FolderID       string  `json:"folder_id"`
-			FolderName     string  `json:"folder_name"`
+			ThreadID       string `json:"thread_id"`
+			HostDeviceID   string `json:"host_device_id"`
+			HostDeviceName string `json:"host_device_name"`
+			FolderID       string `json:"folder_id"`
+			FolderName     string `json:"folder_name"`
+			// Apps still send these two; paths on a person's computer are never kept.
 			FolderPath     string  `json:"folder_path"`
 			CheckoutPath   string  `json:"checkout_path"`
 			WorktreeMode   string  `json:"worktree_mode"`
@@ -73,8 +74,6 @@ func PutOwnerBuildThread(database *db.Database) http.HandlerFunc {
 			HostDeviceName: body.HostDeviceName,
 			FolderID:       body.FolderID,
 			FolderName:     body.FolderName,
-			FolderPath:     body.FolderPath,
-			CheckoutPath:   body.CheckoutPath,
 			WorktreeMode:   body.WorktreeMode,
 			WorktreeBranch: body.WorktreeBranch,
 			Title:          body.Title,

@@ -25,21 +25,25 @@ func (db *Database) CreateSpace(ctx context.Context, userID, name, idempotencyKe
 		return nil, ErrSpaceInvalid
 	}
 	result := &CreateSpaceResult{Space: Space{
-		ID: "space_" + uuid.NewString(), SecurityDomainID: "sd_" + uuid.NewString(),
+		ID:          "space_" + uuid.NewString(),
 		OwnerUserID: userID, Name: name, GeneralName: "general", Role: "owner", MemberCount: 1,
 		Permissions: ownerPermissionList(),
 	}}
+	creationKey := ""
+	if idempotencyKey != "" {
+		creationKey = userID + ":" + idempotencyKey
+	}
 	fingerprintDigest := sha256.Sum256([]byte(name))
 	fingerprint := hex.EncodeToString(fingerprintDigest[:])
 	existingSpaceID := ""
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if idempotencyKey != "" {
-			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "spaces:create:"+userID+":"+idempotencyKey); err != nil {
+			if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "spaces:create:"+creationKey); err != nil {
 				return err
 			}
 			var storedFingerprint string
-			err := tx.QueryRowContext(ctx, `SELECT request_fingerprint,space_id FROM space_creation_requests WHERE user_id=$1 AND idempotency_key=$2`,
-				userID, idempotencyKey).Scan(&storedFingerprint, &existingSpaceID)
+			err := tx.QueryRowContext(ctx, `SELECT creation_fingerprint,id FROM spaces WHERE creation_key=$1`,
+				creationKey).Scan(&storedFingerprint, &existingSpaceID)
 			if err == nil {
 				if storedFingerprint != fingerprint {
 					return ErrSpaceConflict
@@ -59,14 +63,8 @@ func (db *Database) CreateSpace(ctx context.Context, userID, name, idempotencyKe
 		if err := requireSpaceRoomTx(ctx, tx, userID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO security_domains(id,kind,owner_user_id,space_id) VALUES($1,'space',$2,$3)`, result.Space.SecurityDomainID, userID, result.Space.ID); err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO spaces(id,owner_user_id,name,security_domain_id)
-			VALUES($1,$2,$3,$4) RETURNING created_at,updated_at`, result.Space.ID, userID, name, result.Space.SecurityDomainID).Scan(&result.Space.CreatedAt, &result.Space.UpdatedAt); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_storage_usage(space_id) VALUES($1)`, result.Space.ID); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO spaces(id,owner_user_id,name,creation_key,creation_fingerprint)
+			VALUES($1,$2,$3,NULLIF($4,''),$5) RETURNING created_at,updated_at`, result.Space.ID, userID, name, creationKey, fingerprint).Scan(&result.Space.CreatedAt, &result.Space.UpdatedAt); err != nil {
 			return err
 		}
 		if err := addSpaceMembershipTx(ctx, tx, result.Space.ID, userID, "owner"); err != nil {
@@ -82,11 +80,6 @@ func (db *Database) CreateSpace(ctx context.Context, userID, name, idempotencyKe
 			return err
 		}
 		if _, err := recordSpaceEventTx(ctx, tx, result.Space.ID, userID, "space.created", result.Space.ID, map[string]any{"name": name}); err != nil {
-			return err
-		}
-		if idempotencyKey != "" {
-			_, err := tx.ExecContext(ctx, `INSERT INTO space_creation_requests(user_id,idempotency_key,request_fingerprint,space_id) VALUES($1,$2,$3,$4)`,
-				userID, idempotencyKey, fingerprint, result.Space.ID)
 			return err
 		}
 		return nil

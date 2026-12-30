@@ -103,7 +103,7 @@ func (db *Database) KeepRunRequest(ctx context.Context, key RunRequestKey, answe
 	}
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE owner_run_requests SET state=$3,status=$4,content_type=$5,answer=$6 WHERE root_run_id=$1 AND key=$2`,
-			key.Run.RootRunID, key.Key, state, kept.Status, kept.ContentType, sealed)
+			key.Run.RootRunID, key.Key, state, kept.Status, kept.ContentType, Bytes(sealed))
 		return err
 	})
 }

@@ -36,16 +36,15 @@ const (
 )
 
 var (
-	ErrDeviceConfirmationRequired = errors.New("device confirmation required")
-	ErrConfirmationNotFound       = errors.New("device confirmation not found")
-	ErrConfirmationExpired        = errors.New("device confirmation expired")
-	ErrConfirmationLocked         = errors.New("too many wrong confirmation codes")
-	ErrConfirmationInvalidCode    = errors.New("wrong confirmation code")
-	ErrInvalidSignedRecord        = errors.New("invalid signed record")
-	ErrRecoveryNotFound           = errors.New("account recovery request not found")
-	ErrRecoveryNotReady           = errors.New("account recovery wait period has not elapsed")
-	ErrRecoveryConflict           = errors.New("an account recovery request is already waiting")
-	ErrInvalidBackupCode          = errors.New("invalid backup code")
+	ErrConfirmationNotFound    = errors.New("device confirmation not found")
+	ErrConfirmationExpired     = errors.New("device confirmation expired")
+	ErrConfirmationLocked      = errors.New("too many wrong confirmation codes")
+	ErrConfirmationInvalidCode = errors.New("wrong confirmation code")
+	ErrInvalidSignedRecord     = errors.New("invalid signed record")
+	ErrRecoveryNotFound        = errors.New("account recovery request not found")
+	ErrRecoveryNotReady        = errors.New("account recovery wait period has not elapsed")
+	ErrRecoveryConflict        = errors.New("an account recovery request is already waiting")
+	ErrInvalidBackupCode       = errors.New("invalid backup code")
 )
 
 type DeviceKeyPairInput struct {

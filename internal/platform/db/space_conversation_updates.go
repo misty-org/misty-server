@@ -27,7 +27,7 @@ func (db *Database) UpdateSpaceConversation(ctx context.Context, userID, spaceID
 			}
 			return err
 		}
-		permissions, _, err := channelPermissionsForTx(ctx, tx, access, userID, spaceID, conversationID)
+		permissions, _, err := channelPermissionsForTx(ctx, tx, access, conversationID)
 		if err != nil {
 			return err
 		}
@@ -66,7 +66,7 @@ func (db *Database) UpdateSpaceConversation(ctx context.Context, userID, spaceID
 		); err != nil {
 			return err
 		}
-		if err := loadSpaceConversationParticipantsTx(ctx, tx, out); err != nil {
+		if err := loadParticipantsTx(ctx, tx, access.space, out); err != nil {
 			return err
 		}
 		if err := fillConversationAccessTx(ctx, tx, access, out); err != nil {
@@ -107,10 +107,8 @@ func (db *Database) SpaceConversationMessages(ctx context.Context, userID, space
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		for index := range items {
-			if err := loadSpaceMessageReferencesTx(ctx, tx, &items[index], userID); err != nil {
-				return err
-			}
+		if err := loadMessageListTx(ctx, tx, items, userID); err != nil {
+			return err
 		}
 		return loadThreadSummariesTx(ctx, tx, items)
 	})

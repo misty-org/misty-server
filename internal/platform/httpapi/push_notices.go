@@ -29,14 +29,6 @@ func tellChat(ctx context.Context, database *db.Database, message *db.SpaceMessa
 	}
 }
 
-func tellAgents(ctx context.Context, database *db.Database, userID string, needsYou bool) {
-	severity := db.NotificationSeverityDone
-	if needsYou {
-		severity = db.NotificationSeverityNeedsAction
-	}
-	tellAgentsWithSeverity(ctx, database, userID, "", severity)
-}
-
 func tellAgentsWithSeverity(ctx context.Context, database *db.Database, userID, hostDeviceID, severity string) {
 	notice, err := push.New(push.Agents, push.Fields{})
 	if err == nil {

@@ -22,7 +22,6 @@ var testSettings = [][2]string{
 	{"MISTY_OPEN_SIGNUP", "off"},
 	{"MISTY_EMAIL", "off"},
 	{"MISTY_SIGNUP_LIMITS", "{}"},
-	{"MISTY_SPACE_LEVELS", "unlimited"},
 	{"MISTY_MIN_APP_VERSION", "0.0.0"},
 	{"MISTY_PORT", "8080"},
 	{"GOOGLE_CLIENT_ID", "misty-test-client"},

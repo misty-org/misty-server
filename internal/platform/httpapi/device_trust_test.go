@@ -23,9 +23,8 @@ func TestIsAllowedUnconfirmedPath(t *testing.T) {
 		"/v1/me",
 		"/v1/me/password",
 		"/v1/me/devices",
-		"/v1/me/device-confirmations",
 		"/v1/me/devices/confirmations",
-		"/v1/me/device-confirmations/dc_123/approve",
+		"/v1/me/devices/confirmations/dc_123/confirm",
 		"/v1/me/recovery/../spaces",
 		"/v1/me/bots",
 		"/v1/me/memory/files",
@@ -38,13 +37,13 @@ func TestIsAllowedUnconfirmedPath(t *testing.T) {
 		}
 	}
 
-	if !IsAllowedUnconfirmedRequest("POST", "/v1/me/devices/confirmations") {
-		t.Error("expected POST /v1/me/devices/confirmations to be allowed for unconfirmed device")
+	if !IsAllowedUnconfirmedPath("/v1/me/device-confirmations/current") {
+		t.Error("expected an unconfirmed device to be able to ask for confirmation")
 	}
-	if IsAllowedUnconfirmedRequest("GET", "/v1/me/devices/confirmations") {
+	if IsAllowedUnconfirmedPath("/v1/me/devices/confirmations") {
 		t.Error("expected GET /v1/me/devices/confirmations to be blocked for unconfirmed device")
 	}
-	if IsAllowedUnconfirmedRequest("POST", "/v1/me/recovery/../me/password") {
+	if IsAllowedUnconfirmedPath("/v1/me/recovery/../me/password") {
 		t.Error("expected path-traversal bypass to be blocked for unconfirmed device")
 	}
 }

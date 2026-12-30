@@ -218,7 +218,7 @@ func TestAnEndedSessionTakesItsTargetsFilterAndPushesWithIt(t *testing.T) {
 	}
 	for _, query := range []string{
 		`SELECT count(*) FROM session_push_targets WHERE session_hash=$1`,
-		`SELECT count(*) FROM session_push_filters WHERE session_hash=$1`,
+		`SELECT count(*) FROM notification_settings WHERE session_hash=$1`,
 	} {
 		if n := f.count(t, query, f.iphone); n != 0 {
 			t.Fatalf("%s left %d rows", query, n)

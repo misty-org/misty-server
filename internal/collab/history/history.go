@@ -36,24 +36,21 @@ type Store interface {
 	LoadDocument(ctx context.Context, roomID string) (collab.Document, error)
 }
 
-type Limits func(ctx context.Context, spaceID string) (historyDays int, err error)
-
 type History struct {
-	host   collab.Host
-	store  Store
-	limits Limits
+	host  collab.Host
+	store Store
 
 	mu         sync.Mutex
 	last       time.Time
 	previousBy string
 }
 
-func Factory(store Store, limits Limits) collab.BindingFactory {
+func Factory(store Store) collab.BindingFactory {
 	return func(ctx context.Context, host collab.Host) (collab.Binding, error) {
 		if !host.Options().History {
 			return nil, nil
 		}
-		h := &History{host: host, store: store, limits: limits}
+		h := &History{host: host, store: store}
 		versions, err := store.Versions(ctx, host.RoomID())
 		if err != nil {
 			return nil, err
@@ -73,17 +70,6 @@ func (h *History) RefusesUpdates() bool            { return false }
 func (h *History) Unsaved() bool                   { return false }
 func (h *History) Stop()                           {}
 func (h *History) AfterSave(context.Context) error { return nil }
-
-func (h *History) retention(ctx context.Context) int {
-	if h.limits == nil {
-		return 0
-	}
-	days, err := h.limits(ctx, h.host.SpaceID())
-	if err != nil || days < 1 {
-		return 0
-	}
-	return days
-}
 
 func (h *History) BeforeSave(ctx context.Context, now time.Time) {
 	var by string
@@ -141,7 +127,7 @@ func (h *History) prune(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	drop := Thin(versions, now, h.retention(ctx))
+	drop := Thin(versions, now)
 	if len(drop) == 0 {
 		return nil
 	}
@@ -204,13 +190,9 @@ func (h *History) list(ctx context.Context, s *collab.Session, request *int64) {
 		h.fail(s, request, "history_failed")
 		return
 	}
-	now, days := time.Now(), h.retention(ctx)
 	out := make([]map[string]any, 0, len(versions))
 	for i := len(versions) - 1; i >= 0; i-- {
 		version := versions[i]
-		if !Kept(version, now, days) {
-			continue
-		}
 		out = append(out, map[string]any{"id": version.ID, "at": version.At.UTC().Format(time.RFC3339Nano),
 			"size": version.Size, "by": version.By})
 	}
@@ -223,7 +205,7 @@ func (h *History) find(ctx context.Context, s *collab.Session, request *int64, i
 		return Version{}, nil, false
 	}
 	version, state, err := h.store.ReadVersion(ctx, h.host.RoomID(), id)
-	if errors.Is(err, ErrNoVersion) || (err == nil && !Kept(version, time.Now(), h.retention(ctx))) {
+	if errors.Is(err, ErrNoVersion) {
 		h.fail(s, request, "not_found")
 		return Version{}, nil, false
 	}

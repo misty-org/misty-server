@@ -37,15 +37,15 @@ func (db *Database) ListSpacePermissionHistory(
 		canEdit = canManageTeamEnv(access)
 		var rows *sql.Rows
 		if page != "" {
-			rows, err = tx.QueryContext(ctx, `SELECT h.id, h.space_id, h.page, h.revision, h.rules, h.plain_policy, h.summary, COALESCE(h.updated_by,''), COALESCE(u.username,''), h.created_at
-				FROM space_permission_document_history h LEFT JOIN users u ON u.id=h.updated_by
-				WHERE h.space_id=$1 AND h.page=$2
+			rows, err = tx.QueryContext(ctx, `SELECT h.id, h.space_id, h.page, h.revision, h.data, h.note, COALESCE(h.actor_user_id,''), COALESCE(u.username,''), h.created_at
+				FROM history h LEFT JOIN users u ON u.id=h.actor_user_id
+				WHERE h.about='rules' AND h.space_id=$1 AND h.page=$2
 				ORDER BY h.revision DESC, h.created_at DESC
 				LIMIT $3`, spaceID, page, limit)
 		} else {
-			rows, err = tx.QueryContext(ctx, `SELECT h.id, h.space_id, h.page, h.revision, h.rules, h.plain_policy, h.summary, COALESCE(h.updated_by,''), COALESCE(u.username,''), h.created_at
-				FROM space_permission_document_history h LEFT JOIN users u ON u.id=h.updated_by
-				WHERE h.space_id=$1
+			rows, err = tx.QueryContext(ctx, `SELECT h.id, h.space_id, h.page, h.revision, h.data, h.note, COALESCE(h.actor_user_id,''), COALESCE(u.username,''), h.created_at
+				FROM history h LEFT JOIN users u ON u.id=h.actor_user_id
+				WHERE h.about='rules' AND h.space_id=$1
 				ORDER BY h.created_at DESC, h.revision DESC
 				LIMIT $2`, spaceID, limit)
 		}
@@ -55,19 +55,19 @@ func (db *Database) ListSpacePermissionHistory(
 		defer rows.Close()
 		for rows.Next() {
 			var item SpacePermissionHistoryEntry
-			var rulesRaw []byte
-			var plainRaw []byte
+			var raw []byte
 			if err := rows.Scan(
 				&item.ID, &item.SpaceID, &item.Page, &item.Revision,
-				&rulesRaw, &plainRaw, &item.Summary,
+				&raw, &item.Summary,
 				&item.UpdatedBy, &item.UpdatedByName, &item.CreatedAt,
 			); err != nil {
 				return err
 			}
-			item.Rules = json.RawMessage(rulesRaw)
-			if len(plainRaw) > 0 {
+			item.Rules = json.RawMessage(raw)
+			if item.Page == TeamPlainPolicyPage {
+				item.Rules = json.RawMessage(`{}`)
 				var parsed TeamPlainPolicy
-				if err := json.Unmarshal(plainRaw, &parsed); err == nil {
+				if err := json.Unmarshal(raw, &parsed); err == nil {
 					if parsed.AskFirst == nil {
 						parsed.AskFirst = []string{}
 					}
@@ -103,10 +103,9 @@ func (db *Database) RestoreSpacePermissionHistory(
 		}
 		var targetPage string
 		var targetRev int64
-		var rulesRaw, plainRaw []byte
-		err = tx.QueryRowContext(ctx, `SELECT page, revision, rules, plain_policy
-			FROM space_permission_document_history
-			WHERE id=$1 AND space_id=$2`, historyID, spaceID).Scan(&targetPage, &targetRev, &rulesRaw, &plainRaw)
+		var raw []byte
+		err = tx.QueryRowContext(ctx, `SELECT page, revision, data FROM history
+			WHERE about='rules' AND id=$1 AND space_id=$2`, historyID, spaceID).Scan(&targetPage, &targetRev, &raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
@@ -120,11 +119,8 @@ func (db *Database) RestoreSpacePermissionHistory(
 		out.Page = targetPage
 
 		if targetPage == TeamPlainPolicyPage {
-			if len(plainRaw) == 0 {
-				return ErrSpaceInvalid
-			}
 			var parsed TeamPlainPolicy
-			if err := json.Unmarshal(plainRaw, &parsed); err != nil {
+			if err := json.Unmarshal(raw, &parsed); err != nil {
 				return ErrSpaceInvalid
 			}
 			normalized, err := normalizePlainPolicy(parsed)
@@ -140,11 +136,11 @@ func (db *Database) RestoreSpacePermissionHistory(
 				return err
 			}
 			var nextRev int64
-			err = tx.QueryRowContext(ctx, `INSERT INTO space_team_approval_policies(space_id, revision, plain_policy, summary, updated_by, updated_at)
-				VALUES($1, 1, $2, $3, $4, now())
-				ON CONFLICT(space_id) DO UPDATE SET
-					revision = space_team_approval_policies.revision + 1,
-					plain_policy = EXCLUDED.plain_policy,
+			err = tx.QueryRowContext(ctx, `INSERT INTO permissions(space_id, page, rules, summary, updated_by)
+				VALUES($1, 'plain_policy', $2, $3, $4)
+				ON CONFLICT(space_id, page) DO UPDATE SET
+					revision = permissions.revision + 1,
+					rules = EXCLUDED.rules,
 					summary = EXCLUDED.summary,
 					updated_by = EXCLUDED.updated_by,
 					updated_at = now()
@@ -174,7 +170,7 @@ func (db *Database) RestoreSpacePermissionHistory(
 		if !known || !page.Space {
 			return ErrSpaceInvalid
 		}
-		parsedRules, err := page.Parse(rulesRaw, false)
+		parsedRules, err := page.Parse(raw, false)
 		if err != nil {
 			return ErrSpaceInvalid
 		}
@@ -187,10 +183,10 @@ func (db *Database) RestoreSpacePermissionHistory(
 			return err
 		}
 		var nextRev int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO space_permission_documents(space_id, page, revision, rules, updated_by, updated_at)
-			VALUES($1, $2, 1, $3, $4, now())
+		err = tx.QueryRowContext(ctx, `INSERT INTO permissions(space_id, page, rules, updated_by)
+			VALUES($1, $2, $3, $4)
 			ON CONFLICT(space_id, page) DO UPDATE SET
-				revision = space_permission_documents.revision + 1,
+				revision = permissions.revision + 1,
 				rules = EXCLUDED.rules,
 				updated_by = EXCLUDED.updated_by,
 				updated_at = now()

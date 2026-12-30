@@ -33,7 +33,7 @@ func TestLibATaskFileDownloadsOnlyForThoseWhoSeeItsTeam(t *testing.T) {
 	if _, err := f.database.SetLibraryUploadState(f.ctx, f.crew.ID, f.space.ID, upload.ID, "lib-brief-token", "initiated", "uploaded_unverified"); err != nil {
 		t.Fatal(err)
 	}
-	done, err := f.database.CompleteLibraryUpload(f.ctx, f.crew.ID, f.space.ID, upload.ID, "lib-brief-token", 33, digest, "text/plain", nil)
+	done, err := f.database.CompleteLibraryUpload(f.ctx, f.crew.ID, f.space.ID, upload.ID, "lib-brief-token", 33, digest, "text/plain")
 	if err != nil {
 		t.Fatal(err)
 	}

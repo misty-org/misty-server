@@ -13,7 +13,7 @@ import (
 
 // grownTables are the ones that get longer with every run. What runs all day never reads one of them from end to end.
 var grownTables = []string{"owner_runs", "owner_run_passes", "owner_run_changes", "owner_run_sources", "owner_run_documents", "owner_run_requests",
-	"owner_bot_jobs", "owner_bot_questions", "owner_bot_exchanges", "owner_bot_audit_log", "owner_queued_messages"}
+	"owner_bot_jobs", "owner_bot_questions", "owner_bot_exchanges", "history", "owner_queued_messages"}
 
 // grow gives each person 250 families of three runs, with what such runs leave behind.
 func (f rolesFixture) grow(t *testing.T, owners []string) {
@@ -44,8 +44,8 @@ func (f rolesFixture) grow(t *testing.T, owners []string) {
 	f.exec(t, `INSERT INTO owner_bot_exchanges(id,owner_user_id,kind,from_bot_id,to_bot_id,from_job_id,to_job_id,prompt,state,expires_at,created_at)
 		SELECT 'x_'||n||owner,owner,'ask','bot_a_'||owner,'bot_b_'||owner,'j_'||n||owner,'t_'||n||owner,'Do it',CASE WHEN n>247 THEN 'queued' ELSE 'completed' END,
 			made+interval '1 day',made `+families+`, LATERAL (SELECT now()-make_interval(hours=>250-n) made) a`, list)
-	f.exec(t, `INSERT INTO owner_bot_audit_log(id,owner_user_id,bot_id,event_kind,summary,created_at)
-		SELECT 'l_'||n||'_'||k||owner,owner,'bot_a_'||owner,'x','Did it',now()-make_interval(hours=>250-n) `+families+`, generate_series(1,4) k`, list)
+	f.exec(t, `INSERT INTO history(about,id,owner_user_id,actor_bot_id,kind,note,created_at)
+		SELECT 'bot','l_'||n||'_'||k||owner,owner,'bot_a_'||owner,'x','Did it',now()-make_interval(hours=>250-n) `+families+`, generate_series(1,4) k`, list)
 	f.exec(t, `INSERT INTO owner_queued_messages(id,owner_user_id,session_id,target_device_id,from_device_id,from_jkt,op,args,proof,bot_id,position,state)
 		SELECT 'm_'||n||owner,owner,'s_'||n,$2,$2,'k','bot.message','{}','p','bot_a_'||owner,n,'waiting' `+families, list, memoryDevice)
 	for _, table := range grownTables {

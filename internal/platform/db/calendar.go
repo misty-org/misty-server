@@ -365,8 +365,8 @@ func (db *Database) ListCalendarRange(ctx context.Context, userID string, from, 
 			return err
 		}
 		sugRows, err := tx.QueryContext(ctx, `SELECT `+calendarChangeColumns+`
-			FROM owner_calendar_changes
-			WHERE owner_user_id = $1 AND state = 'suggested'
+			FROM history
+			WHERE about = 'calendar' AND owner_user_id = $1 AND state = 'suggested'
 			ORDER BY created_at DESC, id DESC LIMIT 100`, userID)
 		if err != nil {
 			return err

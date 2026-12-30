@@ -17,15 +17,15 @@ type SpaceThread struct {
 }
 
 func followThreadTx(ctx context.Context, tx *sql.Tx, userID, rootID string, seq int64) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_thread_reads(user_id,thread_root_id,read_message_seq) VALUES($1,$2,$3)
-		ON CONFLICT(user_id,thread_root_id) DO UPDATE
-		SET read_message_seq=GREATEST(space_thread_reads.read_message_seq,excluded.read_message_seq),updated_at=NOW()`, userID, rootID, seq); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO read_positions(user_id,thread_root_id,read_message_seq) VALUES($1,$2,$3)
+		ON CONFLICT(user_id,place_id) DO UPDATE
+		SET read_message_seq=GREATEST(read_positions.read_message_seq,excluded.read_message_seq),updated_at=NOW()`, userID, rootID, seq); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO space_thread_reads(user_id,thread_root_id,read_message_seq)
+	_, err := tx.ExecContext(ctx, `INSERT INTO read_positions(user_id,thread_root_id,read_message_seq)
 		SELECT m.sender_user_id,m.id,m.seq FROM space_messages m
 		JOIN space_members sm ON sm.space_id=m.space_id AND sm.user_id=m.sender_user_id
-		WHERE m.id=$1 ON CONFLICT(user_id,thread_root_id) DO NOTHING`, rootID)
+		WHERE m.id=$1 ON CONFLICT DO NOTHING`, rootID)
 	return err
 }
 
@@ -135,12 +135,7 @@ func (db *Database) SpaceThreadReplies(ctx context.Context, userID, spaceID, roo
 		for left, right := 0, len(items)-1; left < right; left, right = left+1, right-1 {
 			items[left], items[right] = items[right], items[left]
 		}
-		for index := range items {
-			if err := loadSpaceMessageReferencesTx(ctx, tx, &items[index], userID); err != nil {
-				return err
-			}
-		}
-		return nil
+		return loadMessageListTx(ctx, tx, items, userID)
 	})
 	return items, hasOlder, err
 }
@@ -179,12 +174,7 @@ func (db *Database) SpaceThreadRepliesAfter(ctx context.Context, userID, spaceID
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		for index := range items {
-			if err := loadSpaceMessageReferencesTx(ctx, tx, &items[index], userID); err != nil {
-				return err
-			}
-		}
-		return nil
+		return loadMessageListTx(ctx, tx, items, userID)
 	})
 	return items, err
 }
@@ -209,10 +199,10 @@ func (db *Database) MarkSpaceThreadRead(ctx context.Context, userID, spaceID, ro
 			seq = maximum
 		}
 		var next int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO space_thread_reads(user_id,thread_root_id,read_message_seq) VALUES($1,$2,$3)
-			ON CONFLICT(user_id,thread_root_id) DO UPDATE
+		err = tx.QueryRowContext(ctx, `INSERT INTO read_positions(user_id,thread_root_id,read_message_seq) VALUES($1,$2,$3)
+			ON CONFLICT(user_id,place_id) DO UPDATE
 			SET read_message_seq=excluded.read_message_seq,updated_at=NOW()
-			WHERE space_thread_reads.read_message_seq<excluded.read_message_seq
+			WHERE read_positions.read_message_seq<excluded.read_message_seq
 			RETURNING read_message_seq`, userID, rootID, seq).Scan(&next)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -234,7 +224,7 @@ func (db *Database) SpaceThreads(ctx context.Context, userID, spaceID string, li
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+spaceMessageColumns+`,t.n,t.last,t.unread
-			FROM space_thread_reads f
+			FROM read_positions f
 			JOIN space_messages m ON m.id=f.thread_root_id AND m.space_id=$2
 			LEFT JOIN users u ON u.id=m.sender_user_id
 			JOIN LATERAL (SELECT count(*) AS n,max(r.created_at) AS last,
@@ -281,12 +271,11 @@ func (db *Database) SpaceThreads(ctx context.Context, userID, spaceID string, li
 			}
 		}
 		out = kept
+		roots := make([]*SpaceMessage, len(out))
 		for index := range out {
-			if err := loadSpaceMessageReferencesTx(ctx, tx, &out[index].Root, userID); err != nil {
-				return err
-			}
+			roots[index] = &out[index].Root
 		}
-		return nil
+		return loadMessagesReferencesTx(ctx, tx, userID, roots...)
 	})
 	return out, err
 }

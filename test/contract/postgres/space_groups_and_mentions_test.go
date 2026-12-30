@@ -81,7 +81,7 @@ func TestSpaceGroupsAndDirectIsolationT17T18(t *testing.T) {
 	if _, err := d.SetLibraryUploadState(ctx, alex.ID, f.space.ID, upload.ID, "secret-token", "initiated", "uploaded_unverified"); err != nil {
 		t.Fatal(err)
 	}
-	completed, err := d.CompleteLibraryUpload(ctx, alex.ID, f.space.ID, upload.ID, "secret-token", 12, digest, "text/plain", nil)
+	completed, err := d.CompleteLibraryUpload(ctx, alex.ID, f.space.ID, upload.ID, "secret-token", 12, digest, "text/plain")
 	if err != nil || completed.Attachment == nil {
 		t.Fatalf("complete upload: %+v %v", completed, err)
 	}

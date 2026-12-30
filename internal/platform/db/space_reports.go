@@ -118,8 +118,8 @@ func (db *Database) CreateSpaceReport(ctx context.Context, userID, spaceID strin
 		if created && in.MessageID != "" {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO space_report_files(report_id,id,blob_id,display_name)
 				SELECT $1,a.id,b.id,a.display_name FROM space_message_attachments a
-				JOIN library_files f ON f.id=a.file_id JOIN library_blobs b ON b.id=f.blob_id
-				WHERE a.message_id=$2 AND a.lifecycle_state='ready' AND f.lifecycle_state='ready' AND b.lifecycle_state='ready'`,
+				JOIN library_blobs b ON b.id=a.blob_id
+				WHERE a.message_id=$2 AND a.lifecycle_state='ready' AND b.lifecycle_state='ready'`,
 				id, in.MessageID); err != nil {
 				return err
 			}

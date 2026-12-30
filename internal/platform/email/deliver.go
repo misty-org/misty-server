@@ -26,6 +26,13 @@ func Run(ctx context.Context, database *db.Database) {
 	}
 	ticker := time.NewTicker(deliverInterval)
 	defer ticker.Stop()
+	// Someone is waiting for a code or a link, so an email goes out as soon as it is written down.
+	wake, stop, err := database.SubscribeWorkerEvents(ctx, "email")
+	if err != nil {
+		log.Printf("emails go out every %s only: %v", deliverInterval, err)
+	} else {
+		defer stop()
+	}
 	for {
 		if err := DeliverDue(ctx, database, client); err != nil && ctx.Err() == nil {
 			log.Printf("email delivery: %v", err)
@@ -34,6 +41,10 @@ func Run(ctx context.Context, database *db.Database) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case _, open := <-wake:
+			if !open {
+				wake = nil
+			}
 		}
 	}
 }

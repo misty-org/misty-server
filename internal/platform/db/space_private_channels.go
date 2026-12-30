@@ -131,6 +131,9 @@ func viewedConversationTx(ctx context.Context, tx *sql.Tx, access *memberAccess,
 	if err != nil {
 		return nil, err
 	}
+	if access, err = memberAccessTx(ctx, tx, spaceID, access.userID); err != nil {
+		return nil, err
+	}
 	if err := fillConversationAccessTx(ctx, tx, access, out); err != nil {
 		return nil, err
 	}

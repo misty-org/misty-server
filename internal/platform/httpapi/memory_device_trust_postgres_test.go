@@ -76,13 +76,13 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 	r.Use(accounts.SessionMiddleware)
 	r.Use(RunPassMiddleware(database))
 	r.Get("/v1/me/devices", ListDevices(database, rt))
-	r.Delete("/v1/me/devices/{deviceID}", DeleteAccountDevice(database, rt))
+	r.Delete("/v1/me/devices/{deviceID}", RemoveDevice(database, rt))
 	r.Post("/v1/me/second-factor", StartSecondFactor(database))
 	r.Get("/v1/me/device-confirmations/current", GetCurrentDeviceConfirmation(database))
 	r.Post("/v1/me/device-confirmations/current", GetCurrentDeviceConfirmation(database))
 	r.Get("/v1/me/recovery", ListAccountRecoveries(database))
 	r.Get("/v1/me/runs/document", RunDocument(database))
-	r.Post("/v1/me/memory-files", WriteMemoryFile(database))
+	r.Put("/v1/me/memory-files", WriteMemoryFile(database))
 	r.Put("/v1/me/memory-files/{fileID}/public", SetMemoryFilePublic(database))
 	r.Post("/v1/me/memory-files/{fileID}/check", CheckMemoryFile(database))
 	r.Delete("/v1/me/memory-files/trash", EmptyMemoryTrash(database))
@@ -170,7 +170,7 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 	}
 
 	// Bot must read the memory permission document before writing a memory file.
-	earlyWrite := callAsBot(http.MethodPost, "/v1/me/memory-files", map[string]any{
+	earlyWrite := callAsBot(http.MethodPut, "/v1/me/memory-files", map[string]any{
 		"space_id": space.ID, "path": "bot-notes.md", "content": "Bot summary notes",
 	})
 	if earlyWrite.Code != http.StatusPreconditionRequired {
@@ -181,7 +181,7 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 	}
 
 	// Bot can write a private memory file (always writer_kind='bot', origin='agent', is_public=false).
-	botWrite := callAsBot(http.MethodPost, "/v1/me/memory-files", map[string]any{
+	botWrite := callAsBot(http.MethodPut, "/v1/me/memory-files", map[string]any{
 		"space_id": space.ID, "path": "bot-notes.md", "content": "Bot summary notes",
 	})
 	if botWrite.Code != http.StatusCreated {

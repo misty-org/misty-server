@@ -76,6 +76,18 @@ func (c *attackClient) do(method, path string, body any, headers map[string]stri
 	return recorder
 }
 
+func (c *attackClient) id() string {
+	c.t.Helper()
+	var me struct {
+		ID string `json:"id"`
+	}
+	response := c.do(http.MethodGet, "/v1/me", nil, nil)
+	if err := json.Unmarshal(response.Body.Bytes(), &me); err != nil || me.ID == "" {
+		c.t.Fatalf("GET /v1/me = %d %s", response.Code, response.Body.String())
+	}
+	return me.ID
+}
+
 var attackRun = func() string {
 	suffix := make([]byte, 4)
 	_, _ = rand.Read(suffix)

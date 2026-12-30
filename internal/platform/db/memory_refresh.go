@@ -341,7 +341,7 @@ func spaceMemoryBatchTx(ctx context.Context, tx *sql.Tx, userID, spaceID, name s
 			WHERE t.created_by_user_id=$2 AND t.updated_at>=$3 AND t.archived_at IS NULL
 			UNION ALL
 			SELECT 'team',p.place_id,c.id,t.title,c.body,0,c.created_at,('c:'||c.id) COLLATE "C"
-			FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id JOIN places p ON p.kind='team' AND p.place_id=t.team_id
+			FROM comments c JOIN space_tasks t ON t.id=c.task_id JOIN places p ON p.kind='team' AND p.place_id=t.team_id
 			WHERE c.author_user_id=$2 AND c.created_at>=$3
 			UNION ALL
 			SELECT 'page',p.place_id,'',a.name,'',a.current_version,a.updated_at,('p:'||a.id) COLLATE "C"

@@ -33,11 +33,11 @@ func TestAJoinRequestReachesTheSpacesModeratorsLive(t *testing.T) {
 			space.ID, eventType, joiner.ID).Scan(&id); err != nil {
 			t.Fatalf("no %s event: %v", eventType, err)
 		}
-		event, users, err := database.SpaceEventForUsers(ctx, id, []string{owner.ID, member.ID, joiner.ID})
-		if err != nil || event.EventType != eventType {
-			t.Fatalf("%s = %#v, %v", eventType, event, err)
+		events, err := database.LiveEvents(ctx, []int64{id}, func(string) bool { return true })
+		if err != nil || len(events) != 1 || events[0].Event.EventType != eventType {
+			t.Fatalf("%s = %#v, %v", eventType, events, err)
 		}
-		return users
+		return events[0].UserIDs
 	}
 	if users := seen("member.requested"); !slices.Equal(users, []string{owner.ID}) {
 		t.Fatalf("member.requested reached %v, want only the owner", users)

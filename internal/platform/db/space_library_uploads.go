@@ -29,7 +29,7 @@ func requireSpacePermissionTx(ctx context.Context, tx *sql.Tx, userID, spaceID, 
 }
 
 func (db *Database) SpaceStorageUsage(ctx context.Context, userID, spaceID string) (*SpaceStorageUsage, error) {
-	out := &SpaceStorageUsage{SpaceID: spaceID}
+	out := &SpaceStorageUsage{SpaceID: spaceID, Version: 1}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if err := requireSpacePermissionTx(ctx, tx, userID, spaceID, PermissionStorageViewOwn); err != nil {
 			return err
@@ -37,20 +37,7 @@ func (db *Database) SpaceStorageUsage(ctx context.Context, userID, spaceID strin
 		if err := tx.QueryRowContext(ctx, `SELECT owner_user_id FROM spaces WHERE id=$1`, spaceID).Scan(&out.OwnerUserID); err != nil {
 			return err
 		}
-		if out.OwnerUserID == userID {
-			if _, err := tx.ExecContext(ctx, `WITH actual AS (
-				SELECT
-					COALESCE((SELECT sum(logical_bytes) FROM space_storage_contributions WHERE space_id=$1 AND state IN ('active','recovery')),0) used,
-					COALESCE((SELECT sum(reserved_bytes) FROM space_upload_reservations WHERE space_id=$1 AND state='active'),0) reserved
-			)
-			UPDATE space_storage_usage u
-			SET used_bytes=actual.used,reserved_bytes=actual.reserved,version=u.version+1,updated_at=NOW()
-			FROM actual
-			WHERE u.space_id=$1 AND (u.used_bytes<>actual.used OR u.reserved_bytes<>actual.reserved)`, spaceID); err != nil {
-				return err
-			}
-		}
-		usage, err := storageUsageStateTx(ctx, tx, userID, spaceID, false)
+		usage, err := storageUsageStateTx(ctx, tx, userID, spaceID)
 		if err != nil {
 			return err
 		}
@@ -58,9 +45,6 @@ func (db *Database) SpaceStorageUsage(ctx context.Context, userID, spaceID strin
 		out.PersonalUsedBytes, out.PersonalReservedBytes = usage.Personal.UsedBytes, usage.Personal.ReservedBytes
 		out.SpaceUsedBytes, out.SpaceReservedBytes = usage.Space.UsedBytes, usage.Space.ReservedBytes
 		out.UsedBytes, out.ReservedBytes = usage.Personal.UsedBytes, usage.Personal.ReservedBytes
-		if err := tx.QueryRowContext(ctx, `SELECT version FROM space_storage_usage WHERE space_id=$1`, spaceID).Scan(&out.Version); err != nil {
-			return err
-		}
 		return nil
 	})
 	if err != nil {
@@ -91,29 +75,17 @@ func (db *Database) createLibraryUpload(ctx context.Context, userID, spaceID, co
 		if err := requireSpaceUploadAccessTx(ctx, tx, userID, spaceID, conversationID, purpose, permission); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT security_domain_id FROM spaces WHERE id=$1 FOR SHARE`, spaceID).Scan(&out.SecurityDomainID); err != nil {
+		if err := lockAccountStorageTx(ctx, tx, userID); err != nil {
 			return err
 		}
-		if err := prepareStorageReservationTx(ctx, tx, userID, spaceID); err != nil {
+		if err := RequireAccountStorageRoomTx(ctx, tx, userID, byteSize); err != nil {
 			return err
 		}
-		if err := requireSpaceUploadSizeTx(ctx, tx, userID, spaceID, byteSize); err != nil {
+		if err := tx.QueryRowContext(ctx, `INSERT INTO space_library_uploads(id,space_id,user_id,object_key,original_filename,purpose,client_declared_mime_type,requested_byte_size,client_sha256,state,upload_token_hash,expires_at,conversation_id)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'initiated',$10,$11,NULLIF($12,'')) RETURNING created_at,updated_at`, out.ID, spaceID, userID, objectKey, filename, purpose, declaredMIME, byteSize, clientSHA, tokenHash, expiresAt, conversationID).Scan(&out.CreatedAt, &out.UpdatedAt); err != nil {
 			return err
 		}
-		if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, byteSize); err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO space_library_uploads(id,space_id,security_domain_id,user_id,object_key,original_filename,purpose,client_declared_mime_type,requested_byte_size,client_sha256,state,upload_token_hash,expires_at,conversation_id)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'initiated',$11,$12,NULLIF($13,'')) RETURNING created_at,updated_at`, out.ID, spaceID, out.SecurityDomainID, userID, objectKey, filename, purpose, declaredMIME, byteSize, clientSHA, tokenHash, expiresAt, conversationID).Scan(&out.CreatedAt, &out.UpdatedAt); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_upload_reservations(upload_id,space_id,user_id,reserved_bytes,state,expires_at) VALUES($1,$2,$3,$4,'active',$5)`, out.ID, spaceID, userID, byteSize, expiresAt); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE space_storage_usage SET reserved_bytes=reserved_bytes+$1,version=version+1,updated_at=NOW() WHERE space_id=$2`, byteSize, spaceID); err != nil {
-			return err
-		}
-		return insertLibraryAuditTx(ctx, tx, spaceID, out.SecurityDomainID, userID, "library.upload.initiated", "upload", out.ID, "success", map[string]any{"purpose": purpose, "reserved_bytes": byteSize})
+		return nil
 	})
 	return out, err
 }
@@ -140,7 +112,7 @@ func (db *Database) LibraryUpload(ctx context.Context, userID, spaceID, uploadID
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return ErrLibraryForbidden
 		}
-		return scanLibraryUpload(tx.QueryRowContext(ctx, `SELECT id,space_id,security_domain_id,user_id,object_key,original_filename,purpose,client_declared_mime_type,requested_byte_size,client_sha256,verified_byte_size,COALESCE(verified_sha256,''),COALESCE(detected_mime_type,''),state,COALESCE(file_id,''),upload_token_hash,COALESCE(error_code,''),expires_at,version,created_at,updated_at FROM space_library_uploads WHERE id=$1 AND space_id=$2 AND user_id=$3`, uploadID, spaceID, userID), out)
+		return scanLibraryUpload(tx.QueryRowContext(ctx, `SELECT id,space_id,user_id,object_key,original_filename,purpose,client_declared_mime_type,requested_byte_size,client_sha256,verified_byte_size,COALESCE(verified_sha256,''),COALESCE(detected_mime_type,''),state,COALESCE(blob_id,''),upload_token_hash,COALESCE(error_code,''),expires_at,version,created_at,updated_at FROM space_library_uploads WHERE id=$1 AND space_id=$2 AND user_id=$3`, uploadID, spaceID, userID), out)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrLibraryNotFound
@@ -156,7 +128,7 @@ func (db *Database) LibraryUploadDeduplicationObjectKey(ctx context.Context, use
 		}
 		err := tx.QueryRowContext(ctx, `SELECT b.r2_object_key
 			FROM space_library_uploads u
-			JOIN library_blobs b ON b.security_domain_id=u.security_domain_id AND b.sha256=u.client_sha256 AND b.byte_size=u.requested_byte_size AND b.lifecycle_state='ready'
+			JOIN library_blobs b ON b.space_id=u.space_id AND b.sha256=u.client_sha256 AND b.byte_size=u.requested_byte_size AND b.lifecycle_state='ready'
 			WHERE u.id=$1 AND u.space_id=$2 AND u.user_id=$3 AND u.state='uploaded_unverified' AND b.r2_object_key<>u.object_key
 			LIMIT 1`, uploadID, spaceID, userID).Scan(&objectKey)
 		if errors.Is(err, sql.ErrNoRows) {

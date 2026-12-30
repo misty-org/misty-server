@@ -36,7 +36,7 @@ func TestStopAllBots(t *testing.T) {
 					t.Fatalf("stopping answered %s", answer)
 				}
 			}
-			w.ask(w.phone, http.MethodPost, "/me/bots/stop-all", map[string]any{}, nil)
+			w.ask(w.phone, http.MethodPost, "/me/bot-controls/stop-all", map[string]any{}, nil)
 			select {
 			case <-gone:
 			case <-time.After(20 * time.Second):

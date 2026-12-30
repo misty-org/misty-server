@@ -63,10 +63,14 @@ func TestAProjectIsSharedByTeamsAndCountsItsTasks(t *testing.T) {
 	}
 	project, err := f.database.CreateSpaceProject(f.ctx, f.crew.ID, f.space.ID, SpaceProjectInput{
 		Name: words("Launch"), TeamIDs: &[]string{home.ID, secret.ID}, LeadUserID: &f.rest.ID, TargetOn: words("2027-03-01"),
+		RepositoryURL: words("https://github.com/misty-org/launch.git"), RepositoryDefaultBranch: words("main"),
 		Milestones: &[]SpaceProjectMilestone{{Name: "Alpha"}, {Name: "Beta", TargetOn: "2027-02-01"}},
 	})
-	if err != nil || project.Status != "backlog" || len(project.TeamIDs) != 2 || len(project.Milestones) != 2 || project.Milestones[1].TargetOn != "2027-02-01" {
+	if err != nil || project.Status != "backlog" || len(project.TeamIDs) != 2 || len(project.Milestones) != 2 || project.Milestones[1].TargetOn != "2027-02-01" || project.RepositoryURL != "https://github.com/misty-org/launch.git" || project.RepositoryDefaultBranch != "main" {
 		t.Fatalf("CreateSpaceProject() = %#v, %v", project, err)
+	}
+	if _, err := f.database.UpdateSpaceProject(f.ctx, f.crew.ID, f.space.ID, project.ID, SpaceProjectInput{RepositoryURL: words("https://ana:secret@github.com/misty-org/launch.git")}); !errors.Is(err, ErrSpaceInvalid) {
+		t.Fatalf("a project accepted a repository URL with credentials: %v", err)
 	}
 	seen, err := f.database.SpaceProjects(f.ctx, f.rest.ID, f.space.ID)
 	if err != nil || len(seen) != 1 || len(seen[0].TeamIDs) != 1 || seen[0].TeamIDs[0] != home.ID || !seen[0].CanManage {

@@ -30,7 +30,7 @@ func (db *Database) TransferSpaceOwnership(ctx context.Context, ownerID, spaceID
 			return ErrSpaceInvalid
 		}
 		var activeReservations int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_upload_reservations WHERE space_id=$1 AND state='active'`, spaceID).Scan(&activeReservations); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_library_uploads WHERE space_id=$1 AND `+uploadUnderWaySQL, spaceID).Scan(&activeReservations); err != nil {
 			return err
 		}
 		if activeReservations > 0 {
@@ -46,9 +46,6 @@ func (db *Database) TransferSpaceOwnership(ctx context.Context, ownerID, spaceID
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET owner_user_id=$1,updated_at=NOW() WHERE id=$2`, memberID, spaceID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE security_domains SET owner_user_id=$1,version=version+1,updated_at=NOW() WHERE space_id=$2 AND kind='space'`, memberID, spaceID); err != nil {
 			return err
 		}
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, ownerID, "owner.transferred", memberID, map[string]any{}); err != nil {

@@ -55,12 +55,7 @@ func (db *Database) SpaceMessagesAround(ctx context.Context, userID, spaceID, me
 			items = append(items, before[index])
 		}
 		items = append(items, after...)
-		for index := range items {
-			if err := loadSpaceMessageReferencesTx(ctx, tx, &items[index], userID); err != nil {
-				return err
-			}
-		}
-		return nil
+		return loadMessageListTx(ctx, tx, items, userID)
 	})
 	return items, err
 }

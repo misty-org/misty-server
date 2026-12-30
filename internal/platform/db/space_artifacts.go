@@ -12,9 +12,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/google/uuid"
-	"github.com/lib/pq"
 )
 
 var (
@@ -316,10 +313,6 @@ func requireArtifactRemoveTx(ctx context.Context, tx *sql.Tx, userID, spaceID st
 	return requireSpacePermissionTx(ctx, tx, userID, spaceID, PermissionArtifactsManage)
 }
 
-func artifactSourceID(artifactID string, version int64) string {
-	return fmt.Sprintf("%s#%d", artifactID, version)
-}
-
 type artifactVersionActor struct {
 	Kind           string
 	AgentLabel     string
@@ -373,55 +366,25 @@ func insertArtifactVersionTx(ctx context.Context, tx *sql.Tx, spaceID, artifactI
 	if len(convID) > 128 {
 		convID = convID[:128]
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifact_versions(artifact_id,space_id,version,sha256,byte_size,blob_key,saved_by_user_id,actor_bot_id,actor_run_id,actor_kind,actor_agent_label,actor_conversation_id)
+	_, err := tx.ExecContext(ctx, `INSERT INTO space_artifact_versions(artifact_id,space_id,version,sha256,byte_size,blob_key,saved_by_user_id,actor_bot_id,actor_run_id,actor_kind,actor_agent_label,actor_conversation_id)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-		artifactID, spaceID, version, blob.sha, blob.size, blob.key, userID, actor.BotID, actor.RunID, actorKind, agentLabel, convID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_storage_contributions(id,space_id,user_id,file_id,source_kind,source_id,logical_bytes,state)
-		VALUES($1,$2,$3,NULL,'artifact',$4,$5,'active')
-		ON CONFLICT (space_id,user_id,source_kind,source_id) DO UPDATE SET logical_bytes=EXCLUDED.logical_bytes,state='active',released_at=NULL,updated_at=NOW()`,
-		"contribution_"+uuid.NewString(), spaceID, userID, artifactSourceID(artifactID, version), blob.size); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE space_storage_usage SET used_bytes=used_bytes+$1,version=version+1,updated_at=NOW() WHERE space_id=$2`, blob.size, spaceID)
-	return err
-}
-
-func releaseArtifactContributionsTx(ctx context.Context, tx *sql.Tx, spaceID string, sourceIDs []string) error {
-	if len(sourceIDs) == 0 {
-		return nil
-	}
-	var released int64
-	if err := tx.QueryRowContext(ctx, `WITH released AS (
-		UPDATE space_storage_contributions SET state='released',released_at=NOW(),updated_at=NOW()
-		WHERE space_id=$1 AND source_kind='artifact' AND source_id=ANY($2) AND state IN ('active','recovery')
-		RETURNING logical_bytes)
-		SELECT COALESCE(sum(logical_bytes),0) FROM released`, spaceID, pq.Array(sourceIDs)).Scan(&released); err != nil {
-		return err
-	}
-	if released == 0 {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, `UPDATE space_storage_usage SET used_bytes=GREATEST(0,used_bytes-$1),version=version+1,updated_at=NOW() WHERE space_id=$2`, released, spaceID)
+		artifactID, spaceID, version, blob.sha, blob.size, blob.key, userID, actor.BotID, actor.RunID, actorKind, agentLabel, convID)
 	return err
 }
 
 func dropArtifactVersionsTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID, condition string, args ...any) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `DELETE FROM space_artifact_versions WHERE artifact_id=$1 `+condition+` RETURNING version,blob_key`,
+	rows, err := tx.QueryContext(ctx, `DELETE FROM space_artifact_versions WHERE artifact_id=$1 `+condition+` RETURNING blob_key`,
 		append([]any{artifactID}, args...)...)
 	if err != nil {
 		return nil, err
 	}
-	sources, keys, seen := []string{}, []string{}, map[string]bool{}
+	keys, seen := []string{}, map[string]bool{}
 	for rows.Next() {
-		var version int64
 		var key string
-		if err := rows.Scan(&version, &key); err != nil {
+		if err := rows.Scan(&key); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		sources = append(sources, artifactSourceID(artifactID, version))
 		if !seen[key] {
 			seen[key] = true
 			keys = append(keys, key)
@@ -430,7 +393,7 @@ func dropArtifactVersionsTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID
 	if err := cmp.Or(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	return keys, releaseArtifactContributionsTx(ctx, tx, spaceID, sources)
+	return keys, nil
 }
 
 func recordArtifactChangedTx(ctx context.Context, tx *sql.Tx, spaceID, userID string, artifact Artifact) error {

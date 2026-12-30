@@ -111,8 +111,8 @@ func (db *Database) ListOwnerNotificationPreferences(ctx context.Context, userID
 	}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT host_device_id, severities_json, updated_at
-			FROM owner_notification_preferences
-			WHERE owner_user_id=$1
+			FROM notification_settings
+			WHERE user_id=$1 AND host_device_id IS NOT NULL
 			ORDER BY host_device_id ASC`, userID)
 		if err != nil {
 			return err
@@ -160,9 +160,9 @@ func (db *Database) UpsertOwnerNotificationPreference(
 		Severities:   severities,
 	}
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `INSERT INTO owner_notification_preferences(owner_user_id, host_device_id, severities_json, updated_at)
+		return tx.QueryRowContext(ctx, `INSERT INTO notification_settings(user_id, host_device_id, severities_json, updated_at)
 			VALUES($1, $2, $3::jsonb, now())
-			ON CONFLICT (owner_user_id, host_device_id)
+			ON CONFLICT (user_id, host_device_id)
 			DO UPDATE SET severities_json=EXCLUDED.severities_json, updated_at=now()
 			RETURNING updated_at`, userID, hostDeviceID, string(encoded)).Scan(&out.UpdatedAt)
 	})
@@ -175,8 +175,8 @@ func (db *Database) DeleteOwnerNotificationPreference(ctx context.Context, userI
 		return ErrSpaceInvalid
 	}
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM owner_notification_preferences
-			WHERE owner_user_id=$1 AND host_device_id=$2`, userID, hostDeviceID)
+		_, err := tx.ExecContext(ctx, `DELETE FROM notification_settings
+			WHERE user_id=$1 AND host_device_id=$2`, userID, hostDeviceID)
 		return err
 	})
 }
@@ -203,10 +203,10 @@ func (db *Database) QueueAgentsPushWithSeverity(
 	}
 	hostDeviceID = strings.TrimSpace(hostDeviceID)
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
-		// Check explicit owner_notification_preferences (host override first, then account default).
+		// Check explicit notification_settings (host override first, then account default).
 		var raw []byte
-		prefErr := tx.QueryRowContext(ctx, `SELECT severities_json FROM owner_notification_preferences
-			WHERE owner_user_id=$1 AND host_device_id IN ($2, '')
+		prefErr := tx.QueryRowContext(ctx, `SELECT severities_json FROM notification_settings
+			WHERE user_id=$1 AND host_device_id IN ($2, '')
 			ORDER BY CASE WHEN host_device_id=$2 AND $2<>'' THEN 0 ELSE 1 END
 			LIMIT 1`, userID, hostDeviceID).Scan(&raw)
 		if prefErr != nil && !errors.Is(prefErr, sql.ErrNoRows) {
@@ -221,7 +221,7 @@ func (db *Database) QueueAgentsPushWithSeverity(
 		_, err := tx.ExecContext(ctx, `WITH due AS (
 				SELECT t.id,now()+make_interval(secs => $8) AS at FROM session_push_targets t
 				JOIN sessions s ON s.token_hash=t.session_hash AND s.user_id=t.user_id
-				LEFT JOIN session_push_filters f ON f.session_hash=t.session_hash
+				LEFT JOIN notification_settings f ON f.session_hash=t.session_hash
 				WHERE t.user_id=$6 AND t.kind=ANY($5)
 					AND s.expires_at>now() AND s.last_used_at>now()-make_interval(secs => $9)
 					AND (COALESCE(f.agents,'all')='all' OR ($7 AND f.agents='needs_you'))
@@ -374,8 +374,8 @@ func (db *Database) NotifySharedWorkspaceWaiting(
 		allowed := make([]string, 0, len(recipientIDs))
 		for _, uid := range recipientIDs {
 			var raw []byte
-			prefErr := tx.QueryRowContext(ctx, `SELECT severities_json FROM owner_notification_preferences
-				WHERE owner_user_id=$1 AND host_device_id='' LIMIT 1`, uid).Scan(&raw)
+			prefErr := tx.QueryRowContext(ctx, `SELECT severities_json FROM notification_settings
+				WHERE user_id=$1 AND host_device_id='' LIMIT 1`, uid).Scan(&raw)
 			if prefErr == nil {
 				if !parseSeveritiesJSON(raw, DefaultNotificationSeverities()).NeedsAction {
 					continue
@@ -393,7 +393,7 @@ func (db *Database) NotifySharedWorkspaceWaiting(
 				SELECT t.id, now() + make_interval(secs => $8) AS at
 				FROM session_push_targets t
 				JOIN sessions s ON s.token_hash = t.session_hash AND s.user_id = t.user_id
-				LEFT JOIN session_push_filters f ON f.session_hash = t.session_hash
+				LEFT JOIN notification_settings f ON f.session_hash = t.session_hash
 				WHERE t.user_id = ANY($7)
 				  AND t.kind = ANY($5)
 				  AND s.expires_at > now()

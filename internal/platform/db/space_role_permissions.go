@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/lib/pq"
 	"github.com/misty-org/misty-server/internal/spaces"
 )
 
@@ -37,47 +36,32 @@ type memberAccess struct {
 	roleIDs        []string
 	highest        int
 	base           spaces.PermissionSet
+	space          *spaceAccess
 }
 
 func memberAccessTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (*memberAccess, error) {
-	role, err := requireSpaceMemberTx(ctx, tx, spaceID, userID)
+	if answers := sharedAnswersIn(ctx); answers != nil {
+		return answers.memberAccess(ctx, tx, spaceID, userID)
+	}
+	var version int64
+	err := tx.QueryRowContext(ctx, `SELECT access_version FROM spaces s WHERE id=$1 AND lifecycle_state='active'
+		AND (NOT require_second_factor OR EXISTS(SELECT 1 FROM account_second_factors f WHERE f.user_id=$2 AND f.confirmed_at IS NOT NULL))`,
+		spaceID, userID).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrSpaceForbidden
+	}
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.position,r.permissions,r.is_default FROM space_roles r
-		WHERE r.space_id=$1 AND (r.is_default OR EXISTS(SELECT 1 FROM space_member_roles mr
-		  WHERE mr.space_id=r.space_id AND mr.user_id=$2 AND mr.role_id=r.id))`, spaceID, userID)
+	access, err := spaceAccessAtTx(ctx, tx, spaceID, version)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	access := &memberAccess{userID: userID, owner: role == "owner"}
-	roles := []spaces.Role{}
-	for rows.Next() {
-		var item spaces.Role
-		if err := rows.Scan(&item.ID, &item.Position, pq.Array(&item.Permissions), &item.IsDefault); err != nil {
-			return nil, err
-		}
-		if item.IsDefault {
-			access.everyoneRoleID = item.ID
-		} else {
-			access.roleIDs = append(access.roleIDs, item.ID)
-		}
-		roles = append(roles, item)
+	member, ok := access.member(userID)
+	if !ok {
+		return nil, ErrSpaceForbidden
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if access.everyoneRoleID == "" {
-		roles = append(roles, spaces.Role{IsDefault: true, Permissions: spaces.DefaultEveryonePermissions()})
-	}
-	access.highest = spaces.HighestPosition(roles)
-	if access.owner {
-		access.base = spaces.OwnerPermissions()
-	} else {
-		access.base = spaces.BasePermissions(roles)
-	}
-	return access, nil
+	return member, nil
 }
 
 func requireSpaceAuthorityTx(ctx context.Context, tx *sql.Tx, spaceID, userID, permission string) error {
@@ -91,12 +75,6 @@ func requireSpaceAuthorityTx(ctx context.Context, tx *sql.Tx, spaceID, userID, p
 	return nil
 }
 
-func (db *Database) RequireSpacePermission(ctx context.Context, userID, spaceID, permission string) error {
-	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		return requireSpaceAuthorityTx(ctx, tx, spaceID, userID, permission)
-	})
-}
-
 func ownerPermissionList() []string { return spaces.OwnerPermissions().List() }
 
 func spacePermissionListTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) ([]string, error) {
@@ -107,47 +85,34 @@ func spacePermissionListTx(ctx context.Context, tx *sql.Tx, spaceID, userID stri
 	return access.base.List(), nil
 }
 
-func channelPermissionsForTx(ctx context.Context, tx *sql.Tx, access *memberAccess, userID, spaceID, conversationID string) (spaces.PermissionSet, string, error) {
-	var kind, audience string
-	var member, left, hidden bool
-	err := tx.QueryRowContext(ctx, `SELECT c.kind,c.audience,c.left_at IS NOT NULL,EXISTS(
-		SELECT 1 FROM space_conversation_members cm WHERE cm.conversation_id=c.id AND cm.user_id=$3),misty_run_hides('channel',c.id,$3)
-		FROM space_conversations c WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID, userID).
-		Scan(&kind, &audience, &left, &member, &hidden)
-	if errors.Is(err, sql.ErrNoRows) {
+func channelPermissionsForTx(ctx context.Context, tx *sql.Tx, access *memberAccess, conversationID string) (spaces.PermissionSet, string, error) {
+	channel, ok := access.space.channels[conversationID]
+	switch {
+	case !ok:
 		return nil, "", ErrSpaceForbidden
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	if hidden {
+	case runHides(ctx, access.userID, "channel", conversationID):
+		return nil, "", ErrSpaceNotFound
+	case rolesApply(channel.audience):
+		return access.channel(channel.overwrites), channel.kind, nil
+	case !channel.people[access.userID]:
 		return nil, "", ErrSpaceNotFound
 	}
-	if !rolesApply(audience) {
-		if !member {
-			return nil, "", ErrSpaceNotFound
-		}
-		permissions, err := privatePermissionsTx(ctx, tx, access, conversationID, audience, left)
-		return permissions, kind, err
-	}
-	overwrites, err := conversationOverwritesTx(ctx, tx, conversationID)
-	if err != nil {
-		return nil, "", err
-	}
-	return spaces.ChannelPermissions(access.base, access.everyoneRoleID, access.roleIDs, access.userID, domainOverwrites(overwrites)), kind, nil
+	permissions, err := privatePermissionsTx(ctx, tx, access, channel)
+	return permissions, channel.kind, err
 }
 
-func privatePermissionsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, conversationID, audience string, left bool) (spaces.PermissionSet, error) {
-	readOnly := left
-	if audience == ChannelAudienceDirect && !left {
-		peerID, err := directPeerTx(ctx, tx, conversationID, access.userID)
-		if err != nil {
-			return nil, err
-		}
-		if peerID != "" {
-			if readOnly, err = blockedEitherWayTx(ctx, tx, access.userID, peerID); err != nil {
+func privatePermissionsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, channel channelAccess) (spaces.PermissionSet, error) {
+	readOnly := channel.left
+	if channel.audience == ChannelAudienceDirect && !channel.left {
+		for peerID := range channel.people {
+			if peerID == access.userID {
+				continue
+			}
+			blocked, err := blockedEitherWayTx(ctx, tx, access.userID, peerID)
+			if err != nil {
 				return nil, err
 			}
+			readOnly = readOnly || blocked
 		}
 	}
 	return spaces.PrivatePermissions(access.base, readOnly), nil
@@ -158,7 +123,7 @@ func channelPermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conv
 	if err != nil {
 		return nil, "", err
 	}
-	return channelPermissionsForTx(ctx, tx, access, userID, spaceID, conversationID)
+	return channelPermissionsForTx(ctx, tx, access, conversationID)
 }
 
 func requireSpaceChannelPermissionTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID, permission string) error {
@@ -211,32 +176,6 @@ func messagePermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conv
 		return nil, ErrSpaceNotFound
 	}
 	return permissions, nil
-}
-
-func spaceChannelOverwritesTx(ctx context.Context, tx *sql.Tx, spaceID string, spaceWideOnly bool) (map[string][]spaces.Overwrite, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT c.id,COALESCE(o.role_id::text,''),COALESCE(o.user_id,''),
-		COALESCE(o.allow,'{}'::text[]),COALESCE(o.deny,'{}'::text[])
-		FROM space_conversations c LEFT JOIN space_conversation_overwrites o ON o.conversation_id=c.id
-		WHERE c.space_id=$1 AND (NOT $2 OR c.visible_to_space)`, spaceID, spaceWideOnly)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string][]spaces.Overwrite{}
-	for rows.Next() {
-		var conversationID string
-		var overwrite spaces.Overwrite
-		if err := rows.Scan(&conversationID, &overwrite.RoleID, &overwrite.UserID, pq.Array(&overwrite.Allow), pq.Array(&overwrite.Deny)); err != nil {
-			return nil, err
-		}
-		if _, ok := out[conversationID]; !ok {
-			out[conversationID] = []spaces.Overwrite{}
-		}
-		if overwrite.RoleID != "" || overwrite.UserID != "" {
-			out[conversationID] = append(out[conversationID], overwrite)
-		}
-	}
-	return out, rows.Err()
 }
 
 func conversationReadableSQL(conversation, user string) string {

@@ -23,7 +23,7 @@ func (f rolesFixture) attachment(t *testing.T, name, digestCharacter string, siz
 	if _, err := f.database.SetLibraryUploadState(f.ctx, f.owner.ID, f.space.ID, upload.ID, "token-"+name, "initiated", "uploaded_unverified"); err != nil {
 		t.Fatal(err)
 	}
-	completed, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, upload.ID, "token-"+name, size, digest, "text/plain", nil)
+	completed, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, upload.ID, "token-"+name, size, digest, "text/plain")
 	if err != nil || completed.Attachment == nil {
 		t.Fatalf("CompleteLibraryUpload(%s) = %#v, %v", name, completed, err)
 	}
@@ -70,11 +70,11 @@ func TestFinishingAnUploadIsIdempotentAndChecksWhatArrived(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := f.attachment(t, "first.txt", "c", 10)
-	again, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, first.Upload.ID, "token-first.txt", 10, strings.Repeat("c", 64), "text/plain", nil)
+	again, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, first.Upload.ID, "token-first.txt", 10, strings.Repeat("c", 64), "text/plain")
 	if err != nil || again.Attachment == nil || again.Attachment.ID != first.Attachment.ID || again.File.ID != first.File.ID {
 		t.Fatalf("finishing twice = %#v, %v, want the same attachment", again, err)
 	}
-	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, first.Upload.ID, "token-wrong", 10, strings.Repeat("c", 64), "text/plain", nil); !errors.Is(err, ErrLibraryForbidden) {
+	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, first.Upload.ID, "token-wrong", 10, strings.Repeat("c", 64), "text/plain"); !errors.Is(err, ErrLibraryForbidden) {
 		t.Fatalf("finishing with the wrong token error = %v, want ErrLibraryForbidden", err)
 	}
 	digest := strings.Repeat("c", 64)
@@ -83,7 +83,7 @@ func TestFinishingAnUploadIsIdempotentAndChecksWhatArrived(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, second.ID, "token-second", 10, digest, "text/plain", nil); !errors.Is(err, ErrLibraryConflict) {
+	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, second.ID, "token-second", 10, digest, "text/plain"); !errors.Is(err, ErrLibraryConflict) {
 		t.Fatalf("finishing before the bytes arrived error = %v, want ErrLibraryConflict", err)
 	}
 	if key, err := f.database.LibraryUploadDeduplicationObjectKey(f.ctx, f.owner.ID, f.space.ID, second.ID); err != nil || key != "" {
@@ -98,7 +98,7 @@ func TestFinishingAnUploadIsIdempotentAndChecksWhatArrived(t *testing.T) {
 	if _, err := f.database.LibraryUploadDeduplicationObjectKey(f.ctx, stranger.ID, f.space.ID, second.ID); !errors.Is(err, ErrLibraryForbidden) {
 		t.Fatalf("a stranger asked for the dedup key: %v", err)
 	}
-	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, second.ID, "token-second", 11, digest, "text/plain", nil); !errors.Is(err, ErrLibraryUploadMismatch) {
+	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, second.ID, "token-second", 11, digest, "text/plain"); !errors.Is(err, ErrLibraryUploadMismatch) {
 		t.Fatalf("a size that differs from the request error = %v, want ErrLibraryUploadMismatch", err)
 	}
 	if upload, err := f.database.LibraryUpload(f.ctx, f.owner.ID, f.space.ID, second.ID); err != nil || upload.State != "uploaded_unverified" || upload.OriginalFilename != "second.txt" {
@@ -170,7 +170,7 @@ func TestSpaceMessageAttachmentMetadataFollowsVisibleMessage(t *testing.T) {
 	if _, err = f.database.SetLibraryUploadState(f.ctx, f.owner.ID, f.space.ID, upload.ID, "token-photo", "initiated", "uploaded_unverified"); err != nil {
 		t.Fatal(err)
 	}
-	file, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, upload.ID, "token-photo", 42, digest, "image/png", nil)
+	file, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, upload.ID, "token-photo", 42, digest, "image/png")
 	if err != nil {
 		t.Fatal(err)
 	}

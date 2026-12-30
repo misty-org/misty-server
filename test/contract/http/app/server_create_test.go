@@ -113,7 +113,6 @@ func TestSettingsTakeOnlyTheirOwnValues(t *testing.T) {
 		"MISTY_EMAIL":           {"1", "maybe"},
 		"MISTY_OWNER_EMAIL":     {"owner", "Owner <owner@example.com>"},
 		"MISTY_SIGNUP_LIMITS":   {"none", `{"storage":1}`},
-		"MISTY_SPACE_LEVELS":    {"none", `{"thresholds":[0],"levels":[{},{}]}`},
 		"MISTY_MIN_APP_VERSION": {"latest", "1.0"},
 		"MISTY_PORT":            {"0", "http", "70000"},
 		"LIVEKIT_ADMIN_URL":     {"livekit"},

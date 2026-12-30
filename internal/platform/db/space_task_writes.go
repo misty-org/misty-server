@@ -46,8 +46,8 @@ func recordTaskActivityTx(ctx context.Context, tx *sql.Tx, spaceID, taskID strin
 		return err
 	}
 	actor := BotActorFromContext(ctx)
-	_, err = tx.ExecContext(ctx, `INSERT INTO space_task_activity(space_id,task_id,actor_user_id,kind,data,actor_bot_id,actor_run_id)
-		VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7)`, spaceID, taskID, actorID, kind, raw, actor.BotID, actor.RunID)
+	_, err = tx.ExecContext(ctx, `INSERT INTO history(about,space_id,task_id,actor_user_id,kind,data,actor_bot_id,run_id)
+		VALUES('task',$1,$2,NULLIF($3,''),$4,$5,$6,$7)`, spaceID, taskID, actorID, kind, raw, actor.BotID, actor.RunID)
 	return err
 }
 

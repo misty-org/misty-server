@@ -44,15 +44,12 @@ func (db *Database) OwnerStorageUsage(ctx context.Context, userID string) (*Owne
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT s.id,s.name,
-			COALESCE((SELECT sum(c.logical_bytes) FROM space_storage_contributions c
-				WHERE c.space_id=s.id AND c.user_id=$1 AND c.state IN ('active','recovery')),0),
-			COALESCE((SELECT sum(r.reserved_bytes) FROM space_upload_reservations r
-				WHERE r.space_id=s.id AND r.user_id=$1 AND r.state='active'),0)
-			FROM spaces s WHERE s.lifecycle_state='active' AND (
-				EXISTS(SELECT 1 FROM space_storage_contributions c WHERE c.space_id=s.id AND c.user_id=$1 AND c.state IN ('active','recovery')) OR
-				EXISTS(SELECT 1 FROM space_upload_reservations r WHERE r.space_id=s.id AND r.user_id=$1 AND r.state='active'))
-			ORDER BY s.created_at`, userID)
+		rows, err := tx.QueryContext(ctx, `WITH mine AS (
+				SELECT space_id,byte_size AS used,0 AS reserved FROM space_message_attachments WHERE uploader_user_id=$1 AND lifecycle_state IN ('ready','recovery')
+				UNION ALL SELECT space_id,byte_size,0 FROM space_artifact_versions WHERE saved_by_user_id=$1
+				UNION ALL SELECT space_id,0,requested_byte_size FROM space_library_uploads WHERE user_id=$1 AND `+uploadUnderWaySQL+`)
+			SELECT s.id,s.name,sum(mine.used),sum(mine.reserved) FROM mine JOIN spaces s ON s.id=mine.space_id AND s.lifecycle_state='active'
+			GROUP BY s.id ORDER BY s.created_at`, userID)
 		if err != nil {
 			return err
 		}

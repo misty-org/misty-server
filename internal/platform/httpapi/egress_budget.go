@@ -4,7 +4,11 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/misty-org/misty-server/internal/platform/shared"
 )
+
+const egressWindow = 24 * time.Hour
 
 type EgressBudget struct {
 	PerIdentityDailyBytes int64
@@ -45,16 +49,21 @@ func NewEgressGuard(budget EgressBudget) *EgressGuard {
 	}
 }
 
+// Allow counts a download against its person's budget and the server's, on this copy and then on all of them.
 func (g *EgressGuard) Allow(key string, size int64) bool {
-	if size < 0 {
-		size = 0
-	}
+	size = max(size, 0)
+	return g.allowHere(key, size) &&
+		shared.Add("egress", size, egressWindow) < g.budget.GlobalDailyBytes+size &&
+		shared.Add("egress:"+key, size, egressWindow) < g.budget.PerIdentityDailyBytes+size
+}
+
+func (g *EgressGuard) allowHere(key string, size int64) bool {
 	g.Mu.Lock()
 	defer g.Mu.Unlock()
 	now := g.Now()
 
 	if g.global.windowEnd.Before(now) {
-		g.global = egressRecord{windowEnd: now.Add(24 * time.Hour)}
+		g.global = egressRecord{windowEnd: now.Add(egressWindow)}
 	}
 	if g.global.bytes >= g.budget.GlobalDailyBytes {
 		g.refusals++
@@ -72,7 +81,7 @@ func (g *EgressGuard) Allow(key string, size int64) bool {
 				return true
 			}
 		}
-		record = &egressRecord{windowEnd: now.Add(24 * time.Hour)}
+		record = &egressRecord{windowEnd: now.Add(egressWindow)}
 		g.PerKey[key] = record
 	}
 	if record.bytes >= g.budget.PerIdentityDailyBytes {

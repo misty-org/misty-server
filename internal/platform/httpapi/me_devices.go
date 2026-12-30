@@ -28,10 +28,6 @@ func ListDevices(database *db.Database, realtime *RealtimeService) http.HandlerF
 	}
 }
 
-func DeleteAccountDevice(database *db.Database, realtime *RealtimeService) http.HandlerFunc {
-	return RemoveDevice(database, realtime)
-}
-
 func RemoveDevice(database *db.Database, realtime *RealtimeService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, database)

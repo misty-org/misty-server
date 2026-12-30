@@ -54,10 +54,6 @@ func hasServerOwnerTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 }
 
 func (db *Database) IsServerOwner(ctx context.Context, userID string) (bool, error) {
-	return db.IsServerOwnerUser(ctx, userID)
-}
-
-func (db *Database) IsServerOwnerUser(ctx context.Context, userID string) (bool, error) {
 	var owner bool
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		var err error

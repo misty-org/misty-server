@@ -23,7 +23,6 @@ func TestHandlersForPeopleRefuseARunsPass(t *testing.T) {
 		"AnswerBotQuestion":           AnswerBotQuestion(&db.Database{}),
 		"AcceptCalendarSuggestion":    AcceptCalendarSuggestion(&db.Database{}),
 		"DeclineCalendarSuggestion":   DeclineCalendarSuggestion(&db.Database{}),
-		"IssueBotRunPass":             IssueBotRunPass(&db.Database{}),
 		"StopBotJob":                  StopBotJob(&db.Database{}),
 		"CreateBotGroup":              CreateBotGroup(&db.Database{}),
 		"StartRun":                    StartRun(&db.Database{}),
@@ -109,10 +108,6 @@ func TestBotDelegationCardSigningAndOfflineBranch(t *testing.T) {
 	}
 	if got := string(db.DeviceRevokeSignPayload("dev_1")); got != `{"target_device_id":"dev_1"}` {
 		t.Fatalf("DeviceRevokeSignPayload = %s", got)
-	}
-	// Offline branch divergence detection.
-	if !db.DetectParentDivergence(map[string]string{"t1": "t2_laptop"}, "t1", "t2_desktop") {
-		t.Fatal("expected offline branch divergence")
 	}
 	if got := db.OfflineForkTitle("Studio Desktop"); got != "Continued offline on Studio Desktop" {
 		t.Fatalf("OfflineForkTitle = %q", got)

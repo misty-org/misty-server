@@ -53,7 +53,7 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 	before := map[string][]any{
 		`SELECT count(*) FROM owner_queued_attachments WHERE owner_user_id=$1`: {alice.ID},
 		`SELECT count(*) FROM owner_agent_turns WHERE owner_user_id=$1`:        {alice.ID},
-		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`:       {home.SecurityDomainID},
+		`SELECT count(*) FROM library_blobs WHERE space_id=$1`:                 {home.ID},
 	}
 	for query, args := range before {
 		if n := count(t, database, query, args...); n == 0 {
@@ -87,11 +87,10 @@ func TestClosedAccountPurgeLeavesOnlyAttribution(t *testing.T) {
 		t.Fatalf("Studio's owner = %v", owner)
 	}
 	gone := map[string][]any{
-		`SELECT count(*) FROM spaces WHERE id=$1`:                        {home.ID},
-		`SELECT count(*) FROM space_message_attachments WHERE id=$1`:     {photo.ID},
-		`SELECT count(*) FROM library_blobs WHERE security_domain_id=$1`: {home.SecurityDomainID},
-		`SELECT count(*) FROM security_domains WHERE id=$1`:              {home.SecurityDomainID},
-		`SELECT count(*) FROM space_members WHERE user_id=$1`:            {alice.ID},
+		`SELECT count(*) FROM spaces WHERE id=$1`:                    {home.ID},
+		`SELECT count(*) FROM space_message_attachments WHERE id=$1`: {photo.ID},
+		`SELECT count(*) FROM library_blobs WHERE space_id=$1`:       {home.ID},
+		`SELECT count(*) FROM space_members WHERE user_id=$1`:        {alice.ID},
 	}
 	for query, args := range gone {
 		if n := count(t, database, query, args...); n != 0 {

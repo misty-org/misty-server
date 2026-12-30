@@ -6,7 +6,7 @@ import (
 )
 
 func (db *Database) WithSessionOwnership(ctx context.Context, key string, fn func(context.Context) error) (bool, error) {
-	conn, err := db.Conn.Conn(ctx)
+	conn, err := db.OwnConnection(ctx)
 	if err != nil {
 		return false, err
 	}

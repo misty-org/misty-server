@@ -47,7 +47,6 @@ export async function startCollab(options: { public?: string; port?: number } = 
   const service = start(setup.collab, ["--port", String(port), "--self", url], baseEnv({
     ...databaseEnv(setup.app),
     MISTY_AUTH_SIGNING_KEY: setup.signingKey,
-    MISTY_SPACE_LEVELS: "unlimited",
     MISTY_PUBLIC_API_URL: `${options.public ?? url}/v1`,
   }));
   await service.waitFor(new RegExp(`Misty collab running on :${port}`));

@@ -121,7 +121,10 @@ func (db *Database) createSpaceChannel(ctx context.Context, userID, spaceID stri
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "conversation.created", out.ID, payload); err != nil {
 			return err
 		}
-		if err := loadSpaceConversationParticipantsTx(ctx, tx, out); err != nil {
+		if access, err = memberAccessTx(ctx, tx, spaceID, userID); err != nil {
+			return err
+		}
+		if err := loadParticipantsTx(ctx, tx, access.space, out); err != nil {
 			return err
 		}
 		return fillConversationAccessTx(ctx, tx, access, out)

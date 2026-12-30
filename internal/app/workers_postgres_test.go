@@ -195,7 +195,7 @@ func TestReadyAndLivezEndpointsAgainstRealPostgres(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = server.Realtime.Close() })
 
-	for _, path := range []string{"/livez", "/v1/livez", "/ready", "/v1/ready"} {
+	for _, path := range []string{"/livez", "/ready", "/v1/ready"} {
 		rec := httptest.NewRecorder()
 		server.Router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK {
@@ -211,7 +211,7 @@ func TestReadyAndLivezEndpointsAgainstRealPostgres(t *testing.T) {
 			t.Fatalf("GET %s while draining = %d %s, want 503 draining", path, rec.Code, rec.Body.String())
 		}
 	}
-	for _, path := range []string{"/livez", "/v1/livez"} {
+	for _, path := range []string{"/livez"} {
 		rec := httptest.NewRecorder()
 		server.Router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusOK {

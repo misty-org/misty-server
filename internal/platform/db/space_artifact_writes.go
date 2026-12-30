@@ -96,7 +96,7 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 			return err
 		}
 		out.DiscardKeys = discard
-		if err := RequireStorageRoomTx(ctx, tx, in.UserID, in.SpaceID, blob.size-held); err != nil {
+		if err := RequireAccountStorageRoomTx(ctx, tx, in.UserID, blob.size-held); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifacts(id,space_id,name,mime,path,current_version,last_version,revision,
@@ -131,7 +131,7 @@ func saveArtifactVersionTx(ctx context.Context, tx *sql.Tx, userID, spaceID stri
 	if version != artifact.LastVersion+1 {
 		return Artifact{}, ArtifactStaleError{Revision: artifact.LastVersion}
 	}
-	if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, blob.size-held); err != nil {
+	if err := RequireAccountStorageRoomTx(ctx, tx, userID, blob.size-held); err != nil {
 		return Artifact{}, err
 	}
 	if err := insertArtifactVersionTx(ctx, tx, spaceID, artifact.ID, version, blob, userID, meta...); err != nil {

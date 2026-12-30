@@ -15,6 +15,8 @@ const (
 	roomsPath       = "/v1/collab"
 	callsPath       = "/v1/calls"
 	callsSignalPath = callsPath + "/rtc"
+
+	accountEventsPath = "/v1/me/events"
 )
 
 func underPath(path, prefix string) bool {
@@ -22,7 +24,7 @@ func underPath(path, prefix string) bool {
 }
 
 func isLongLivedRequest(r *http.Request) bool {
-	return IsWebSocketRequest(r) || underPath(r.URL.Path, roomsPath) || underPath(r.URL.Path, callsSignalPath)
+	return IsWebSocketRequest(r) || r.URL.Path == accountEventsPath || underPath(r.URL.Path, roomsPath) || underPath(r.URL.Path, callsSignalPath)
 }
 
 func edgeHandler(api, rooms, liveKit http.Handler) http.Handler {
@@ -36,6 +38,22 @@ func edgeHandler(api, rooms, liveKit http.Handler) http.Handler {
 			api.ServeHTTP(w, r)
 		}
 	})
+}
+
+// withLiveElsewhere passes what stays open on to the copies that keep connections, so that this one only answers requests.
+func withLiveElsewhere(api http.Handler) (http.Handler, error) {
+	target, err := url.Parse(setting("MISTY_LIVE_URL"))
+	if err != nil || target.Scheme == "" || target.Host == "" {
+		return nil, fmt.Errorf("MISTY_LIVE_URL must be the address of the live copies when MISTY_ROLE is requests: %q", setting("MISTY_LIVE_URL"))
+	}
+	live := prefixProxy(target, "")
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isLongLivedRequest(r) {
+			live.ServeHTTP(w, r)
+			return
+		}
+		api.ServeHTTP(w, r)
+	}), nil
 }
 
 func liveKitAdminURLFromEnv() (*url.URL, error) {

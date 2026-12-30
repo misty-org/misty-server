@@ -1,9 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -22,6 +23,21 @@ func forHost(payload []byte) bool {
 	return frame.Type == "agent_stop" || frame.Type == "agent_answer" || frame.Type == "agent_steer" || frame.Type == "event" || frame.Type == "device.refused" || strings.HasPrefix(frame.Type, "host.")
 }
 
+// first holds for what must not wait behind anything else on a connection: stopping work, and who may do what.
+func first(payload []byte) bool {
+	var frame struct {
+		Type string `json:"type"`
+		Op   string `json:"op"`
+	}
+	if !bytes.Contains(payload, []byte(`"control"`)) && !bytes.Contains(payload, []byte(hostSpaceAccess)) && !bytes.Contains(payload, []byte(`"turn.stop"`)) {
+		return false
+	}
+	if json.Unmarshal(payload, &frame) != nil {
+		return false
+	}
+	return frame.Type == "control" || frame.Type == hostSpaceAccess || frame.Op == "turn.stop"
+}
+
 func (s *RealtimeService) deliver(client *RealtimeClient, payload []byte) {
 	if client.host && !forHost(payload) {
 		return
@@ -31,8 +47,12 @@ func (s *RealtimeService) deliver(client *RealtimeClient, payload []byte) {
 		return
 	default:
 	}
+	lane := client.Send
+	if client.First != nil && first(payload) {
+		lane = client.First
+	}
 	select {
-	case client.Send <- payload:
+	case lane <- payload:
 	default:
 		if client.conn != nil {
 			_ = client.conn.Close()
@@ -53,7 +73,35 @@ func (s *RealtimeService) broadcastReset() {
 	}
 }
 
-func (s *RealtimeService) BroadcastEvent(eventID int64) {
+// eventsAtOnce is how many events one read of the database takes. More wait their turn, in order.
+const eventsAtOnce = 200
+
+// queueEvent hands an event to the one that tells everyone, so nothing that must be heard at once waits behind it.
+func (s *RealtimeService) queueEvent(eventID int64) {
+	s.eventsMu.Lock()
+	defer s.eventsMu.Unlock()
+	s.events = append(s.events, eventID)
+	if !s.telling {
+		s.telling = true
+		go s.tellEvents()
+	}
+}
+
+func (s *RealtimeService) tellEvents() {
+	for {
+		s.eventsMu.Lock()
+		now := s.events[:min(len(s.events), eventsAtOnce)]
+		s.events = s.events[len(now):]
+		s.telling = len(now) > 0
+		s.eventsMu.Unlock()
+		if len(now) == 0 {
+			return
+		}
+		s.BroadcastEvents(now...)
+	}
+}
+
+func (s *RealtimeService) BroadcastEvents(eventIDs ...int64) {
 	s.Mu.RLock()
 	empty := len(s.clients) == 0
 	s.Mu.RUnlock()
@@ -62,76 +110,40 @@ func (s *RealtimeService) BroadcastEvent(eventID int64) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	members, err := s.database.SpaceEventCandidateUsers(ctx, eventID)
+	events, err := s.database.LiveEvents(ctx, eventIDs, func(userID string) bool {
+		s.Mu.RLock()
+		defer s.Mu.RUnlock()
+		return len(s.clientsByUser[userID]) > 0
+	})
 	if err != nil {
+		log.Printf("Live updates %v: %v", eventIDs, err)
 		s.broadcastReset()
 		return
 	}
-	s.Mu.RLock()
-	targets := map[string][]*RealtimeClient{}
-	for _, user := range members {
-		for client := range s.clientsByUser[user] {
-			targets[user] = append(targets[user], client)
+	for _, event := range events {
+		payload, err := json.Marshal(map[string]any{"type": "event", "event": event.Event})
+		if err != nil {
+			s.broadcastReset()
+			return
 		}
-	}
-	s.Mu.RUnlock()
-	if len(targets) == 0 {
-		return
-	}
-	users := make([]string, 0, len(targets))
-	for user := range targets {
-		users = append(users, user)
-	}
-	event, visible, err := s.database.SpaceEventForUsers(ctx, eventID, users)
-	if errors.Is(err, db.ErrSpaceNotFound) {
-		return
-	}
-	if err != nil {
-		s.broadcastEventPerUser(ctx, eventID, targets)
-		return
-	}
-	if len(visible) == 0 {
-		return
-	}
-	payload, err := json.Marshal(map[string]any{"type": "event", "event": event})
-	if err != nil {
-		s.broadcastReset()
-		return
-	}
-	for _, user := range visible {
-		for _, client := range targets[user] {
-			if wantsEvent(client, event.EventType) {
+		for _, client := range s.clientsOf(event.UserIDs) {
+			if wantsEvent(client, event.Event.EventType) {
 				s.deliver(client, payload)
 			}
 		}
 	}
 }
 
-func (s *RealtimeService) broadcastEventPerUser(ctx context.Context, eventID int64, targets map[string][]*RealtimeClient) {
-	var payload []byte
-	for user, clients := range targets {
-		event, err := s.database.EventByIDForUser(ctx, user, eventID)
-		if errors.Is(err, db.ErrSpaceNotFound) {
-			continue
-		}
-		if err != nil {
-			for _, client := range clients {
-				s.deliver(client, realtimeReset)
-			}
-			continue
-		}
-		if payload == nil {
-			if payload, err = json.Marshal(map[string]any{"type": "event", "event": event}); err != nil {
-				s.broadcastReset()
-				return
-			}
-		}
-		for _, client := range clients {
-			if wantsEvent(client, event.EventType) {
-				s.deliver(client, payload)
-			}
+func (s *RealtimeService) clientsOf(userIDs []string) []*RealtimeClient {
+	s.Mu.RLock()
+	defer s.Mu.RUnlock()
+	clients := []*RealtimeClient{}
+	for _, userID := range userIDs {
+		for client := range s.clientsByUser[userID] {
+			clients = append(clients, client)
 		}
 	}
+	return clients
 }
 
 // wantsEvent holds for what a connection asked to hear. A computer also takes its part in shared workspaces.

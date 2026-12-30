@@ -162,11 +162,10 @@ func resolveSharedAttachmentsTx(ctx context.Context, tx *sql.Tx, spaceID, userID
 		return nil
 	}, `SELECT a.id,a.display_name,COALESCE(b.server_detected_mime_type,''),b.byte_size
 		FROM space_message_attachments a
-		JOIN library_files f ON f.id=a.file_id
-		JOIN library_blobs b ON b.id=f.blob_id
+		JOIN library_blobs b ON b.id=a.blob_id
 		WHERE a.id=ANY($1) AND a.space_id=$2 AND a.uploader_user_id=$3
 		  AND a.message_id IS NULL AND a.task_id IS NULL AND a.shared_turn_id IS NULL
-		  AND a.lifecycle_state='ready' AND f.lifecycle_state='ready' AND b.lifecycle_state='ready'`,
+		  AND a.lifecycle_state='ready' AND b.lifecycle_state='ready'`,
 		pq.Array(attachmentIDs), spaceID, userID)
 	if err != nil {
 		return nil, err

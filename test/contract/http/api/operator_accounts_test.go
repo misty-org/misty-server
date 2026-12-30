@@ -92,11 +92,11 @@ func TestOperatorAPIRequiresTheOperatorToken(t *testing.T) {
 func TestOperatorCreateReturnsASetupKeyThatSignsInLikeLogin(t *testing.T) {
 	handler := operatorServer(t)
 	rec, body := call(t, handler, http.MethodPost, "/operator/v1/accounts", operatorToken,
-		`{"email":"new@example.com","limits":{"storage_bytes":50000000000,"devices":5,"searches_per_month":1000,"app_actions_per_month":1000}}`)
+		`{"email":"new@example.com","limits":{"storage_bytes":50000000000,"devices":5}}`)
 	if rec.Code != http.StatusCreated || body["created"] != true {
 		t.Fatalf("create = %d %v", rec.Code, body)
 	}
-	if accountField(body, "limits", "devices") != float64(5) || accountField(body, "limits", "searches_per_month") != nil || accountField(body, "setup", "live_key") != true {
+	if accountField(body, "limits", "devices") != float64(5) || accountField(body, "setup", "live_key") != true {
 		t.Fatalf("account = %v", body["account"])
 	}
 	key := issuedKey(t, body)
@@ -169,11 +169,11 @@ func TestSetupKeyResetsAForgottenPassword(t *testing.T) {
 
 func TestOperatorLimitsPatchSetsOnlyNamedFields(t *testing.T) {
 	handler := operatorServer(t)
-	_, body := call(t, handler, http.MethodPost, "/operator/v1/accounts", operatorToken, `{"email":"limits@example.com","limits":{"devices":5,"app_actions_per_month":1000}}`)
+	_, body := call(t, handler, http.MethodPost, "/operator/v1/accounts", operatorToken, `{"email":"limits@example.com","limits":{"devices":5}}`)
 	id, _ := accountField(body, "id").(string)
 	rec, body := call(t, handler, http.MethodPatch, "/operator/v1/accounts/"+id, operatorToken, `{"limits":{"devices":null,"storage_bytes":150000000000}}`)
 	if rec.Code != http.StatusOK || accountField(body, "limits", "devices") != nil ||
-		accountField(body, "limits", "storage_bytes") != float64(150000000000) || accountField(body, "limits", "app_actions_per_month") != nil {
+		accountField(body, "limits", "storage_bytes") != float64(150000000000) {
 		t.Fatalf("patch = %d %v", rec.Code, body)
 	}
 	for _, bad := range []string{`{"limits":{"seats":3}}`, `{"limits":{"devices":-1}}`, `{"limits":{"devices":"5"}}`} {

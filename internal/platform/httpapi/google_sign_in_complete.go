@@ -91,12 +91,12 @@ func (s *GoogleSignInService) Complete() http.HandlerFunc {
 			}
 			completionHash = security.HashToken(code)
 		}
-		flow, err := s.store.ConsumeGoogleSignInFlow(r.Context(), security.HashToken(body.Token), completionHash)
-		if errors.Is(err, db.ErrGoogleFlowNeedsCode) {
+		flow, err := s.store.ConsumeOAuthSignInFlow(r.Context(), "google", security.HashToken(body.Token), completionHash)
+		if errors.Is(err, db.ErrOAuthFlowNeedsCode) {
 			writeJSON(w, http.StatusAccepted, map[string]string{"status": "confirm"})
 			return
 		}
-		if errors.Is(err, db.ErrGoogleFlowInvalid) {
+		if errors.Is(err, db.ErrOAuthFlowInvalid) {
 			writeJSON(w, http.StatusGone, map[string]string{"error": err.Error()})
 			return
 		}
@@ -142,7 +142,7 @@ func (s *GoogleSignInService) Complete() http.HandlerFunc {
 	}
 }
 
-func (s *GoogleSignInService) googleAccount(flow db.GoogleSignInFlow, payload *googleIdentity, email string) (*db.User, error) {
+func (s *GoogleSignInService) googleAccount(flow db.OAuthSignInFlow, payload *googleIdentity, email string) (*db.User, error) {
 	if flow.ReauthenticateUserID == "" {
 		if gate, ok := s.store.(interface {
 			accountCounter

@@ -30,7 +30,7 @@ func TestAttachmentQuotaUploadAndDedup(t *testing.T) {
 	if _, err := database.SetLibraryUploadState(ctx, owner.ID, spaceID, upload.ID, "token-1", "initiated", "uploaded_unverified"); err != nil {
 		t.Fatal(err)
 	}
-	completed, err := database.CompleteLibraryUpload(ctx, owner.ID, spaceID, upload.ID, "token-1", 100, digest, "text/plain; charset=utf-8", nil)
+	completed, err := database.CompleteLibraryUpload(ctx, owner.ID, spaceID, upload.ID, "token-1", 100, digest, "text/plain; charset=utf-8")
 	if err != nil || completed.Attachment == nil {
 		t.Fatalf("CompleteLibraryUpload() = %#v, %v", completed, err)
 	}
@@ -38,12 +38,8 @@ func TestAttachmentQuotaUploadAndDedup(t *testing.T) {
 	if usage.ReservedBytes != 0 || usage.UsedBytes != 100 {
 		t.Fatalf("finalized usage = %#v", usage)
 	}
-	if _, err := database.Conn.ExecContext(ctx, `UPDATE space_storage_usage SET used_bytes=0 WHERE space_id=$1`, spaceID); err != nil {
-		t.Fatal(err)
-	}
-	usage, _ = database.SpaceStorageUsage(ctx, owner.ID, spaceID)
-	if usage.SpaceUsedBytes != 100 || usage.UsedBytes != 100 {
-		t.Fatalf("usage read did not repair stale per-Space cache = %#v", usage)
+	if usage.SpaceUsedBytes != 100 || usage.Version != 1 {
+		t.Fatalf("the Space's usage = %#v", usage)
 	}
 
 	attachmentUpload, err := database.CreateLibraryUpload(ctx, owner.ID, spaceID, "attachment", "second.txt", "text/plain", 100, digest, "library/secondobject", "token-2", time.Now().Add(time.Hour))
@@ -53,7 +49,7 @@ func TestAttachmentQuotaUploadAndDedup(t *testing.T) {
 	if _, err := database.SetLibraryUploadState(ctx, owner.ID, spaceID, attachmentUpload.ID, "token-2", "initiated", "uploaded_unverified"); err != nil {
 		t.Fatal(err)
 	}
-	attachmentResult, err := database.CompleteLibraryUpload(ctx, owner.ID, spaceID, attachmentUpload.ID, "token-2", 100, digest, "text/plain; charset=utf-8", nil)
+	attachmentResult, err := database.CompleteLibraryUpload(ctx, owner.ID, spaceID, attachmentUpload.ID, "token-2", 100, digest, "text/plain; charset=utf-8")
 	if err != nil || attachmentResult.Attachment == nil || attachmentResult.DiscardObjectKey != "library/secondobject" {
 		t.Fatalf("deduplicated attachment = %#v, %v", attachmentResult, err)
 	}

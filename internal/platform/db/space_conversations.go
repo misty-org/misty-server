@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/misty-org/misty-server/internal/wordfilter"
+
+	"github.com/lib/pq"
 )
 
 type SpaceActorRef struct {
@@ -62,64 +64,41 @@ func requireSpaceConversationMemberTx(ctx context.Context, tx *sql.Tx, userID, s
 	return requireSpaceChannelPermissionTx(ctx, tx, userID, spaceID, conversationID, PermissionMessagesRead)
 }
 
-func loadSpaceConversationParticipantsTx(ctx context.Context, tx *sql.Tx, conversation *SpaceConversation) error {
-	return loadSpaceConversationParticipantsForTx(ctx, tx, conversation, nil)
-}
-
-func loadSpaceConversationParticipantsForTx(ctx context.Context, tx *sql.Tx, conversation *SpaceConversation, readers map[string]map[string]bool) error {
-	if err := loadAllSpaceConversationParticipantsTx(ctx, tx, conversation); err != nil {
-		return err
-	}
-	if !rolesApply(conversation.Audience) {
+// loadParticipantsTx fills in who is in each conversation of one Space.
+func loadParticipantsTx(ctx context.Context, tx *sql.Tx, access *spaceAccess, conversations ...*SpaceConversation) error {
+	if len(conversations) == 0 {
 		return nil
 	}
-	if readers == nil {
-		var err error
-		if readers, err = channelReadersTx(ctx, tx, conversation.SpaceID); err != nil {
-			return err
+	readers := access.readers()
+	private := []string{}
+	for _, conversation := range conversations {
+		conversation.Participants = []SpaceConversationParticipant{}
+		if !conversation.VisibleToSpace {
+			private = append(private, conversation.ID)
 		}
 	}
-	channelReaders, ok := readers[conversation.ID]
-	if !ok {
-		return nil
-	}
-	participants := []SpaceConversationParticipant{}
-	for _, participant := range conversation.Participants {
-		if channelReaders[participant.UserID] {
-			participants = append(participants, participant)
-		}
-	}
-	conversation.Participants = participants
-	return nil
-}
-
-func loadAllSpaceConversationParticipantsTx(ctx context.Context, tx *sql.Tx, conversation *SpaceConversation) error {
-	conversation.Participants = []SpaceConversationParticipant{}
-	query := `SELECT cm.user_id,u.username,u.email,cm.joined_at
-		FROM space_conversation_members cm JOIN users u ON u.id=cm.user_id
-		WHERE cm.conversation_id=$1 ORDER BY u.username`
-	if conversation.VisibleToSpace {
-		query = `SELECT sm.user_id,u.username,u.email,sm.joined_at
-			FROM space_members sm JOIN users u ON u.id=sm.user_id
-			WHERE sm.space_id=$1 ORDER BY u.username,u.email`
-	}
-	argument := conversation.ID
-	arguments := []any{argument}
-	if conversation.VisibleToSpace {
-		argument = conversation.SpaceID
-		arguments = []any{argument}
-	}
-	rows, err := tx.QueryContext(ctx, query, arguments...)
+	rows, err := tx.QueryContext(ctx, `SELECT '',sm.user_id,u.username,u.email,sm.joined_at
+		FROM space_members sm JOIN users u ON u.id=sm.user_id WHERE sm.space_id=$1
+		UNION ALL SELECT cm.conversation_id,cm.user_id,u.username,u.email,cm.joined_at
+		FROM space_conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=ANY($2)
+		ORDER BY 3,4`, conversations[0].SpaceID, pq.Array(private))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
+		var in string
 		participant := SpaceConversationParticipant{SpaceActorRef: SpaceActorRef{Kind: "person"}}
-		if err := rows.Scan(&participant.UserID, &participant.Name, &participant.Email, &participant.JoinedAt); err != nil {
+		if err := rows.Scan(&in, &participant.UserID, &participant.Name, &participant.Email, &participant.JoinedAt); err != nil {
 			return err
 		}
-		conversation.Participants = append(conversation.Participants, participant)
+		for _, conversation := range conversations {
+			reads, known := readers[conversation.ID]
+			switch {
+			case in == conversation.ID, in == "" && conversation.VisibleToSpace && (!known || reads[participant.UserID]):
+				conversation.Participants = append(conversation.Participants, participant)
+			}
+		}
 	}
 	return rows.Err()
 }
@@ -159,8 +138,8 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 			args = append(args, spaceUnreadCap)
 			unread = `(SELECT count(*) FROM (SELECT 1 FROM space_messages m
 				WHERE m.space_id=c.space_id AND m.conversation_id=c.id AND m.sender_user_id<>$2 AND m.thread_root_id IS NULL
-				  AND m.seq>COALESCE((SELECT r.read_message_seq FROM space_conversation_reads r
-				      WHERE r.conversation_id=c.id AND r.user_id=$2),0)
+				  AND m.seq>COALESCE((SELECT r.read_message_seq FROM read_positions r
+				      WHERE r.place_id=c.id AND r.user_id=$2),0)
 				  AND (cm.joined_at IS NULL OR m.created_at>=cm.joined_at)
 				LIMIT $3) unread)`
 		}
@@ -207,14 +186,12 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 		if err := noteRunPlacesTx(ctx, tx, spaceID, "channel", ids); err != nil {
 			return err
 		}
-		readers, err := channelReadersTx(ctx, tx, spaceID)
-		if err != nil {
-			return err
-		}
+		shown := make([]*SpaceConversation, len(items))
 		for index := range items {
-			if err := loadSpaceConversationParticipantsForTx(ctx, tx, &items[index], readers); err != nil {
-				return err
-			}
+			shown[index] = &items[index]
+		}
+		if err := loadParticipantsTx(ctx, tx, access.space, shown...); err != nil {
+			return err
 		}
 		if !withUnread || !access.base.Has(PermissionMessagesRead) {
 			return nil

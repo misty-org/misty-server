@@ -7,45 +7,71 @@ import (
 	"errors"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lib/pq"
 )
 
 func loadSpaceMessageReferencesTx(ctx context.Context, tx *sql.Tx, message *SpaceMessage, userID string) error {
-	message.Attachments = []MessageAttachment{}
-	message.Reactions = []SpaceMessageReaction{}
-	artifacts, err := messageArtifactsTx(ctx, tx, message.SpaceID, message.ArtifactIDs)
+	return loadMessagesReferencesTx(ctx, tx, userID, message)
+}
+
+func loadMessageListTx(ctx context.Context, tx *sql.Tx, items []SpaceMessage, userID string) error {
+	messages := make([]*SpaceMessage, len(items))
+	for index := range items {
+		messages[index] = &items[index]
+	}
+	return loadMessagesReferencesTx(ctx, tx, userID, messages...)
+}
+
+// loadMessagesReferencesTx fills in what messages of one Space carry: their files, attachments and reactions.
+func loadMessagesReferencesTx(ctx context.Context, tx *sql.Tx, userID string, messages ...*SpaceMessage) error {
+	if len(messages) == 0 {
+		return nil
+	}
+	byID := make(map[string]*SpaceMessage, len(messages))
+	ids, artifactIDs := make([]string, 0, len(messages)), []string{}
+	for _, message := range messages {
+		message.Attachments, message.Reactions, message.Artifacts = []MessageAttachment{}, []SpaceMessageReaction{}, []MessageArtifact{}
+		byID[message.ID] = message
+		ids = append(ids, message.ID)
+		artifactIDs = append(artifactIDs, message.ArtifactIDs...)
+	}
+	found, err := messageArtifactsTx(ctx, tx, messages[0].SpaceID, uniqueSpaceIDs(artifactIDs))
 	if err != nil {
 		return err
 	}
-	message.Artifacts = artifacts
-	rows, err := tx.QueryContext(ctx, messageAttachmentSelect+` WHERE a.message_id=$1 AND a.lifecycle_state='ready' ORDER BY a.created_at`, message.ID)
-	if err != nil {
-		return err
+	artifacts := make(map[string]MessageArtifact, len(found))
+	for _, artifact := range found {
+		artifacts[artifact.ID] = artifact
 	}
-	defer rows.Close()
-	for rows.Next() {
+	for _, message := range messages {
+		for _, id := range message.ArtifactIDs {
+			if artifact, ok := artifacts[id]; ok {
+				message.Artifacts = append(message.Artifacts, artifact)
+			}
+		}
+	}
+	if err := eachRowTx(ctx, tx, func(rows *sql.Rows) error {
 		var attachment MessageAttachment
 		if err := scanMessageAttachment(rows, &attachment); err != nil {
 			return err
 		}
+		message := byID[attachment.MessageID]
 		message.Attachments = append(message.Attachments, attachment)
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}, messageAttachmentSelect+` WHERE a.message_id=ANY($1) AND a.lifecycle_state='ready' ORDER BY a.created_at`, pq.Array(ids)); err != nil {
 		return err
 	}
-	reactionRows, err := tx.QueryContext(ctx, `SELECT emoji,count(*),bool_or(user_id=$2)
-		FROM space_message_reactions WHERE message_id=$1 GROUP BY emoji ORDER BY min(created_at),emoji`, message.ID, userID)
-	if err != nil {
-		return err
-	}
-	defer reactionRows.Close()
-	for reactionRows.Next() {
+	return eachRowTx(ctx, tx, func(rows *sql.Rows) error {
+		var id string
 		var reaction SpaceMessageReaction
-		if err := reactionRows.Scan(&reaction.Emoji, &reaction.Count, &reaction.ReactedByMe); err != nil {
+		if err := rows.Scan(&id, &reaction.Emoji, &reaction.Count, &reaction.ReactedByMe); err != nil {
 			return err
 		}
-		message.Reactions = append(message.Reactions, reaction)
-	}
-	return reactionRows.Err()
+		byID[id].Reactions = append(byID[id].Reactions, reaction)
+		return nil
+	}, `SELECT target_id,emoji,count(*),bool_or(user_id=$2) FROM reactions
+		WHERE target_id=ANY($1) GROUP BY target_id,emoji ORDER BY min(created_at),emoji`, pq.Array(ids), userID)
 }
 
 func (db *Database) UpdateSpaceMessage(ctx context.Context, userID, spaceID, messageID string, content []MessageSpan, artifactIDs []string) (*SpaceMessage, error) {
@@ -158,7 +184,7 @@ func loadSingleThreadSummaryTx(ctx context.Context, tx *sql.Tx, message *SpaceMe
 }
 
 func spaceMessageReactionCountsTx(ctx context.Context, tx *sql.Tx, messageID string) ([]map[string]any, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT emoji,count(*) FROM space_message_reactions WHERE message_id=$1 GROUP BY emoji ORDER BY min(created_at),emoji`, messageID)
+	rows, err := tx.QueryContext(ctx, `SELECT emoji,count(*) FROM reactions WHERE target_id=$1 GROUP BY emoji ORDER BY min(created_at),emoji`, messageID)
 	if err != nil {
 		return nil, err
 	}
@@ -208,11 +234,11 @@ func (db *Database) setSpaceMessageReaction(ctx context.Context, userID, spaceID
 			return err
 		}
 		if reacted {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_message_reactions(message_id,space_id,user_id,emoji)
-				VALUES($1,$2,$3,$4) ON CONFLICT(message_id,user_id,emoji) DO NOTHING`, messageID, spaceID, userID, emoji); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO reactions(message_id,space_id,user_id,emoji)
+				VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, messageID, spaceID, userID, emoji); err != nil {
 				return err
 			}
-		} else if _, err := tx.ExecContext(ctx, `DELETE FROM space_message_reactions WHERE message_id=$1 AND user_id=$2 AND emoji=$3`, messageID, userID, emoji); err != nil {
+		} else if _, err := tx.ExecContext(ctx, `DELETE FROM reactions WHERE target_id=$1 AND user_id=$2 AND emoji=$3`, messageID, userID, emoji); err != nil {
 			return err
 		}
 		eventType := "message.reaction_removed"

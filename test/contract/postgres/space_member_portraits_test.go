@@ -48,7 +48,6 @@ func checkPortraitAdmission(t *testing.T, runtimeRole bool) {
 	if runtimeRole {
 		d = openRuntimeRoleDatabase(t, admin)
 	}
-	t.Setenv("MISTY_SPACE_LEVELS", "unlimited")
 	ctx := t.Context()
 	users := newPeople(t, admin, "slot", 3)
 	owner, john, leo := users[0], users[1], users[2]
@@ -133,7 +132,6 @@ func checkPortraitAdmission(t *testing.T, runtimeRole bool) {
 func TestSpacePortraitSlotsLegacyOverflow(t *testing.T) {
 	f := newRolesFixture(t, "legacy-slot")
 	d, ctx, s, o := f.database, f.ctx, f.space.ID, f.owner.ID
-	t.Setenv("MISTY_SPACE_LEVELS", "unlimited")
 	ids := adminBulkMembers(t, d, s, f.rest.ID, 63)
 	sort.Strings(ids)
 	slots := portraitSlots(t, d, o, s, 66)
@@ -159,7 +157,6 @@ func TestSpacePortraitSlotsLegacyOverflow(t *testing.T) {
 func TestSpacePortraitSlotsRespectReducedLimits(t *testing.T) {
 	d := openTestDatabase(t)
 	ctx := t.Context()
-	t.Setenv("MISTY_SPACE_LEVELS", "unlimited")
 	users := newPeople(t, d, "limitslot", 3)
 	o, a, b := users[0], users[1], users[2]
 	s := createTestSpace(t, d, ctx, o.ID, "Downgrade")
@@ -192,10 +189,6 @@ func TestSpacePortraitSlotsRespectReducedLimits(t *testing.T) {
 	}
 	if _, err = d.RefreshSpaceInvitation(ctx, o.ID, s.ID, second.ID, "available"); err != nil {
 		t.Fatal(err)
-	}
-	t.Setenv("MISTY_SPACE_LEVELS", testSpaceLevels)
-	if _, err = d.RespondToSpaceInvite(ctx, b.ID, second.ID, true); !errors.Is(err, ErrSpacePeopleLimit) {
-		t.Fatalf("level check: %v", err)
 	}
 	portraitSlots(t, d, o.ID, s.ID, 2)
 	other := createTestSpace(t, d, ctx, a.ID, "Separate")

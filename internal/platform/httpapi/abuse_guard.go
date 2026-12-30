@@ -65,7 +65,7 @@ func NewAbuseGuard(policy AbusePolicy) *AbuseGuard {
 	}
 	return &AbuseGuard{
 		Now:     time.Now,
-		total:   NewSlidingWindowLimiter(policy.TotalLimit, policy.TotalWindow),
+		total:   NewSlidingWindowLimiter(policy.TotalLimit, policy.TotalWindow).Named("total"),
 		strikes: make(map[string]*abuseRecord),
 		MaxKeys: defaultLimiterMaxKeys,
 		policy:  policy,
@@ -203,7 +203,7 @@ func (g *AbuseGuard) Middleware(next http.Handler) http.Handler {
 			writeAbuseRejection(w, retryAfter, "temporarily blocked")
 			return
 		}
-		if isComputerRequest(r) || isAgentRequest(r) {
+		if isAgentRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

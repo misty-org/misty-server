@@ -76,29 +76,3 @@ func TestCollabHistoryKeepsVersionsInOrderAndRejectsDamage(t *testing.T) {
 		t.Fatalf("deleting one room's versions touched another's: %#v", kept)
 	}
 }
-
-func TestCollabHistoryDaysFollowTheSpacesLevel(t *testing.T) {
-	f := newRolesFixture(t, "collab-days")
-	store := f.database.CollabStore()
-	defer store.Close()
-	t.Setenv("MISTY_SPACE_LEVELS", "unlimited")
-	if days, err := store.HistoryDays(f.ctx, f.space.ID); err != nil || days != 0 {
-		t.Fatalf("history days without levels = %d, %v, want unlimited", days, err)
-	}
-	t.Setenv("MISTY_SPACE_LEVELS", `{"thresholds":[2],"levels":[{"history_days":7},{"history_days":30}]}`)
-	if days, err := store.HistoryDays(f.ctx, f.space.ID); err != nil || days != 7 {
-		t.Fatalf("history days at the base level = %d, %v", days, err)
-	}
-	if err := seedBoosts(f.database, f.ctx, f.space.ID, f.crew.ID, 2); err != nil {
-		t.Fatal(err)
-	}
-	if days, err := store.HistoryDays(f.ctx, f.space.ID); err != nil || days != 30 {
-		t.Fatalf("history days once boosted = %d, %v", days, err)
-	}
-	if err := f.database.RemoveSpaceMember(f.ctx, f.owner.ID, f.space.ID, f.crew.ID); err != nil {
-		t.Fatal(err)
-	}
-	if days, err := store.HistoryDays(f.ctx, f.space.ID); err != nil || days != 7 {
-		t.Fatalf("a removed member's boosts still count: %d, %v", days, err)
-	}
-}

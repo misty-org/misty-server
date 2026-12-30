@@ -12,7 +12,7 @@ import (
 
 func TestLibUnknownUploadsAreNotFound(t *testing.T) {
 	f := newUploadFixture(t, "lib_unknown_upload")
-	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, "upload_missing", "token", 1, strings.Repeat("1", 64), "text/plain", nil); !errors.Is(err, ErrLibraryNotFound) {
+	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.owner.ID, f.space.ID, "upload_missing", "token", 1, strings.Repeat("1", 64), "text/plain"); !errors.Is(err, ErrLibraryNotFound) {
 		t.Fatalf("finishing an unknown upload = %v", err)
 	}
 }
@@ -69,7 +69,7 @@ func TestLibArtifactPurposeLibraryUploadsNeedArtifactRights(t *testing.T) {
 	if _, err := f.database.SetLibraryUploadState(f.ctx, f.crew.ID, f.space.ID, upload.ID, "token-crew", "initiated", "uploaded_unverified"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.crew.ID, f.space.ID, upload.ID, "token-crew", 19, digest, "text/plain", nil); !errors.Is(err, ErrLibraryInvalid) {
+	if _, err := f.database.CompleteLibraryUpload(f.ctx, f.crew.ID, f.space.ID, upload.ID, "token-crew", 19, digest, "text/plain"); !errors.Is(err, ErrLibraryInvalid) {
 		t.Fatalf("finishing an artifact upload as an attachment = %v", err)
 	}
 	made, err := f.database.CreateArtifact(f.ctx, f.inputFor(f.crew.ID, "via-library.md", upload.ID))

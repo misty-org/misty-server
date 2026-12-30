@@ -30,7 +30,7 @@ func main() {
 		log.Fatal(err)
 	}
 	switch command {
-	case "migrate", "backup", "restore", "watch":
+	case "migrate", "backup", "restore", "restore-files", "watch":
 		if err := requireDatabaseNames(); err != nil {
 			log.Fatal(err)
 		}
@@ -53,6 +53,12 @@ func main() {
 			err = fmt.Errorf("restore needs one backup name, or latest")
 		} else {
 			err = restoreBackup(ctx, args[0])
+		}
+	case "restore-files":
+		if len(args) != 1 && len(args) != 2 {
+			err = fmt.Errorf("restore-files needs an empty folder, and a time such as 2026-12-30T14:05:00Z to stop at one")
+		} else {
+			err = restoreFiles(ctx, args[0], append(args, "")[1])
 		}
 	case "backup-key":
 		err = printBackupKey()

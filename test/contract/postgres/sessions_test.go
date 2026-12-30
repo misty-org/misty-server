@@ -38,7 +38,6 @@ func TestSessionCRUDAndExpiry(t *testing.T) {
 	if _, err := database.Conn.Exec(`UPDATE sessions SET expires_at = NOW() - INTERVAL '1 minute' WHERE token_hash = $1`, tokenHash); err != nil {
 		t.Fatalf("expire session update error = %v", err)
 	}
-	TestingClearSessionCache()
 
 	userID, err = database.GetSessionUserID(tokenHash)
 	if err != nil {
@@ -55,7 +54,6 @@ func TestSessionCRUDAndExpiry(t *testing.T) {
 
 func TestSessionCacheHitsAndEviction(t *testing.T) {
 	database := openTestDatabase(t)
-	TestingClearSessionCache()
 
 	user, err := database.CreateUser("cache@example.com", "password123")
 	if err != nil {

@@ -123,7 +123,7 @@ func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, userID, spaceID, taskID 
 		return err
 	}
 	files, err := tx.QueryContext(ctx, `SELECT a.id,a.display_name,COALESCE(b.server_detected_mime_type,''),b.byte_size,a.uploader_user_id,a.created_at
-		FROM space_message_attachments a JOIN library_files f ON f.id=a.file_id JOIN library_blobs b ON b.id=f.blob_id
+		FROM space_message_attachments a JOIN library_blobs b ON b.id=a.blob_id
 		WHERE a.space_id=$1 AND a.task_id=$2 AND a.lifecycle_state='ready' ORDER BY a.created_at,a.id LIMIT $3`, spaceID, taskID, maxTaskAttachments)
 	if err != nil {
 		return err
@@ -424,7 +424,7 @@ func (db *Database) DetachSpaceTaskFile(ctx context.Context, userID, spaceID, ta
 		if err != nil {
 			return err
 		}
-		if err := releaseMessageAttachmentsTx(ctx, tx, spaceID, rows); err != nil {
+		if err := releaseMessageAttachmentsTx(ctx, tx, rows); err != nil {
 			return err
 		}
 		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, "attachment", map[string]any{"names": []string{name}, "added": false})

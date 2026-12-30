@@ -71,6 +71,7 @@ func runWatch(ctx context.Context) error {
 			{"disk", "The server is running out of disk", func(context.Context) string {
 				return checkDisk(dataDir)
 			}},
+			{"changes", "Changes aren't being backed up", book.checkChanges},
 			{"backups", "The server has no recent backup", func(ctx context.Context) string {
 				if time.Since(lastBackupCheck) >= time.Hour {
 					lastBackupCheck = time.Now()
@@ -222,14 +223,14 @@ func checkBackups(ctx context.Context, store *Store, started time.Time) string {
 	if err != nil {
 		return ""
 	}
-	keys, err := backupKeys(ctx, client, bucket)
+	keys, err := backupKeys(ctx, client, bucket, backupPrefix)
 	if err != nil {
 		return "The backup bucket could not be listed: " + err.Error()
 	}
 	newest := time.Time{}
 	for _, key := range keys {
 		name := strings.TrimSuffix(strings.TrimPrefix(key, backupPrefix), ".dump.age")
-		if at, err := time.Parse("2006-01-02T15-04-05Z", name); err == nil && at.After(newest) {
+		if at, err := time.Parse(backupTime, name); err == nil && at.After(newest) {
 			newest = at
 		}
 	}

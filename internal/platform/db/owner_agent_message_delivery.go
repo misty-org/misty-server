@@ -39,7 +39,7 @@ func (db *Database) PollPendingOwnerAgentMessages(
 		if claim {
 			rows, err = tx.QueryContext(ctx, `
 				WITH picked AS (
-					SELECT id FROM owner_agent_messages
+					SELECT id AS picked_id FROM owner_agent_messages
 					WHERE owner_user_id = $1 AND to_device_id = $2 AND status = 'queued'
 					ORDER BY created_at ASC, id ASC
 					LIMIT $3
@@ -49,7 +49,7 @@ func (db *Database) PollPendingOwnerAgentMessages(
 				SET status = 'delivered',
 				    delivered_at = COALESCE(m.delivered_at, now())
 				FROM picked
-				WHERE m.id = picked.id
+				WHERE m.id = picked.picked_id
 				RETURNING `+ownerAgentMessageColumns,
 				userID, target, limit,
 			)
@@ -74,62 +74,6 @@ func (db *Database) PollPendingOwnerAgentMessages(
 			out = append(out, *msg)
 		}
 		return cmp.Or(rows.Err(), rows.Close())
-	})
-	return out, err
-}
-
-// DeliverOwnerAgentMessage marks one queued message as delivered on its exact target device.
-func (db *Database) DeliverOwnerAgentMessage(
-	ctx context.Context,
-	userID, messageID, toDeviceID string,
-) (*OwnerAgentMessage, error) {
-	id := cleanAgentMessageKey(messageID, MaxOwnerAgentMessageIDLen)
-	target := cleanAgentDeviceKey(toDeviceID)
-	if id == "" || target == "" {
-		return nil, ErrOwnerAgentMessageInvalid
-	}
-	var out *OwnerAgentMessage
-	err := db.WithRLSContext(ctx, userRLSSettings(userID), func(tx *sql.Tx) error {
-		if err := requireOwnedConfirmedDeviceTx(ctx, tx, userID, target); err != nil {
-			return err
-		}
-		if err := expireStaleOwnerAgentMessagesTx(ctx, tx, userID); err != nil {
-			return err
-		}
-		existing, err := scanOwnerAgentMessage(tx.QueryRowContext(ctx, `
-			SELECT `+ownerAgentMessageColumns+`
-			FROM owner_agent_messages
-			WHERE owner_user_id = $1 AND id = $2
-		`, userID, id))
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrOwnerAgentMessageNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if existing.ToDeviceID != target {
-			return ErrOwnerAgentMessageWrongDevice
-		}
-		if existing.Status == "expired" {
-			return ErrOwnerAgentMessageExpired
-		}
-		if existing.Status != "queued" {
-			out = existing
-			return nil
-		}
-		updated, err := scanOwnerAgentMessage(tx.QueryRowContext(ctx, `
-			UPDATE owner_agent_messages
-			SET status = 'delivered',
-			    delivered_at = COALESCE(delivered_at, now())
-			WHERE owner_user_id = $1 AND id = $2 AND to_device_id = $3
-			RETURNING `+ownerAgentMessageColumns,
-			userID, id, target,
-		))
-		if err != nil {
-			return err
-		}
-		out = updated
-		return nil
 	})
 	return out, err
 }

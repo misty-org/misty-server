@@ -82,7 +82,9 @@ func notifySpaceControlTx(ctx context.Context, tx *sql.Tx, payload any) error {
 	fields, isMap := payload.(map[string]any)
 	userIDs, hasUsers := fields["user_ids"].([]string)
 	if len(raw) <= spaceControlNotifyBytes || !isMap || !hasUsers || len(userIDs) < 2 {
-		_, err = tx.ExecContext(ctx, `SELECT pg_notify('misty_space_control',$1)`, string(raw))
+		// The version tells a client which of two changes is the newer one, whatever order they arrive in.
+		_, err = tx.ExecContext(ctx, `SELECT pg_notify('misty_space_control',($1::jsonb || jsonb_build_object('access_version',
+			COALESCE((SELECT access_version FROM spaces WHERE id=$1::jsonb->>'space_id'),0)))::text)`, string(raw))
 		return err
 	}
 	base := len(raw)
@@ -111,25 +113,27 @@ func notifySpaceControlTx(ctx context.Context, tx *sql.Tx, payload any) error {
 func (db *Database) ListSpaces(ctx context.Context, userID string) ([]Space, error) {
 	spaces := []Space{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT s.id,s.security_domain_id,s.owner_user_id,s.name,m.role,
+		rows, err := tx.QueryContext(ctx, `SELECT s.id,s.owner_user_id,s.name,m.role,
 			(SELECT count(*) FROM space_members sm WHERE sm.space_id=s.id),
 			(SELECT count(*) FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW()
 			  AND si.revoked_at IS NULL AND si.consumed_at IS NULL),
 			(EXISTS(SELECT 1 FROM space_members sm WHERE sm.space_id=s.id AND sm.role='member') OR
 			 EXISTS(SELECT 1 FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW() AND si.revoked_at IS NULL AND si.consumed_at IS NULL)),
-			s.avatar_version,s.avatar_decoration,s.trash_retention_days,s.created_at,s.updated_at,s.general_channel_name
+			s.avatar_version,s.avatar_decoration,s.trash_retention_days,s.created_at,s.updated_at,s.general_channel_name,s.access_version
 			FROM spaces s JOIN space_members m ON m.space_id=s.id
 			WHERE m.user_id=$1 AND s.lifecycle_state='active' ORDER BY s.updated_at DESC`, userID)
 		if err != nil {
 			return err
 		}
+		versions := []int64{}
 		for rows.Next() {
 			var space Space
-			if err := rows.Scan(&space.ID, &space.SecurityDomainID, &space.OwnerUserID, &space.Name, &space.Role, &space.MemberCount, &space.PendingCount, &space.IsShared, &space.AvatarVersion, &space.AvatarDecoration, &space.TrashRetentionDays, &space.CreatedAt, &space.UpdatedAt, &space.GeneralName); err != nil {
+			var version int64
+			if err := rows.Scan(&space.ID, &space.OwnerUserID, &space.Name, &space.Role, &space.MemberCount, &space.PendingCount, &space.IsShared, &space.AvatarVersion, &space.AvatarDecoration, &space.TrashRetentionDays, &space.CreatedAt, &space.UpdatedAt, &space.GeneralName, &version); err != nil {
 				rows.Close()
 				return err
 			}
-			spaces = append(spaces, space)
+			spaces, versions = append(spaces, space), append(versions, version)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
@@ -139,11 +143,13 @@ func (db *Database) ListSpaces(ctx context.Context, userID string) ([]Space, err
 			return err
 		}
 		for index := range spaces {
-			permissions, err := spacePermissionListTx(ctx, tx, spaces[index].ID, userID)
+			access, err := spaceAccessAtTx(ctx, tx, spaces[index].ID, versions[index])
 			if err != nil {
 				return err
 			}
-			spaces[index].Permissions = permissions
+			if member, ok := access.member(userID); ok {
+				spaces[index].Permissions = member.base.List()
+			}
 		}
 		return nil
 	})
@@ -153,7 +159,7 @@ func (db *Database) ListSpaces(ctx context.Context, userID string) ([]Space, err
 func (db *Database) SpaceByID(ctx context.Context, userID, spaceID string) (*Space, error) {
 	out := &Space{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `SELECT s.id,s.security_domain_id,s.owner_user_id,s.name,m.role,
+		if err := tx.QueryRowContext(ctx, `SELECT s.id,s.owner_user_id,s.name,m.role,
 			(SELECT count(*) FROM space_members sm WHERE sm.space_id=s.id),
 			(SELECT count(*) FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW()
 			  AND si.revoked_at IS NULL AND si.consumed_at IS NULL),
@@ -161,7 +167,7 @@ func (db *Database) SpaceByID(ctx context.Context, userID, spaceID string) (*Spa
 			 EXISTS(SELECT 1 FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW() AND si.revoked_at IS NULL AND si.consumed_at IS NULL)),
 			s.avatar_version,s.avatar_decoration,s.trash_retention_days,s.created_at,s.updated_at,s.general_channel_name
 			FROM spaces s JOIN space_members m ON m.space_id=s.id
-			WHERE s.id=$1 AND m.user_id=$2 AND s.lifecycle_state='active'`, spaceID, userID).Scan(&out.ID, &out.SecurityDomainID, &out.OwnerUserID, &out.Name, &out.Role, &out.MemberCount, &out.PendingCount, &out.IsShared, &out.AvatarVersion, &out.AvatarDecoration, &out.TrashRetentionDays, &out.CreatedAt, &out.UpdatedAt, &out.GeneralName); err != nil {
+			WHERE s.id=$1 AND m.user_id=$2 AND s.lifecycle_state='active'`, spaceID, userID).Scan(&out.ID, &out.OwnerUserID, &out.Name, &out.Role, &out.MemberCount, &out.PendingCount, &out.IsShared, &out.AvatarVersion, &out.AvatarDecoration, &out.TrashRetentionDays, &out.CreatedAt, &out.UpdatedAt, &out.GeneralName); err != nil {
 			return err
 		}
 		permissions, err := spacePermissionListTx(ctx, tx, spaceID, userID)

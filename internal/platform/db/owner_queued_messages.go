@@ -160,7 +160,7 @@ func (db *Database) PutQueuedAttachment(ctx context.Context, userID, id, sha256 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO owner_queued_attachments(id,owner_user_id,sha256,byte_size,data)
-			VALUES($1,$2,$3,$4,$5) ON CONFLICT (owner_user_id,id) DO NOTHING`, id, userID, sha256, len(data), data); err != nil {
+			VALUES($1,$2,$3,$4,$5) ON CONFLICT (owner_user_id,id) DO NOTHING`, id, userID, sha256, len(data), Bytes(data)); err != nil {
 			return err
 		}
 		var kept string

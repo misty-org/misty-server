@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	. "github.com/misty-org/misty-server/internal/platform/db"
 	"testing"
@@ -156,21 +155,6 @@ func TestOwnershipTransferDoesNotTransferContributorUsage(t *testing.T) {
 	if _, err := database.RespondToSpaceInvite(ctx, recipient.ID, invite.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	setUsage := func(spaceID, contributorID string, used int64) {
-		t.Helper()
-		if err := database.SpaceTx(ctx, func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_storage_contributions(
-				id,space_id,user_id,source_kind,source_id,logical_bytes,state
-			) VALUES($1,$2,$3,'library_item',$4,$5,'active')`, "contribution_"+spaceID, spaceID, contributorID, "transfer_fixture_"+spaceID, used); err != nil {
-				return err
-			}
-			_, err := tx.ExecContext(ctx, `UPDATE space_storage_usage SET used_bytes=$2,version=version+1,updated_at=NOW() WHERE space_id=$1`, spaceID, used)
-			return err
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	setUsage(team.ID, owner.ID, 2_000_000_001)
 	if err := database.TransferSpaceOwnership(ctx, owner.ID, team.ID, recipient.ID); err != nil {
 		t.Fatalf("transfer = %v", err)
 	}

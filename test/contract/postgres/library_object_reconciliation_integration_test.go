@@ -71,7 +71,6 @@ func TestLibraryObjectReconciliationTracksInterruptedAndReadyObjects(t *testing.
 		byteSize,
 		strings.Repeat("a", 64),
 		"image/png",
-		nil,
 	)
 	if err != nil {
 		t.Fatal(err)

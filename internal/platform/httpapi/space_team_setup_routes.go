@@ -56,22 +56,6 @@ func (s *SpacesService) SpaceTaskSearch() http.HandlerFunc {
 	}
 }
 
-func (s *SpacesService) SpaceTaskFeed() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, s.database)
-		if !ok {
-			return
-		}
-		query := r.URL.Query()
-		items, err := s.database.SpaceTaskFeed(r.Context(), userID, chi.URLParam(r, "spaceID"), query.Get("scope") == "mine", query.Get("mention"))
-		if err != nil {
-			writeSpaceError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": items})
-	}
-}
-
 func (s *SpacesService) GuardTaskContent(kind, param string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)

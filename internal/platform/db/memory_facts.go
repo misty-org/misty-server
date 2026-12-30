@@ -79,7 +79,7 @@ const memoryScope = `WITH RECURSIVE mine AS MATERIALIZED (
 		(s.kind,s.place_id) IN (SELECT kind,place_id FROM places) AND (s.item_id='' OR CASE s.kind
 			WHEN 'channel' THEN EXISTS(SELECT 1 FROM space_messages m WHERE m.id=s.item_id AND m.conversation_id=s.place_id)
 			WHEN 'team' THEN EXISTS(SELECT 1 FROM space_tasks t WHERE t.id=s.item_id AND t.team_id=s.place_id)
-				OR EXISTS(SELECT 1 FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.id=s.item_id AND t.team_id=s.place_id)
+				OR EXISTS(SELECT 1 FROM comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.id=s.item_id AND t.team_id=s.place_id)
 			ELSE true END)))
 ), old AS (
 	SELECT f.id,f.replaced_by AS by_id,s.id AS root FROM memory_facts f JOIN seen s ON f.replaced_by=s.id
@@ -144,7 +144,7 @@ func fillMemoryFactsTx(ctx context.Context, tx *sql.Tx, userID string, spaceIDs 
 		return nil
 	}, `SELECT s.fact_id,s.kind,s.place_id,s.item_id,s.happened_at,COALESCE(CASE s.kind
 			WHEN 'channel' THEN (SELECT '#'||title FROM space_conversations WHERE id=s.place_id)
-			WHEN 'team' THEN (SELECT title FROM space_tasks WHERE id=COALESCE((SELECT task_id FROM space_task_comments WHERE id=s.item_id),s.item_id))
+			WHEN 'team' THEN (SELECT title FROM space_tasks WHERE id=COALESCE((SELECT task_id FROM comments WHERE id=s.item_id),s.item_id))
 			WHEN 'page' THEN (SELECT name FROM space_artifacts WHERE id=s.place_id)
 			WHEN 'chat' THEN (SELECT title FROM owner_agent_sessions WHERE id=s.place_id AND owner_user_id=$2)
 			WHEN 'job' THEN (SELECT title FROM owner_bot_jobs WHERE id=s.place_id AND owner_user_id=$2)

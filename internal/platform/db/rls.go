@@ -32,13 +32,13 @@ func (db *Database) WithRLSContext(ctx context.Context, settings map[string]stri
 	}
 
 	if joined, _ := ctx.Value(joinedTxKey{}).(*sql.Tx); joined != nil {
-		if err := applyRLSSettings(ctx, joined, settings); err != nil {
+		if _, err := joined.ExecContext(ctx, localSettings(settings)); err != nil {
 			return err
 		}
 		return fn(joined)
 	}
 
-	tx, err := db.Conn.BeginTx(ctx, &sql.TxOptions{})
+	tx, err := db.Conn.BeginTx(context.WithValue(ctx, settingsKey{}, settings), nil)
 	if err != nil {
 		return err
 	}
@@ -50,10 +50,6 @@ func (db *Database) WithRLSContext(ctx context.Context, settings map[string]stri
 		}
 	}()
 
-	if err := applyRLSSettings(ctx, tx, settings); err != nil {
-		return err
-	}
-
 	if err := fn(tx); err != nil {
 		return err
 	}
@@ -62,15 +58,6 @@ func (db *Database) WithRLSContext(ctx context.Context, settings map[string]stri
 		return err
 	}
 	committed = true
-	return nil
-}
-
-func applyRLSSettings(ctx context.Context, tx *sql.Tx, settings map[string]string) error {
-	for key, value := range settings {
-		if _, err := tx.ExecContext(ctx, `SELECT set_config($1, $2, true)`, key, value); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

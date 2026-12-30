@@ -3,11 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"sort"
 	"testing"
-
-	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
 func (f rolesFixture) recordEvent(t *testing.T, actorID, eventType, entityID, payload string) int64 {
@@ -41,26 +38,35 @@ func sameUserSet(got, want []string) bool {
 	return true
 }
 
+// liveUsers are those of the asked people who may hear of an event, or everyone in the Space when nobody is named.
+func (f rolesFixture) liveUsers(ctx context.Context, eventID int64, asked ...string) ([]string, error) {
+	events, err := f.database.LiveEvents(ctx, []int64{eventID}, func(userID string) bool { return len(asked) == 0 || includesUser(asked, userID) })
+	if err != nil || len(events) == 0 {
+		return nil, err
+	}
+	return events[0].UserIDs, nil
+}
+
 func TestEventCandidatesAreTheSpacesMembersOrOnlyTheActor(t *testing.T) {
 	f := newRolesFixture(t, "candidates")
 	everyone := []string{f.owner.ID, f.crew.ID, f.rest.ID}
 	updated := f.recordEvent(t, f.owner.ID, "space.updated", f.space.ID, `{}`)
-	if got, err := f.database.SpaceEventCandidateUsers(f.ctx, updated); err != nil || !sameUserSet(got, everyone) {
+	if got, err := f.liveUsers(f.ctx, updated); err != nil || !sameUserSet(got, everyone) {
 		t.Fatalf("candidates for a Space-wide event = %v, %v", got, err)
 	}
 	for _, private := range []string{"read.conversation", "library.upload_finished"} {
 		id := f.recordEvent(t, f.crew.ID, private, "x", `{}`)
-		if got, err := f.database.SpaceEventCandidateUsers(f.ctx, id); err != nil || !sameUserSet(got, []string{f.crew.ID}) {
+		if got, err := f.liveUsers(f.ctx, id); err != nil || !sameUserSet(got, []string{f.crew.ID}) {
 			t.Fatalf("candidates for %s = %v, %v, want only its actor", private, got, err)
 		}
 	}
-	if got, err := f.database.SpaceEventCandidateUsers(f.ctx, 1<<62); err != nil || len(got) != 0 {
+	if got, err := f.liveUsers(f.ctx, 1<<62); err != nil || len(got) != 0 {
 		t.Fatalf("candidates for a missing event = %v, %v", got, err)
 	}
 	if err := f.database.RemoveSpaceMember(f.ctx, f.owner.ID, f.space.ID, f.rest.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := f.database.SpaceEventCandidateUsers(f.ctx, updated); err != nil || !sameUserSet(got, []string{f.owner.ID, f.crew.ID}) {
+	if got, err := f.liveUsers(f.ctx, updated); err != nil || !sameUserSet(got, []string{f.owner.ID, f.crew.ID}) {
 		t.Fatalf("candidates after a member left = %v, %v", got, err)
 	}
 }
@@ -74,9 +80,9 @@ func TestEventsReachOnlyTheMembersAllowedToSeeThem(t *testing.T) {
 	asked := []string{f.owner.ID, f.crew.ID, f.rest.ID, stranger.ID}
 	visibleTo := func(eventID int64) []string {
 		t.Helper()
-		event, visible, err := f.database.SpaceEventForUsers(f.ctx, eventID, asked)
-		if err != nil || event.ID != eventID || event.SpaceID != f.space.ID {
-			t.Fatalf("SpaceEventForUsers(%d) = %#v, %v", eventID, event, err)
+		visible, err := f.liveUsers(f.ctx, eventID, asked...)
+		if err != nil {
+			t.Fatalf("live users of %d: %v", eventID, err)
 		}
 		return visible
 	}
@@ -104,9 +110,6 @@ func TestEventsReachOnlyTheMembersAllowedToSeeThem(t *testing.T) {
 		t.Fatalf("a private channel's message reached %v", got)
 	}
 
-	if _, _, err := f.database.SpaceEventForUsers(f.ctx, 1<<62, asked); !errors.Is(err, ErrSpaceNotFound) {
-		t.Fatalf("a missing event = %v", err)
-	}
 }
 
 func includesUser(ids []string, id string) bool {

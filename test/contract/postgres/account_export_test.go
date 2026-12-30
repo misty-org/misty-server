@@ -37,7 +37,7 @@ func TestAccountPortableExportIncludesAuthoredDataAndNoSecrets(t *testing.T) {
 	}
 	if _, err := fixture.database.CompleteLibraryUpload(
 		fixture.ctx, fixture.creator, fixture.spaceID, upload.ID,
-		"portable-token", 32, digest, "image/png", nil,
+		"portable-token", 32, digest, "image/png",
 	); err != nil {
 		t.Fatal(err)
 	}

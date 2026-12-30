@@ -267,7 +267,7 @@ func (db *Database) PlaceSpaceChannel(ctx context.Context, userID, spaceID, conv
 			}
 			return err
 		}
-		permissions, _, err := channelPermissionsForTx(ctx, tx, access, userID, spaceID, conversationID)
+		permissions, _, err := channelPermissionsForTx(ctx, tx, access, conversationID)
 		if err != nil {
 			return err
 		}

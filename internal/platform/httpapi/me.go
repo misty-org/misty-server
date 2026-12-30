@@ -91,8 +91,6 @@ func GetMe(database *db.Database) http.HandlerFunc {
 		limits, _ := database.AccountLimitsFor(r.Context(), userID)
 		devicesAllowed := limits.Devices == nil || *limits.Devices > 0
 
-		levels, _ := db.SpaceLevelsConfigured()
-
 		secondFactor, found, _ := database.SecondFactor(r.Context(), userID)
 
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -108,7 +106,6 @@ func GetMe(database *db.Database) http.HandlerFunc {
 			"delete_at":         deleteAt,
 			"server_owner":      owner,
 			"devices_allowed":   devicesAllowed,
-			"space_levels":      levels != nil,
 			"second_factor":     found && secondFactor.Confirmed,
 		})
 	}

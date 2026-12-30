@@ -222,8 +222,8 @@ func joinCycleTx(ctx context.Context, tx *sql.Tx, taskID, teamID string, note fu
 		return err
 	}
 	var name string
-	err = tx.QueryRowContext(ctx, `UPDATE space_tasks t SET cycle_id=c.id FROM space_team_setups s, space_team_cycles c
-		WHERE t.id=$1 AND t.cycle_id IS NULL AND s.team_id=t.team_id AND c.team_id=t.team_id
+	err = tx.QueryRowContext(ctx, `UPDATE space_tasks t SET cycle_id=c.id FROM space_teams s, space_team_cycles c
+		WHERE t.id=$1 AND t.cycle_id IS NULL AND s.id=t.team_id AND c.team_id=t.team_id
 			AND ((s.cycle_started AND t.status IN ('in_progress','in_review')) OR (s.cycle_done AND t.status='done'))
 			AND c.completed_at IS NULL AND c.starts_on<=$2::date AND c.ends_on>=$2::date
 		RETURNING COALESCE(NULLIF(c.name,''),'Cycle '||c.number)`, taskID, rule.today(time.Now()).Format(time.DateOnly)).Scan(&name)
@@ -238,7 +238,7 @@ func joinCycleTx(ctx context.Context, tx *sql.Tx, taskID, teamID string, note fu
 
 func cycleRuleTx(ctx context.Context, tx *sql.Tx, teamID string) (cycleRule, error) {
 	rule := cycleRule{teamID: teamID}
-	err := tx.QueryRowContext(ctx, `SELECT space_id,cycle_weeks,cycle_weekday,time_zone FROM space_team_setups WHERE team_id=$1`, teamID).
+	err := tx.QueryRowContext(ctx, `SELECT space_id,cycle_weeks,cycle_weekday,time_zone FROM space_teams WHERE id=$1`, teamID).
 		Scan(&rule.spaceID, &rule.weeks, &rule.weekday, &rule.zone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rule, nil
@@ -276,9 +276,9 @@ func (db *Database) TurnTeamCycles(ctx context.Context, now time.Time) (int, err
 	turned := 0
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		// A team needs a turn when a cycle of its own is over, or when too few are ready to plan.
-		teams, err := idsTx(ctx, tx, `SELECT s.team_id FROM space_team_setups s JOIN space_teams t ON t.id=s.team_id AND t.archived_at IS NULL
-			WHERE s.cycle_weeks>0 AND (EXISTS(SELECT 1 FROM space_team_cycles c WHERE c.team_id=s.team_id AND c.completed_at IS NULL AND c.ends_on<=$1::date)
-				OR (SELECT count(*) FROM space_team_cycles c WHERE c.team_id=s.team_id AND c.starts_on>=$1::date)<$2) ORDER BY s.team_id LIMIT 1000`,
+		teams, err := idsTx(ctx, tx, `SELECT t.id FROM space_teams t
+			WHERE t.archived_at IS NULL AND t.cycle_weeks>0 AND (EXISTS(SELECT 1 FROM space_team_cycles c WHERE c.team_id=t.id AND c.completed_at IS NULL AND c.ends_on<=$1::date)
+				OR (SELECT count(*) FROM space_team_cycles c WHERE c.team_id=t.id AND c.starts_on>=$1::date)<$2) ORDER BY t.id LIMIT 1000`,
 			now.UTC().Format(time.DateOnly), upcomingCycles)
 		if err != nil {
 			return err

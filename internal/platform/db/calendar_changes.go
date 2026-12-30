@@ -37,8 +37,8 @@ type UndoCalendarChangeResult struct {
 	Skipped  []SkippedUndoItem `json:"skipped"`
 }
 
-const calendarChangeColumns = `id, owner_user_id, actor_kind, actor_bot_id, job_id, note,
-	before_json, after_json, state, created_at, resolved_at`
+const calendarChangeColumns = `id, owner_user_id, actor_kind, actor_bot_id, run_id, note,
+	before, data, state, created_at, resolved_at`
 
 func scanCalendarChange(scanner interface{ Scan(...any) error }) (*CalendarChange, error) {
 	var (
@@ -72,8 +72,8 @@ func recordCalendarChangeTx(ctx context.Context, tx *sql.Tx, userID, actorKind, 
 	}
 	id := "cchg_" + uuid.NewString()
 	return scanCalendarChange(tx.QueryRowContext(ctx, `
-		INSERT INTO owner_calendar_changes (id, owner_user_id, actor_kind, actor_bot_id, job_id, note, before_json, after_json, state)
-		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9)
+		INSERT INTO history (about, kind, id, owner_user_id, actor_kind, actor_bot_id, run_id, note, before, data, state)
+		VALUES ('calendar', 'changed', $1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9)
 		RETURNING `+calendarChangeColumns,
 		id, userID, actorKind, actorBotID, jobID, note, string(beforeRaw), string(afterRaw), state))
 }
@@ -204,8 +204,8 @@ func (db *Database) ListCalendarChanges(ctx context.Context, userID, state strin
 	out := []CalendarChange{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT `+calendarChangeColumns+`
-			FROM owner_calendar_changes
-			WHERE owner_user_id = $1 AND ($2 = '' OR state = $2)
+			FROM history
+			WHERE about = 'calendar' AND owner_user_id = $1 AND ($2 = '' OR state = $2)
 			ORDER BY created_at DESC, id DESC LIMIT $3`, userID, strings.TrimSpace(state), limit)
 		if err != nil {
 			return err
@@ -231,7 +231,7 @@ func (db *Database) AcceptCalendarSuggestion(ctx context.Context, userID, change
 	var out *CalendarChange
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		cur, err := scanCalendarChange(tx.QueryRowContext(ctx, `SELECT `+calendarChangeColumns+`
-			FROM owner_calendar_changes WHERE id = $1 AND owner_user_id = $2 FOR UPDATE`, changeID, userID))
+			FROM history WHERE about = 'calendar' AND id = $1 AND owner_user_id = $2 FOR UPDATE`, changeID, userID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrOwnerSyncNotFound
 		}
@@ -259,8 +259,8 @@ func (db *Database) AcceptCalendarSuggestion(ctx context.Context, userID, change
 			}
 		}
 		updated, err := scanCalendarChange(tx.QueryRowContext(ctx, `
-			UPDATE owner_calendar_changes SET state = 'accepted', resolved_at = now()
-			WHERE id = $1 AND owner_user_id = $2 RETURNING `+calendarChangeColumns, changeID, userID))
+			UPDATE history SET state = 'accepted', resolved_at = now()
+			WHERE about = 'calendar' AND id = $1 AND owner_user_id = $2 RETURNING `+calendarChangeColumns, changeID, userID))
 		if err != nil {
 			return err
 		}
@@ -278,8 +278,8 @@ func (db *Database) DeclineCalendarSuggestion(ctx context.Context, userID, chang
 	var out *CalendarChange
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		updated, err := scanCalendarChange(tx.QueryRowContext(ctx, `
-			UPDATE owner_calendar_changes SET state = 'declined', resolved_at = now()
-			WHERE id = $1 AND owner_user_id = $2 AND state = 'suggested'
+			UPDATE history SET state = 'declined', resolved_at = now()
+			WHERE about = 'calendar' AND id = $1 AND owner_user_id = $2 AND state = 'suggested'
 			RETURNING `+calendarChangeColumns, changeID, userID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrOwnerSyncNotFound
@@ -301,7 +301,7 @@ func (db *Database) UndoCalendarChange(ctx context.Context, userID, changeID str
 	out := &UndoCalendarChangeResult{Reverted: []string{}, Skipped: []SkippedUndoItem{}}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		cur, err := scanCalendarChange(tx.QueryRowContext(ctx, `SELECT `+calendarChangeColumns+`
-			FROM owner_calendar_changes WHERE id = $1 AND owner_user_id = $2 FOR UPDATE`, changeID, userID))
+			FROM history WHERE about = 'calendar' AND id = $1 AND owner_user_id = $2 FOR UPDATE`, changeID, userID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrOwnerSyncNotFound
 		}
@@ -369,8 +369,8 @@ func (db *Database) UndoCalendarChange(ctx context.Context, userID, changeID str
 			out.Reverted = append(out.Reverted, afterEv.ID)
 		}
 		updated, err := scanCalendarChange(tx.QueryRowContext(ctx, `
-			UPDATE owner_calendar_changes SET state = 'undone', resolved_at = now()
-			WHERE id = $1 AND owner_user_id = $2 RETURNING `+calendarChangeColumns, changeID, userID))
+			UPDATE history SET state = 'undone', resolved_at = now()
+			WHERE about = 'calendar' AND id = $1 AND owner_user_id = $2 RETURNING `+calendarChangeColumns, changeID, userID))
 		if err != nil {
 			return err
 		}

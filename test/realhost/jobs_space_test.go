@@ -138,7 +138,7 @@ func taskJobs() []job {
 			a.do("teams_task_update", a.in(map[string]any{"taskId": a.ids["task"], "description": "The plumber is late"}))
 		},
 		grade: func(a *act) {
-			a.want("the task", "|0", `SELECT description,(SELECT count(*) FROM space_task_comments WHERE task_id=t.id) FROM space_tasks t WHERE id=$1`, a.ids["task"])
+			a.want("the task", "|0", `SELECT description,(SELECT count(*) FROM comments WHERE task_id=t.id) FROM space_tasks t WHERE id=$1`, a.ids["task"])
 			a.want("the question", "refused", `SELECT state FROM owner_bot_questions WHERE bot_id=$1`, a.bot.id)
 		},
 	}, {
@@ -257,7 +257,7 @@ func socialJobs() []job {
 		grade: func(a *act) {
 			a.want("the new channel", "Shopping", `SELECT g.name FROM space_conversations c JOIN space_channel_categories g ON g.id=c.category_id
 				WHERE c.space_id=$1 AND c.title='shops'`, a.space)
-			a.want("the pinned message", a.ids["list"], `SELECT message_id FROM space_message_pins WHERE space_id=$1`, a.space)
+			a.want("the pinned message", a.ids["list"], `SELECT id FROM space_messages WHERE space_id=$1 AND pinned_at IS NOT NULL`, a.space)
 		},
 	}, {
 		name: "invite the right person",

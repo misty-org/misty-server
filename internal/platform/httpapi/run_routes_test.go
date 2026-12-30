@@ -166,7 +166,7 @@ func TestOnlyTheListedPatternIsOpen(t *testing.T) {
 		{"/v1/spaces/{spaceID}/tasks/{taskID}/attachments/{attachmentID}", http.MethodDelete, "/v1/spaces/spc_1/tasks/tsk_1/attachments/att_1"},
 		{"/v1/me/automations/{automationID}/approve-script", http.MethodPost, "/v1/me/automations/auto_1/approve-script"},
 		{"/v1/me/bots/{botID}/card-versions/{version}/restore", http.MethodPost, "/v1/me/bots/bot_1/card-versions/1/restore"},
-		{"/v1/me/memory-files/{fileID}/public", http.MethodPost, "/v1/me/memory-files/mf_1/public"},
+		{"/v1/me/memory-files/{fileID}/public", http.MethodPut, "/v1/me/memory-files/mf_1/public"},
 		{"/v1/me/deletion", http.MethodPost, "/v1/me/deletion"},
 		{"/v1/me/export", http.MethodPost, "/v1/me/export"},
 	} {

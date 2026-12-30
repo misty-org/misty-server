@@ -16,7 +16,7 @@ import (
 )
 
 type googleFlowStub struct {
-	flow       db.GoogleSignInFlow
+	flow       db.OAuthSignInFlow
 	completion string
 	phase      string
 	user       *db.User
@@ -28,21 +28,21 @@ func (f *googleFlowStub) CreateGoogleReauthenticationToken(context.Context, stri
 	return nil
 }
 
-func (f *googleFlowStub) CreateGoogleSignInFlow(_ context.Context, flow db.GoogleSignInFlow) error {
+func (f *googleFlowStub) CreateOAuthSignInFlow(_ context.Context, flow db.OAuthSignInFlow) error {
 	f.flow = flow
 	f.phase = "pending"
 	return nil
 }
-func (f *googleFlowStub) AdvanceGoogleSignInFlow(_ context.Context, state, from, to string) (db.GoogleSignInFlow, error) {
+func (f *googleFlowStub) AdvanceOAuthSignInFlow(_ context.Context, _ string, state, from, to string) (db.OAuthSignInFlow, error) {
 	if state != f.flow.StateHash || f.phase != from || time.Now().After(f.flow.ExpiresAt) {
-		return db.GoogleSignInFlow{}, db.ErrGoogleFlowInvalid
+		return db.OAuthSignInFlow{}, db.ErrOAuthFlowInvalid
 	}
 	f.phase = to
 	return f.flow, nil
 }
-func (f *googleFlowStub) FinishGoogleSignInFlow(_ context.Context, state, user, code, completion string, expiresAt time.Time) error {
+func (f *googleFlowStub) FinishOAuthSignInFlow(_ context.Context, _ string, state, user, code, completion string, expiresAt time.Time) error {
 	if state != f.flow.StateHash || f.phase != "exchanging" {
-		return db.ErrGoogleFlowInvalid
+		return db.ErrOAuthFlowInvalid
 	}
 	f.flow.UserID = user
 	f.flow.ErrorCode = code
@@ -51,20 +51,20 @@ func (f *googleFlowStub) FinishGoogleSignInFlow(_ context.Context, state, user, 
 	f.phase = "ready"
 	return nil
 }
-func (f *googleFlowStub) ConsumeGoogleSignInFlow(_ context.Context, poll, completion string) (*db.GoogleSignInFlow, error) {
+func (f *googleFlowStub) ConsumeOAuthSignInFlow(_ context.Context, _ string, poll, completion string) (*db.OAuthSignInFlow, error) {
 	if poll != f.flow.PollHash || f.phase == "consumed" || time.Now().After(f.flow.ExpiresAt) {
-		return nil, db.ErrGoogleFlowInvalid
+		return nil, db.ErrOAuthFlowInvalid
 	}
 	if f.phase != "ready" {
 		return nil, nil
 	}
 	if f.flow.ErrorCode == "" {
 		if completion == "" {
-			return nil, db.ErrGoogleFlowNeedsCode
+			return nil, db.ErrOAuthFlowNeedsCode
 		}
 		if completion != f.completion {
 			f.phase = "consumed"
-			return nil, db.ErrGoogleFlowInvalid
+			return nil, db.ErrOAuthFlowInvalid
 		}
 	}
 	f.phase = "consumed"
@@ -323,11 +323,11 @@ func TestGoogleSignInCanEndOnTheWebsite(t *testing.T) {
 }
 
 func TestGoogleSignInWrongCodeEndsTheFlow(t *testing.T) {
-	store := &googleFlowStub{flow: db.GoogleSignInFlow{PollHash: "poll", ExpiresAt: time.Now().Add(time.Minute)}, phase: "ready", completion: "right"}
-	if _, err := store.ConsumeGoogleSignInFlow(context.Background(), "poll", "wrong"); !errors.Is(err, db.ErrGoogleFlowInvalid) {
+	store := &googleFlowStub{flow: db.OAuthSignInFlow{Provider: "google", PollHash: "poll", ExpiresAt: time.Now().Add(time.Minute)}, phase: "ready", completion: "right"}
+	if _, err := store.ConsumeOAuthSignInFlow(context.Background(), "google", "poll", "wrong"); !errors.Is(err, db.ErrOAuthFlowInvalid) {
 		t.Fatal("wrong code accepted")
 	}
-	if _, err := store.ConsumeGoogleSignInFlow(context.Background(), "poll", "right"); !errors.Is(err, db.ErrGoogleFlowInvalid) {
+	if _, err := store.ConsumeOAuthSignInFlow(context.Background(), "google", "poll", "right"); !errors.Is(err, db.ErrOAuthFlowInvalid) {
 		t.Fatal("flow survived a wrong code")
 	}
 }
@@ -390,7 +390,7 @@ func TestGoogleSignInConfiguration(t *testing.T) {
 func TestGoogleReauthenticationRequiresSameIdentity(t *testing.T) {
 	store := &googleFlowStub{user: &db.User{ID: "existing", Provider: "google", ProviderSubject: "google-subject"}}
 	service := &GoogleSignInService{store: store}
-	flow := db.GoogleSignInFlow{ReauthenticateUserID: "existing", ExpiresAt: time.Now().Add(googleSignInTTL)}
+	flow := db.OAuthSignInFlow{Provider: "google", ReauthenticateUserID: "existing", ExpiresAt: time.Now().Add(googleSignInTTL)}
 	payload := googlePayload("nonce")
 	if user, err := service.googleAccount(flow, payload, "user@example.com"); err != nil || user.ID != "existing" {
 		t.Fatal("fresh reauthentication rejected")

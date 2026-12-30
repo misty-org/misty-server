@@ -85,7 +85,7 @@ func TestTheOperatorSetsAndClearsLimits(t *testing.T) {
 	s, operator := operatorServer(t)
 	ana := s.Person("ana")
 	path := "/operator/v1/accounts/" + ana.ID
-	operator.Do(http.MethodPatch, path, map[string]any{"limits": map[string]any{"spaces": 2, "storage_bytes": 1000, "searches_per_month": 5}, "period_anchor": "2026-01-15T00:00:00Z"}).Want(http.StatusOK)
+	operator.Do(http.MethodPatch, path, map[string]any{"limits": map[string]any{"spaces": 2, "storage_bytes": 1000}, "period_anchor": "2026-01-15T00:00:00Z"}).Want(http.StatusOK)
 	operator.Do(http.MethodPatch, path, map[string]any{"limits": map[string]any{"storage_bytes": nil}, "period_anchor": nil}).Want(http.StatusOK)
 	operator.Do(http.MethodPatch, path, map[string]any{"period_anchor": "next tuesday"}).Want(http.StatusBadRequest)
 	operator.Do(http.MethodPatch, path, map[string]any{"limits": map[string]any{"spaces": "two"}}).Want(http.StatusBadRequest)

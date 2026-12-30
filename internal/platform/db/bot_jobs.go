@@ -213,7 +213,7 @@ func botCanRunTx(ctx context.Context, tx *sql.Tx, userID, botID, deviceID string
 	}
 	var globalReconfirm bool
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(bots_require_reconfirm, false)
-		FROM account_bot_controls WHERE user_id = $1`, userID).Scan(&globalReconfirm); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		FROM account_controls WHERE user_id = $1`, userID).Scan(&globalReconfirm); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
 	if globalReconfirm {

@@ -83,7 +83,7 @@ const taskCommentColumns = `id,task_id,COALESCE(author_user_id,''),body,edited_a
 	COALESCE(parent_id,''),resolved_at,COALESCE(resolved_by_user_id,''),
 	COALESCE((SELECT json_agg(json_build_object('emoji',r.emoji,'user_ids',r.users) ORDER BY r.first,r.emoji) FROM (
 		SELECT emoji,min(created_at) AS first,json_agg(user_id ORDER BY created_at,user_id) AS users
-		FROM space_task_comment_reactions WHERE comment_id=space_task_comments.id GROUP BY emoji) r),'[]'),
+		FROM reactions WHERE target_id=comments.id GROUP BY emoji) r),'[]'),
 	COALESCE(actor_bot_id,''),COALESCE(actor_run_id,'')`
 
 func canEditTaskComment(comment *SpaceTaskComment, userID string) bool {
@@ -122,7 +122,7 @@ func spaceTaskCommentsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+taskCommentColumns+` FROM space_task_comments WHERE task_id=$1 ORDER BY created_at,id LIMIT $2`,
+	rows, err := tx.QueryContext(ctx, `SELECT `+taskCommentColumns+` FROM comments WHERE task_id=$1 ORDER BY created_at,id LIMIT $2`,
 		taskID, maxTaskComments)
 	if err != nil {
 		return nil, err
@@ -142,8 +142,8 @@ func spaceTaskCommentsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, 
 }
 
 func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, viewerUserID, taskID string) ([]SpaceTaskActivity, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(actor_user_id,''),actor_bot_id,actor_run_id,kind,data,created_at FROM (
-		SELECT * FROM space_task_activity WHERE task_id=$1 ORDER BY id DESC LIMIT $2) a ORDER BY id`, taskID, maxTaskActivity)
+	rows, err := tx.QueryContext(ctx, `SELECT seq,COALESCE(actor_user_id,''),actor_bot_id,run_id,kind,data,created_at FROM (
+		SELECT * FROM history WHERE task_id=$1 ORDER BY seq DESC LIMIT $2) a ORDER BY seq`, taskID, maxTaskActivity)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +190,7 @@ func (db *Database) CreateSpaceTaskComment(ctx context.Context, userID, spaceID,
 			return err
 		}
 		var count int
-		err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM space_task_comments WHERE task_id=t.id) FROM space_tasks t WHERE t.space_id=$1 AND t.id=$2 FOR UPDATE`,
+		err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM comments WHERE task_id=t.id) FROM space_tasks t WHERE t.space_id=$1 AND t.id=$2 FOR UPDATE`,
 			spaceID, taskID).Scan(&count)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
@@ -207,7 +207,7 @@ func (db *Database) CreateSpaceTaskComment(ctx context.Context, userID, spaceID,
 		}
 		actor := BotActorFromContext(ctx)
 		id := "space_task_comment_" + uuid.NewString()
-		if err := scanTaskComment(tx.QueryRowContext(ctx, `INSERT INTO space_task_comments(id,space_id,task_id,author_user_id,body,parent_id,actor_bot_id,actor_run_id)
+		if err := scanTaskComment(tx.QueryRowContext(ctx, `INSERT INTO comments(id,space_id,task_id,author_user_id,body,parent_id,actor_bot_id,actor_run_id)
 			VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7,$8) RETURNING `+taskCommentColumns, id, spaceID, taskID, userID, body, parent, actor.BotID, actor.RunID), out); err != nil {
 			return err
 		}
@@ -236,7 +236,7 @@ func (db *Database) DeleteSpaceTaskComment(ctx context.Context, userID, spaceID,
 			return err
 		}
 		comment := &SpaceTaskComment{}
-		err = scanTaskComment(tx.QueryRowContext(ctx, `SELECT `+taskCommentColumns+` FROM space_task_comments WHERE space_id=$1 AND id=$2 FOR UPDATE`,
+		err = scanTaskComment(tx.QueryRowContext(ctx, `SELECT `+taskCommentColumns+` FROM comments WHERE space_id=$1 AND id=$2 FOR UPDATE`,
 			spaceID, commentID), comment)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
@@ -247,7 +247,7 @@ func (db *Database) DeleteSpaceTaskComment(ctx context.Context, userID, spaceID,
 		if comment.AuthorUserID != userID && !access.owner && !access.base.Has(PermissionTasksManage) {
 			return ErrSpaceForbidden
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM space_task_comments WHERE id=$1`, commentID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM comments WHERE id=$1`, commentID); err != nil {
 			return err
 		}
 		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "task_comment.removed", commentID, map[string]any{

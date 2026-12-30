@@ -119,8 +119,8 @@ func rescheduleOwnerMissedTx(ctx context.Context, tx *sql.Tx, userID string, now
 		case "suggest", "suggest_unscheduled":
 			var hasPending bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-				SELECT 1 FROM owner_calendar_changes
-				WHERE owner_user_id = $1 AND state = 'suggested' AND before_json::text LIKE '%' || $2 || '%'
+				SELECT 1 FROM history
+				WHERE about = 'calendar' AND owner_user_id = $1 AND state = 'suggested' AND before::text LIKE '%' || $2 || '%'
 			)`, userID, ev.ID).Scan(&hasPending); err != nil {
 				return handled, err
 			}

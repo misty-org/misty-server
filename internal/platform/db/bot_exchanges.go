@@ -181,7 +181,7 @@ func (db *Database) CreateBotExchange(ctx context.Context, userID string, in Cre
 			return err
 		}
 		var enabled bool
-		err := tx.QueryRowContext(ctx, `SELECT bot_to_bot_enabled FROM account_bot_controls WHERE user_id = $1`, userID).Scan(&enabled)
+		err := tx.QueryRowContext(ctx, `SELECT bot_to_bot_enabled FROM account_controls WHERE user_id = $1`, userID).Scan(&enabled)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

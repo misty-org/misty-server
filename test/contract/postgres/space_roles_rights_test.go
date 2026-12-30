@@ -57,7 +57,11 @@ func TestTheEveryoneRoleKeepsItsLookAndCannotBeDeleted(t *testing.T) {
 	if err != nil || !slices.Contains(updated.Permissions, spaces.PermissionSpaceInvite) {
 		t.Fatalf("granting everyone an invite = %#v, %v", updated, err)
 	}
-	if err := f.database.RequireSpacePermission(f.ctx, f.rest.ID, f.space.ID, spaces.PermissionSpaceInvite); err != nil {
+	guest, err := f.database.CreateUser("roles-granted-invite@example.com", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.database.TestingInviteToSpace(f.ctx, f.rest.ID, f.space.ID, guest.Email); err != nil {
 		t.Fatalf("a plain member lacks a permission everyone holds: %v", err)
 	}
 }

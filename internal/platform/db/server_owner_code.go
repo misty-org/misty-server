@@ -101,7 +101,7 @@ func (db *Database) IssueServerOwnerCode(ctx context.Context, ttl time.Duration)
 		}
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO server_owner_codes (code_hash, expires_at, attempts, max_attempts) VALUES ($1, $2, 0, $3)`,
-			hash, expiresAt, DefaultServerOwnerCodeMaxAttempts,
+			Bytes(hash), expiresAt, DefaultServerOwnerCodeMaxAttempts,
 		)
 		return err
 	})

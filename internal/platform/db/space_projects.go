@@ -13,33 +13,35 @@ import (
 
 // SpaceProject is a piece of work with an end that one or more teams share.
 type SpaceProject struct {
-	ID              string                  `json:"id"`
-	SpaceID         string                  `json:"space_id"`
-	Name            string                  `json:"name"`
-	Summary         string                  `json:"summary"`
-	Icon            string                  `json:"icon"`
-	Tone            int                     `json:"tone"`
-	Status          string                  `json:"status"`
-	Priority        string                  `json:"priority"`
-	LeadUserID      string                  `json:"lead_user_id,omitempty"`
-	MemberIDs       []string                `json:"member_ids"`
-	TeamIDs         []string                `json:"team_ids"`
-	StartOn         string                  `json:"start_on,omitempty"`
-	TargetOn        string                  `json:"target_on,omitempty"`
-	Position        int                     `json:"position"`
-	Milestones      []SpaceProjectMilestone `json:"milestones"`
-	Health          string                  `json:"health,omitempty"`
-	HealthAt        *time.Time              `json:"health_at,omitempty"`
-	TaskCount       int                     `json:"task_count"`
-	StartedCount    int                     `json:"started_count"`
-	DoneCount       int                     `json:"done_count"`
-	CreatedByUserID string                  `json:"created_by_user_id,omitempty"`
-	CanManage       bool                    `json:"can_manage"`
-	Revision        int64                   `json:"revision"`
-	CompletedAt     *time.Time              `json:"completed_at,omitempty"`
-	ArchivedAt      *time.Time              `json:"archived_at,omitempty"`
-	CreatedAt       time.Time               `json:"created_at"`
-	UpdatedAt       time.Time               `json:"updated_at"`
+	ID                      string                  `json:"id"`
+	SpaceID                 string                  `json:"space_id"`
+	Name                    string                  `json:"name"`
+	Summary                 string                  `json:"summary"`
+	Icon                    string                  `json:"icon"`
+	Tone                    int                     `json:"tone"`
+	Status                  string                  `json:"status"`
+	Priority                string                  `json:"priority"`
+	LeadUserID              string                  `json:"lead_user_id,omitempty"`
+	MemberIDs               []string                `json:"member_ids"`
+	TeamIDs                 []string                `json:"team_ids"`
+	RepositoryURL           string                  `json:"repository_url,omitempty"`
+	RepositoryDefaultBranch string                  `json:"repository_default_branch,omitempty"`
+	StartOn                 string                  `json:"start_on,omitempty"`
+	TargetOn                string                  `json:"target_on,omitempty"`
+	Position                int                     `json:"position"`
+	Milestones              []SpaceProjectMilestone `json:"milestones"`
+	Health                  string                  `json:"health,omitempty"`
+	HealthAt                *time.Time              `json:"health_at,omitempty"`
+	TaskCount               int                     `json:"task_count"`
+	StartedCount            int                     `json:"started_count"`
+	DoneCount               int                     `json:"done_count"`
+	CreatedByUserID         string                  `json:"created_by_user_id,omitempty"`
+	CanManage               bool                    `json:"can_manage"`
+	Revision                int64                   `json:"revision"`
+	CompletedAt             *time.Time              `json:"completed_at,omitempty"`
+	ArchivedAt              *time.Time              `json:"archived_at,omitempty"`
+	CreatedAt               time.Time               `json:"created_at"`
+	UpdatedAt               time.Time               `json:"updated_at"`
 }
 
 type SpaceProjectMilestone struct {
@@ -65,6 +67,7 @@ const maxProjects = 500
 const projectColumns = `p.id,p.space_id,p.name,p.summary,p.icon,p.tone,p.status,p.priority,COALESCE(p.lead_user_id,''),
 	COALESCE((SELECT array_agg(w.user_id ORDER BY w.user_id) FROM space_project_people w WHERE w.project_id=p.id),'{}'),
 	COALESCE((SELECT array_agg(w.team_id ORDER BY w.position,w.team_id) FROM space_project_teams w WHERE w.project_id=p.id),'{}'),
+	p.repository_url,p.repository_default_branch,
 	COALESCE(to_char(p.start_on,'YYYY-MM-DD'),''),COALESCE(to_char(p.target_on,'YYYY-MM-DD'),''),p.position,
 	COALESCE((SELECT json_agg(json_build_object('id',m.id,'name',m.name,'description',m.description,
 		'target_on',COALESCE(to_char(m.target_on,'YYYY-MM-DD'),'')) ORDER BY m.position,m.id) FROM space_project_milestones m WHERE m.project_id=p.id),'[]'),
@@ -81,7 +84,7 @@ func scanProject(row interface{ Scan(...any) error }, access *memberAccess, user
 	out := &SpaceProject{}
 	var milestones []byte
 	if err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.Summary, &out.Icon, &out.Tone, &out.Status, &out.Priority, &out.LeadUserID,
-		pq.Array(&out.MemberIDs), pq.Array(&out.TeamIDs), &out.StartOn, &out.TargetOn, &out.Position, &milestones, &out.Health, &out.HealthAt,
+		pq.Array(&out.MemberIDs), pq.Array(&out.TeamIDs), &out.RepositoryURL, &out.RepositoryDefaultBranch, &out.StartOn, &out.TargetOn, &out.Position, &milestones, &out.Health, &out.HealthAt,
 		&out.TaskCount, &out.StartedCount, &out.DoneCount, &out.CreatedByUserID, &out.Revision, &out.CompletedAt, &out.ArchivedAt,
 		&out.CreatedAt, &out.UpdatedAt); err != nil {
 		return nil, err

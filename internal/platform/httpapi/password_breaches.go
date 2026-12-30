@@ -20,7 +20,8 @@ const pwnedPasswordsURL = "https://api.pwnedpasswords.com/range/"
 
 var errPasswordBreached = errors.New("this password has appeared in a data breach; choose a different one")
 
-var pwnedPasswordsClient = &http.Client{Timeout: 3 * time.Second}
+// A slow list lets a password through rather than keep someone waiting for it.
+var pwnedPasswordsClient = &http.Client{Timeout: 400 * time.Millisecond}
 
 func checkNewPasswordBreached(ctx context.Context, password string) error {
 	if testing.Testing() || !strings.EqualFold(strings.TrimSpace(config.Getenv("MISTY_ENVIRONMENT")), "production") {

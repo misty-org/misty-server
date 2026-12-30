@@ -5,61 +5,40 @@ import (
 	"database/sql"
 )
 
+// uploadUnderWaySQL is true for an upload that holds room until it lands, is refused or runs out.
+const uploadUnderWaySQL = `state IN ('initiated','uploading','uploaded_unverified','quarantined','scanning','processing')`
+
 type storageUsageState struct {
 	Personal StorageUsageDimension
 	Space    StorageUsageDimension
 }
 
 func lockAccountStorageTx(ctx context.Context, tx *sql.Tx, user string) error {
-	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "storage-personal:"+user)
-	return err
+	return lockTx(ctx, tx, "storage-personal:"+user)
 }
 
 func accountStorageTx(ctx context.Context, tx *sql.Tx, user string) (StorageUsageDimension, error) {
-	var previous sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT current_setting('app.rls_mode',true)`).Scan(&previous); err != nil {
-		return StorageUsageDimension{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.rls_mode','service',true)`); err != nil {
-		return StorageUsageDimension{}, err
-	}
-	// If this fails the transaction is over, and whatever uses it next says so.
-	defer func() { _, _ = tx.ExecContext(ctx, `SELECT set_config('app.rls_mode',$1,true)`, previous.String) }()
-	var objects, reserved, database int64
-	err := tx.QueryRowContext(ctx, `WITH boosted AS (
- SELECT b.space_id FROM space_boosts b JOIN space_members m ON m.space_id=b.space_id AND m.user_id=b.user_id
- GROUP BY b.space_id HAVING sum(b.boosts)>=$2)
- SELECT
- COALESCE((SELECT sum(logical_bytes) FROM space_storage_contributions WHERE user_id=$1 AND state IN ('active','recovery') AND space_id NOT IN (SELECT space_id FROM boosted)),0),
- COALESCE((SELECT sum(reserved_bytes) FROM space_upload_reservations WHERE user_id=$1 AND state='active' AND space_id NOT IN (SELECT space_id FROM boosted)),0),
- COALESCE((SELECT sum(octet_length(content::text)) FROM space_messages WHERE sender_user_id=$1 AND space_id NOT IN (SELECT space_id FROM boosted)),0)`, user, boostedSpacesThreshold()).Scan(&objects, &reserved, &database)
-	return StorageUsageDimension{UsedBytes: objects + database, ReservedBytes: reserved}, err
+	var out StorageUsageDimension
+	var messages int64
+	err := tx.QueryRowContext(ctx, `SELECT
+ COALESCE((SELECT sum(byte_size) FROM space_message_attachments WHERE uploader_user_id=$1 AND lifecycle_state IN ('ready','recovery')),0)
+ +COALESCE((SELECT sum(byte_size) FROM space_artifact_versions WHERE saved_by_user_id=$1),0),
+ COALESCE((SELECT sum(requested_byte_size) FROM space_library_uploads WHERE user_id=$1 AND `+uploadUnderWaySQL+`),0),
+ COALESCE((SELECT message_bytes FROM account_totals WHERE user_id=$1),0)`, user).Scan(&out.UsedBytes, &out.ReservedBytes, &messages)
+	out.UsedBytes += messages
+	return out, err
 }
 
-func storageUsageStateTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, lock bool) (storageUsageState, error) {
-	if lock {
-		if err := lockAccountStorageTx(ctx, tx, userID); err != nil {
-			return storageUsageState{}, err
-		}
-	}
+func storageUsageStateTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) (storageUsageState, error) {
 	personal, err := accountStorageTx(ctx, tx, userID)
 	if err != nil {
 		return storageUsageState{}, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO space_storage_usage(space_id) VALUES($1) ON CONFLICT DO NOTHING`, spaceID); err != nil {
-		return storageUsageState{}, err
-	}
 	var space StorageUsageDimension
-	if err = tx.QueryRowContext(ctx, `SELECT used_bytes,reserved_bytes FROM space_storage_usage WHERE space_id=$1`, spaceID).Scan(&space.UsedBytes, &space.ReservedBytes); err != nil {
-		return storageUsageState{}, err
-	}
-	return storageUsageState{Personal: personal, Space: space}, nil
-}
-
-func prepareStorageReservationTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) error {
-	if err := lockAccountStorageTx(ctx, tx, userID); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO space_storage_usage(space_id) VALUES($1) ON CONFLICT DO NOTHING`, spaceID)
-	return err
+	err = tx.QueryRowContext(ctx, `SELECT
+ COALESCE((SELECT sum(byte_size) FROM space_message_attachments WHERE space_id=$1 AND lifecycle_state IN ('ready','recovery')),0)
+ +COALESCE((SELECT sum(byte_size) FROM space_artifact_versions WHERE space_id=$1),0),
+ COALESCE((SELECT sum(requested_byte_size) FROM space_library_uploads WHERE space_id=$1 AND `+uploadUnderWaySQL+`),0)`, spaceID).
+		Scan(&space.UsedBytes, &space.ReservedBytes)
+	return storageUsageState{Personal: personal, Space: space}, err
 }

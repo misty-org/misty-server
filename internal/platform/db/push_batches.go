@@ -82,11 +82,11 @@ func (db *Database) QueueChatPush(ctx context.Context, chat ChatPush, message Pu
 					COALESCE((SELECT audience<>'space' FROM space_conversations WHERE id=$7),false)
 						OR t.user_id=ANY($10)
 						OR EXISTS (SELECT 1 FROM space_member_roles r WHERE r.space_id=$6 AND r.user_id=t.user_id AND r.role_id::text=ANY($11))
-						OR ($9<>'' AND EXISTS (SELECT 1 FROM space_thread_reads r WHERE r.thread_root_id=$9 AND r.user_id=t.user_id)) AS aimed
+						OR ($9<>'' AND EXISTS (SELECT 1 FROM read_positions r WHERE r.place_id=$9 AND r.user_id=t.user_id)) AS aimed
 				FROM session_push_targets t
 				JOIN sessions s ON s.token_hash=t.session_hash AND s.user_id=t.user_id
 				JOIN space_members m ON m.space_id=$6 AND m.user_id=t.user_id
-				LEFT JOIN session_push_filters f ON f.session_hash=t.session_hash
+				LEFT JOIN notification_settings f ON f.session_hash=t.session_hash
 				LEFT JOIN push_shown shown ON shown.target_id=t.id AND shown.collapse=$1
 				WHERE t.user_id<>$8 AND t.kind=ANY($5)
 					AND s.expires_at>now() AND s.last_used_at>now()-make_interval(secs => $12)
@@ -102,15 +102,6 @@ func (db *Database) QueueChatPush(ctx context.Context, chat ChatPush, message Pu
 			accounts.SessionIdleTTL.Seconds(), aimedWait.Seconds(), channelWait.Seconds(), channelRest.Seconds())
 		return err
 	})
-}
-
-// QueueAgentsPush tells the owner's phones that an agent needs them, or that one finished.
-func (db *Database) QueueAgentsPush(ctx context.Context, userID string, needsYou bool, message PushMessage) error {
-	severity := NotificationSeverityDone
-	if needsYou {
-		severity = NotificationSeverityNeedsAction
-	}
-	return db.QueueAgentsPushWithSeverity(ctx, userID, "", severity, message)
 }
 
 // ClearChatPush takes a chat's notice off the owner's other phones once they have read it. exceptSessionHash is the
@@ -165,7 +156,7 @@ func (db *Database) ChatPushDigest(ctx context.Context, targetID, collapse, spac
 				EXISTS (SELECT 1 FROM push_shown p WHERE p.target_id=t.id AND p.collapse=$2 AND p.alerted_at>now()-make_interval(secs => $5)),
 				sp.name,COALESCE(c.title,NULLIF(sp.general_channel_name,''),'general'),COALESCE(c.audience,'space')
 			FROM session_push_targets t JOIN spaces sp ON sp.id=$3
-			LEFT JOIN session_push_filters f ON f.session_hash=t.session_hash
+			LEFT JOIN notification_settings f ON f.session_hash=t.session_hash
 			LEFT JOIN space_conversations c ON c.id=NULLIF($4,'') AND c.space_id=sp.id
 			WHERE t.id=$1 AND ($4='' OR c.id IS NOT NULL)`,
 			targetID, collapse, spaceID, conversationID, quietAfterAlert.Seconds()).
@@ -183,8 +174,8 @@ func (db *Database) ChatPushDigest(ctx context.Context, targetID, collapse, spac
 					followed.user_id IS NOT NULL AS followed
 				FROM space_messages m
 				JOIN space_members me ON me.space_id=m.space_id AND me.user_id=$1
-				LEFT JOIN space_conversation_reads reads ON reads.conversation_id=m.conversation_id AND reads.user_id=$1
-				LEFT JOIN space_thread_reads followed ON followed.thread_root_id=m.thread_root_id AND followed.user_id=$1
+				LEFT JOIN read_positions reads ON reads.place_id=m.conversation_id AND reads.user_id=$1
+				LEFT JOIN read_positions followed ON followed.place_id=m.thread_root_id AND followed.user_id=$1
 				WHERE m.space_id=$2 AND COALESCE(m.conversation_id,'')=$3 AND m.sender_user_id<>$1
 					AND m.created_at>GREATEST(me.joined_at,now()-make_interval(secs => $5))
 					AND m.seq>CASE WHEN m.thread_root_id IS NOT NULL THEN COALESCE(followed.read_message_seq,0)
@@ -238,7 +229,7 @@ func (db *Database) AgentsPushDigest(ctx context.Context, targetID string) (Agen
 		err := tx.QueryRowContext(ctx, `WITH target AS (
 				SELECT t.user_id,t.agents_seen_at AS seen,COALESCE(f.agents,'all') AS agents,
 					(SELECT alerted_at FROM push_shown p WHERE p.target_id=t.id AND p.collapse=$2) AS alerted
-				FROM session_push_targets t LEFT JOIN session_push_filters f ON f.session_hash=t.session_hash WHERE t.id=$1
+				FROM session_push_targets t LEFT JOIN notification_settings f ON f.session_hash=t.session_hash WHERE t.id=$1
 			), latest AS (
 				SELECT DISTINCT ON (turn.session_id) turn.session_id,turn.state,turn.state_at
 				FROM owner_agent_turns turn JOIN target ON target.user_id=turn.owner_user_id

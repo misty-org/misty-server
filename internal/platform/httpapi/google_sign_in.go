@@ -26,10 +26,10 @@ const googleSignInCookie = "misty_google_sign_in"
 const googleSignInWebsiteMark = ".website"
 
 type googleSignInStore interface {
-	CreateGoogleSignInFlow(context.Context, db.GoogleSignInFlow) error
-	AdvanceGoogleSignInFlow(context.Context, string, string, string) (db.GoogleSignInFlow, error)
-	FinishGoogleSignInFlow(context.Context, string, string, string, string, time.Time) error
-	ConsumeGoogleSignInFlow(context.Context, string, string) (*db.GoogleSignInFlow, error)
+	CreateOAuthSignInFlow(context.Context, db.OAuthSignInFlow) error
+	AdvanceOAuthSignInFlow(context.Context, string, string, string, string) (db.OAuthSignInFlow, error)
+	FinishOAuthSignInFlow(context.Context, string, string, string, string, string, time.Time) error
+	ConsumeOAuthSignInFlow(context.Context, string, string, string) (*db.OAuthSignInFlow, error)
 	GoogleUser(string, string) (*db.User, error)
 	GetUserByID(string) (*db.User, error)
 	CreateGoogleReauthenticationToken(context.Context, string, string) error
@@ -136,9 +136,9 @@ func (s *GoogleSignInService) Begin() http.HandlerFunc {
 			http.Error(w, "internal error", 500)
 			return
 		}
-		flow := db.GoogleSignInFlow{StateHash: security.HashToken(state), PollHash: security.HashToken(poll), Nonce: nonce, Verifier: oauth2.GenerateVerifier(), ExpiresAt: time.Now().Add(googleSignInTTL)}
+		flow := db.OAuthSignInFlow{Provider: "google", StateHash: security.HashToken(state), PollHash: security.HashToken(poll), Nonce: nonce, Verifier: oauth2.GenerateVerifier(), ExpiresAt: time.Now().Add(googleSignInTTL)}
 		flow.ReauthenticateUserID = reauthenticateID
-		if err = s.store.CreateGoogleSignInFlow(r.Context(), flow); err != nil {
+		if err = s.store.CreateOAuthSignInFlow(r.Context(), flow); err != nil {
 			http.Error(w, "internal error", 500)
 			return
 		}
@@ -160,7 +160,7 @@ func (s *GoogleSignInService) Start() http.HandlerFunc {
 			googleSignInPage(w, 400, "Invalid Google sign-in. Return to Misty and try again.")
 			return
 		}
-		flow, err := s.store.AdvanceGoogleSignInFlow(r.Context(), security.HashToken(state), "pending", "started")
+		flow, err := s.store.AdvanceOAuthSignInFlow(r.Context(), "google", security.HashToken(state), "pending", "started")
 		if err != nil {
 			googleSignInPage(w, 400, "This sign-in link has expired. Return to Misty and try again.")
 			return
@@ -191,7 +191,7 @@ func (s *GoogleSignInService) Callback() http.HandlerFunc {
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: googleSignInCookie, Value: "", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(s.oauth.RedirectURL, "https:"), SameSite: http.SameSiteLaxMode, MaxAge: -1})
-		flow, err := s.store.AdvanceGoogleSignInFlow(r.Context(), security.HashToken(state), "started", "exchanging")
+		flow, err := s.store.AdvanceOAuthSignInFlow(r.Context(), "google", security.HashToken(state), "started", "exchanging")
 		if err != nil {
 			googleSignInPage(w, 400, "This Google sign-in has expired or was already used.")
 			return
@@ -236,7 +236,7 @@ func (s *GoogleSignInService) Callback() http.HandlerFunc {
 		}
 		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer finishCancel()
-		if err = s.store.FinishGoogleSignInFlow(finishCtx, flow.StateHash, userID, errorCode, completionHash, expiresAt); err != nil {
+		if err = s.store.FinishOAuthSignInFlow(finishCtx, "google", flow.StateHash, userID, errorCode, completionHash, expiresAt); err != nil {
 			googleSignInPage(w, 500, "Could not finish sign-in. Return to Misty and try again.")
 			return
 		}

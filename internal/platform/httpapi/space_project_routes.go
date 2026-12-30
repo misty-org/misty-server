@@ -74,15 +74,6 @@ func (s *SpacesService) DeleteSpaceProject() http.HandlerFunc {
 	})
 }
 
-func (s *SpacesService) SpaceProjectOrder() http.HandlerFunc {
-	type order struct {
-		ProjectIDs []string `json:"project_ids"`
-	}
-	return taskSpaceChange(s, http.StatusOK, func(r *http.Request, userID, spaceID string, input order) (any, error) {
-		return nil, s.database.ReorderSpaceProjects(r.Context(), userID, spaceID, input.ProjectIDs)
-	})
-}
-
 func (s *SpacesService) SpaceProjectUpdates() http.HandlerFunc {
 	return s.taskSpaceAction(http.StatusOK, func(r *http.Request, userID, spaceID string) (any, error) {
 		updates, err := s.database.SpaceProjectUpdates(r.Context(), userID, spaceID)

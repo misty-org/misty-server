@@ -134,12 +134,11 @@ var runRoutes = func() map[string]runRoute {
 	add(runRoute{tool: "memory.recall"}, "POST /me/memory-recall", "POST /me/memory-brief", "GET /me/memory-files", "GET /me/memory-files/search")
 	add(runRoute{tool: "memory.open"}, "GET /me/memory-facts/{factID}", "GET /me/memory-events/{eventID}", "GET /me/memory-files/{fileID}",
 		"GET /me/memory-files/{fileID}/versions")
-	add(runRoute{tool: "memory.remember"}, "POST /me/memory-facts", "POST /me/memory-offers", "PUT /me/memory-files", "POST /me/memory-files",
-		"PUT /me/memory-files/{fileID}", "POST /me/memory-files/{fileID}/request-public")
-	add(runRoute{tool: "memory.forget"}, "DELETE /me/memory-facts/{factID}", "DELETE /me/memory-files/{fileID}", "POST /me/memory-files/{fileID}/trash")
+	add(runRoute{tool: "memory.remember"}, "POST /me/memory-facts", "POST /me/memory-offers", "PUT /me/memory-files", "PUT /me/memory-files/{fileID}",
+		"POST /me/memory-files/{fileID}/request-public")
+	add(runRoute{tool: "memory.forget"}, "DELETE /me/memory-facts/{factID}", "POST /me/memory-files/{fileID}/trash")
 
-	add(runRoute{tool: "calendar.read"}, "GET /me/calendar/range", "GET /me/calendar/events", "GET /me/calendar/changes", "GET /me/calendar/settings",
-		"GET /me/calendar/shortfalls")
+	add(runRoute{tool: "calendar.read"}, "GET /me/calendar/range", "GET /me/calendar/changes", "GET /me/calendar/settings")
 	add(runRoute{tool: "calendar.availability"}, "GET /me/calendar/availability")
 	add(runRoute{tool: "calendar.change"}, "POST /me/calendar/changes", "POST /me/calendar/events", "PATCH /me/calendar/events/{eventID}",
 		"POST /me/calendar/events/{eventID}/trash", "POST /me/calendar/events/{eventID}/restore")
@@ -147,8 +146,8 @@ var runRoutes = func() map[string]runRoute {
 
 	add(runRoute{tool: "bots.list"}, "GET /me/bots")
 	add(runRoute{tool: "bots.get"}, "GET /me/bots/{botID}", "GET /me/bots/{botID}/usage")
-	add(runRoute{tool: "bots.job_history"}, "GET /me/bots/{botID}/jobs", "GET /me/bots/{botID}/jobs/{jobID}", "GET /me/bot-jobs/{jobID}",
-		"GET /me/bots/exchanges", "GET /me/bots/{botID}/exchanges", "GET /me/bots/exchanges/{exchangeID}",
+	add(runRoute{tool: "bots.job_history"}, "GET /me/bots/{botID}/jobs", "GET /me/bots/{botID}/jobs/{jobID}",
+		"GET /me/bots/exchanges", "GET /me/bots/exchanges/{exchangeID}",
 		"GET /me/bot-groups", "GET /me/bot-groups/{groupID}", "GET /me/bot-groups/{groupID}/messages")
 	add(runRoute{tool: "bots.ask"}, "POST /me/bots/exchanges/ask")
 	add(runRoute{tool: "bots.delegate"}, "POST /me/bots/exchanges/delegate")
@@ -169,10 +168,8 @@ var runRoutes = func() map[string]runRoute {
 	add(runRoute{tool: "chats.shared_read"}, "GET /spaces/{spaceID}/shared-workspaces/{workspaceID}/chats/{chatID}/turns")
 	add(runRoute{tool: "computers.list"}, "GET /me/devices")
 
-	add(runRoute{job: true}, "PATCH /me/bot-jobs/{jobID}", "PATCH /me/bots/{botID}/jobs/{jobID}",
-		"PATCH /me/bot-jobs/{jobID}/progress", "PATCH /me/bots/{botID}/jobs/{jobID}/progress",
-		"POST /me/bot-jobs/{jobID}/complete", "POST /me/bots/{botID}/jobs/{jobID}/complete",
-		"POST /me/bot-jobs/{jobID}/heartbeat", "POST /me/bots/{botID}/jobs/{jobID}/heartbeat",
+	add(runRoute{job: true}, "PATCH /me/bots/{botID}/jobs/{jobID}", "PATCH /me/bots/{botID}/jobs/{jobID}/progress",
+		"POST /me/bots/{botID}/jobs/{jobID}/complete", "POST /me/bots/{botID}/jobs/{jobID}/heartbeat",
 		"POST /me/bots/{botID}/audit-log",
 		"PATCH /me/bots/exchanges/{exchangeID}", "POST /me/bots/exchanges/{exchangeID}/cancel",
 		"PATCH /me/bots/{botID}/mentions/{mentionID}", "POST /me/bot-groups/{groupID}/messages")

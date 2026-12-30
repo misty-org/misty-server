@@ -37,17 +37,15 @@ func (db *Database) SetSpaceMessagePinned(ctx context.Context, userID, spaceID, 
 		}
 		if pinned {
 			var count int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_message_pins p JOIN space_messages m ON m.id=p.message_id
-				WHERE p.space_id=$1 AND COALESCE(m.conversation_id,'')=$2`, spaceID, conversationID).Scan(&count); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_messages
+				WHERE space_id=$1 AND pinned_at IS NOT NULL AND COALESCE(conversation_id,'')=$2`, spaceID, conversationID).Scan(&count); err != nil {
 				return err
 			}
 			if count >= maxPinnedMessages {
 				return ErrSpaceLimit
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_message_pins(message_id,space_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, messageID, spaceID); err != nil {
-				return err
-			}
-		} else if _, err := tx.ExecContext(ctx, `DELETE FROM space_message_pins WHERE message_id=$1 AND space_id=$2`, messageID, spaceID); err != nil {
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE space_messages SET pinned_at=CASE WHEN $2 THEN COALESCE(pinned_at,now()) END WHERE id=$1`, messageID, pinned); err != nil {
 			return err
 		}
 		eventType := "message.unpinned"
@@ -66,9 +64,8 @@ func (db *Database) SpacePinnedMessages(ctx context.Context, userID, spaceID, co
 		if err := requireSpaceChannelPermissionTx(ctx, tx, userID, spaceID, conversationID, PermissionMessagesRead); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT `+spaceMessageColumns+` FROM space_message_pins p
-			JOIN space_messages m ON m.id=p.message_id LEFT JOIN users u ON u.id=m.sender_user_id
-			WHERE p.space_id=$1 AND COALESCE(m.conversation_id,'')=$2 ORDER BY p.pinned_at DESC LIMIT $3`, spaceID, conversationID, maxPinnedMessages)
+		rows, err := tx.QueryContext(ctx, `SELECT `+spaceMessageColumns+` FROM space_messages m LEFT JOIN users u ON u.id=m.sender_user_id
+			WHERE m.space_id=$1 AND m.pinned_at IS NOT NULL AND COALESCE(m.conversation_id,'')=$2 ORDER BY m.pinned_at DESC LIMIT $3`, spaceID, conversationID, maxPinnedMessages)
 		if err != nil {
 			return err
 		}
@@ -85,12 +82,7 @@ func (db *Database) SpacePinnedMessages(ctx context.Context, userID, spaceID, co
 			return err
 		}
 		rows.Close()
-		for index := range items {
-			if err := loadSpaceMessageReferencesTx(ctx, tx, &items[index], userID); err != nil {
-				return err
-			}
-		}
-		return nil
+		return loadMessageListTx(ctx, tx, items, userID)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSpaceNotFound

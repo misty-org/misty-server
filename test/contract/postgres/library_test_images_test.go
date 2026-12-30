@@ -19,7 +19,7 @@ func createTestImage(t *testing.T, database *Database, userID, spaceID, filename
 	if _, err := database.SetLibraryUploadState(context.Background(), userID, spaceID, upload.ID, token, "initiated", "uploaded_unverified"); err != nil {
 		t.Fatal(err)
 	}
-	result, err := database.CompleteLibraryUpload(context.Background(), userID, spaceID, upload.ID, token, 128, digest, "image/jpeg", nil)
+	result, err := database.CompleteLibraryUpload(context.Background(), userID, spaceID, upload.ID, token, 128, digest, "image/jpeg")
 	if err != nil || result.Attachment == nil {
 		t.Fatalf("complete image = %#v, %v", result, err)
 	}

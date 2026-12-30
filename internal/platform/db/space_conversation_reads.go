@@ -29,11 +29,11 @@ func (db *Database) MarkSpaceConversationRead(
 			seq = maximum
 		}
 		var next int64
-		err := tx.QueryRowContext(ctx, `INSERT INTO space_conversation_reads(
+		err := tx.QueryRowContext(ctx, `INSERT INTO read_positions(
 			conversation_id,user_id,read_message_seq
-		) VALUES($1,$2,$3) ON CONFLICT(conversation_id,user_id) DO UPDATE
+		) VALUES($1,$2,$3) ON CONFLICT(user_id,place_id) DO UPDATE
 		SET read_message_seq=excluded.read_message_seq,updated_at=NOW()
-		WHERE space_conversation_reads.read_message_seq<excluded.read_message_seq
+		WHERE read_positions.read_message_seq<excluded.read_message_seq
 		RETURNING read_message_seq`, conversationID, userID, seq).Scan(&next)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

@@ -159,18 +159,16 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 	}, nil)
 	decodeBody(t, jobResp.Code, http.StatusCreated, jobResp.Body.String(), nil)
 
-	passResp := owner.do(http.MethodPost, "/v1/me/bots/bot_school/jobs/job_week1/run-pass", map[string]any{
-		"bot_id": "bot_school", "device_id": provingMacID,
-		"allowed_space_ids": []string{space.ID},
-	}, nil)
-	var issuedPass struct {
-		Token string `json:"token"`
+	issuedPass, err := server.Database.IssueRunPass(t.Context(), ownerMe.ID, db.IssueRunPassInput{
+		BotID: "bot_school", JobID: "job_week1", DeviceID: provingMacID, AllowedSpaceIDs: []string{space.ID},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	decodeBody(t, passResp.Code, http.StatusCreated, passResp.Body.String(), &issuedPass)
 	runPassAuth := map[string]string{"Authorization": "Bearer " + issuedPass.Token}
 
 	// Nothing opens before the page's permissions were read.
-	if early := owner.do(http.MethodGet, "/v1/me/calendar/events", nil, runPassAuth); early.Code != http.StatusPreconditionRequired || !strings.Contains(early.Body.String(), "read_document_first") {
+	if early := owner.do(http.MethodGet, "/v1/me/calendar/range", nil, runPassAuth); early.Code != http.StatusPreconditionRequired || !strings.Contains(early.Body.String(), "read_document_first") {
 		t.Fatalf("calendar before its document = %d %s", early.Code, early.Body.String())
 	}
 	readAs(t, owner, runPassAuth, "", "bots", "calendar", "memory")
@@ -343,16 +341,16 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 	if again := owner.do(http.MethodPost, "/v1/spaces/"+space.ID+"/tasks", newTask, approved); again.Code != http.StatusForbidden {
 		t.Fatalf("one yes made two tasks: %d %s", again.Code, again.Body.String())
 	}
-	ownerFeed := owner.do(http.MethodGet, "/v1/spaces/"+space.ID+"/task-feed", nil, nil).Body.String()
-	mateFeed := mate.do(http.MethodGet, "/v1/spaces/"+space.ID+"/task-feed", nil, nil).Body.String()
-	if ownerFeed == "" || mateFeed == "" {
-		t.Fatal("expected non-empty task feeds")
+	ownerTask := owner.do(http.MethodGet, "/v1/spaces/"+space.ID+"/tasks/"+taskCreated.ID, nil, nil).Body.String()
+	mateTask := mate.do(http.MethodGet, "/v1/spaces/"+space.ID+"/tasks/"+taskCreated.ID, nil, nil).Body.String()
+	if ownerTask == "" || mateTask == "" {
+		t.Fatal("the task did not open")
 	}
-	if !containsStr(ownerFeed, "bot_school") {
-		t.Fatalf("expected owner task feed to include actor_bot_id bot_school, got: %s", ownerFeed)
+	if !containsStr(ownerTask, "bot_school") {
+		t.Fatalf("expected the owner's view of the task to include actor_bot_id bot_school, got: %s", ownerTask)
 	}
-	if containsStr(mateFeed, "bot_school") {
-		t.Fatalf("teammate task feed MUST NOT expose owner's actor_bot_id, got: %s", mateFeed)
+	if containsStr(mateTask, "bot_school") {
+		t.Fatalf("a teammate's view of the task MUST NOT expose owner's actor_bot_id, got: %s", mateTask)
 	}
 }
 

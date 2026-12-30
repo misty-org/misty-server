@@ -66,10 +66,9 @@ func loadExportAssets(
 			       COALESCE(b.server_detected_mime_type,b.client_declared_mime_type),
 			       b.byte_size,b.sha256,a.created_at
 			FROM space_message_attachments a
-			JOIN library_files f ON f.id=a.file_id
-			JOIN library_blobs b ON b.id=f.blob_id
+			JOIN library_blobs b ON b.id=a.blob_id
 			WHERE a.uploader_user_id=$1 AND a.lifecycle_state='ready'
-			  AND f.lifecycle_state='ready' AND b.lifecycle_state='ready'
+			  AND b.lifecycle_state='ready'
 			  AND EXISTS(
 			      SELECT 1 FROM space_members m
 			      WHERE m.space_id=a.space_id AND m.user_id=$1
@@ -321,7 +320,7 @@ func loadExportAgentRules(
 	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
 ) error {
 	return scanExportQuery(ctx, tx, `
-			SELECT page,rules,updated_at FROM owner_permission_documents
+			SELECT page,rules,updated_at FROM permissions
 			WHERE owner_user_id=$1 ORDER BY page`, userID, func(rows *sql.Rows) error {
 		var item AccountExportRules
 		var rules []byte

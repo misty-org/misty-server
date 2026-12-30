@@ -124,8 +124,8 @@ func artifactEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, even
 	if visible, ok := cache[key]; ok {
 		return visible, nil
 	}
-	var visible bool
-	if err := tx.QueryRowContext(ctx, `SELECT misty_sees_artifact($1,$2)`, event.EntityID, userID).Scan(&visible); err != nil {
+	visible, err := seesTx(ctx, tx, "misty_sees_artifact", event.EntityID, userID)
+	if err != nil {
 		return false, err
 	}
 	cache[key] = visible
@@ -146,11 +146,14 @@ func conversationEventVisibleTx(ctx context.Context, tx *sql.Tx, userID, spaceID
 }
 
 func conversationReadableTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (bool, error) {
-	participant, err := humanConversationParticipantTx(ctx, tx, userID, spaceID, conversationID)
-	if err != nil || !participant {
+	access, err := memberAccessTx(ctx, tx, spaceID, userID)
+	if errors.Is(err, ErrSpaceForbidden) || (err == nil && !access.space.channels[conversationID].people[userID]) {
+		return false, nil
+	}
+	if err != nil {
 		return false, err
 	}
-	permissions, _, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
+	permissions, _, err := channelPermissionsForTx(ctx, tx, access, conversationID)
 	switch {
 	case errors.Is(err, ErrSpaceForbidden), errors.Is(err, ErrSpaceNotFound):
 		return false, nil
@@ -158,12 +161,6 @@ func conversationReadableTx(ctx context.Context, tx *sql.Tx, userID, spaceID, co
 		return false, err
 	}
 	return permissions.Has(PermissionMessagesRead), nil
-}
-
-func humanConversationParticipantTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (bool, error) {
-	var visible bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_conversation_members cm JOIN space_conversations c ON c.id=cm.conversation_id WHERE cm.conversation_id=$1 AND cm.user_id=$2 AND c.space_id=$3)`, conversationID, userID, spaceID).Scan(&visible)
-	return visible, err
 }
 
 func sharedWorkspaceEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, event SpaceEvent, cache map[string]bool) (bool, error) {
@@ -187,8 +184,8 @@ func sharedWorkspaceEventVisibleTx(ctx context.Context, tx *sql.Tx, userID strin
 	if visible, ok := cache[key]; ok {
 		return visible, nil
 	}
-	var visible bool
-	if err := tx.QueryRowContext(ctx, `SELECT misty_sees_shared_workspace($1,$2)`, workspaceID, userID).Scan(&visible); err != nil {
+	visible, err := seesTx(ctx, tx, "misty_sees_shared_workspace", workspaceID, userID)
+	if err != nil {
 		return false, err
 	}
 	cache[key] = visible
@@ -248,8 +245,8 @@ func taskPlaceEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, eve
 	if visible, ok := cache[key]; ok {
 		return visible, nil
 	}
-	var visible bool
-	if err := tx.QueryRowContext(ctx, `SELECT misty_sees_project($1,$2)`, payload.ProjectID, userID).Scan(&visible); err != nil {
+	visible, err := seesTx(ctx, tx, "misty_sees_project", payload.ProjectID, userID)
+	if err != nil {
 		return false, err
 	}
 	cache[key] = visible

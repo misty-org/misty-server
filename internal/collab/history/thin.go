@@ -20,17 +20,13 @@ type Version struct {
 	Checksum string
 }
 
-func Thin(versions []Version, now time.Time, retentionDays int) []Version {
+func Thin(versions []Version, now time.Time) []Version {
 	sorted := append([]Version(nil), versions...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].At.Before(sorted[j].At) })
 	latest := map[string]Version{}
 	drop := []Version{}
 	for _, version := range sorted {
 		age := now.Sub(version.At)
-		if retentionDays > 0 && age > time.Duration(retentionDays)*day {
-			drop = append(drop, version)
-			continue
-		}
 		bucket := ""
 		millis := version.At.UnixMilli()
 		switch {
@@ -48,10 +44,6 @@ func Thin(versions []Version, now time.Time, retentionDays int) []Version {
 		latest[bucket] = version
 	}
 	return drop
-}
-
-func Kept(version Version, now time.Time, retentionDays int) bool {
-	return retentionDays <= 0 || !version.At.Before(now.Add(-time.Duration(retentionDays)*day))
 }
 
 func floorDiv(a, b int64) int64 {

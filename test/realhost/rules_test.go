@@ -38,7 +38,7 @@ func open(rules *agentrules.Rules) {
 // spaceRules changes a page's document in a Space, as a person does in Settings.
 func (w *world) spaceRules(space, page string, change func(*agentrules.Rules)) {
 	w.Helper()
-	revision := w.one(`SELECT revision FROM space_permission_documents WHERE space_id=$1 AND page=$2`, space, page)
+	revision := w.one(`SELECT revision FROM permissions WHERE space_id=$1 AND page=$2`, space, page)
 	w.ask(w.mac, http.MethodPatch, "/spaces/"+space+"/permission-documents/"+page, map[string]any{
 		"revision": number(revision), "rules": w.rules(page, false, change)}, nil)
 }
@@ -46,7 +46,7 @@ func (w *world) spaceRules(space, page string, change func(*agentrules.Rules)) {
 // ownRules changes the person's own document for a page, signed on their computer.
 func (w *world) ownRules(page string, change func(*agentrules.Rules)) {
 	w.Helper()
-	revision := number(w.one(`SELECT revision FROM owner_permission_documents WHERE owner_user_id=$1 AND page=$2`, w.person.ID, page))
+	revision := number(w.one(`SELECT revision FROM permissions WHERE owner_user_id=$1 AND page=$2`, w.person.ID, page))
 	raw := w.rules(page, true, change)
 	payload, err := db.OwnDocumentPayload(page, revision+1, raw)
 	if err != nil {

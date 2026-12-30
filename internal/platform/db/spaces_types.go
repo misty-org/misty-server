@@ -36,7 +36,6 @@ var (
 
 type Space struct {
 	ID                 string             `json:"id"`
-	SecurityDomainID   string             `json:"security_domain_id"`
 	OwnerUserID        string             `json:"owner_user_id"`
 	Name               string             `json:"name"`
 	GeneralName        string             `json:"general_channel_name"`

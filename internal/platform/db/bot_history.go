@@ -21,7 +21,7 @@ var oldBotHistory = []struct {
 	{"bot-jobs", `owner_bot_jobs WHERE created_at<$1 AND finished_at<$1 AND state NOT IN ('queued','running','waiting')
 		AND NOT EXISTS (SELECT 1 FROM owner_runs r WHERE r.id=owner_bot_jobs.id)`, 365 * day},
 	{"bot-usage", `owner_bot_usage_daily WHERE day_key<to_char($1::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD')`, 400 * day},
-	{"bot-audit-log", `owner_bot_audit_log WHERE created_at<$1`, 366 * day},
+	{"bot-audit-log", `history WHERE about='bot' AND created_at<$1`, 366 * day},
 }
 
 // BotHistory names what PurgeBotHistory can let go of.

@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 	"github.com/misty-org/misty-server/test/testkit/apitest"
 )
 
@@ -72,7 +73,7 @@ type answer struct {
 
 func newID() string { return "req_" + strings.ReplaceAll(uuid.NewString(), "-", "") }
 
-func ask(t *testing.T, from *apitest.Person, device, op string, args any) answer {
+func ask(t *testing.T, base string, from *apitest.Person, device, op string, args any) answer {
 	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
@@ -82,12 +83,15 @@ func ask(t *testing.T, from *apitest.Person, device, op string, args any) answer
 	if err := json.Compact(&compact, raw); err != nil {
 		t.Fatal(err)
 	}
-	id := newID()
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	from.Do(http.MethodPost, "/v1/realtime/tickets", map[string]any{}).Want(http.StatusCreated).Decode(&ticket)
+	said, _ := json.Marshal(testkit.AskComputer(t, base, ticket.Ticket, from.Key, newID(), device, op, compact.Bytes()))
 	var got answer
-	from.Do(http.MethodPost, "/v1/me/computers/"+device+"/requests", map[string]any{
-		"request_id": id, "op": op, "args": json.RawMessage(compact.Bytes()),
-		"proof": from.Key.HostProof(security.HostRequest{RequestID: id, Target: device, Op: op, Args: compact.Bytes()}),
-	}).Want(http.StatusOK).Decode(&got)
+	if err := json.Unmarshal(said, &got); err != nil {
+		t.Fatal(err)
+	}
 	return got
 }
 
@@ -127,7 +131,7 @@ func TestAnAgentOnAnotherComputerWorksForItsOwner(t *testing.T) {
 
 	refused := func(from *apitest.Person, op string, args any, want string) {
 		t.Helper()
-		if got := ask(t, from, device, op, args); got.OK || got.Error.Code != want {
+		if got := ask(t, address, from, device, op, args); got.OK || got.Error.Code != want {
 			t.Fatalf("%s = %+v, want %s", op, got, want)
 		}
 	}
@@ -144,18 +148,18 @@ func TestAnAgentOnAnotherComputerWorksForItsOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The computer must allow the folder itself.
-	if got := ask(t, ana, device, "remote.turn.start", turn); got.OK {
+	if got := ask(t, address, ana, device, "remote.turn.start", turn); got.OK {
 		t.Fatalf("an agent worked in a folder nobody allowed: %+v", got)
 	}
 	linux.run(host + `folder allow ~/project --without-terminal`)
-	if got := ask(t, mallory, device, "status.get", map[string]any{}); got.OK {
+	if got := ask(t, address, mallory, device, "status.get", map[string]any{}); got.OK {
 		t.Fatal("someone else reached the computer")
 	}
 
-	if got := ask(t, ana, device, "providers.probe", map[string]any{"refresh": true}); !got.OK {
+	if got := ask(t, address, ana, device, "providers.probe", map[string]any{"refresh": true}); !got.OK {
 		t.Fatalf("the computer's agents: %+v", got.Error)
 	}
-	if got := ask(t, ana, device, "remote.turn.start", turn); !got.OK || got.Result["accepted"] != true {
+	if got := ask(t, address, ana, device, "remote.turn.start", turn); !got.OK || got.Result["accepted"] != true {
 		t.Fatalf("the run didn't start: %+v", got)
 	}
 	linux.until("cat ~/project/heard.log", "Say hello from Linux")
@@ -186,7 +190,7 @@ func TestAnAgentOnAnotherComputerWorksForItsOwner(t *testing.T) {
 		t.Fatalf("the agent heard %s", heard)
 	}
 	linux.run(host + "sign-out --without-terminal")
-	if got := ask(t, ana, device, "status.get", map[string]any{}); got.OK {
+	if got := ask(t, address, ana, device, "status.get", map[string]any{}); got.OK {
 		t.Fatal("a signed-out computer still answers")
 	}
 }

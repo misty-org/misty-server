@@ -10,7 +10,7 @@ import (
 
 // teamHabitsTx says whether a team triages what others ask of it, and which scale it sizes tasks on.
 func teamHabitsTx(ctx context.Context, tx *sql.Tx, teamID string) (triage bool, estimates string, err error) {
-	err = tx.QueryRowContext(ctx, `SELECT triage,estimates FROM space_team_setups WHERE team_id=$1`, teamID).Scan(&triage, &estimates)
+	err = tx.QueryRowContext(ctx, `SELECT triage,estimates FROM space_teams WHERE id=$1`, teamID).Scan(&triage, &estimates)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "", nil
 	}
@@ -22,7 +22,7 @@ var ErrTaskNeedsPriority = errors.New("the task needs a priority before it leave
 
 func requireNoTriagePriorityTx(ctx context.Context, tx *sql.Tx, teamID string) error {
 	var required bool
-	err := tx.QueryRowContext(ctx, `SELECT triage AND triage_priority FROM space_team_setups WHERE team_id=$1`, teamID).Scan(&required)
+	err := tx.QueryRowContext(ctx, `SELECT triage AND triage_priority FROM space_teams WHERE id=$1`, teamID).Scan(&required)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

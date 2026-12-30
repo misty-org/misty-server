@@ -115,9 +115,9 @@ func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID
 				return err
 			}
 			if threadRootID == "" {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO space_conversation_reads(conversation_id,user_id,read_message_seq)
-					VALUES($1,$2,$3) ON CONFLICT(conversation_id,user_id) DO UPDATE
-					SET read_message_seq=GREATEST(space_conversation_reads.read_message_seq,excluded.read_message_seq),updated_at=NOW()`, conversationID, userID, out.Seq); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO read_positions(conversation_id,user_id,read_message_seq)
+					VALUES($1,$2,$3) ON CONFLICT(user_id,place_id) DO UPDATE
+					SET read_message_seq=GREATEST(read_positions.read_message_seq,excluded.read_message_seq),updated_at=NOW()`, conversationID, userID, out.Seq); err != nil {
 					return err
 				}
 			}
@@ -241,10 +241,8 @@ func (db *Database) SpaceMessages(ctx context.Context, userID, spaceID string, b
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		for index := range items {
-			if err := loadSpaceMessageReferencesTx(ctx, tx, &items[index], userID); err != nil {
-				return err
-			}
+		if err := loadMessageListTx(ctx, tx, items, userID); err != nil {
+			return err
 		}
 		return loadThreadSummariesTx(ctx, tx, items)
 	})

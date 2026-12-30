@@ -278,26 +278,6 @@ func loadOwnerCalendarEventsTx(ctx context.Context, tx *sql.Tx, userID string) (
 	return events, rows.Err()
 }
 
-func (db *Database) ComputeCalendarShortfalls(ctx context.Context, userID string, now time.Time) ([]CalendarShortfall, error) {
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	var out []CalendarShortfall
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		settings, err := loadCalendarSettingsTx(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		events, err := loadOwnerCalendarEventsTx(ctx, tx, userID)
-		if err != nil {
-			return err
-		}
-		out = CalculateShortfalls(now, settings, events)
-		return nil
-	})
-	return out, err
-}
-
 // ComputeAvailabilitySlots computes free usable slots in [from, to] minus non-trashed busy events,
 // filtering to gaps of at least minMinutes.
 func ComputeAvailabilitySlots(from, to time.Time, minMinutes int, settings CalendarSettings, events []CalendarEvent) []CalendarAvailabilitySlot {

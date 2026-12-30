@@ -39,7 +39,7 @@ func (f uploadFixture) upload(t *testing.T, name, digestCharacter string, size i
 
 func (f uploadFixture) reserved(t *testing.T) int64 {
 	t.Helper()
-	return count(t, f.database, `SELECT reserved_bytes FROM space_storage_usage WHERE space_id=$1`, f.space.ID)
+	return count(t, f.database, `SELECT COALESCE(sum(requested_byte_size),0) FROM space_library_uploads WHERE space_id=$1 AND state NOT IN ('ready','deleted','expired','rejected','infected','invalid','processing_failed')`, f.space.ID)
 }
 
 func TestRejectedUploadsGiveBackTheirReservation(t *testing.T) {
@@ -76,7 +76,7 @@ func TestRejectedUploadsGiveBackTheirReservation(t *testing.T) {
 		t.Fatal("rejecting twice released the reservation twice")
 	}
 	ready := createTestImage(t, f.database, f.owner.ID, f.space.ID, "ready.jpg", "2")
-	readyUpload := text(t, f.database, `SELECT id FROM space_library_uploads WHERE file_id=$1`, ready.FileID)
+	readyUpload := text(t, f.database, `SELECT id FROM space_library_uploads WHERE blob_id=$1`, ready.FileID)
 	if err := f.database.RejectLibraryUpload(f.ctx, f.owner.ID, f.space.ID, readyUpload, "image-token-2", "invalid", "late"); !errors.Is(err, ErrLibraryConflict) {
 		t.Fatalf("rejecting a finished upload error = %v, want ErrLibraryConflict", err)
 	}
@@ -102,26 +102,6 @@ func TestExpiredUploadsAreSweptOnce(t *testing.T) {
 	}
 	if moved, err := f.database.SetLibraryUploadState(f.ctx, f.owner.ID, f.space.ID, fresh.ID, "token-fresh", "initiated", "uploaded_unverified"); err != nil || moved.State != "uploaded_unverified" {
 		t.Fatalf("SetLibraryUploadState(fresh) = %#v, %v", moved, err)
-	}
-}
-
-func TestStorageUsageIsReconciledFromWhatIsKept(t *testing.T) {
-	f := newUploadFixture(t, "reconcile_upload")
-	createTestImage(t, f.database, f.owner.ID, f.space.ID, "kept.jpg", "5")
-	f.upload(t, "pending", "6", 64)
-	exec(t, f.database, `UPDATE space_storage_usage SET used_bytes=999999,reserved_bytes=0 WHERE space_id=$1`, f.space.ID)
-	updated, err := f.database.ReconcileLibraryStorageUsage(f.ctx, 0)
-	if err != nil || updated < 1 {
-		t.Fatalf("ReconcileLibraryStorageUsage = %d, %v; want the drifted Space fixed", updated, err)
-	}
-	if used := count(t, f.database, `SELECT used_bytes FROM space_storage_usage WHERE space_id=$1`, f.space.ID); used != 128 {
-		t.Fatalf("used after reconciling = %d, want the one kept image's 128", used)
-	}
-	if f.reserved(t) != 64 {
-		t.Fatalf("reserved after reconciling = %d, want 64", f.reserved(t))
-	}
-	if again, err := f.database.ReconcileLibraryStorageUsage(f.ctx, 1000); err != nil || again != 0 {
-		t.Fatalf("reconciling again = %d, %v; want nothing left to fix", again, err)
 	}
 }
 

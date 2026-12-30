@@ -27,7 +27,7 @@ func chosenStatusTx(ctx context.Context, tx *sql.Tx, userID string) (ChosenStatu
 	out := ChosenStatus{Chosen: "online"}
 	var text, emoji sql.NullString
 	var expires sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT chosen,custom_text,custom_emoji,custom_expires_at FROM user_status WHERE user_id=$1`, userID).Scan(&out.Chosen, &text, &emoji, &expires)
+	err := tx.QueryRowContext(ctx, `SELECT status,status_text,status_emoji,status_expires_at FROM users WHERE id=$1`, userID).Scan(&out.Chosen, &text, &emoji, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
@@ -95,9 +95,7 @@ func (db *Database) SetChosenStatusFields(ctx context.Context, userID string, st
 		if status.CustomText == "" && status.CustomEmoji == "" {
 			status.CustomExpiresAt = nil
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO user_status(user_id,chosen,custom_text,custom_emoji,custom_expires_at) VALUES($1,$2,NULLIF($3,''),NULLIF($4,''),$5)
-			ON CONFLICT(user_id) DO UPDATE SET chosen=EXCLUDED.chosen,custom_text=EXCLUDED.custom_text,custom_emoji=EXCLUDED.custom_emoji,
-			custom_expires_at=EXCLUDED.custom_expires_at,updated_at=now()`, userID, status.Chosen, status.CustomText, status.CustomEmoji, status.CustomExpiresAt)
+		_, err := tx.ExecContext(ctx, `UPDATE users SET status=$2,status_text=NULLIF($3,''),status_emoji=NULLIF($4,''),status_expires_at=$5 WHERE id=$1`, userID, status.Chosen, status.CustomText, status.CustomEmoji, status.CustomExpiresAt)
 		return err
 	})
 	if err != nil {

@@ -33,7 +33,6 @@ func TestAcctAnAccountBeingDeletedGetsNoNewSessionOrComputer(t *testing.T) {
 	if !errors.Is(err, ErrAccountNotActive) {
 		t.Fatalf("CreateRefreshSession(leaving) error = %v, want ErrAccountNotActive", err)
 	}
-	TestingClearSessionCache()
 	if userID, err := database.GetSessionUserID(sessionHash); err != nil || userID != "" {
 		t.Fatalf("a refused session still signs in: %q, %v", userID, err)
 	}
@@ -63,7 +62,6 @@ func TestAcctRemovingAComputerWithoutASessionSignsNothingOut(t *testing.T) {
 	if err != nil || removed.SignedOut || removed.SessionID != "" {
 		t.Fatalf("RemoveAccountDevice() = %#v, %v; want the computer gone and nothing signed out", removed, err)
 	}
-	TestingClearSessionCache()
 	if userID, err := database.GetSessionUserID(hash); err != nil || userID != user.ID {
 		t.Fatalf("an unrelated session was signed out: %q, %v", userID, err)
 	}
@@ -75,9 +73,6 @@ func TestAcctASuspendedAccountKeepsItsLimits(t *testing.T) {
 	user, err := database.CreateUser("acct-suspended-limits@example.com", "password123")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if err := database.RequireAccountWritable(ctx, user.ID); err != nil {
-		t.Fatalf("a new account is not writable: %v", err)
 	}
 	if err := database.SetAccountLimits(ctx, user.ID, AccountLimits{Devices: limit(2), StorageBytes: limit(1 << 20)}); err != nil {
 		t.Fatal(err)

@@ -77,7 +77,6 @@ func TestNoSessionTakesAnotherComputersDevice(t *testing.T) {
 	if removed.SessionID != security.SessionPublicIDFromHash(signed.SessionHash) {
 		t.Fatalf("removing the laptop names session %q, not its app's", removed.SessionID)
 	}
-	TestingClearSessionCache()
 	if userID, _ := database.GetSessionUserID(security.HashToken("takeover-host")); userID != "" {
 		t.Fatal("the laptop's host outlived its removal")
 	}

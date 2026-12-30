@@ -147,7 +147,7 @@ func (db *Database) SetPushTarget(ctx context.Context, userID, sessionHash strin
 		_, err = tx.ExecContext(ctx, `INSERT INTO session_push_targets(id,session_hash,user_id,kind,environment,secret)
 			VALUES($1,$2,$3,$4,$5,$6)
 			ON CONFLICT(session_hash,kind) DO UPDATE SET environment=EXCLUDED.environment,secret=EXCLUDED.secret,updated_at=now()`,
-			id, sessionHash, userID, target.Kind, target.Environment, sealed)
+			id, sessionHash, userID, target.Kind, target.Environment, Bytes(sealed))
 		return err
 	})
 }
@@ -160,7 +160,7 @@ func (db *Database) RemovePushTargets(ctx context.Context, userID, sessionHash s
 		if _, err := tx.ExecContext(ctx, `DELETE FROM session_push_targets WHERE session_hash=$1 AND user_id=$2`, sessionHash, userID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM session_push_filters WHERE session_hash=$1 AND user_id=$2`, sessionHash, userID)
+		_, err := tx.ExecContext(ctx, `DELETE FROM notification_settings WHERE session_hash=$1 AND user_id=$2`, sessionHash, userID)
 		return err
 	})
 }
@@ -228,7 +228,7 @@ func (db *Database) SetPushFilter(ctx context.Context, userID, sessionHash strin
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO session_push_filters(session_hash,user_id,spaces,muted,agents,tasks,due,timezone)
+		_, err = tx.ExecContext(ctx, `INSERT INTO notification_settings(session_hash,user_id,spaces,muted,agents,tasks,due,timezone)
 			VALUES($1,$2,$3,ARRAY(SELECT jsonb_array_elements_text($4::jsonb)),$5,$6,$7,$8)
 			ON CONFLICT(session_hash) DO UPDATE SET spaces=EXCLUDED.spaces,muted=EXCLUDED.muted,agents=EXCLUDED.agents,
 				tasks=EXCLUDED.tasks,due=EXCLUDED.due,timezone=EXCLUDED.timezone,updated_at=now()`,
@@ -242,7 +242,7 @@ func (db *Database) SessionPushFilter(ctx context.Context, sessionHash string) (
 	found := false
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		var muted []byte
-		err := tx.QueryRowContext(ctx, `SELECT spaces,to_jsonb(muted),agents,tasks,due,timezone FROM session_push_filters WHERE session_hash=$1`, sessionHash).
+		err := tx.QueryRowContext(ctx, `SELECT spaces,to_jsonb(muted),agents,tasks,due,timezone FROM notification_settings WHERE session_hash=$1`, sessionHash).
 			Scan(&filter.Spaces, &muted, &filter.Agents, &filter.Tasks, &filter.Due, &filter.Timezone)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

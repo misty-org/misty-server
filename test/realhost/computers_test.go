@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 // reach asks another of the person's computers for something, as Misty does from a device of theirs.
@@ -17,12 +17,11 @@ func (w *world) reach(from *device, computer *world, op string, args map[string]
 	if err != nil {
 		w.Fatal(err)
 	}
-	id := fresh("req_00000000000000")
-	var answer map[string]any
-	w.ask(from, http.MethodPost, "/me/computers/"+computer.mac.id+"/requests", map[string]any{"request_id": id, "op": op,
-		"args":  json.RawMessage(raw),
-		"proof": from.Key.HostProof(security.HostRequest{RequestID: id, Target: computer.mac.id, Op: op, Args: raw})}, &answer)
-	return answer
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	w.ask(from, http.MethodPost, "/realtime/tickets", map[string]any{}, &ticket)
+	return testkit.AskComputer(w.T, strings.TrimSuffix(w.base, "/v1"), ticket.Ticket, from.Key, fresh("req_00000000000000"), computer.mac.id, op, raw)
 }
 
 // Two computers of one person. A Bot on one hands work to a Bot on the other, which does it there and signs its answer. A

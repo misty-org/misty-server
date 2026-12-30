@@ -290,22 +290,6 @@ func UndoCalendarChange(database *db.Database) http.HandlerFunc {
 	}
 }
 
-func GetCalendarShortfalls(database *db.Database) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := authenticatedUser(w, r, database)
-		if !ok {
-			return
-		}
-		shortfalls, err := database.ComputeCalendarShortfalls(r.Context(), userID, time.Now().UTC())
-		if err != nil {
-			writeBotError(w, err, nil)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, map[string]any{"shortfalls": shortfalls})
-	}
-}
-
 func GetCalendarAvailability(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, database)

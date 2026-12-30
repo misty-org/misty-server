@@ -89,23 +89,6 @@ func addDailyUsageTx(ctx context.Context, tx *sql.Tx, userID, botID, dayKey stri
 	return out, err
 }
 
-func (db *Database) AddDailyUsage(ctx context.Context, userID, botID, dayKey string, addSeconds, addCostCents int) (BotDailyUsage, error) {
-	botID = strings.TrimSpace(botID)
-	if dayKey == "" {
-		dayKey = utcDayKey(time.Now())
-	}
-	if botID == "" || !dayKeyPattern.MatchString(dayKey) || addSeconds < 0 || addCostCents < 0 {
-		return BotDailyUsage{}, ErrOwnerSyncInvalid
-	}
-	var out BotDailyUsage
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		out, err = addDailyUsageTx(ctx, tx, userID, botID, dayKey, addSeconds, addCostCents)
-		return err
-	})
-	return out, err
-}
-
 func checkDailyHeadroomTx(ctx context.Context, tx *sql.Tx, userID, botID, dayKey string) (DailyHeadroom, error) {
 	var dailyMin, dailyUSD int
 	err := tx.QueryRowContext(ctx, `SELECT daily_minutes_limit, daily_usd_limit_cents
@@ -118,7 +101,7 @@ func checkDailyHeadroomTx(ctx context.Context, tx *sql.Tx, userID, botID, dayKey
 	}
 	var globalMin int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(global_daily_minutes_limit, 0)
-		FROM account_bot_controls WHERE user_id = $1`, userID).Scan(&globalMin); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		FROM account_controls WHERE user_id = $1`, userID).Scan(&globalMin); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return DailyHeadroom{}, err
 	}
 	var botSec, botCost int

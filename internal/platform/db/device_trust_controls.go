@@ -43,13 +43,13 @@ func (db *Database) StopAllBots(ctx context.Context, userID string) (AccountBotC
 			return err
 		}
 		ctrl, err = scanAccountBotControls(tx.QueryRowContext(ctx, `
-			INSERT INTO account_bot_controls(user_id,stop_all_bots_epoch,stop_all_bots_at,updated_at)
+			INSERT INTO account_controls(user_id,stop_all_bots_epoch,stop_all_bots_at,bots_changed_at)
 			VALUES($1,1,now(),now())
 			ON CONFLICT(user_id) DO UPDATE SET
-				stop_all_bots_epoch=account_bot_controls.stop_all_bots_epoch+1,
+				stop_all_bots_epoch=account_controls.stop_all_bots_epoch+1,
 				stop_all_bots_at=now(),
-				updated_at=now()
-			RETURNING stop_all_bots_epoch,stop_all_bots_at,bots_require_reconfirm,bot_to_bot_enabled,global_daily_minutes_limit,updated_at
+				bots_changed_at=now()
+			RETURNING stop_all_bots_epoch,stop_all_bots_at,bots_require_reconfirm,bot_to_bot_enabled,global_daily_minutes_limit,bots_changed_at
 		`, userID))
 		if err != nil {
 			return err
@@ -92,8 +92,8 @@ func (db *Database) GetAccountBotControls(ctx context.Context, userID string) (A
 	ctrl := AccountBotControls{BotToBotEnabled: true}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		loaded, err := scanAccountBotControls(tx.QueryRowContext(ctx, `
-			SELECT stop_all_bots_epoch,stop_all_bots_at,bots_require_reconfirm,bot_to_bot_enabled,global_daily_minutes_limit,updated_at
-			FROM account_bot_controls WHERE user_id=$1
+			SELECT stop_all_bots_epoch,stop_all_bots_at,bots_require_reconfirm,bot_to_bot_enabled,global_daily_minutes_limit,bots_changed_at
+			FROM account_controls WHERE user_id=$1
 		`, userID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -115,8 +115,8 @@ func (db *Database) UpdateAccountBotControls(ctx context.Context, userID string,
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		cur := AccountBotControls{BotToBotEnabled: true}
 		loaded, err := scanAccountBotControls(tx.QueryRowContext(ctx, `
-			SELECT stop_all_bots_epoch,stop_all_bots_at,bots_require_reconfirm,bot_to_bot_enabled,global_daily_minutes_limit,updated_at
-			FROM account_bot_controls WHERE user_id=$1 FOR UPDATE
+			SELECT stop_all_bots_epoch,stop_all_bots_at,bots_require_reconfirm,bot_to_bot_enabled,global_daily_minutes_limit,bots_changed_at
+			FROM account_controls WHERE user_id=$1 FOR UPDATE
 		`, userID))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -133,13 +133,13 @@ func (db *Database) UpdateAccountBotControls(ctx context.Context, userID string,
 			nextDaily = *globalDailyMinutesLimit
 		}
 		ctrl, err = scanAccountBotControls(tx.QueryRowContext(ctx, `
-			INSERT INTO account_bot_controls(user_id,bot_to_bot_enabled,global_daily_minutes_limit,updated_at)
+			INSERT INTO account_controls(user_id,bot_to_bot_enabled,global_daily_minutes_limit,bots_changed_at)
 			VALUES($1,$2,$3,now())
 			ON CONFLICT(user_id) DO UPDATE SET
 				bot_to_bot_enabled=EXCLUDED.bot_to_bot_enabled,
 				global_daily_minutes_limit=EXCLUDED.global_daily_minutes_limit,
-				updated_at=now()
-			RETURNING stop_all_bots_epoch,stop_all_bots_at,bots_require_reconfirm,bot_to_bot_enabled,global_daily_minutes_limit,updated_at
+				bots_changed_at=now()
+			RETURNING stop_all_bots_epoch,stop_all_bots_at,bots_require_reconfirm,bot_to_bot_enabled,global_daily_minutes_limit,bots_changed_at
 		`, userID, nextBotToBot, nextDaily))
 		return err
 	})

@@ -49,12 +49,11 @@ func (u *unreliable) ReadVersion(ctx context.Context, roomID, id string) (histor
 type historyWorld struct {
 	memory *unreliable
 	rooms  *collab.Rooms
-	days   int
 }
 
-func newHistoryWorld(t *testing.T, days int) *historyWorld {
+func newHistoryWorld(t *testing.T) *historyWorld {
 	t.Helper()
-	w := &historyWorld{memory: &unreliable{store: &store{versions: map[string]history.Version{}, states: map[string][]byte{}}}, days: days}
+	w := &historyWorld{memory: &unreliable{store: &store{versions: map[string]history.Version{}, states: map[string][]byte{}}}}
 	gate := admit.Gate{
 		VerifyPerson: func(token string) (admit.PersonToken, error) {
 			if token != "person" && token != "reader" {
@@ -67,9 +66,8 @@ func newHistoryWorld(t *testing.T, days int) *historyWorld {
 		},
 		Member: func(context.Context, string, string) (admit.Member, error) { return admit.Member{Name: "Ana"}, nil },
 	}
-	limits := func(context.Context, string) (int, error) { return w.days, nil }
 	w.rooms = collab.New(collab.Config{Store: w.memory, Gate: gate, PublicURL: "https://p", Logf: func(string, ...any) {},
-		Bindings: []collab.BindingFactory{history.Factory(w.memory, limits)}})
+		Bindings: []collab.BindingFactory{history.Factory(w.memory)}})
 	return w
 }
 
@@ -107,7 +105,7 @@ func (w *historyWorld) seed(at time.Time, id, text string) {
 }
 
 func TestAViewerListsAndReadsVersionsButCannotRestoreThem(t *testing.T) {
-	w := newHistoryWorld(t, 0)
+	w := newHistoryWorld(t)
 	w.seed(time.Now().Add(-time.Hour), "v_old", "Old")
 	viewer, session := w.open(t, "reader")
 	ask(session, "list", 1, "")
@@ -127,9 +125,8 @@ func TestAViewerListsAndReadsVersionsButCannotRestoreThem(t *testing.T) {
 	session.Closed()
 }
 
-func TestVersionsPastTheSpacesHistoryWindowCannotBeSeen(t *testing.T) {
-	w := newHistoryWorld(t, 2)
-	w.seed(time.Now().Add(-72*time.Hour), "v_gone", "Gone")
+func TestAVersionThatIsNotThereCannotBeRead(t *testing.T) {
+	w := newHistoryWorld(t)
 	w.seed(time.Now().Add(-time.Hour), "v_kept", "Kept")
 	client, session := w.open(t, "person")
 	ask(session, "list", 1, "")
@@ -146,13 +143,13 @@ func TestVersionsPastTheSpacesHistoryWindowCannotBeSeen(t *testing.T) {
 	}
 	ask(session, "restore", 9, "v_gone")
 	if failure := client.option(t, "error"); failure["code"] != "not_found" {
-		t.Fatalf("restoring a version past the window was answered %v", failure)
+		t.Fatalf("restoring a version that is not there was answered %v", failure)
 	}
 	session.Closed()
 }
 
 func TestAHistoryStoreFailureIsAnsweredAsAFailure(t *testing.T) {
-	w := newHistoryWorld(t, 0)
+	w := newHistoryWorld(t)
 	w.seed(time.Now().Add(-time.Hour), "v_one", "One")
 	client, session := w.open(t, "person")
 	w.memory.breakWith(errors.New("the database is down"))
@@ -167,7 +164,7 @@ func TestAHistoryStoreFailureIsAnsweredAsAFailure(t *testing.T) {
 }
 
 func TestRestoringKeepsTheCurrentDocumentAsAVersionFirst(t *testing.T) {
-	w := newHistoryWorld(t, 0)
+	w := newHistoryWorld(t)
 	w.seed(time.Now().Add(-time.Hour), "v_first", "First")
 	client, session := w.open(t, "person")
 	ctx := context.Background()

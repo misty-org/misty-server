@@ -325,9 +325,6 @@ func NormalizeRoleColor(color string) (string, bool) {
 func NormalizeRolePermissions(permissions []string) ([]string, bool) {
 	set := PermissionSet{}
 	for _, permission := range permissions {
-		if IsRetiredPermission(permission) {
-			continue
-		}
 		if !IsAssignablePermission(permission) {
 			return nil, false
 		}

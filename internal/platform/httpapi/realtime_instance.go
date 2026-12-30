@@ -29,7 +29,7 @@ func (s *RealtimeService) holdInstance() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, err := s.database.Conn.Conn(ctx)
+	conn, err := s.database.OwnConnection(ctx)
 	if err != nil {
 		return err
 	}

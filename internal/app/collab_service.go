@@ -35,10 +35,6 @@ type CollabService struct {
 	listener *pq.Listener
 }
 
-func NewCollabService(database *db.Database, library api.LibraryObjectStore) (*CollabService, error) {
-	return newCollabService(database, library, "", false)
-}
-
 func NewCollabServiceAt(database *db.Database, library api.LibraryObjectStore, self string) (*CollabService, error) {
 	return newCollabService(database, library, self, false)
 }
@@ -65,7 +61,7 @@ func newCollabService(database *db.Database, library api.LibraryObjectStore, sel
 	rooms := collab.New(collab.Config{
 		Store:     store,
 		Gate:      collabGate(database, signer, public),
-		Bindings:  []collab.BindingFactory{history.Factory(store, store.HistoryDays)},
+		Bindings:  []collab.BindingFactory{history.Factory(store)},
 		SelfURL:   normalizedSelf,
 		PublicURL: public,
 	})

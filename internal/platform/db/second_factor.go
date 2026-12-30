@@ -49,7 +49,7 @@ func (db *Database) StartSecondFactor(ctx context.Context, userID string, sealed
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO account_second_factors(user_id,totp_sealed) VALUES($1,$2)
-			ON CONFLICT(user_id) DO UPDATE SET totp_sealed=EXCLUDED.totp_sealed,last_step=0,created_at=now()`, userID, sealed)
+			ON CONFLICT(user_id) DO UPDATE SET totp_sealed=EXCLUDED.totp_sealed,last_step=0,created_at=now()`, userID, Bytes(sealed))
 		return err
 	})
 }

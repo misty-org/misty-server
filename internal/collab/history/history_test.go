@@ -158,7 +158,7 @@ func TestHistoryKeepsListsReadsAndRestoresVersions(t *testing.T) {
 		Member: func(context.Context, string, string) (admit.Member, error) { return admit.Member{Name: "Ana"}, nil },
 	}
 	rooms := collab.New(collab.Config{Store: memory, Gate: gate, PublicURL: "https://p", Logf: func(string, ...any) {},
-		Bindings: []collab.BindingFactory{history.Factory(memory, nil)}})
+		Bindings: []collab.BindingFactory{history.Factory(memory)}})
 	client := &conn{frames: make(chan wire.Frame, 1024)}
 	session := rooms.Open(client, admit.TokenCredential("token"))
 	session.Receive(wire.TextFrame(map[string]any{"type": "open", "v": 1, "space": "sp", "key": "notes", "options": map[string]any{"history": true}}))

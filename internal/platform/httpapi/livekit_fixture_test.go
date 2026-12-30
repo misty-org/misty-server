@@ -25,7 +25,6 @@ type fakeLiveKit struct {
 	marked               []string
 	permissions          map[string]map[string]any
 	failPermissions      bool
-	created              []string
 	failDeletes          bool
 	failListParticipants bool
 }
@@ -140,19 +139,6 @@ func (f *fakeLiveKit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.marked = append(f.marked, body.Room+"/"+body.Identity+"/"+body.Attributes[callRemovedAttribute])
-		_, _ = w.Write([]byte("{}"))
-	case "/twirp/livekit.RoomService/CreateRoom":
-		if video["roomCreate"] != true || body.Name == "" || body.MaxParticipants != maxVoicePeople {
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
-		f.created = append(f.created, body.Name)
-		if f.rooms == nil {
-			f.rooms = map[string][]string{}
-		}
-		if _, ok := f.rooms[body.Name]; !ok {
-			f.rooms[body.Name] = nil
-		}
 		_, _ = w.Write([]byte("{}"))
 	default:
 		http.NotFound(w, r)

@@ -26,7 +26,7 @@ func TestAnHTTPRequestCrossesServersThroughPostgres(t *testing.T) {
 	}
 	router := chi.NewRouter()
 	router.Use(accounts.SessionMiddleware)
-	router.Post("/v1/me/computers/{deviceID}/requests", AskComputer(w.database, phoneServer))
+	router.Post("/v1/me/computers/{deviceID}/requests", askComputerRoute(w.database, phoneServer))
 	const path = "/v1/me/computers/" + hostTestLaptop + "/requests"
 
 	ask := func(from testkit.BoundSession, op string) (string, <-chan *httptest.ResponseRecorder) {

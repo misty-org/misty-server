@@ -5,9 +5,14 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/internal/platform/shared"
 )
 
+// SlidingWindowLimiter counts on this copy of the server first, and then with the others when it has a name.
 type SlidingWindowLimiter struct {
+	name    string
 	mu      sync.Mutex
 	limit   int
 	window  time.Duration
@@ -108,7 +113,6 @@ func NewAPIRateLimiter() *APIRateLimiter {
 			"POST /me/deletion":                         {Limit: 3, Window: time.Hour},
 			"POST /spaces/{spaceID}/invitations":        {Limit: 10, Window: time.Minute},
 			"POST /spaces/{spaceID}/reports":            {Limit: 10, Window: time.Minute},
-			computerRequestRoute:                        {Limit: computerRequestLimit, Window: time.Minute},
 		},
 		Limiters: make(map[string]*SlidingWindowLimiter),
 		agents:   newAgentLimiter(),
@@ -117,7 +121,20 @@ func NewAPIRateLimiter() *APIRateLimiter {
 	return limiter
 }
 
+func (l *SlidingWindowLimiter) Named(name string) *SlidingWindowLimiter {
+	l.name = name
+	return l
+}
+
 func (l *SlidingWindowLimiter) Allow(key string, now time.Time) (bool, time.Duration) {
+	allowed, retryAfter := l.allowHere(key, now)
+	if !allowed || l.name == "" || !shared.On() {
+		return allowed, retryAfter
+	}
+	return shared.Take(l.name+":"+security.HashToken(key), l.limit, l.window)
+}
+
+func (l *SlidingWindowLimiter) allowHere(key string, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -185,7 +202,7 @@ func (l *APIRateLimiter) Middleware(next http.Handler) http.Handler {
 		allowed, retryAfter := limiter.Allow(key, l.Now())
 		if !allowed {
 			w.Header().Set("X-Misty-RateLimit-Scope", "route")
-			if l.abuse != nil && !isComputerRequest(r) {
+			if l.abuse != nil {
 				l.abuse.RecordRejection(key)
 			}
 			w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(retryAfter)))

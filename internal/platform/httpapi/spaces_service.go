@@ -87,10 +87,6 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_limit_reached"})
 	case errors.Is(err, db.ErrSpaceTaskLimit):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_task_limit_reached"})
-	case errors.Is(err, db.ErrSpaceUploadLimit):
-		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"code": "space_upload_limit_reached"})
-	case errors.Is(err, db.ErrSpaceStorageLimit):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "space_storage_quota_exceeded"})
 	case errors.Is(err, db.ErrSpaceCountLimit):
 		writeJSON(w, http.StatusConflict, map[string]string{"code": "spaces_limit_reached"})
 	case errors.Is(err, db.ErrSpaceOwnershipLimit):

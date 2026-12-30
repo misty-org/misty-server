@@ -68,9 +68,9 @@ func TestLivezAndReadyDrainingBehavior(t *testing.T) {
 
 	// /livez remains 200 during graceful drain so kubelet does not SIGKILL mid-drain
 	liveDrainRec := httptest.NewRecorder()
-	monitor.LivezHandler().ServeHTTP(liveDrainRec, httptest.NewRequest(http.MethodGet, "/v1/livez", nil))
+	monitor.LivezHandler().ServeHTTP(liveDrainRec, httptest.NewRequest(http.MethodGet, "/livez", nil))
 	if liveDrainRec.Code != http.StatusOK {
-		t.Fatalf("GET /v1/livez while draining status = %d, want 200", liveDrainRec.Code)
+		t.Fatalf("GET /livez while draining status = %d, want 200", liveDrainRec.Code)
 	}
 }
 

@@ -12,21 +12,23 @@ import (
 )
 
 type SpaceProjectInput struct {
-	Name        *string                  `json:"name"`
-	Summary     *string                  `json:"summary"`
-	Description *string                  `json:"description"`
-	Icon        *string                  `json:"icon"`
-	Tone        *int                     `json:"tone"`
-	Status      *string                  `json:"status"`
-	Priority    *string                  `json:"priority"`
-	LeadUserID  *string                  `json:"lead_user_id"`
-	MemberIDs   *[]string                `json:"member_ids"`
-	TeamIDs     *[]string                `json:"team_ids"`
-	StartOn     *string                  `json:"start_on"`
-	TargetOn    *string                  `json:"target_on"`
-	Milestones  *[]SpaceProjectMilestone `json:"milestones"`
-	Archived    *bool                    `json:"archived"`
-	Revision    int64                    `json:"revision"`
+	Name                    *string                  `json:"name"`
+	Summary                 *string                  `json:"summary"`
+	Description             *string                  `json:"description"`
+	Icon                    *string                  `json:"icon"`
+	Tone                    *int                     `json:"tone"`
+	Status                  *string                  `json:"status"`
+	Priority                *string                  `json:"priority"`
+	LeadUserID              *string                  `json:"lead_user_id"`
+	MemberIDs               *[]string                `json:"member_ids"`
+	TeamIDs                 *[]string                `json:"team_ids"`
+	RepositoryURL           *string                  `json:"repository_url"`
+	RepositoryDefaultBranch *string                  `json:"repository_default_branch"`
+	StartOn                 *string                  `json:"start_on"`
+	TargetOn                *string                  `json:"target_on"`
+	Milestones              *[]SpaceProjectMilestone `json:"milestones"`
+	Archived                *bool                    `json:"archived"`
+	Revision                int64                    `json:"revision"`
 }
 
 const maxProjectTeams = 20
@@ -139,35 +141,6 @@ func (db *Database) DeleteSpaceProject(ctx context.Context, userID, spaceID, pro
 	})
 }
 
-// ReorderSpaceProjects puts these projects one after another, in the places they already hold among the rest.
-func (db *Database) ReorderSpaceProjects(ctx context.Context, userID, spaceID string, ids []string) error {
-	if len(ids) == 0 || len(ids) > maxProjects {
-		return ErrSpaceInvalid
-	}
-	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "space-projects:"+spaceID); err != nil {
-			return err
-		}
-		seen := map[string]bool{}
-		for position, id := range ids {
-			if seen[id] {
-				return ErrSpaceInvalid
-			}
-			seen[id] = true
-			if err := requireProjectVisibleTx(ctx, tx, userID, spaceID, id); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE space_projects SET position=$2 WHERE id=$1`, id, position); err != nil {
-				return err
-			}
-		}
-		return recordProjectEventTx(ctx, tx, spaceID, userID, "project.updated", ids[0])
-	})
-}
-
 func applyProjectInputTx(ctx context.Context, tx *sql.Tx, actorID, spaceID, projectID string, input SpaceProjectInput) error {
 	set := func(query string, args ...any) error {
 		_, err := tx.ExecContext(ctx, `UPDATE space_projects SET `+query+` WHERE id=$1`, append([]any{projectID}, args...)...)
@@ -219,6 +192,27 @@ func applyProjectInputTx(ctx context.Context, tx *sql.Tx, actorID, spaceID, proj
 	}
 	if input.TeamIDs != nil {
 		if err := applyProjectTeamsTx(ctx, tx, actorID, spaceID, projectID, *input.TeamIDs); err != nil {
+			return err
+		}
+	}
+	if input.RepositoryURL != nil {
+		repository := strings.TrimSpace(*input.RepositoryURL)
+		if repository != "" {
+			var err error
+			if repository, err = NormalizeRepositoryURL(repository); err != nil {
+				return err
+			}
+		}
+		if err := set(`repository_url=$2,repository_default_branch=CASE WHEN $2='' THEN '' ELSE repository_default_branch END`, repository); err != nil {
+			return err
+		}
+	}
+	if input.RepositoryDefaultBranch != nil {
+		branch, err := NormalizeRepositoryBranch(*input.RepositoryDefaultBranch)
+		if err != nil {
+			return err
+		}
+		if err := set(`repository_default_branch=$2`, branch); err != nil {
 			return err
 		}
 	}

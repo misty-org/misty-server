@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -60,10 +61,6 @@ func normalizeRoutePath(rawPath string) string {
 }
 
 func IsAllowedUnconfirmedPath(rawPath string) bool {
-	return IsAllowedUnconfirmedRequest("", rawPath)
-}
-
-func IsAllowedUnconfirmedRequest(method, rawPath string) bool {
 	p := normalizeRoutePath(rawPath)
 	switch {
 	case p == "/logout",
@@ -72,15 +69,19 @@ func IsAllowedUnconfirmedRequest(method, rawPath string) bool {
 		p == "/me/recovery",
 		strings.HasPrefix(p, "/me/recovery/"):
 		return true
-	case p == "/me/devices/confirmations" && strings.EqualFold(strings.TrimSpace(method), http.MethodPost):
-		return true
 	default:
 		return false
 	}
 }
 
+// deviceConfirmedKey marks a request whose device was already checked, with the person it is for.
+type deviceConfirmedKey struct{}
+
 func requireConfirmedDevice(w http.ResponseWriter, r *http.Request, database *db.Database, userID string) bool {
-	if database == nil || database.Conn == nil || IsAllowedUnconfirmedRequest(r.Method, r.URL.Path) {
+	if checked, _ := r.Context().Value(deviceConfirmedKey{}).(string); checked != "" && checked == userID {
+		return true
+	}
+	if database == nil || database.Conn == nil || IsAllowedUnconfirmedPath(r.URL.Path) {
 		return true
 	}
 	sessionHash := currentSessionHash(r)
@@ -103,7 +104,7 @@ func requireConfirmedDevice(w http.ResponseWriter, r *http.Request, database *db
 func RequireConfirmedDeviceMiddleware(database *db.Database) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if IsAllowedUnconfirmedRequest(r.Method, r.URL.Path) {
+			if IsAllowedUnconfirmedPath(r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -112,6 +113,7 @@ func RequireConfirmedDeviceMiddleware(database *db.Database) func(http.Handler) 
 				if !requireConfirmedDevice(w, r, database, userID) {
 					return
 				}
+				r = r.WithContext(context.WithValue(r.Context(), deviceConfirmedKey{}, userID))
 			}
 			next.ServeHTTP(w, r)
 		})

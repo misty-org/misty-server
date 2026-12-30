@@ -108,7 +108,7 @@ func teamSetupTx(ctx context.Context, tx *sql.Tx, teamID string) (SpaceTeamSetup
 		Columns: []SpaceTeamColumn{}, Fields: []SpaceTeamField{}, Templates: []SpaceTaskTemplate{}}
 	setup.CycleWeekday, setup.CycleStarted, setup.CycleDone = 1, true, true
 	err := tx.QueryRowContext(ctx, `SELECT icon,include_subtasks,tone,triage,triage_priority,estimates,
-		cycle_weeks,cycle_weekday,cycle_started,cycle_done,time_zone FROM space_team_setups WHERE team_id=$1`, teamID).
+		cycle_weeks,cycle_weekday,cycle_started,cycle_done,time_zone FROM space_teams WHERE id=$1`, teamID).
 		Scan(&setup.Icon, &setup.IncludeSubtasks, &setup.Tone, &setup.Triage, &setup.TriagePriority, &setup.Estimates,
 			&setup.CycleWeeks, &setup.CycleWeekday, &setup.CycleStarted, &setup.CycleDone, &setup.TimeZone)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -294,20 +294,17 @@ func (db *Database) UpdateSpaceTeamSetup(ctx context.Context, userID, spaceID, t
 		if err := requireTeamAdminTx(ctx, tx, teamID, userID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_team_setups(team_id,space_id) VALUES($1,$2) ON CONFLICT (team_id) DO NOTHING`, teamID, spaceID); err != nil {
-			return err
-		}
 		if input.Icon != nil {
 			icon := strings.TrimSpace(*input.Icon)
 			if utf8.RuneCountInString(icon) > 40 {
 				return ErrSpaceInvalid
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE space_team_setups SET icon=$2,updated_at=now() WHERE team_id=$1`, teamID, icon); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE space_teams SET icon=$2,updated_at=now() WHERE id=$1`, teamID, icon); err != nil {
 				return err
 			}
 		}
 		if input.IncludeSubtasks != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE space_team_setups SET include_subtasks=$2,updated_at=now() WHERE team_id=$1`, teamID, *input.IncludeSubtasks); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE space_teams SET include_subtasks=$2,updated_at=now() WHERE id=$1`, teamID, *input.IncludeSubtasks); err != nil {
 				return err
 			}
 		}

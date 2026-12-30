@@ -15,7 +15,11 @@ func (db *Database) SessionDeviceConfirmed(ctx context.Context, userID, sessionH
 	if userID == "" || sessionHash == "" {
 		return false, nil
 	}
-	var confirmed bool
+	key := userID + "\x00" + sessionHash
+	if db.confirmedSessions.has(key) {
+		return true, nil
+	}
+	var confirmed, forGood bool
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		var (
 			sessionConfirmedAt sql.NullTime
@@ -37,7 +41,7 @@ func (db *Database) SessionDeviceConfirmed(ctx context.Context, userID, sessionH
 			return err
 		}
 		if sessionConfirmedAt.Valid || parentConfirmedAt.Valid {
-			confirmed = true
+			confirmed, forGood = true, true
 			return nil
 		}
 		if deviceID != "" {
@@ -68,6 +72,9 @@ func (db *Database) SessionDeviceConfirmed(ctx context.Context, userID, sessionH
 		confirmed = sessionCreatedAt.Before(firstConfirmedAt.Time)
 		return nil
 	})
+	if err == nil && forGood {
+		db.confirmedSessions.add(key)
+	}
 	return confirmed, err
 }
 

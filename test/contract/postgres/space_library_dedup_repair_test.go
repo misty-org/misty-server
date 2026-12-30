@@ -24,7 +24,7 @@ func TestMissingDeduplicationObjectCanBeReplacedByNewUpload(t *testing.T) {
 	if _, err := database.SetLibraryUploadState(ctx, owner.ID, spaceID, first.ID, "first-token", "initiated", "uploaded_unverified"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.CompleteLibraryUpload(ctx, owner.ID, spaceID, first.ID, "first-token", 128, digest, "image/jpeg", nil); err != nil {
+	if _, err := database.CompleteLibraryUpload(ctx, owner.ID, spaceID, first.ID, "first-token", 128, digest, "image/jpeg"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -42,7 +42,7 @@ func TestMissingDeduplicationObjectCanBeReplacedByNewUpload(t *testing.T) {
 	if err := database.ReplaceMissingLibraryUploadDeduplicationObject(ctx, owner.ID, spaceID, replacement.ID, candidate); err != nil {
 		t.Fatalf("ReplaceMissingLibraryUploadDeduplicationObject() error = %v", err)
 	}
-	completed, err := database.CompleteLibraryUpload(ctx, owner.ID, spaceID, replacement.ID, "replacement-token", 128, digest, "image/jpeg", nil)
+	completed, err := database.CompleteLibraryUpload(ctx, owner.ID, spaceID, replacement.ID, "replacement-token", 128, digest, "image/jpeg")
 	if err != nil || completed.Attachment == nil || completed.DiscardObjectKey != "" {
 		t.Fatalf("CompleteLibraryUpload() = %#v, %v", completed, err)
 	}

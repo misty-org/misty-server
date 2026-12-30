@@ -21,10 +21,7 @@ func (s *SpaceLibraryService) CleanupExpired(ctx context.Context, limit int) (in
 			return len(uploads), err
 		}
 	}
-	if _, err := s.database.DiscardStaleUnsentAttachments(ctx, unsentAttachmentGrace, limit); err != nil {
-		return len(uploads), err
-	}
-	_, err = s.database.ReconcileLibraryStorageUsage(ctx, limit)
+	_, err = s.database.DiscardStaleUnsentAttachments(ctx, unsentAttachmentGrace, limit)
 	return len(uploads), err
 }
 

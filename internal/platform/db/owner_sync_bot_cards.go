@@ -239,8 +239,8 @@ func (db *Database) RestoreOwnerBotCardVersion(ctx context.Context, userID, botI
 
 func maybeClearGlobalBotReconfirmTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	_, err := tx.ExecContext(ctx, `
-		UPDATE account_bot_controls
-		SET bots_require_reconfirm = false, updated_at = now()
+		UPDATE account_controls
+		SET bots_require_reconfirm = false, bots_changed_at = now()
 		WHERE user_id = $1 AND bots_require_reconfirm = true
 		  AND NOT EXISTS (
 			SELECT 1 FROM owner_bots

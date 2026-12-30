@@ -152,7 +152,7 @@ func sharedSourceTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, sou
 			source.ItemID, source.PlaceID, userID).Scan(&at)
 	case "team":
 		err = tx.QueryRowContext(ctx, `SELECT updated_at FROM space_tasks WHERE id=$1 AND team_id=$2 AND created_by_user_id=$3
-			UNION ALL SELECT c.created_at FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.id=$1 AND t.team_id=$2 AND c.author_user_id=$3`,
+			UNION ALL SELECT c.created_at FROM comments c JOIN space_tasks t ON t.id=c.task_id WHERE c.id=$1 AND t.team_id=$2 AND c.author_user_id=$3`,
 			source.ItemID, source.PlaceID, userID).Scan(&at)
 	default:
 		err = tx.QueryRowContext(ctx, `SELECT updated_at FROM space_artifacts WHERE id=$1 AND created_by=$2 AND $3=''`,

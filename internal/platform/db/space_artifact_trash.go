@@ -212,10 +212,6 @@ func deleteArtifactTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, a
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "artifact.deleted", item.ID, map[string]any{"id": item.ID}); err != nil {
 			return nil, err
 		}
-		if err := insertLibraryAuditTx(ctx, tx, spaceID, "", userID, "artifact.deleted", "artifact", item.ID, "success",
-			map[string]any{"versions": item.VersionCount}); err != nil {
-			return nil, err
-		}
 	}
 	return retire, nil
 }

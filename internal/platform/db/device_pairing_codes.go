@@ -2,9 +2,6 @@ package db
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/binary"
-	"fmt"
 	"strings"
 
 	"github.com/misty-org/misty-server/internal/platform/security"
@@ -42,23 +39,6 @@ func FormatPairingCode(code string) string {
 
 func HashPairingCode(code string) string {
 	return security.HashToken("misty-device-pair:" + code)
-}
-
-// PairingVerificationDigits deterministically derives a two-digit verification number
-// (`00`–`99`) from the out-of-band pairing code and the phone's device identity and named keys.
-// Both desktop and phone compute the exact same number locally to detect MITM or key substitution.
-func PairingVerificationDigits(code, targetDeviceID, userPresentJKT, backgroundJKT string) string {
-	normalized, ok := NormalizePairingCode(code)
-	if !ok {
-		normalized = strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(strings.TrimSpace(code)))
-	}
-	payload := "misty.pair.verify.v1\n" +
-		normalized + "\n" +
-		strings.ToLower(strings.TrimSpace(targetDeviceID)) + "\n" +
-		strings.TrimSpace(userPresentJKT) + "\n" +
-		strings.TrimSpace(backgroundJKT)
-	sum := sha256.Sum256([]byte(payload))
-	return fmt.Sprintf("%02d", binary.BigEndian.Uint32(sum[:4])%100)
 }
 
 func newPairingCode() (string, error) {

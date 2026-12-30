@@ -27,7 +27,6 @@ var requiredSettings = []struct{ Name, Where string }{
 	{"MISTY_OPEN_SIGNUP", inStack},
 	{"MISTY_EMAIL", inMistyConf},
 	{"MISTY_SIGNUP_LIMITS", inStack},
-	{"MISTY_SPACE_LEVELS", inStack},
 	{"MISTY_MIN_APP_VERSION", inMistyConf},
 	{"MISTY_PORT", inAPIEnv},
 	{"MISTY_ENVIRONMENT", inStack},
@@ -105,9 +104,6 @@ func ValidateSettings() error {
 		return err
 	}
 	if err := api.ValidateSignupLimits(); err != nil {
-		return err
-	}
-	if _, err := db.SpaceLevelsConfigured(); err != nil {
 		return err
 	}
 	if _, err := minimumAppVersion(); err != nil {

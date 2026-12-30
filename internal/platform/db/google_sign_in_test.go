@@ -58,30 +58,30 @@ func TestGoogleFlowExpiryAndSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, poll := security.HashToken("state"), security.HashToken("poll")
-	flow := db.GoogleSignInFlow{StateHash: state, PollHash: poll, Nonce: "nonce", Verifier: "verifier", ExpiresAt: time.Now().Add(time.Minute)}
-	if err = database.CreateGoogleSignInFlow(ctx, flow); err != nil {
+	flow := db.OAuthSignInFlow{Provider: "google", StateHash: state, PollHash: poll, Nonce: "nonce", Verifier: "verifier", ExpiresAt: time.Now().Add(time.Minute)}
+	if err = database.CreateOAuthSignInFlow(ctx, flow); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = database.ConsumeGoogleSignInFlow(ctx, state, ""); !errors.Is(err, db.ErrGoogleFlowInvalid) {
+	if _, err = database.ConsumeOAuthSignInFlow(ctx, "google", state, ""); !errors.Is(err, db.ErrOAuthFlowInvalid) {
 		t.Fatal("state redeemed session")
 	}
-	if value, err := database.ConsumeGoogleSignInFlow(ctx, poll, ""); err != nil || value != nil {
+	if value, err := database.ConsumeOAuthSignInFlow(ctx, "google", poll, ""); err != nil || value != nil {
 		t.Fatalf("pending: %v %v", value, err)
 	}
-	if _, err = database.AdvanceGoogleSignInFlow(ctx, state, "pending", "started"); err != nil {
+	if _, err = database.AdvanceOAuthSignInFlow(ctx, "google", state, "pending", "started"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = database.AdvanceGoogleSignInFlow(ctx, state, "pending", "started"); !errors.Is(err, db.ErrGoogleFlowInvalid) {
+	if _, err = database.AdvanceOAuthSignInFlow(ctx, "google", state, "pending", "started"); !errors.Is(err, db.ErrOAuthFlowInvalid) {
 		t.Fatal("launch replay")
 	}
-	if _, err = database.AdvanceGoogleSignInFlow(ctx, state, "started", "exchanging"); err != nil {
+	if _, err = database.AdvanceOAuthSignInFlow(ctx, "google", state, "started", "exchanging"); err != nil {
 		t.Fatal(err)
 	}
 	completion := security.HashToken("ABCDEFGHJK")
-	if err = database.FinishGoogleSignInFlow(ctx, state, user.ID, "", completion, time.Now().Add(time.Hour)); err != nil {
+	if err = database.FinishOAuthSignInFlow(ctx, "google", state, user.ID, "", completion, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if value, err := database.ConsumeGoogleSignInFlow(ctx, poll, ""); !errors.Is(err, db.ErrGoogleFlowNeedsCode) || value != nil {
+	if value, err := database.ConsumeOAuthSignInFlow(ctx, "google", poll, ""); !errors.Is(err, db.ErrOAuthFlowNeedsCode) || value != nil {
 		t.Fatalf("redeemed without the browser's code: %v %v", value, err)
 	}
 	var winners atomic.Int32
@@ -90,13 +90,13 @@ func TestGoogleFlowExpiryAndSingleUse(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			value, err := database.ConsumeGoogleSignInFlow(ctx, poll, completion)
+			value, err := database.ConsumeOAuthSignInFlow(ctx, "google", poll, completion)
 			if err == nil && value != nil {
 				winners.Add(1)
 				if value.UserID != user.ID {
 					t.Error("wrong user")
 				}
-			} else if !errors.Is(err, db.ErrGoogleFlowInvalid) {
+			} else if !errors.Is(err, db.ErrOAuthFlowInvalid) {
 				t.Errorf("unexpected result %v %v", value, err)
 			}
 		}()
@@ -106,13 +106,13 @@ func TestGoogleFlowExpiryAndSingleUse(t *testing.T) {
 		t.Fatalf("redemptions=%d", winners.Load())
 	}
 	flow.ExpiresAt = time.Now().Add(-time.Second)
-	if err = database.CreateGoogleSignInFlow(ctx, flow); err != nil {
+	if err = database.CreateOAuthSignInFlow(ctx, flow); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = database.AdvanceGoogleSignInFlow(ctx, state, "pending", "started"); !errors.Is(err, db.ErrGoogleFlowInvalid) {
+	if _, err = database.AdvanceOAuthSignInFlow(ctx, "google", state, "pending", "started"); !errors.Is(err, db.ErrOAuthFlowInvalid) {
 		t.Fatal("expired flow launched")
 	}
-	if _, err = database.ConsumeGoogleSignInFlow(ctx, poll, completion); !errors.Is(err, db.ErrGoogleFlowInvalid) {
+	if _, err = database.ConsumeOAuthSignInFlow(ctx, "google", poll, completion); !errors.Is(err, db.ErrOAuthFlowInvalid) {
 		t.Fatal("expired flow redeemed")
 	}
 }
@@ -125,19 +125,19 @@ func TestGoogleCompletionCodeExpiresBeforeTheFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, poll, completion := security.HashToken("late-state"), security.HashToken("late-poll"), security.HashToken("ABCDEFGHJK")
-	flow := db.GoogleSignInFlow{StateHash: state, PollHash: poll, Nonce: "nonce", Verifier: "verifier", ExpiresAt: time.Now().Add(time.Hour)}
-	if err = database.CreateGoogleSignInFlow(ctx, flow); err != nil {
+	flow := db.OAuthSignInFlow{Provider: "google", StateHash: state, PollHash: poll, Nonce: "nonce", Verifier: "verifier", ExpiresAt: time.Now().Add(time.Hour)}
+	if err = database.CreateOAuthSignInFlow(ctx, flow); err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range [][2]string{{"pending", "started"}, {"started", "exchanging"}} {
-		if _, err = database.AdvanceGoogleSignInFlow(ctx, state, step[0], step[1]); err != nil {
+		if _, err = database.AdvanceOAuthSignInFlow(ctx, "google", state, step[0], step[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err = database.FinishGoogleSignInFlow(ctx, state, user.ID, "", completion, time.Now().Add(-time.Second)); err != nil {
+	if err = database.FinishOAuthSignInFlow(ctx, "google", state, user.ID, "", completion, time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = database.ConsumeGoogleSignInFlow(ctx, poll, completion); !errors.Is(err, db.ErrGoogleFlowInvalid) {
+	if _, err = database.ConsumeOAuthSignInFlow(ctx, "google", poll, completion); !errors.Is(err, db.ErrOAuthFlowInvalid) {
 		t.Fatal("expired code redeemed")
 	}
 }
@@ -172,7 +172,7 @@ func TestGoogleReauthenticationProofs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = database.SpaceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE google_reauthentication_tokens SET expires_at=NOW()-INTERVAL '1 second'`)
+		_, err := tx.Exec(`UPDATE oauth_sign_in_flows SET expires_at=NOW()-INTERVAL '1 second' WHERE provider='google_proof'`)
 		return err
 	}); err != nil {
 		t.Fatal(err)

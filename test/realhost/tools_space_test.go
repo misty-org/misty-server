@@ -69,7 +69,7 @@ func tasksChapter(c *chapter) {
 	c.does("teams_task_update", of(map[string]any{"title": "Call the plumber today", "priority": "high", "status": "in_progress"}))
 	comment := c.does("teams_task_comment_add", of(map[string]any{"body": "Called twice"})).id()
 	c.does("teams_comment_edit", of(map[string]any{"commentId": comment, "body": "Called three times"}))
-	c.saved("Called three times", `SELECT body FROM space_task_comments WHERE id=$1`, comment)
+	c.saved("Called three times", `SELECT body FROM comments WHERE id=$1`, comment)
 	c.does("teams_task_link_add", of(map[string]any{"url": "https://example.com/plumber", "title": "Plumber"}))
 	c.does("teams_task_relation_add", of(map[string]any{"kind": "related", "relatedTaskId": other}))
 	c.does("teams_task_attach", of(map[string]any{"name": "note.txt", "content": "The key is under the mat"}))

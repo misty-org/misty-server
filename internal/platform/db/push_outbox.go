@@ -95,9 +95,9 @@ func (db *Database) ClaimDuePushes(ctx context.Context, limit int) ([]DuePush, e
 					AND (COALESCE(o.body->>'channel','') IN ('','everyone')
 						OR misty_can_read_space_conversation(o.body->>'channel', t.user_id))
 					AND (o.code<>'agents' OR NOT EXISTS (
-						SELECT FROM session_push_filters f WHERE f.session_hash=t.session_hash AND f.agents='off'))
+						SELECT FROM notification_settings f WHERE f.session_hash=t.session_hash AND f.agents='off'))
 					AND (o.code<>'chat' OR NOT EXISTS (
-						SELECT FROM session_push_filters f WHERE f.session_hash=t.session_hash AND
+						SELECT FROM notification_settings f WHERE f.session_hash=t.session_hash AND
 						(f.spaces='off' OR (o.body->>'space')=ANY(f.muted)
 						OR ((o.body->>'space')||'/'||(o.body->>'channel'))=ANY(f.muted)))))`,
 			MaxPushAttempts, accounts.SessionIdleTTL.Seconds()); err != nil {

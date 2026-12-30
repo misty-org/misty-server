@@ -107,8 +107,20 @@ func PutOwnerAgentTurns(database *db.Database) http.HandlerFunc {
 			writeOwnerSyncError(w, err, nil)
 			return
 		}
-		if news.NeedsYou || news.Finished {
-			tellAgents(r.Context(), database, userID, news.NeedsYou)
+		if news.NeedsYou || news.Failed || news.Completed || news.Finished {
+			hostDeviceID := news.HostDeviceID
+			if hostDeviceID == "" {
+				hostDeviceID = callerBoundDeviceID(r, database, userID)
+			}
+			if news.NeedsYou {
+				tellAgentsWithSeverity(r.Context(), database, userID, hostDeviceID, db.NotificationSeverityNeedsAction)
+			}
+			if news.Failed {
+				tellAgentsWithSeverity(r.Context(), database, userID, hostDeviceID, db.NotificationSeverityFailure)
+			}
+			if news.Completed || (news.Finished && !news.Failed) {
+				tellAgentsWithSeverity(r.Context(), database, userID, hostDeviceID, db.NotificationSeverityDone)
+			}
 		}
 		if news.ForkedSessionID != "" {
 			writeJSON(w, http.StatusOK, map[string]string{

@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/lib/pq"
 )
 
 type SpaceTeam struct {
@@ -337,9 +336,4 @@ func createTeamTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, wante
 	}
 	_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "team.created", id, map[string]any{"team_id": id, "revision": out.Revision})
 	return out, err
-}
-
-func isUniqueViolation(err error) bool {
-	var pqErr *pq.Error
-	return errors.As(err, &pqErr) && pqErr.Code == "23505"
 }

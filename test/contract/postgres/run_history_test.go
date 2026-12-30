@@ -32,11 +32,6 @@ func TestOldHistoryGoesAndOpenWorkStays(t *testing.T) {
 		f.exec(t, `INSERT INTO owner_bot_questions(id,owner_user_id,bot_id,kind,action,summary,state,run_id,expires_at,created_at)
 			VALUES($1,$2,'','approval','x','May I?',$3,$5,now()+interval '1 day',now()-$4::interval)`, id, f.crew.ID, question[0], question[1], question[2])
 	}
-	f.automation(t, asker, "auto_1", nil)
-	for id, run := range map[string][2]string{"arun_old": {"completed", "100 days"}, "arun_new": {"failed", "80 days"}, "arun_open": {"waiting", "100 days"}} {
-		f.exec(t, `INSERT INTO owner_bot_automation_runs(id,owner_user_id,automation_id,bot_id,device_id,scheduled_for,state,started_at)
-			VALUES($1,$2,'auto_1',$3,$4,now()-$6::interval,$5,now()-$6::interval)`, id, f.crew.ID, asker, memoryDevice, run[0], run[1])
-	}
 	for id, age := range map[string]string{"log_old": "370 days", "log_new": "360 days"} {
 		f.exec(t, `INSERT INTO owner_bot_audit_log(id,owner_user_id,bot_id,event_kind,summary,created_at) VALUES($1,$2,$3,'x','Did it',now()-$4::interval)`, id, f.crew.ID, asker, age)
 	}
@@ -50,7 +45,7 @@ func TestOldHistoryGoesAndOpenWorkStays(t *testing.T) {
 		}
 	}
 	for table, want := range map[string][]string{"owner_bot_jobs": {"job_new", "job_open"}, "owner_bot_exchanges": {"ex_new", "ex_open"},
-		"owner_bot_questions": {"q_new", "q_open", "q_run"}, "owner_bot_automation_runs": {"arun_new", "arun_open"}, "owner_bot_audit_log": {"log_new"}} {
+		"owner_bot_questions": {"q_new", "q_open", "q_run"}, "owner_bot_audit_log": {"log_new"}} {
 		left := []string{}
 		rows, err := f.database.Conn.Query(`SELECT id FROM ` + table + ` ORDER BY id`)
 		if err != nil {
@@ -174,11 +169,6 @@ func TestLongListsHaveAnEnd(t *testing.T) {
 	}
 	if waiting, err := f.database.Waiting(f.ctx, f.crew.ID); err != nil || len(waiting) != 200 || waiting[0].ID != "q_0001" {
 		t.Fatalf("what waits = %d, %v", len(waiting), err)
-	}
-	f.exec(t, `INSERT INTO owner_bot_automations(id,owner_user_id,bot_id,device_id,name,cron_expr,prompt,created_at)
-		SELECT 'auto_'||n,$1,'bot_lists',$2,'Report','0 9 * * *','Do it',now()-make_interval(mins=>n) FROM generate_series(1,1005) n`, f.crew.ID, memoryDevice)
-	if automations, err := f.database.ListBotAutomations(f.ctx, f.crew.ID, "", false); err != nil || len(automations) != 1000 || automations[0].ID != "auto_1" {
-		t.Fatalf("automations = %d, %v", len(automations), err)
 	}
 	f.exec(t, `INSERT INTO owner_runs(id,owner_user_id,device_id,kind,session_id,root_run_id,title,state,started_at,finished_at)
 		SELECT 'r_'||n,$1,$2,'agent','','r_'||n,'',CASE WHEN n<=150 THEN 'done' ELSE 'running' END,now()-make_interval(mins=>n),CASE WHEN n<=150 THEN now() END

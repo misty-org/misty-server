@@ -12,6 +12,7 @@ import (
 )
 
 var ErrInvalidUsername = errors.New("username must be 3-30 lowercase letters, numbers, or underscores")
+var ErrInvalidBuddyName = errors.New("name must be 40 characters or fewer without control characters")
 var ErrInvalidPassword = errors.New("password must be at least 8 characters and at most 72 bytes, with a lowercase letter and a special character")
 
 // refusedUsername is an ErrInvalidUsername with its own message.
@@ -56,6 +57,22 @@ func NormalizeUsername(username string) (string, error) {
 		return "", refusedUsername{}
 	}
 	return username, nil
+}
+
+func NormalizeBuddyName(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(trimmed) > 40 {
+		return "", ErrInvalidBuddyName
+	}
+	for _, r := range trimmed {
+		if unicode.IsControl(r) {
+			return "", ErrInvalidBuddyName
+		}
+	}
+	return trimmed, nil
 }
 
 func DefaultUsernameForEmail(email string) string {

@@ -106,27 +106,11 @@ func (db *Database) QueueChatPush(ctx context.Context, chat ChatPush, message Pu
 
 // QueueAgentsPush tells the owner's phones that an agent needs them, or that one finished.
 func (db *Database) QueueAgentsPush(ctx context.Context, userID string, needsYou bool, message PushMessage) error {
-	body, err := pushParts(message)
-	if err != nil {
-		return err
-	}
-	wait := finishedWait
+	severity := NotificationSeverityDone
 	if needsYou {
-		wait = needsYouWait
+		severity = NotificationSeverityNeedsAction
 	}
-	return db.serviceTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `WITH due AS (
-				SELECT t.id,now()+make_interval(secs => $8) AS at FROM session_push_targets t
-				JOIN sessions s ON s.token_hash=t.session_hash AND s.user_id=t.user_id
-				LEFT JOIN session_push_filters f ON f.session_hash=t.session_hash
-				WHERE t.user_id=$6 AND t.kind=ANY($5)
-					AND s.expires_at>now() AND s.last_used_at>now()-make_interval(secs => $9)
-					AND (COALESCE(f.agents,'all')='all' OR ($7 AND f.agents='needs_you'))
-			)`+joinWaitingPush,
-			message.PushCollapse(), message.PushCode(), string(body), message.PushExpiry().Seconds(), pq.Array(message.PushKinds()),
-			userID, needsYou, wait.Seconds(), accounts.SessionIdleTTL.Seconds())
-		return err
-	})
+	return db.QueueAgentsPushWithSeverity(ctx, userID, "", severity, message)
 }
 
 // ClearChatPush takes a chat's notice off the owner's other phones once they have read it. exceptSessionHash is the
@@ -240,7 +224,9 @@ type AgentsPushDigest struct {
 	NeedsYou, Finished int
 	// Conversation is set when the notice is about one conversation only.
 	Conversation string
-	Quiet        bool
+	// Turn, Request and Ask are set when the notice can be answered on the phone itself.
+	Turn, Request, Ask string
+	Quiet              bool
 }
 
 func (db *Database) AgentsPushDigest(ctx context.Context, targetID string) (AgentsPushDigest, error) {
@@ -262,7 +248,8 @@ func (db *Database) AgentsPushDigest(ctx context.Context, targetID string) (Agen
 			), told AS (
 				SELECT latest.session_id,latest.state='needs_you' AS needs,latest.state_at AS at FROM latest,target
 				WHERE latest.state='needs_you' AND target.agents<>'off'
-					OR latest.state IN ('completed','failed') AND target.agents='all' AND latest.state_at>target.seen
+					OR latest.state='failed' AND target.agents<>'off' AND latest.state_at>target.seen
+					OR latest.state='completed' AND target.agents='all' AND latest.state_at>target.seen
 			), drafts AS (
 				SELECT m.updated_at AS at FROM owner_bot_mentions m,target
 				WHERE m.owner_user_id=target.user_id AND m.status='draft_ready' AND target.agents<>'off'
@@ -287,6 +274,9 @@ func (db *Database) AgentsPushDigest(ctx context.Context, targetID string) (Agen
 		}
 		if drafts == 0 && out.NeedsYou+out.Finished == 1 {
 			out.Conversation = one.String
+			if out.Turn, out.Request, out.Ask, err = openAskTx(ctx, tx, targetID, one.String); err != nil {
+				return err
+			}
 		}
 		out.NeedsYou += drafts
 		return nil

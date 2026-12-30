@@ -37,14 +37,15 @@ type SharedStep struct {
 }
 
 type SharedMember struct {
-	UserID       string `json:"user_id"`
-	DeviceID     string `json:"device_id"`
-	DeviceName   string `json:"device_name"`
-	ProjectReady bool   `json:"project_ready"`
-	SetupVersion int    `json:"setup_version"`
-	AgentReady   bool   `json:"agent_ready"`
-	Ready        bool   `json:"ready"`
-	Online       bool   `json:"online"`
+	UserID               string `json:"user_id"`
+	DeviceID             string `json:"device_id"`
+	DeviceName           string `json:"device_name"`
+	ProjectReady         bool   `json:"project_ready"`
+	SetupVersion         int    `json:"setup_version"`
+	AgentReady           bool   `json:"agent_ready"`
+	Ready                bool   `json:"ready"`
+	Online               bool   `json:"online"`
+	AllowTeammateAnswers bool   `json:"allow_teammate_answers"`
 }
 
 type SharedWorkspace struct {
@@ -58,6 +59,9 @@ type SharedWorkspace struct {
 	SetupVersion  int            `json:"setup_version"`
 	EngineID      string         `json:"engine_id"`
 	CreatedBy     string         `json:"created_by"`
+	AccessScope   string         `json:"access_scope"`
+	OwnerTeamID   string         `json:"owner_team_id,omitempty"`
+	TeamIDs       []string       `json:"team_ids"`
 	State         string         `json:"state"`
 	StopReason    string         `json:"stop_reason"`
 	StoppedByTurn string         `json:"stopped_by_turn"`
@@ -89,14 +93,16 @@ type SharedChatInput struct {
 }
 
 type NewSharedWorkspace struct {
-	ID         string            `json:"id"`
-	Name       string            `json:"name"`
-	RepoURL    string            `json:"repo_url"`
-	BaseBranch string            `json:"base_branch"`
-	Branch     string            `json:"branch"`
-	Setup      []SharedStep      `json:"setup"`
-	EngineID   string            `json:"engine_id"`
-	Chats      []SharedChatInput `json:"chats"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	RepoURL     string            `json:"repo_url"`
+	BaseBranch  string            `json:"base_branch"`
+	Branch      string            `json:"branch"`
+	Setup       []SharedStep      `json:"setup"`
+	EngineID    string            `json:"engine_id"`
+	AccessScope string            `json:"access_scope,omitempty"`
+	TeamIDs     []string          `json:"team_ids,omitempty"`
+	Chats       []SharedChatInput `json:"chats"`
 }
 
 type SharedWorkspaceChange struct {
@@ -196,11 +202,13 @@ func sharedMemberTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) err
 }
 
 const sharedWorkspaceSQL = `SELECT w.id,w.space_id,w.name,w.repo_url,w.base_branch,w.branch,w.setup,w.setup_version,w.engine_id,COALESCE(w.created_by,''),
+	w.access_scope,COALESCE(w.owner_team_id,''),
+	ARRAY(SELECT wt.team_id FROM space_shared_workspace_teams wt WHERE wt.workspace_id=w.id ORDER BY wt.created_at,wt.team_id),
 	w.state,w.stop_reason,w.stopped_by_turn,EXISTS(SELECT 1 FROM space_shared_turns t WHERE t.workspace_id=w.id AND t.state='running'),
 	w.created_at,w.archived_at,
 	COALESCE((SELECT jsonb_agg(jsonb_build_object('user_id',m.user_id,'device_id',m.device_id,'device_name',COALESCE(d.name,''),
 		'project_ready',m.project_ready,'setup_version',m.setup_version,'agent_ready',m.agent_ready,'ready',` + sharedReadySQL + `,
-		'online',` + sharedOnlineSQL + `) ORDER BY m.joined_at,m.user_id)
+		'online',` + sharedOnlineSQL + `,'allow_teammate_answers',m.allow_teammate_answers) ORDER BY m.joined_at,m.user_id)
 		FROM space_shared_members m LEFT JOIN account_devices d ON d.user_id=m.user_id AND d.device_id=m.device_id WHERE m.workspace_id=w.id),'[]'::jsonb),
 	ARRAY(SELECT m.user_id FROM space_shared_members m WHERE m.workspace_id=w.id
 		AND EXISTS(SELECT 1 FROM device_presence p WHERE p.user_id=m.user_id) ORDER BY m.user_id)
@@ -217,9 +225,13 @@ func scanSharedWorkspace(row interface{ Scan(...any) error }) (SharedWorkspace, 
 	var out SharedWorkspace
 	var setup, members []byte
 	err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.RepoURL, &out.BaseBranch, &out.Branch, &setup, &out.SetupVersion, &out.EngineID, &out.CreatedBy,
+		&out.AccessScope, &out.OwnerTeamID, pq.Array(&out.TeamIDs),
 		&out.State, &out.StopReason, &out.StoppedByTurn, &out.Running, &out.CreatedAt, &out.ArchivedAt, &members, pq.Array(&out.Online))
 	if err != nil {
 		return out, err
+	}
+	if out.TeamIDs == nil {
+		out.TeamIDs = []string{}
 	}
 	return out, errors.Join(json.Unmarshal(setup, &out.Setup), json.Unmarshal(members, &out.Members))
 }
@@ -238,11 +250,18 @@ func (db *Database) SharedWorkspaces(ctx context.Context, userID, spaceID string
 		if err := sharedMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		return eachRowTx(ctx, tx, func(rows *sql.Rows) error {
+		if err := eachRowTx(ctx, tx, func(rows *sql.Rows) error {
 			item, err := scanSharedWorkspace(rows)
 			out = append(out, item)
 			return err
-		}, sharedWorkspaceSQL+` WHERE w.space_id=$1 ORDER BY w.created_at,w.id`, spaceID)
+		}, sharedWorkspaceSQL+` WHERE w.space_id=$1 AND misty_sees_shared_workspace(w.id,$2) AND NOT misty_run_hides('workspace',w.id,$2) ORDER BY w.created_at,w.id`, spaceID, userID); err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(out))
+		for _, item := range out {
+			ids = append(ids, item.ID)
+		}
+		return noteRunPlacesTx(ctx, tx, spaceID, "workspace", ids)
 	})
 	return out, err
 }
@@ -250,7 +269,7 @@ func (db *Database) SharedWorkspaces(ctx context.Context, userID, spaceID string
 func (db *Database) SharedWorkspace(ctx context.Context, userID, spaceID, id string) (*SharedWorkspace, error) {
 	var out *SharedWorkspace
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := sharedMemberTx(ctx, tx, spaceID, userID); err != nil {
+		if err := requireSharedWorkspaceAccessTx(ctx, tx, spaceID, id, userID); err != nil {
 			return err
 		}
 		var err error
@@ -265,6 +284,17 @@ func (db *Database) CreateSharedWorkspace(ctx context.Context, userID, spaceID s
 	name, err := sharedName(in.Name)
 	if err != nil {
 		return nil, err
+	}
+	accessScope := strings.TrimSpace(in.AccessScope)
+	if accessScope == "" {
+		if len(in.TeamIDs) > 0 {
+			accessScope = SharedAccessScopeRestricted
+		} else {
+			accessScope = SharedAccessScopeSpace
+		}
+	}
+	if !validSharedAccessScope(accessScope) {
+		return nil, ErrSpaceInvalid
 	}
 	turns := 0
 	for _, chat := range in.Chats {
@@ -284,8 +314,12 @@ func (db *Database) CreateSharedWorkspace(ctx context.Context, userID, spaceID s
 		if err := sharedMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO space_shared_workspaces(id,space_id,name,repo_url,base_branch,branch,setup,engine_id,created_by)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, in.ID, spaceID, name, in.RepoURL, in.BaseBranch, in.Branch, setup, in.EngineID, userID)
+		validTeams, err := validateSharedTeamListTx(ctx, tx, userID, spaceID, in.TeamIDs)
+		if err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `INSERT INTO space_shared_workspaces(id,space_id,name,repo_url,base_branch,branch,setup,engine_id,created_by,access_scope)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`, in.ID, spaceID, name, in.RepoURL, in.BaseBranch, in.Branch, setup, in.EngineID, userID, accessScope)
 		if err != nil {
 			return err
 		}
@@ -301,7 +335,19 @@ func (db *Database) CreateSharedWorkspace(ctx context.Context, userID, spaceID s
 			out = known
 			return err
 		}
-		held := &sharedHeld{ID: in.ID, SpaceID: spaceID}
+		if accessScope == SharedAccessScopeRestricted {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO space_shared_workspace_members(workspace_id,space_id,user_id,added_by)
+				VALUES($1,$2,$3,$3) ON CONFLICT(workspace_id,user_id) DO NOTHING`, in.ID, spaceID, userID); err != nil {
+				return err
+			}
+		}
+		for _, teamID := range validTeams {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO space_shared_workspace_teams(workspace_id,team_id,added_by)
+				VALUES($1,$2,$3) ON CONFLICT(workspace_id,team_id) DO NOTHING`, in.ID, teamID, userID); err != nil {
+				return err
+			}
+		}
+		held := &sharedHeld{ID: in.ID, SpaceID: spaceID, AccessScope: accessScope}
 		for _, chat := range in.Chats {
 			if err := held.importChatTx(ctx, tx, userID, chat); err != nil {
 				return err

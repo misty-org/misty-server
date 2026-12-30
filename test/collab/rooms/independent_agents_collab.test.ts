@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { presence, states } from "../harness/helpers.js";
-import { joinAsAgent, type Client } from "../harness/runtime.js";
+import { joinAsAgent } from "../harness/agent.js";
+import type { Client } from "../harness/runtime.js";
 import { suite } from "../harness/suite.js";
 import { onDoc, pause, until } from "../harness/wait.js";
 

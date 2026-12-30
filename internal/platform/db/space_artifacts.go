@@ -64,11 +64,17 @@ type Artifact struct {
 	// A notebook is a page that holds other pages.
 	Notebook   bool   `json:"notebook"`
 	NotebookID string `json:"notebook_id,omitempty"`
+	// ParentArtifactID nests any document inside another document (arbitrary depth).
+	ParentArtifactID string `json:"parent_artifact_id,omitempty"`
+	// DocType tags planning and review artifacts (spec, ticket, story, review, walkthrough, brief, plan).
+	DocType  string `json:"doc_type,omitempty"`
+	TaskID   string `json:"task_id,omitempty"`
+	ThreadID string `json:"thread_id,omitempty"`
 	// PageID is set for a file put inside a page. Whoever can see the page can see it.
 	PageID   string  `json:"page_id,omitempty"`
 	Icon     string  `json:"icon"`
 	Position float64 `json:"position"`
-	// Shared is its own switch. Open is what comes of it: a page is only as open as its notebook.
+	// Shared is its own switch. Open is what comes of it: a page is only as open as its notebook or parent.
 	Shared          bool       `json:"shared"`
 	Open            bool       `json:"open"`
 	TrashedAt       *time.Time `json:"trashed_at,omitempty"`
@@ -82,21 +88,27 @@ type Artifact struct {
 func (a Artifact) Trashed() bool { return a.TrashedAt != nil || a.NotebookTrashed }
 
 type ArtifactVersion struct {
-	Version       int64     `json:"version"`
-	Size          int64     `json:"size"`
-	SHA256        string    `json:"sha256"`
-	SavedByUserID string    `json:"saved_by_user_id"`
-	ActorBotID    string    `json:"actor_bot_id,omitempty"`
-	ActorRunID    string    `json:"actor_run_id,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	BlobKey       string    `json:"-"`
+	Version             int64     `json:"version"`
+	Size                int64     `json:"size"`
+	SHA256              string    `json:"sha256"`
+	SavedByUserID       string    `json:"saved_by_user_id"`
+	ActorBotID          string    `json:"actor_bot_id,omitempty"`
+	ActorRunID          string    `json:"actor_run_id,omitempty"`
+	ActorKind           string    `json:"actor_kind,omitempty"`
+	ActorAgentLabel     string    `json:"actor_agent_label,omitempty"`
+	ActorConversationID string    `json:"actor_conversation_id,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+	BlobKey             string    `json:"-"`
 }
 
 type ArtifactFilter struct {
 	Cursor string
 	Limit  int
 	// Trash lists what is in Trash in place of what isn't.
-	Trash bool
+	Trash    bool
+	TaskID   string
+	ThreadID string
+	DocType  string
 }
 
 type ArtifactPage struct {
@@ -113,22 +125,33 @@ type ArtifactCreateInput struct {
 	Path     string
 	UploadID string
 
-	Notebook   bool
-	NotebookID string
+	Notebook         bool
+	NotebookID       string
+	ParentArtifactID string
+	DocType          string
+	TaskID           string
+	ThreadID         string
 	// PageID puts a file inside a page in place of the Library's lists.
 	PageID   string
 	Icon     string
 	Position float64
 	// Shared is left out for a page that follows its notebook, or a private one outside any.
 	Shared *bool
+
+	ActorKind           string
+	ActorAgentLabel     string
+	ActorConversationID string
 }
 
 type ArtifactVersionInput struct {
-	UserID     string
-	SpaceID    string
-	ArtifactID string
-	Version    int64
-	UploadID   string
+	UserID              string
+	SpaceID             string
+	ArtifactID          string
+	Version             int64
+	UploadID            string
+	ActorKind           string
+	ActorAgentLabel     string
+	ActorConversationID string
 }
 
 type ArtifactWrite struct {
@@ -141,31 +164,57 @@ type ArtifactWrite struct {
 const artifactSelect = `SELECT a.id,a.space_id,a.name,a.mime,a.path,v.byte_size,a.current_version,a.last_version,
 	(SELECT count(*) FROM space_artifact_versions c WHERE c.artifact_id=a.id),
 	a.created_by,a.updated_by,a.created_at,a.updated_at,
-	a.notebook,COALESCE(a.notebook_id,''),COALESCE(a.page_id,''),a.icon,a.position,a.shared,` + artifactOpen + `,
-	a.trashed_at,(p.trashed_at IS NOT NULL OR n.trashed_at IS NOT NULL),
+	a.notebook,COALESCE(a.notebook_id,''),COALESCE(a.parent_artifact_id,''),a.doc_type,COALESCE(a.task_id,''),a.thread_id,
+	COALESCE(a.page_id,''),a.icon,a.position,a.shared,` + artifactOpen + `,
+	a.trashed_at,anc_info.ancestor_trashed,
 	a.revision,v.sha256,v.blob_key
 	FROM space_artifacts a JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version` + artifactAround
 
-// artifactAround joins what an artifact a is in: the page p a file was put inside, and the notebook n of either.
-const artifactAround = ` LEFT JOIN space_artifacts p ON p.id=a.page_id LEFT JOIN space_artifacts n ON n.id=COALESCE(p.notebook_id,a.notebook_id)`
+// artifactAround walks the full ancestor chain (page_id, parent_artifact_id, notebook_id) up to 32 levels
+// so open, trashed, and run-hidden checks hold across arbitrary nesting depth.
+const artifactAround = ` CROSS JOIN LATERAL (
+	WITH RECURSIVE anc AS (
+		SELECT a.id, a.shared, a.trashed_at, a.page_id, a.parent_artifact_id, a.notebook_id, 0 AS depth
+		UNION ALL
+		SELECT p.id, p.shared, p.trashed_at, p.page_id, p.parent_artifact_id, p.notebook_id, anc.depth + 1
+		FROM anc
+		JOIN space_artifacts p ON p.id = COALESCE(anc.page_id, anc.parent_artifact_id, anc.notebook_id)
+		WHERE anc.depth < 32
+	)
+	SELECT
+		NOT EXISTS (
+			SELECT 1 FROM anc
+			WHERE (anc.depth = 0 AND anc.page_id IS NULL AND NOT anc.shared)
+			   OR (anc.depth > 0 AND NOT anc.shared)
+		) AS is_open,
+		EXISTS (
+			SELECT 1 FROM anc
+			WHERE anc.depth > 0 AND anc.trashed_at IS NOT NULL
+		) AS ancestor_trashed,
+		EXISTS (
+			SELECT 1 FROM anc
+			WHERE misty_run_hides('page', anc.id, current_setting('app.run_owner', true))
+		) AS run_hidden
+) anc_info`
 
 // artifactOpen holds for what everyone in the Space may see.
-const artifactOpen = `(COALESCE(p.shared,a.shared) AND COALESCE(n.shared,true))`
+const artifactOpen = `anc_info.is_open`
 
 func scanArtifact(row interface{ Scan(...any) error }) (Artifact, error) {
 	var out Artifact
 	err := row.Scan(&out.ID, &out.SpaceID, &out.Name, &out.MIME, &out.Path, &out.Size, &out.CurrentVersion, &out.LastVersion, &out.VersionCount,
 		&out.CreatedBy, &out.UpdatedBy, &out.CreatedAt, &out.UpdatedAt,
-		&out.Notebook, &out.NotebookID, &out.PageID, &out.Icon, &out.Position, &out.Shared, &out.Open, &out.TrashedAt, &out.NotebookTrashed,
+		&out.Notebook, &out.NotebookID, &out.ParentArtifactID, &out.DocType, &out.TaskID, &out.ThreadID,
+		&out.PageID, &out.Icon, &out.Position, &out.Shared, &out.Open, &out.TrashedAt, &out.NotebookTrashed,
 		&out.Revision, &out.SHA256, &out.BlobKey)
 	return out, err
 }
 
-const artifactVersionSelect = `SELECT version,byte_size,sha256,saved_by_user_id,actor_bot_id,actor_run_id,created_at,blob_key FROM space_artifact_versions`
+const artifactVersionSelect = `SELECT version,byte_size,sha256,saved_by_user_id,actor_bot_id,actor_run_id,actor_kind,actor_agent_label,actor_conversation_id,created_at,blob_key FROM space_artifact_versions`
 
 func scanArtifactVersion(row interface{ Scan(...any) error }) (ArtifactVersion, error) {
 	var out ArtifactVersion
-	err := row.Scan(&out.Version, &out.Size, &out.SHA256, &out.SavedByUserID, &out.ActorBotID, &out.ActorRunID, &out.CreatedAt, &out.BlobKey)
+	err := row.Scan(&out.Version, &out.Size, &out.SHA256, &out.SavedByUserID, &out.ActorBotID, &out.ActorRunID, &out.ActorKind, &out.ActorAgentLabel, &out.ActorConversationID, &out.CreatedAt, &out.BlobKey)
 	return out, err
 }
 
@@ -173,6 +222,8 @@ func stripForeignArtifactBotAttribution(v *ArtifactVersion, viewerUserID string)
 	if v.SavedByUserID == "" || v.SavedByUserID != viewerUserID {
 		v.ActorBotID = ""
 		v.ActorRunID = ""
+		v.ActorAgentLabel = ""
+		v.ActorConversationID = ""
 	}
 }
 
@@ -269,10 +320,62 @@ func artifactSourceID(artifactID string, version int64) string {
 	return fmt.Sprintf("%s#%d", artifactID, version)
 }
 
-func insertArtifactVersionTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID string, version int64, blob artifactBlob, userID string) error {
+type artifactVersionActor struct {
+	Kind           string
+	AgentLabel     string
+	ConversationID string
+}
+
+func normalizeArtifactDocType(raw string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	switch trimmed {
+	case "", "spec", "ticket", "story", "review", "walkthrough", "brief", "plan", "canvas", "html":
+		return trimmed, nil
+	default:
+		return "", ErrLibraryInvalid
+	}
+}
+
+func normalizeArtifactActorKind(raw string, hasAgent bool) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "agent":
+		return "agent"
+	case "agents":
+		return "agents"
+	case "external":
+		return "external"
+	case "you":
+		if hasAgent {
+			return "agent"
+		}
+		return "you"
+	default:
+		if hasAgent {
+			return "agent"
+		}
+		return "you"
+	}
+}
+
+func insertArtifactVersionTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID string, version int64, blob artifactBlob, userID string, meta ...artifactVersionActor) error {
 	actor := BotActorFromContext(ctx)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifact_versions(artifact_id,space_id,version,sha256,byte_size,blob_key,saved_by_user_id,actor_bot_id,actor_run_id)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, artifactID, spaceID, version, blob.sha, blob.size, blob.key, userID, actor.BotID, actor.RunID); err != nil {
+	var extra artifactVersionActor
+	if len(meta) > 0 {
+		extra = meta[0]
+	}
+	hasAgent := actor.BotID != "" || actor.RunID != "" || agentKey(ctx) != ""
+	actorKind := normalizeArtifactActorKind(extra.Kind, hasAgent)
+	agentLabel := strings.TrimSpace(extra.AgentLabel)
+	if len(agentLabel) > 128 {
+		agentLabel = agentLabel[:128]
+	}
+	convID := strings.TrimSpace(extra.ConversationID)
+	if len(convID) > 128 {
+		convID = convID[:128]
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifact_versions(artifact_id,space_id,version,sha256,byte_size,blob_key,saved_by_user_id,actor_bot_id,actor_run_id,actor_kind,actor_agent_label,actor_conversation_id)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+		artifactID, spaceID, version, blob.sha, blob.size, blob.key, userID, actor.BotID, actor.RunID, actorKind, agentLabel, convID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO space_storage_contributions(id,space_id,user_id,file_id,source_kind,source_id,logical_bytes,state)

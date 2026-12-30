@@ -21,9 +21,21 @@ func (db *Database) Artifacts(ctx context.Context, userID, spaceID string, filte
 	if filter.Trash {
 		query += ` AND a.trashed_at IS NOT NULL`
 	} else {
-		query += ` AND a.trashed_at IS NULL AND n.trashed_at IS NULL`
+		query += ` AND a.trashed_at IS NULL AND NOT anc_info.ancestor_trashed`
 	}
 	args := []any{spaceID, userID}
+	if filter.TaskID != "" {
+		args = append(args, filter.TaskID)
+		query += fmt.Sprintf(` AND a.task_id=$%d`, len(args))
+	}
+	if filter.ThreadID != "" {
+		args = append(args, filter.ThreadID)
+		query += fmt.Sprintf(` AND a.thread_id=$%d`, len(args))
+	}
+	if filter.DocType != "" {
+		args = append(args, filter.DocType)
+		query += fmt.Sprintf(` AND a.doc_type=$%d`, len(args))
+	}
 	if filter.Cursor != "" {
 		at, id, err := decodeArtifactCursor(filter.Cursor)
 		if err != nil {
@@ -160,9 +172,8 @@ func messageArtifactsTx(ctx context.Context, tx *sql.Tx, spaceID string, ids []s
 		FROM unnest($2::text[]) WITH ORDINALITY AS asked(id,ord)
 		JOIN space_artifacts a ON a.id=asked.id AND a.space_id=$1
 		JOIN space_artifact_versions v ON v.artifact_id=a.id AND v.version=a.current_version`+artifactAround+`
-		WHERE `+artifactOpen+` AND a.trashed_at IS NULL AND p.trashed_at IS NULL AND n.trashed_at IS NULL
-			AND NOT EXISTS (SELECT 1 FROM unnest(ARRAY[a.id,p.id,n.id]) AS around(id)
-				WHERE misty_run_hides('page',around.id,current_setting('app.run_owner',true)))
+		WHERE `+artifactOpen+` AND a.trashed_at IS NULL AND NOT anc_info.ancestor_trashed
+			AND NOT anc_info.run_hidden
 		ORDER BY asked.ord`, spaceID, pq.Array(ids))
 	if err != nil {
 		return nil, err

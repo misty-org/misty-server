@@ -230,6 +230,10 @@ func (db *Database) ChangePermissionDocument(ctx context.Context, userID, spaceI
 		if !access.base.Has(PermissionAgentRulesManage) {
 			return ErrSpaceForbidden
 		}
+		before, err := spaceRulesTx(ctx, tx, spaceID, page)
+		if err != nil {
+			return err
+		}
 		query := `UPDATE space_permission_documents SET revision=revision+1,rules=$4,updated_by=$5,updated_at=now() WHERE space_id=$1 AND page=$2 AND revision=$3`
 		if revision == 0 {
 			query = `INSERT INTO space_permission_documents(space_id,page,revision,rules,updated_by) VALUES($1,$2,$3::bigint+1,$4,$5) ON CONFLICT DO NOTHING`
@@ -251,6 +255,12 @@ func (db *Database) ChangePermissionDocument(ctx context.Context, userID, spaceI
 		}
 		if changed == 0 {
 			return ErrOwnerSyncConflict
+		}
+		if err := backfillPermissionDocumentHistoryTx(ctx, tx, spaceID, page.ID, before); err != nil {
+			return err
+		}
+		if _, err := recordPermissionDocumentHistoryTx(ctx, tx, spaceID, page.ID, doc.Revision, raw, nil, summarizeRulesChange(before.Rules, rules), userID); err != nil {
+			return err
 		}
 		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, PermissionsEvent, page.ID, map[string]any{"page": page.ID, "revision": doc.Revision})
 		return err

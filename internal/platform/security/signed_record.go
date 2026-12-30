@@ -20,13 +20,12 @@ const (
 	SignedRecordType     = "misty-record+jwt"
 	signedRecordMaxBytes = 8192
 
-	DomainDeviceConfirm    = "misty.device.confirm.v1"
-	DomainDeviceRevoke     = "misty.device.revoke.v1"
-	DomainBotCard          = "misty.bot.card.v1"
-	DomainAutomationScript = "misty.bot.automation.script.v1"
-	DomainTurnTaint        = "misty.bot.taint.v1"
-	DomainApprovalAnswer   = "misty.bot.approval.v1"
-	DomainPermissions      = "misty.permissions.v1"
+	DomainDeviceConfirm  = "misty.device.confirm.v1"
+	DomainDeviceRevoke   = "misty.device.revoke.v1"
+	DomainBotCard        = "misty.bot.card.v1"
+	DomainTurnTaint      = "misty.bot.taint.v1"
+	DomainApprovalAnswer = "misty.bot.approval.v1"
+	DomainPermissions    = "misty.permissions.v1"
 )
 
 type SignedRecord struct {

@@ -303,6 +303,10 @@ func (db *Database) DeleteOwnerAgentSession(ctx context.Context, userID, session
 		if err != nil {
 			return err
 		}
+		previousViewers, err := sharedBuildChatViewerIDsTx(ctx, tx, sessID)
+		if err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `
 			DELETE FROM owner_agent_sessions
 			WHERE id = $1 AND owner_user_id = $2 AND server_id = $3
@@ -316,6 +320,11 @@ func (db *Database) DeleteOwnerAgentSession(ctx context.Context, userID, session
 		}
 		if affected == 0 {
 			return ErrOwnerSyncNotFound
+		}
+		if len(previousViewers) > 0 {
+			if err := notifySharedBuildChatUsersTx(ctx, tx, sessID, previousViewers); err != nil {
+				return err
+			}
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM owner_queued_messages WHERE owner_user_id=$1 AND session_id=$2 AND state<>'taken'`, userID, sessID); err != nil {
 			return err

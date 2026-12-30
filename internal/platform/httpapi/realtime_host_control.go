@@ -41,12 +41,10 @@ var (
 	hostTwoFactorOps = map[string]bool{
 		"terminal.list": true, "terminal.open": true, "terminal.attach": true,
 		"terminal.input": true, "terminal.resize": true, "terminal.close": true,
-		"folder.list": true, "folder.read": true, "turn.steer": true,
+		"turn.steer":            true,
 		"context.handoff.offer": true, "context.handoff.chunk": true, "context.handoff.ack": true,
 		"projection.sync":   true,
 		"environment.apply": true, "remote.turn.start": true, "remote.turn.answer": true, "changes.get": true,
-		"bot.delegation.dispatch": true, "bot.delegation.event": true, "bot.delegation.answer": true, "bot.delegation.cancel": true,
-		"bot.schedule.upsert": true, "bot.schedule.set_enabled": true, "bot.schedule.delete": true, "bot.schedule.run": true, "bot.folder.set": true,
 		"bot.change.get": true, "bot.change.push": true, "bot.change.discard": true,
 		"agents.list": true, "agents.options": true, "agents.commands": true, "agents.speed": true, "workspace.terminal": true, "workspace.files.find": true,
 		"workspace.files.list": true, "workspace.files.read": true, "workspace.files.save": true, "workspace.files.search": true,
@@ -65,19 +63,20 @@ var (
 		"issues.get": true, "issues.templates": true, "issues.create": true, "issues.comment": true, "issues.comment.change": true,
 		"issues.state": true, "issues.reactions": true, "issues.react": true, "items.details": true, "items.update": true,
 		"items.fields": true, "items.field": true,
+		"host.info": true, "host.ports": true, "host.restart": true, "host.update_policy.set": true,
+		"host.browsers.list": true, "host.simulators.list": true, "host.browser.snapshot": true, "host.browser.action": true,
+		"build.call": true,
 	}
 	hostOps = map[string]bool{
 		"status.get": true, "host.subscribe": true, "runs.list": true,
 		"approval.answer": true, "turn.steer": true, "turn.stop": true,
 		"terminal.list": true, "terminal.open": true, "terminal.attach": true, "terminal.input": true,
-		"terminal.resize": true, "terminal.close": true, "folder.list": true, "folder.read": true,
+		"terminal.resize": true, "terminal.close": true,
 		"changes.get": true, "usage.get": true,
 		"context.handoff.offer": true, "context.handoff.chunk": true, "context.handoff.ack": true,
 		"projection.sync": true,
 		"providers.probe": true, "environment.get": true, "environment.apply": true,
-		"remote.turn.start": true, "remote.turn.answer": true, "bot.state.get": true,
-		"bot.delegation.dispatch": true, "bot.delegation.event": true, "bot.delegation.answer": true, "bot.delegation.cancel": true,
-		"bot.schedule.upsert": true, "bot.schedule.set_enabled": true, "bot.schedule.delete": true, "bot.schedule.run": true, "bot.folder.set": true,
+		"remote.turn.start": true, "remote.turn.answer": true,
 		"bot.change.get": true, "bot.change.push": true, "bot.change.discard": true,
 		"agents.list": true, "agents.options": true, "agents.commands": true, "agents.speed": true, "workspace.terminal": true, "workspace.files.find": true,
 		"workspace.files.list": true, "workspace.files.read": true, "workspace.files.save": true, "workspace.files.search": true,
@@ -96,6 +95,9 @@ var (
 		"issues.get": true, "issues.templates": true, "issues.create": true, "issues.comment": true, "issues.comment.change": true,
 		"issues.state": true, "issues.reactions": true, "issues.react": true, "items.details": true, "items.update": true,
 		"items.fields": true, "items.field": true,
+		"host.info": true, "host.ports": true, "host.restart": true, "host.update_policy.set": true,
+		"host.browsers.list": true, "host.simulators.list": true, "host.browser.snapshot": true, "host.browser.action": true,
+		"build.call": true,
 	}
 )
 

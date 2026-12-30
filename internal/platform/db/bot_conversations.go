@@ -188,14 +188,8 @@ func tellBotConversationTx(ctx context.Context, tx *sql.Tx, userID, id string) e
 	return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicBotConversations, ID: id})
 }
 
-// moveBotTx follows a Bot to its new computer: its schedules go along, and what waited for the old one is handed back.
+// moveBotTx follows a Bot to its new computer: what waited for the old one is handed back.
 func moveBotTx(ctx context.Context, tx *sql.Tx, bot *OwnerBot) error {
-	if bot.DefaultDeviceID != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE owner_bot_automations SET device_id=$3,revision=revision+1,updated_at=now()
-			WHERE owner_user_id=$1 AND bot_id=$2 AND device_id<>$3`, bot.OwnerUserID, bot.ID, bot.DefaultDeviceID); err != nil {
-			return err
-		}
-	}
 	sessions, err := idsTx(ctx, tx, `UPDATE owner_queued_messages SET state='refused',refusal='This Bot lives on another computer now.'
 		WHERE owner_user_id=$1 AND bot_id=$2 AND op=$4 AND state='waiting' AND target_device_id<>$3 RETURNING session_id`,
 		bot.OwnerUserID, bot.ID, bot.DefaultDeviceID, OpBotMessage)

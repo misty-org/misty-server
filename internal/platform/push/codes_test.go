@@ -13,7 +13,8 @@ import (
 )
 
 var allowedKeys = []string{"v", "code", "route", "space", "channel", "thread", "title", "who", "at",
-	"messages", "mentions", "needs_you", "finished", "conversation", "badge", "quiet", "assigned", "comments", "due", "task"}
+	"messages", "mentions", "needs_you", "finished", "conversation", "badge", "quiet", "assigned", "comments", "due", "task",
+	"turn", "request", "ask"}
 
 func fieldsFor(code Code) Fields {
 	switch codeSpecs[code].place {
@@ -69,7 +70,8 @@ func TestEveryCodeCarriesOnlyTheFixedKeys(t *testing.T) {
 }
 
 func TestNoMessageTurnOrFileFieldCanBeSet(t *testing.T) {
-	forbidden := []string{"text", "message", "body", "content", "turn", "file", "files", "path", "prompt", "output", "attachment", "items", "reply"}
+	// "turn" is the id of a run, so the phone can answer on the notice; what the run said never goes along.
+	forbidden := []string{"text", "message", "body", "content", "file", "files", "path", "prompt", "output", "attachment", "items", "reply"}
 	for _, typ := range []reflect.Type{reflect.TypeOf(Notice{}), reflect.TypeOf(Fields{})} {
 		for index := range typ.NumField() {
 			field := typ.Field(index)

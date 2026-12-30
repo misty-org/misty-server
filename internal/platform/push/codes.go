@@ -22,6 +22,8 @@ const (
 	Chat                Code = db.PushCodeChat
 	Agents              Code = db.PushCodeAgents
 	Tasks               Code = db.PushCodeTasks
+	SharedWaiting       Code = db.PushCodeSharedWaiting
+	CommentMention      Code = db.PushCodeCommentMention
 )
 
 const (
@@ -34,7 +36,7 @@ const (
 
 var ErrInvalidNotice = errors.New("push notice invalid")
 
-var Codes = []Code{NewSignIn, SessionRevoked, SecondFactorChanged, Sync, Read, Chat, Agents, Tasks}
+var Codes = []Code{NewSignIn, SessionRevoked, SecondFactorChanged, Sync, Read, Chat, Agents, Tasks, SharedWaiting, CommentMention}
 
 type Notice struct {
 	V       int    `json:"v"`
@@ -52,12 +54,16 @@ type Notice struct {
 	NeedsYou     int    `json:"needs_you,omitempty"`
 	Finished     int    `json:"finished,omitempty"`
 	Conversation string `json:"conversation,omitempty"`
-	Assigned     int    `json:"assigned,omitempty"`
-	Comments     int    `json:"comments,omitempty"`
-	Due          int    `json:"due,omitempty"`
-	Task         string `json:"task,omitempty"`
-	Badge        int    `json:"badge,omitempty"`
-	Quiet        bool   `json:"quiet,omitempty"`
+	// Turn, Request and Ask let the phone answer on the notice itself: which run, which request, and of what kind.
+	Turn     string `json:"turn,omitempty"`
+	Request  string `json:"request,omitempty"`
+	Ask      string `json:"ask,omitempty"`
+	Assigned int    `json:"assigned,omitempty"`
+	Comments int    `json:"comments,omitempty"`
+	Due      int    `json:"due,omitempty"`
+	Task     string `json:"task,omitempty"`
+	Badge    int    `json:"badge,omitempty"`
+	Quiet    bool   `json:"quiet,omitempty"`
 }
 
 type Fields struct {
@@ -97,6 +103,8 @@ var codeSpecs = map[Code]codeSpec{
 	Chat:                {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: "chat", expiry: 24 * time.Hour, place: channelPlace},
 	Agents:              {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: db.PushCodeAgents, expiry: 12 * time.Hour, place: noPlace},
 	Tasks:               {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: db.PushCodeTasks, expiry: 12 * time.Hour, place: noPlace},
+	SharedWaiting:       {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: db.PushCodeSharedWaiting, expiry: 12 * time.Hour, place: anyPlace},
+	CommentMention:      {kinds: []string{db.PushKindAPNs, db.PushKindWebPush}, collapse: db.PushCodeCommentMention, expiry: 24 * time.Hour, place: anyPlace},
 }
 
 func New(code Code, fields Fields) (Notice, error) {
@@ -234,6 +242,19 @@ func (n Notice) alert() (title, body string) {
 		return agentWords(n.NeedsYou, n.Finished)
 	case Tasks:
 		return taskWords(n.Assigned, n.Mentions, n.Comments, n.Due)
+	case SharedWaiting:
+		if n.Title != "" {
+			return "A teammate's agent is waiting", n.Title
+		}
+		return "A teammate's agent is waiting", ""
+	case CommentMention:
+		if n.Who != "" && n.Title != "" {
+			return n.Who + " mentioned you in " + n.Title, ""
+		}
+		if n.Who != "" {
+			return n.Who + " mentioned you in a comment", ""
+		}
+		return "You were mentioned in a comment", ""
 	}
 	return "Misty", ""
 }

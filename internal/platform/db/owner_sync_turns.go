@@ -186,7 +186,10 @@ func DetectParentDivergence(existingChildren map[string]string, parentTurnID, tu
 // OwnerAgentNews says which kinds of news saving turns brought, plus any offline fork created.
 type OwnerAgentNews struct {
 	NeedsYou        bool
+	Failed          bool
+	Completed       bool
 	Finished        bool
+	HostDeviceID    string
 	ForkedSessionID string
 	ForkedTitle     string
 }
@@ -299,8 +302,28 @@ func (db *Database) PutOwnerAgentTurns(ctx context.Context, userID, sessionID st
 				return err
 			}
 			touched[activeSession] = true
-			news.NeedsYou = news.NeedsYou || isNews && turn.State == "needs_you"
-			news.Finished = news.Finished || isNews && (turn.State == "completed" || turn.State == "failed")
+			if isNews {
+				turnDeviceID := strings.TrimSpace(turn.DeviceID)
+				switch turn.State {
+				case "needs_you":
+					news.NeedsYou = true
+					if turnDeviceID != "" {
+						news.HostDeviceID = turnDeviceID
+					}
+				case "failed":
+					news.Failed = true
+					news.Finished = true
+					if turnDeviceID != "" && !news.NeedsYou {
+						news.HostDeviceID = turnDeviceID
+					}
+				case "completed":
+					news.Completed = true
+					news.Finished = true
+					if turnDeviceID != "" && news.HostDeviceID == "" {
+						news.HostDeviceID = turnDeviceID
+					}
+				}
+			}
 			if startedBy, err := startedByArg(turn.StartedBy); err != nil {
 				return err
 			} else if startedBy != nil {
@@ -317,6 +340,13 @@ func (db *Database) PutOwnerAgentTurns(ctx context.Context, userID, sessionID st
 				return err
 			}
 		}
+		if (news.NeedsYou || news.Failed || news.Finished) && news.HostDeviceID == "" {
+			var sessionDeviceID string
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(device_id, '') FROM owner_agent_sessions WHERE id = $1`, activeSession).Scan(&sessionDeviceID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			news.HostDeviceID = strings.TrimSpace(sessionDeviceID)
+		}
 		var used int64
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(byte_size), 0) FROM owner_agent_turns WHERE owner_user_id = $1`, userID).Scan(&used); err != nil {
 			return err
@@ -329,6 +359,9 @@ func (db *Database) PutOwnerAgentTurns(ctx context.Context, userID, sessionID st
 				return err
 			}
 			if err := notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicConversation, ID: sid}); err != nil {
+				return err
+			}
+			if err := notifySharedBuildChatViewersTx(ctx, tx, sid); err != nil {
 				return err
 			}
 		}

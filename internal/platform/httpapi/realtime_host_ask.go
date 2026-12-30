@@ -90,7 +90,12 @@ func writeServerStopping(w http.ResponseWriter) {
 
 // ask sends frame as host.request does on the socket and waits for its answer. The client exists for this one request.
 func (s *RealtimeService) ask(ctx context.Context, client *RealtimeClient, frame hostFrame) (json.RawMessage, *hostError, error) {
-	if !hostIDPattern.MatchString(frame.RequestID) {
+	return s.askWith(ctx, client, frame.RequestID, func() { s.hostRequest(client, frame) })
+}
+
+// askWith waits for the answer to what send sends for the client.
+func (s *RealtimeService) askWith(ctx context.Context, client *RealtimeClient, requestID string, send func()) (json.RawMessage, *hostError, error) {
+	if !hostIDPattern.MatchString(requestID) {
 		return nil, &hostError{Code: "invalid"}, nil
 	}
 	if !s.addAsker(client) {
@@ -107,7 +112,7 @@ func (s *RealtimeService) ask(ctx context.Context, client *RealtimeClient, frame
 	}
 	latest := time.NewTimer(hostRequestTTL)
 	defer latest.Stop()
-	s.hostRequest(client, frame)
+	send()
 
 	var pieces pieceReader
 	streamID := ""

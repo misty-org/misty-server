@@ -139,3 +139,32 @@ func MakeMainDevice(database *db.Database, realtime *RealtimeService) http.Handl
 		writeJSON(w, http.StatusOK, device)
 	}
 }
+
+func RenameDevice(database *db.Database) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := authenticatedUser(w, r, database)
+		if !ok {
+			return
+		}
+		var body struct {
+			Name string `json:"name"`
+		}
+		if err := decodeJSON(w, r, &body); err != nil {
+			return
+		}
+		device, err := database.RenameAccountDevice(r.Context(), userID, strings.ToLower(chi.URLParam(r, "deviceID")), body.Name)
+		switch {
+		case errors.Is(err, db.ErrDeviceNotFound):
+			writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
+			return
+		case errors.Is(err, db.ErrSpaceInvalid):
+			writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_name"})
+			return
+		case err != nil:
+			writeSpaceError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, device)
+	}
+}

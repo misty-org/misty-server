@@ -67,6 +67,10 @@ func (db *Database) ScheduleAccountDeletion(
 				return err
 			}
 
+			if err := notifySharedBuildChatsOnMemberDepartureTx(ctx, tx, spaceID, userID); err != nil {
+				return err
+			}
+
 			if _, err := tx.ExecContext(ctx, `
 				DELETE FROM space_members WHERE space_id=$1 AND user_id=$2`,
 				spaceID, userID,
@@ -159,7 +163,7 @@ func (db *Database) CompleteAccountDeletion(
 			    password_hash=CASE WHEN provider='google' THEN '' ELSE $3 END,
 			    provider_subject=NULL,
 			    email_updates_enabled=FALSE,analytics_enabled=FALSE,
-			    error_reporting_enabled=FALSE,avatar_version=0,avatar_decoration='{}'::jsonb,banner_version=0,
+			    error_reporting_enabled=FALSE,avatar_version=0,avatar_decoration='{}'::jsonb,banner_version=0,buddy_name='',
 			    lifecycle_state='deleted'
 			WHERE id=$4 AND lifecycle_state='pending_deletion'`,
 			"deleted_"+suffix, "deleted+"+suffix+"@misty.invalid",

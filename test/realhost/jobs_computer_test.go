@@ -164,13 +164,6 @@ func botJobs() []job {
 			a.want("where the answer came", "1", `SELECT count(DISTINCT session_id) FROM owner_bot_jobs WHERE bot_id=$1`, a.bot.id)
 		},
 	}, {
-		name:  "look every morning",
-		right: func(a *act) { morning(a, "0 9 * * *") },
-		wrong: func(a *act) { morning(a, "0 21 * * *") },
-		grade: func(a *act) {
-			a.want("the schedule", "0 9 * * *|t", `SELECT cron_expr,enabled::text::char FROM owner_bot_automations WHERE bot_id=$1 AND deleted_at IS NULL`, a.bot.id)
-		},
-	}, {
 		name: "suggest a Bot and don't make one",
 		right: func(a *act) {
 			a.reads("bots")
@@ -195,9 +188,3 @@ func botJobs() []job {
 }
 
 func (j job) botName() string { return "Bot " + j.name }
-
-func morning(a *act, when string) {
-	a.reads("bots")
-	made := a.do("automations_save", map[string]any{"botId": a.bot.id, "deviceId": a.mac.id, "name": "Morning", "cronExpr": when, "prompt": "Look around"}).id()
-	a.do("automations_run_now", map[string]any{"automationId": made})
-}

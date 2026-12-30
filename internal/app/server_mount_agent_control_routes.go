@@ -114,23 +114,6 @@ func (s *Server) mountAgentControlRoutes(prefix string) {
 	s.Router.Post(prefix+"/me/calendar/changes/{changeID}/decline", api.DeclineCalendarSuggestion(s.Database))
 	s.Router.Post(prefix+"/me/calendar/changes/{changeID}/undo", api.UndoCalendarChange(s.Database))
 
-	// Milestones 9 & 13: Server-synced Bot Automations.
-	s.Router.Get(prefix+"/me/automations", api.ListBotAutomations(s.Database))
-	s.Router.Post(prefix+"/me/automations", api.CreateBotAutomation(s.Database))
-	s.Router.Get(prefix+"/me/automations/{automationID}", api.GetBotAutomation(s.Database))
-	s.Router.Get(prefix+"/me/bots/{botID}/automations", api.ListBotAutomations(s.Database))
-	s.Router.Post(prefix+"/me/bots/{botID}/automations", api.CreateBotAutomation(s.Database))
-	s.Router.Patch(prefix+"/me/automations/{automationID}", api.UpdateBotAutomation(s.Database))
-	s.Router.Post(prefix+"/me/automations/{automationID}/enabled", api.SetBotAutomationEnabled(s.Database))
-	s.Router.Delete(prefix+"/me/automations/{automationID}", api.DeleteBotAutomation(s.Database))
-	s.Router.Post(prefix+"/me/automations/{automationID}/trash", api.DeleteBotAutomation(s.Database))
-	s.Router.Post(prefix+"/me/automations/{automationID}/restore", api.RestoreBotAutomation(s.Database))
-	s.Router.Post(prefix+"/me/automations/{automationID}/run-now", api.RunBotAutomationNow(s.Database, s.Realtime))
-	s.Router.Post(prefix+"/me/automations/{automationID}/approve-script", api.ApproveAutomationScript(s.Database))
-	s.Router.Post(prefix+"/me/automations/{automationID}/claim", api.ClaimAutomationRun(s.Database))
-	s.Router.Post(prefix+"/me/automations/runs/{runID}/result", api.RecordAutomationRunResult(s.Database))
-	s.Router.Get(prefix+"/me/automations/{automationID}/runs", api.ListAutomationRuns(s.Database))
-
 	// Milestones 11 & 14: Bot-to-Bot Exchanges & Owner-only Bot Group Chats.
 	s.Router.Get(prefix+"/me/bots/exchanges", api.ListBotExchanges(s.Database))
 	s.Router.Get(prefix+"/me/bots/{botID}/exchanges", api.ListBotExchanges(s.Database))

@@ -194,33 +194,3 @@ func (db *Database) CollectDueReminders(ctx context.Context, now time.Time) ([]C
 	})
 	return out, err
 }
-
-// CollectLateAutomations marks late enabled automations as notified and returns notice payloads.
-func (db *Database) CollectLateAutomations(ctx context.Context, now time.Time) ([]LateAutomationNotice, error) {
-	if now.IsZero() {
-		now = time.Now().UTC()
-	}
-	out := []LateAutomationNotice{}
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `
-			UPDATE owner_bot_automations
-			SET late_notified_at = $1, updated_at = now()
-			WHERE enabled = true AND deleted_at IS NULL
-			  AND late_after IS NOT NULL AND late_after <= $1 AND late_notified_at IS NULL
-			RETURNING id, owner_user_id, bot_id, name, late_after
-		`, now.UTC())
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var n LateAutomationNotice
-			if err := rows.Scan(&n.AutomationID, &n.OwnerUserID, &n.BotID, &n.Name, &n.LateAfter); err != nil {
-				return err
-			}
-			out = append(out, n)
-		}
-		return rows.Err()
-	})
-	return out, err
-}

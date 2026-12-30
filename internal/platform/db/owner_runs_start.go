@@ -72,9 +72,6 @@ func startRunTx(ctx context.Context, tx *sql.Tx, userID string, in StartRunInput
 			return nil, err
 		}
 	}
-	if in.Kind == "bot" {
-		return run, carryIntoRunTx(ctx, tx, run, in.AutomationRunID)
-	}
 	return run, nil
 }
 

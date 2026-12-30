@@ -46,10 +46,7 @@ func (db *Database) ChangeSharedWorkspace(ctx context.Context, userID, spaceID, 
 }
 
 func (w *sharedHeld) requireKeeperTx(ctx context.Context, tx *sql.Tx, userID string) error {
-	if w.CreatedBy == userID {
-		return nil
-	}
-	allowed, err := hasSpacePermissionTx(ctx, tx, userID, w.SpaceID, PermissionSpaceRename)
+	allowed, err := canManageSharedWorkspaceTx(ctx, tx, w, userID)
 	if err == nil && !allowed {
 		err = ErrSpaceForbidden
 	}

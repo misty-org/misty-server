@@ -35,20 +35,21 @@ var (
 )
 
 type Space struct {
-	ID               string             `json:"id"`
-	SecurityDomainID string             `json:"security_domain_id"`
-	OwnerUserID      string             `json:"owner_user_id"`
-	Name             string             `json:"name"`
-	GeneralName      string             `json:"general_channel_name"`
-	Role             string             `json:"role"`
-	MemberCount      int                `json:"member_count"`
-	PendingCount     int                `json:"pending_count"`
-	IsShared         bool               `json:"is_shared"`
-	AvatarVersion    int64              `json:"avatar_version"`
-	AvatarDecoration avatars.Decoration `json:"avatar_decoration"`
-	CreatedAt        time.Time          `json:"created_at"`
-	UpdatedAt        time.Time          `json:"updated_at"`
-	Permissions      []string           `json:"permissions"`
+	ID                 string             `json:"id"`
+	SecurityDomainID   string             `json:"security_domain_id"`
+	OwnerUserID        string             `json:"owner_user_id"`
+	Name               string             `json:"name"`
+	GeneralName        string             `json:"general_channel_name"`
+	Role               string             `json:"role"`
+	MemberCount        int                `json:"member_count"`
+	PendingCount       int                `json:"pending_count"`
+	IsShared           bool               `json:"is_shared"`
+	AvatarVersion      int64              `json:"avatar_version"`
+	AvatarDecoration   avatars.Decoration `json:"avatar_decoration"`
+	TrashRetentionDays int                `json:"trash_retention_days"`
+	CreatedAt          time.Time          `json:"created_at"`
+	UpdatedAt          time.Time          `json:"updated_at"`
+	Permissions        []string           `json:"permissions"`
 }
 
 type SpaceMember struct {

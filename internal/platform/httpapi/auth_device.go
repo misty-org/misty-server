@@ -20,8 +20,15 @@ const deviceSignInKeepalive = 25 * time.Second
 func StartDeviceSignIn(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Name   string `json:"name"`
-			Client string `json:"client"`
+			Name           string          `json:"name"`
+			Client         string          `json:"client"`
+			PairingCode    string          `json:"pairing_code"`
+			DeviceID       string          `json:"device_id"`
+			Platform       string          `json:"platform"`
+			UserPresentJKT string          `json:"user_present_jkt"`
+			UserPresentJWK json.RawMessage `json:"user_present_jwk"`
+			BackgroundJKT  string          `json:"background_jkt"`
+			BackgroundJWK  json.RawMessage `json:"background_jwk"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
@@ -48,6 +55,53 @@ func StartDeviceSignIn(database *db.Database) http.HandlerFunc {
 		id, err := accounts.NewDeviceSignInID()
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "internal_error"})
+			return
+		}
+		if strings.TrimSpace(body.PairingCode) != "" {
+			if sessionClient != db.SessionClientPhone {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
+				return
+			}
+			code, claimExpiresAt, err := database.ClaimDevicePairingOffer(
+				r.Context(),
+				accounts.HashDeviceSignInID(id),
+				db.ClaimDevicePairingInput{
+					PairingCode:    body.PairingCode,
+					Name:           name,
+					DeviceID:       firstNonEmpty(body.DeviceID, sessionDeviceFor(r)),
+					Platform:       firstNonEmpty(body.Platform, sessionPlatformFor(r)),
+					DPoPJKT:        proof.JKT,
+					UserPresentJKT: body.UserPresentJKT,
+					UserPresentJWK: body.UserPresentJWK,
+					BackgroundJKT:  body.BackgroundJKT,
+					BackgroundJWK:  body.BackgroundJWK,
+				},
+			)
+			if err != nil {
+				switch {
+				case errors.Is(err, db.ErrPairingOfferNotFound):
+					writeJSON(w, http.StatusNotFound, map[string]string{
+						"code":    "pairing_code_invalid",
+						"message": "That pairing code is invalid or expired.",
+					})
+				case errors.Is(err, db.ErrDeviceRevoked), errors.Is(err, db.ErrDeviceMismatch):
+					writeDeviceTrustError(w, err)
+				case errors.Is(err, db.ErrSpaceInvalid):
+					writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
+				default:
+					log.Printf("device pairing claim: %v", err)
+					writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "unavailable"})
+				}
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusCreated, map[string]any{
+				"id":               id,
+				"user_code":        accounts.FormatUserCode(code),
+				"verification_url": accounts.DeviceVerificationLink(code),
+				"expires_in":       int(db.DevicePairingClaimTTL.Seconds()),
+				"claim_expires_at": claimExpiresAt,
+			})
 			return
 		}
 		code, _, err := database.CreateDeviceSignInForClient(r.Context(), accounts.HashDeviceSignInID(id), name, proof.JKT, sessionClient)

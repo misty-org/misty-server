@@ -11,7 +11,7 @@ import (
 // knownCardParts are the parts of a card the comparison below understands. A part it doesn't know could be a power.
 var knownCardParts = []string{"job", "manner", "provider", "model", "usual_space_id", "allowed_spaces", "allowed_projects", "sites",
 	"open_web_enabled", "open_web_search_engine", "command_line_enabled", "allowed_network_hosts", "approved_actions", "permission_mode",
-	"daily_minutes_limit", "daily_usd_limit_cents", "default_device_id", "automations_summary", "own_computer"}
+	"daily_minutes_limit", "daily_usd_limit_cents", "default_device_id", "automations_summary", "allowed_mcp_servers", "own_computer"}
 
 // BotCardSnapshot is what a Bot's card and the Bot itself say it may do.
 type BotCardSnapshot struct {
@@ -37,6 +37,7 @@ type botPowers struct {
 	AllowedProjects     []string `json:"allowed_projects"`
 	AllowedNetworkHosts []string `json:"allowed_network_hosts"`
 	ApprovedActions     []string `json:"approved_actions"`
+	AllowedMcpServers   []string `json:"allowed_mcp_servers"`
 	Sites               []struct {
 		Origin       string `json:"origin"`
 		ClickAllowed bool   `json:"click_allowed"`
@@ -113,7 +114,7 @@ func (p botPowers) adds(before botPowers) bool {
 		return true
 	}
 	if addsTo(p.AllowedProjects, before.AllowedProjects) || addsTo(p.AllowedNetworkHosts, before.AllowedNetworkHosts) ||
-		addsTo(p.ApprovedActions, before.ApprovedActions) {
+		addsTo(p.ApprovedActions, before.ApprovedActions) || addsTo(p.AllowedMcpServers, before.AllowedMcpServers) {
 		return true
 	}
 	for _, site := range p.Sites {

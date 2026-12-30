@@ -15,13 +15,21 @@ var ErrProviderConflict = errors.New("this email belongs to an existing account;
 var ErrPasswordAccount = errors.New("this email signs in with a password")
 
 func (db Store) GoogleUser(email, subject string) (*User, error) {
+	return db.OAuthUser("google", email, subject)
+}
+
+func (db Store) OAuthUser(provider, email, subject string) (*User, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider != "google" && provider != "github" && provider != "apple" {
+		return nil, errors.New("unsupported identity provider")
+	}
 	email = NormalizeEmail(email)
 	if email == "" || subject == "" {
-		return nil, errors.New("Google identity is incomplete")
+		return nil, errors.New("OAuth identity is incomplete")
 	}
 	var id, storedEmail, lifecycle string
 	err := db.Transaction(context.Background(), map[string]string{"app.rls_mode": "service"}, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(context.Background(), `SELECT id,email,lifecycle_state FROM users WHERE provider='google' AND provider_subject=$1`, subject).Scan(&id, &storedEmail, &lifecycle)
+		return tx.QueryRowContext(context.Background(), `SELECT id,email,lifecycle_state FROM users WHERE provider=$1 AND provider_subject=$2`, provider, subject).Scan(&id, &storedEmail, &lifecycle)
 	})
 	if err == nil {
 		if lifecycle != "active" {
@@ -45,7 +53,7 @@ func (db Store) GoogleUser(email, subject string) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sameGoogleIdentity(existing, subject) {
+	if sameOAuthIdentity(existing, provider, subject) {
 		return existing, nil
 	}
 	if existing != nil {
@@ -53,7 +61,7 @@ func (db Store) GoogleUser(email, subject string) (*User, error) {
 	}
 	username := DefaultUsernameForEmail(email)
 	for attempt := 0; attempt < 3; attempt++ {
-		user, err := db.createIdentity(username, email, "", "google", subject, true)
+		user, err := db.createIdentity(username, email, "", provider, subject, true)
 		if err == nil {
 			return user, nil
 		}
@@ -65,7 +73,7 @@ func (db Store) GoogleUser(email, subject string) (*User, error) {
 		if lookupErr != nil {
 			return nil, lookupErr
 		}
-		if sameGoogleIdentity(existing, subject) {
+		if sameOAuthIdentity(existing, provider, subject) {
 			return existing, nil
 		}
 		if existing != nil {
@@ -83,8 +91,8 @@ func usernameWithSuffix(username string) string {
 	return username[:min(len(username), 20)] + "_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
 }
 
-func sameGoogleIdentity(existing *User, subject string) bool {
-	return existing != nil && existing.Provider == "google" && existing.ProviderSubject == subject
+func sameOAuthIdentity(existing *User, provider, subject string) bool {
+	return existing != nil && existing.Provider == provider && existing.ProviderSubject == subject
 }
 
 func emailTakenBy(existing *User) error {

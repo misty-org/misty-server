@@ -63,7 +63,14 @@ func CreateBotQuestion(database *db.Database) http.HandlerFunc {
 			writeBotError(w, err, nil)
 			return
 		}
-		tellAgents(r.Context(), database, userID, true)
+		hostDeviceID := q.DeviceID
+		if hostDeviceID == "" && rp != nil {
+			hostDeviceID = rp.DeviceID
+		}
+		if hostDeviceID == "" {
+			hostDeviceID = callerBoundDeviceID(r, database, userID)
+		}
+		tellAgentsWithSeverity(r.Context(), database, userID, hostDeviceID, db.NotificationSeverityNeedsAction)
 		writeJSON(w, http.StatusCreated, q)
 	}
 }
@@ -112,7 +119,11 @@ func WithdrawBotQuestion(database *db.Database) http.HandlerFunc {
 			writeBotError(w, err, nil)
 			return
 		}
-		tellAgents(r.Context(), database, rp.OwnerUserID, true)
+		hostDeviceID := q.DeviceID
+		if hostDeviceID == "" {
+			hostDeviceID = rp.DeviceID
+		}
+		tellAgentsWithSeverity(r.Context(), database, rp.OwnerUserID, hostDeviceID, db.NotificationSeverityNeedsAction)
 		writeJSON(w, http.StatusOK, q)
 	}
 }

@@ -12,12 +12,12 @@ func loadExportAccountProfile(
 	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
 ) error {
 	if err := tx.QueryRowContext(ctx, `
-			SELECT id,username,email,avatar_version,avatar_decoration,banner_version,created_at
+			SELECT id,username,email,avatar_version,avatar_decoration,banner_version,COALESCE(buddy_name,''),created_at
 			FROM users WHERE id=$1 AND lifecycle_state='active'`, userID,
 	).Scan(
 		&out.Account.ID,
 		&out.Account.Username, &out.Account.Email,
-		&out.Account.AvatarVersion, &out.Account.AvatarDecoration, &out.Account.BannerVersion, &out.Account.CreatedAt,
+		&out.Account.AvatarVersion, &out.Account.AvatarDecoration, &out.Account.BannerVersion, &out.Account.BuddyName, &out.Account.CreatedAt,
 	); err != nil {
 		return err
 	}
@@ -330,6 +330,24 @@ func loadExportAgentRules(
 		}
 		item.Rules = json.RawMessage(rules)
 		out.AgentRules = append(out.AgentRules, item)
+		return nil
+	})
+}
+
+func loadExportSharedActions(
+	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
+) error {
+	return scanExportQuery(ctx, tx, `
+		SELECT id, session_id, kind, body, state, created_at
+		FROM shared_build_chat_actions WHERE user_id = $1 ORDER BY created_at, id
+	`, userID, func(rows *sql.Rows) error {
+		var action AccountExportSharedAction
+		var body []byte
+		if err := rows.Scan(&action.ID, &action.ChatID, &action.Kind, &body, &action.State, &action.CreatedAt); err != nil {
+			return err
+		}
+		action.Body = body
+		out.SharedActions = append(out.SharedActions, action)
 		return nil
 	})
 }

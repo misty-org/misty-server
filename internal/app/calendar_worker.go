@@ -21,16 +21,14 @@ type CalendarWorkerReport struct {
 	StaleJobsInterrupted int
 	LostRunsEnded        int
 	ExchangesExpired     int
-	AutomationRunsClosed int
 	QuestionsTimedOut    int
-	LateAutomationsSent  int
 	DueTasksTold         int
 	CyclesTurned         int
 }
 
 // CalendarWorker runs deterministic server-side maintenance passes (NO AI):
 // reminders -> missed-session rescheduler -> 15-min stale job interrupter ->
-// expired question timeout -> automation late-run notices -> due tasks -> team cycles.
+// expired question timeout -> due tasks -> team cycles.
 type CalendarWorker struct {
 	Database        *db.Database
 	Interval        time.Duration
@@ -126,41 +124,14 @@ func (w *CalendarWorker) RunOnce(ctx context.Context) (CalendarWorkerReport, err
 		report.QuestionsTimedOut = n
 	}
 
-	// What a Bot asked another one for and nobody did in time, and automation runs that never said how they went
+	// What a Bot asked another one for and nobody did in time
 	if n, err := w.Database.ExpireBotExchanges(ctx, now); err != nil {
 		errs = append(errs, err)
 	} else {
 		report.ExchangesExpired = n
 	}
-	if n, err := w.Database.CloseOldAutomationRuns(ctx, now); err != nil {
-		errs = append(errs, err)
-	} else {
-		report.AutomationRunsClosed = n
-	}
 
-	// 5. Automation late-run notices -> push_outbox
-	if late, err := w.Database.CollectLateAutomations(ctx, now); err != nil {
-		errs = append(errs, err)
-	} else {
-		for _, item := range late {
-			notice, nErr := push.New(push.Sync, push.Fields{
-				Title: item.Name,
-				Who:   "automation_late",
-				At:    item.LateAfter,
-			})
-			if nErr != nil {
-				errs = append(errs, nErr)
-				continue
-			}
-			if _, pErr := w.Database.EnqueuePush(ctx, item.OwnerUserID, "", notice); pErr != nil {
-				errs = append(errs, pErr)
-				continue
-			}
-			report.LateAutomationsSent++
-		}
-	}
-
-	// 6. Tasks that are due soon or late -> push_outbox, in their owner's morning
+	// 5. Tasks that are due soon or late -> push_outbox, in their owner's morning
 	if notice, err := push.New(push.Tasks, push.Fields{}); err != nil {
 		errs = append(errs, err)
 	} else if n, err := w.Database.QueueDueTasksPush(ctx, now, notice); err != nil {

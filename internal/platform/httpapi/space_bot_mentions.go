@@ -94,7 +94,14 @@ func UpdateOwnerBotMention(database *db.Database) http.HandlerFunc {
 			return
 		}
 		if mention.Status == "draft_ready" {
-			tellAgents(r.Context(), database, userID, true)
+			hostDeviceID := ""
+			if rp, ok := RunPassFromContext(r.Context()); ok && rp.DeviceID != "" {
+				hostDeviceID = rp.DeviceID
+			}
+			if hostDeviceID == "" {
+				hostDeviceID = callerBoundDeviceID(r, database, userID)
+			}
+			tellAgentsWithSeverity(r.Context(), database, userID, hostDeviceID, db.NotificationSeverityNeedsAction)
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		setServerIDHeader(w, mention.ServerID)

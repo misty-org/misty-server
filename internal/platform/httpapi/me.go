@@ -39,6 +39,30 @@ func UpdateUsername(database *db.Database) http.HandlerFunc {
 	}
 }
 
+func UpdateBuddyName(database *db.Database) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := authenticatedUser(w, r, database)
+		if !ok {
+			return
+		}
+		var body struct {
+			BuddyName string `json:"buddy_name"`
+		}
+		if decodeJSON(w, r, &body) != nil {
+			return
+		}
+		name, err := database.SetBuddyName(userID, body.BuddyName)
+		switch {
+		case errors.Is(err, db.ErrInvalidBuddyName):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		case err != nil:
+			http.Error(w, "internal error", http.StatusInternalServerError)
+		default:
+			writeJSON(w, http.StatusOK, map[string]string{"buddy_name": name})
+		}
+	}
+}
+
 func GetMe(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, err := sessionUserID(r, database)
@@ -79,6 +103,7 @@ func GetMe(database *db.Database) http.HandlerFunc {
 			"avatar_version":    user.AvatarVersion,
 			"avatar_decoration": user.AvatarDecoration,
 			"banner_version":    user.BannerVersion,
+			"buddy_name":        user.BuddyName,
 			"created_at":        user.CreatedAt,
 			"delete_at":         deleteAt,
 			"server_owner":      owner,

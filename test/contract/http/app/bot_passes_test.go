@@ -120,74 +120,14 @@ func checkBotPasses(t *testing.T, server *Server, owner *attackClient, mac testk
 		}
 	}
 
-	// H10 + B3 + B4 + B10: Cross-Bot run-pass 403 + automation script canonical sig + approval answer canonical sig.
-	autoRec := owner.do(http.MethodPost, "/v1/me/automations", map[string]any{
-		"bot_id": "bot_a", "device_id": macID, "name": "Scripted Check",
-		"cron_expr": "0 * * * *", "timezone": "UTC",
-		"script_text": "echo ok", "script_tools_json": []string{"web.fetch"},
-	}, nil)
-	var auto struct {
-		ID           string `json:"id"`
-		ScriptSHA256 string `json:"script_sha256"`
-	}
-	decodeBody(t, autoRec.Code, http.StatusCreated, autoRec.Body.String(), &auto)
-
-	// B3: raw hex rejected; canonical JSON accepted.
-	badScriptSig, _ := security.SignRecord(upPriv, security.DomainAutomationScript, []byte(auto.ScriptSHA256), 1, time.Now())
-	if rec := owner.do(http.MethodPost, "/v1/me/automations/"+auto.ID+"/approve-script", map[string]any{
-		"device_id": macID, "script_approval_sig": badScriptSig,
-	}, nil); rec.Code != http.StatusForbidden {
-		t.Fatalf("raw-hex script approval = %d, want 403", rec.Code)
-	}
-	goodScriptSig, _ := security.SignRecord(upPriv, security.DomainAutomationScript,
-		db.CanonicalAutomationScriptPayload(auto.ScriptSHA256), 1, time.Now())
-	decodeBody(t, owner.do(http.MethodPost, "/v1/me/automations/"+auto.ID+"/approve-script", map[string]any{
-		"device_id": macID, "script_approval_sig": goodScriptSig,
-	}, nil).Code, http.StatusOK, "", nil)
-
-	// H10: Bot B cannot read/update/toggle/run Bot A's automation or read Bot A's jobs!
-	if rec := owner.do(http.MethodGet, "/v1/me/automations/"+auto.ID, nil, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot GET automation = %d, want 403", rec.Code)
-	}
-	if rec := owner.do(http.MethodPatch, "/v1/me/automations/"+auto.ID, map[string]any{"name": "Hijack"}, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot PATCH automation = %d, want 403", rec.Code)
-	}
-	if rec := owner.do(http.MethodPost, "/v1/me/automations/"+auto.ID+"/enabled", map[string]any{"enabled": false}, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot enabled automation = %d, want 403", rec.Code)
-	}
-	if rec := owner.do(http.MethodPost, "/v1/me/automations/"+auto.ID+"/run-now", nil, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot run-now automation = %d, want 403", rec.Code)
-	}
+	// H10 + B4: Cross-Bot run-pass 403 + approval answer canonical sig.
+	// H10: Bot B cannot read Bot A's jobs!
 	if rec := owner.do(http.MethodGet, "/v1/me/bots/bot_a/jobs", nil, authB); rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-Bot list jobs = %d, want 403", rec.Code)
 	}
 	if rec := owner.do(http.MethodGet, "/v1/me/bot-jobs/job_a1", nil, authB); rec.Code != http.StatusForbidden {
 		t.Fatalf("cross-Bot get job = %d, want 403", rec.Code)
 	}
-	// B10: PATCH automation with mismatched bot_id rejected 403; matching bot_id succeeds.
-	if rec := owner.do(http.MethodPatch, "/v1/me/automations/"+auto.ID, map[string]any{"bot_id": "bot_b", "name": "Mismatch"}, nil); rec.Code != http.StatusForbidden {
-		t.Fatalf("mismatched bot_id on PATCH automation = %d, want 403", rec.Code)
-	}
-	decodeBody(t, owner.do(http.MethodPatch, "/v1/me/automations/"+auto.ID, map[string]any{"bot_id": "bot_a", "name": "Scripted Check v2"}, nil).Code, http.StatusOK, "", nil)
-
-	// B10: RecordAutomationRunResult accepts scheduled_for + rejects cross-Bot run pass.
-	runNowRec := owner.do(http.MethodPost, "/v1/me/automations/"+auto.ID+"/run-now", nil, authA)
-	var autoRun struct {
-		ID string `json:"id"`
-	}
-	decodeBody(t, runNowRec.Code, http.StatusCreated, runNowRec.Body.String(), &autoRun)
-	// It waits until the Bot's computer claims it.
-	claimRec := hostRequest(t, server, mac, http.MethodPost, "/v1/me/automations/"+auto.ID+"/claim", map[string]any{"requested": true})
-	decodeBody(t, claimRec.Code, http.StatusCreated, claimRec.Body.String(), nil)
-	if rec := owner.do(http.MethodPost, "/v1/me/automations/runs/"+autoRun.ID+"/result", map[string]any{
-		"state": "completed", "scheduled_for": time.Now().UTC(),
-	}, authB); rec.Code != http.StatusForbidden {
-		t.Fatalf("cross-Bot automation run result = %d, want 403", rec.Code)
-	}
-	decodeBody(t, owner.do(http.MethodPost, "/v1/me/automations/runs/"+autoRun.ID+"/result", map[string]any{
-		"state": "completed", "scheduled_for": time.Now().UTC(),
-	}, authA).Code, http.StatusOK, "", nil)
-
 	// B4: Question approval answer verified strictly against canonical {"decision":...,"question_id":...}.
 	qRec := owner.do(http.MethodPost, "/v1/me/bots/questions", map[string]any{
 		"action": "memory.request_public", "summary": "Publish?",

@@ -23,6 +23,7 @@ type User struct {
 	AvatarVersion       int64
 	AvatarDecoration    avatars.Decoration
 	BannerVersion       int64
+	BuddyName           string
 	EmailUpdatesEnabled bool
 	CreatedAt           time.Time
 }
@@ -241,10 +242,10 @@ func (db Store) GetUserByID(id string) (*User, error) {
 		return tx.QueryRowContext(
 			context.Background(),
 			`SELECT id, username, email, avatar_version, avatar_decoration, banner_version,
-			        email_updates_enabled, created_at, provider, COALESCE(provider_subject,'')
+			        COALESCE(buddy_name,''), email_updates_enabled, created_at, provider, COALESCE(provider_subject,'')
 			 FROM users WHERE id=$1 AND lifecycle_state='active'`,
 			id,
-		).Scan(&u.ID, &u.Username, &u.Email, &u.AvatarVersion, &u.AvatarDecoration, &u.BannerVersion, &u.EmailUpdatesEnabled, &u.CreatedAt, &u.Provider, &u.ProviderSubject)
+		).Scan(&u.ID, &u.Username, &u.Email, &u.AvatarVersion, &u.AvatarDecoration, &u.BannerVersion, &u.BuddyName, &u.EmailUpdatesEnabled, &u.CreatedAt, &u.Provider, &u.ProviderSubject)
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -288,6 +289,18 @@ func (db Store) SetUsername(id, username string) (string, error) {
 	if errors.As(err, &pqError) && pqError.Constraint == "users_username_unique_idx" {
 		return "", ErrUsernameTaken
 	}
+	return normalized, err
+}
+
+func (db Store) SetBuddyName(id, name string) (string, error) {
+	normalized, err := NormalizeBuddyName(name)
+	if err != nil {
+		return "", err
+	}
+	err = db.Transaction(context.Background(), UserScope(id), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(context.Background(), `UPDATE users SET buddy_name=$2 WHERE id=$1 AND lifecycle_state='active'`, id, normalized)
+		return err
+	})
 	return normalized, err
 }
 

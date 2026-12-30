@@ -1,7 +1,6 @@
 package db
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -135,67 +134,6 @@ func TestCalendarMissedSessionRescheduling(t *testing.T) {
 	}
 	if BotOwnsUntouchedWorkSession(&botSession, "bot_2") {
 		t.Error("another bot must not own bot_1's session")
-	}
-}
-
-func TestAutomationSingleClaimAndFailureDisable(t *testing.T) {
-	t1 := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
-	t2 := t1.Add(time.Hour)
-
-	if err := EvaluateAutomationClaim("dev_a", "dev_a", false, nil, t1); !errors.Is(err, ErrAutomationDisabled) {
-		t.Errorf("disabled claim = %v, want ErrAutomationDisabled", err)
-	}
-	if err := EvaluateAutomationClaim("dev_a", "dev_b", true, nil, t1); !errors.Is(err, ErrAutomationWrongDevice) {
-		t.Errorf("wrong device claim = %v, want ErrAutomationWrongDevice", err)
-	}
-	if err := EvaluateAutomationClaim("dev_a", "dev_a", true, nil, t1); err != nil {
-		t.Errorf("first valid claim failed: %v", err)
-	}
-	if err := EvaluateAutomationClaim("dev_a", "dev_a", true, &t1, t1); !errors.Is(err, ErrAutomationAlreadyClaimed) {
-		t.Errorf("duplicate scheduled_for claim = %v, want ErrAutomationAlreadyClaimed", err)
-	}
-	if err := EvaluateAutomationClaim("dev_a", "dev_a", true, &t2, t1); !errors.Is(err, ErrAutomationAlreadyClaimed) {
-		t.Errorf("older scheduled_for claim = %v, want ErrAutomationAlreadyClaimed", err)
-	}
-	if err := EvaluateAutomationClaim("dev_a", "dev_a", true, &t1, t2); err != nil {
-		t.Errorf("later scheduled_for claim failed: %v", err)
-	}
-
-	// 5-failure auto-disable rule & reset on success.
-	failures := 0
-	for i := 1; i <= 4; i++ {
-		var disabled bool
-		failures, disabled = NextAutomationFailureState(failures, "failed")
-		if failures != i || disabled {
-			t.Fatalf("failure %d: got (%d, %v), want (%d, false)", i, failures, disabled, i)
-		}
-	}
-	failures, disabled := NextAutomationFailureState(failures, "failed")
-	if failures != 5 || !disabled {
-		t.Fatalf("5th failure: got (%d, %v), want (5, true)", failures, disabled)
-	}
-	if reset, dis := NextAutomationFailureState(4, "quiet"); reset != 0 || dis {
-		t.Fatalf("quiet run after failures: got (%d, %v), want (0, false)", reset, dis)
-	}
-
-	// Script SHA-256 pinning is canonical across whitespace and sensitive to tool changes.
-	shaA, _, err := ComputeAutomationScriptSHA256("echo hi", json.RawMessage(`["web.fetch", "calendar.read"]`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	shaB, _, err := ComputeAutomationScriptSHA256("echo hi", json.RawMessage(`["web.fetch","calendar.read"]`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	shaDiffTool, _, err := ComputeAutomationScriptSHA256("echo hi", json.RawMessage(`["web.fetch","files.write"]`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if shaA != shaB {
-		t.Errorf("expected canonical tools hash match: %s vs %s", shaA, shaB)
-	}
-	if shaA == shaDiffTool {
-		t.Error("expected different tools to produce different SHA-256")
 	}
 }
 

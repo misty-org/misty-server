@@ -295,9 +295,6 @@ func TestABotOnlyWorksOnItsComputer(t *testing.T) {
 	if _, err := f.database.CreateBotJob(f.ctx, f.crew.ID, CreateBotJobInput{ID: "job_1", BotID: helper, SessionID: "talk_1", DeviceID: memoryDevice}); !errors.Is(err, ErrWrongComputer) {
 		t.Fatalf("a job on another computer = %v", err)
 	}
-	if _, err := f.database.CreateBotAutomation(f.ctx, f.crew.ID, CreateBotAutomationInput{BotID: helper, DeviceID: memoryDevice, Name: "Mornings", CronExpr: "0 9 * * *", Timezone: "UTC", Prompt: "Look"}); !errors.Is(err, ErrWrongComputer) {
-		t.Fatalf("an automation on another computer = %v", err)
-	}
 	f.botJob(t, f.crew, asker, "job_2", nil)
 	f.exec(t, `UPDATE account_devices SET confirmed_at=NULL WHERE user_id=$1 AND device_id=$2`, f.crew.ID, memoryDevice)
 	if _, err := f.database.IssueRunPass(f.ctx, f.crew.ID, IssueRunPassInput{BotID: asker, JobID: "job_2", DeviceID: memoryDevice}); !errors.Is(err, ErrDeviceNotConfirmed) {

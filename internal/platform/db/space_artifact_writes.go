@@ -17,9 +17,14 @@ func (db *Database) CreateArtifact(ctx context.Context, in ArtifactCreateInput) 
 
 func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, resolve func(*sql.Tx) (artifactBlob, int64, []string, error)) (*ArtifactWrite, error) {
 	if !ValidArtifactID(in.ID) || !validArtifactTag(in.Path, maxArtifactPath) || !validArtifactTag(in.Icon, maxArtifactIcon) ||
+		!validArtifactTag(in.ThreadID, 128) ||
 		!validArtifactPosition(in.Position) || (in.Notebook && in.NotebookID != "") ||
-		(in.PageID != "" && (in.Notebook || in.NotebookID != "" || in.Shared != nil)) {
+		(in.PageID != "" && (in.Notebook || in.NotebookID != "" || in.ParentArtifactID != "" || in.Shared != nil)) {
 		return nil, ErrLibraryInvalid
+	}
+	docType, err := normalizeArtifactDocType(in.DocType)
+	if err != nil {
+		return nil, err
 	}
 	mime, err := normalizeArtifactMIME(in.MIME)
 	if err != nil {
@@ -56,6 +61,24 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 			}
 			shared = in.Shared == nil || *in.Shared
 		}
+		if in.ParentArtifactID != "" {
+			parent, err := artifactParentTx(ctx, tx, in.UserID, in.SpaceID, in.ParentArtifactID)
+			if err != nil {
+				return err
+			}
+			if err := ensureNoArtifactParentCycleTx(ctx, tx, in.SpaceID, in.ID, in.ParentArtifactID); err != nil {
+				return err
+			}
+			if in.Shared == nil {
+				shared = parent.Open
+			}
+		}
+		if in.TaskID != "" {
+			var foundTask string
+			if err := tx.QueryRowContext(ctx, `SELECT id FROM space_tasks WHERE id=$1 AND space_id=$2`, in.TaskID, in.SpaceID).Scan(&foundTask); err != nil {
+				return ErrLibraryInvalid
+			}
+		}
 		if in.PageID != "" {
 			page, err := artifactTx(ctx, tx, in.UserID, in.SpaceID, in.PageID, true)
 			if err != nil {
@@ -77,12 +100,16 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_artifacts(id,space_id,name,mime,path,current_version,last_version,revision,
-			created_by,updated_by,notebook,notebook_id,shared,icon,position,page_id)
-			VALUES($1,$2,$3,$4,$5,1,1,1,$6,$6,$7,NULLIF($8,''),$9,$10,CASE WHEN $11::float8=0 THEN date_part('epoch',clock_timestamp()) ELSE $11::float8 END,NULLIF($12,''))`,
-			in.ID, in.SpaceID, name, mime, in.Path, in.UserID, in.Notebook, in.NotebookID, shared, in.Icon, in.Position, in.PageID); err != nil {
+			created_by,updated_by,notebook,notebook_id,parent_artifact_id,doc_type,task_id,thread_id,shared,icon,position,page_id)
+			VALUES($1,$2,$3,$4,$5,1,1,1,$6,$6,$7,NULLIF($8,''),NULLIF($9,''),$10,NULLIF($11,''),$12,$13,$14,CASE WHEN $15::float8=0 THEN date_part('epoch',clock_timestamp()) ELSE $15::float8 END,NULLIF($16,''))`,
+			in.ID, in.SpaceID, name, mime, in.Path, in.UserID, in.Notebook, in.NotebookID, in.ParentArtifactID, docType, in.TaskID, in.ThreadID, shared, in.Icon, in.Position, in.PageID); err != nil {
 			return err
 		}
-		if err := insertArtifactVersionTx(ctx, tx, in.SpaceID, in.ID, 1, blob, in.UserID); err != nil {
+		if err := insertArtifactVersionTx(ctx, tx, in.SpaceID, in.ID, 1, blob, in.UserID, artifactVersionActor{
+			Kind:           in.ActorKind,
+			AgentLabel:     in.ActorAgentLabel,
+			ConversationID: in.ActorConversationID,
+		}); err != nil {
 			return err
 		}
 		if out.Artifact, err = artifactTx(ctx, tx, in.UserID, in.SpaceID, in.ID, false); err != nil {
@@ -97,7 +124,7 @@ func (db *Database) createArtifact(ctx context.Context, in ArtifactCreateInput, 
 	return out, nil
 }
 
-func saveArtifactVersionTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, artifact Artifact, version int64, blob artifactBlob, held int64) (Artifact, error) {
+func saveArtifactVersionTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, artifact Artifact, version int64, blob artifactBlob, held int64, meta ...artifactVersionActor) (Artifact, error) {
 	if blob.sha == artifact.SHA256 && blob.size == artifact.Size && version == artifact.CurrentVersion {
 		return artifact, nil
 	}
@@ -107,7 +134,7 @@ func saveArtifactVersionTx(ctx context.Context, tx *sql.Tx, userID, spaceID stri
 	if err := RequireStorageRoomTx(ctx, tx, userID, spaceID, blob.size-held); err != nil {
 		return Artifact{}, err
 	}
-	if err := insertArtifactVersionTx(ctx, tx, spaceID, artifact.ID, version, blob, userID); err != nil {
+	if err := insertArtifactVersionTx(ctx, tx, spaceID, artifact.ID, version, blob, userID, meta...); err != nil {
 		return Artifact{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE space_artifacts SET current_version=$2,last_version=$2,revision=revision+1,
@@ -142,7 +169,11 @@ func (db *Database) AddArtifactVersion(ctx context.Context, in ArtifactVersionIn
 			return err
 		}
 		out.DiscardKeys = discard
-		out.Artifact, err = saveArtifactVersionTx(ctx, tx, in.UserID, in.SpaceID, artifact, in.Version, blob, held)
+		out.Artifact, err = saveArtifactVersionTx(ctx, tx, in.UserID, in.SpaceID, artifact, in.Version, blob, held, artifactVersionActor{
+			Kind:           in.ActorKind,
+			AgentLabel:     in.ActorAgentLabel,
+			ConversationID: in.ActorConversationID,
+		})
 		return err
 	})
 	if err != nil {

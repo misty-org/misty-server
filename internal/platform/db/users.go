@@ -13,6 +13,7 @@ func (db *Database) accountStore() accounts.Store {
 }
 
 var ErrInvalidUsername = accounts.ErrInvalidUsername
+var ErrInvalidBuddyName = accounts.ErrInvalidBuddyName
 var ErrUsernameTaken = accounts.ErrUsernameTaken
 var ErrPasswordAccount = accounts.ErrPasswordAccount
 var ErrEmailTaken = accounts.ErrEmailTaken
@@ -22,6 +23,10 @@ var ErrProviderConflict = accounts.ErrProviderConflict
 
 func (db *Database) GoogleUser(email, subject string) (*User, error) {
 	return db.accountStore().GoogleUser(email, subject)
+}
+
+func (db *Database) OAuthUser(provider, email, subject string) (*User, error) {
+	return db.accountStore().OAuthUser(provider, email, subject)
 }
 
 type User = accounts.User
@@ -81,6 +86,9 @@ func (db *Database) GetUserBannerReference(id string) (UserBannerReference, erro
 }
 func (db *Database) SetUsername(id, username string) (string, error) {
 	return db.accountStore().SetUsername(id, username)
+}
+func (db *Database) SetBuddyName(id, name string) (string, error) {
+	return db.accountStore().SetBuddyName(id, name)
 }
 func (db *Database) GetUserSettingsByID(id string) (*UserSettings, error) {
 	return db.accountStore().GetUserSettingsByID(id)

@@ -20,7 +20,7 @@ const (
 	agentRefusedLimit = 300
 )
 
-var agentRoutes = []string{"runs", "bots", "automations", "queued-messages", "agent-sessions", "memory-refresh", "memory-brief"}
+var agentRoutes = []string{"runs", "bots", "queued-messages", "agent-sessions", "memory-refresh", "memory-brief"}
 
 type agentLimiter struct{ run, host, address, refused *SlidingWindowLimiter }
 

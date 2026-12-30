@@ -176,7 +176,8 @@ func TestSharedWorkspacesHTTPLifecycleAndRunPassRefusal(t *testing.T) {
 		t.Fatalf("workspace after resume = %+v", resumed)
 	}
 
-	// Agent run passes MUST be refused (403 run_pass_forbidden) on all shared workspace routes.
+	// An agent may list and read the chats of a shared workspace (chats.shared_list, chats.shared_read) under that
+	// Space's permissions, and is refused (403 run_pass_forbidden) on every other route.
 	started, err := server.Database.StartRun(ctx, ownerMe.ID, db.StartRunInput{
 		ID: "run_sw_refuse_" + attackRun, Kind: "agent", SessionID: "chat_sw", DeviceID: sharedOwnerMacID,
 	})
@@ -188,7 +189,6 @@ func TestSharedWorkspacesHTTPLifecycleAndRunPassRefusal(t *testing.T) {
 		method, path string
 		body         any
 	}{
-		{http.MethodGet, base, nil},
 		{http.MethodPost, base, map[string]any{"id": "sw_agent", "name": "No"}},
 		{http.MethodGet, wsPath, nil},
 		{http.MethodPatch, wsPath, map[string]any{"name": "Renamed"}},

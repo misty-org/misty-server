@@ -79,9 +79,6 @@ func TestTheMinuteWorkClosesWhatNobodyFinished(t *testing.T) {
 			SELECT 'minute_ex',$1,'ask','minute_a','minute_b','minute_a','Do it','queued',now()-interval '1 minute' WHERE $2<>''`,
 		`INSERT INTO owner_bot_questions(id,owner_user_id,bot_id,kind,action,summary,state,expires_at) SELECT 'minute_q',$1,'','approval','x','May I?','pending',now()-interval '1 minute' WHERE $2<>''`,
 		`INSERT INTO owner_runs(id,owner_user_id,device_id,kind,session_id,root_run_id,title,started_at) VALUES('minute_run',$1,$2,'agent','','minute_run','',now()-interval '1 day')`,
-		`INSERT INTO owner_bot_automations(id,owner_user_id,bot_id,device_id,name,cron_expr,prompt) VALUES('minute_auto',$1,'minute_a',$2,'Report','0 9 * * *','Do it')`,
-		`INSERT INTO owner_bot_automation_runs(id,owner_user_id,automation_id,bot_id,device_id,scheduled_for,state,started_at)
-			VALUES('minute_arun',$1,'minute_auto','minute_a',$2,now()-interval '3 days','running',now()-interval '3 days')`,
 	} {
 		if _, err := server.Database.Conn.Exec(query, user.ID, mac); err != nil {
 			t.Fatalf("%.80s = %v", query, err)
@@ -91,10 +88,10 @@ func TestTheMinuteWorkClosesWhatNobodyFinished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.ExchangesExpired != 1 || report.AutomationRunsClosed != 1 || report.QuestionsTimedOut != 1 || report.LostRunsEnded != 1 {
+	if report.ExchangesExpired != 1 || report.QuestionsTimedOut != 1 || report.LostRunsEnded != 1 {
 		t.Fatalf("the minute's work = %+v", report)
 	}
-	for table, want := range map[string]string{"owner_bot_exchanges": "expired", "owner_bot_automation_runs": "failed", "owner_bot_questions": "timed_out", "owner_runs": "failed"} {
+	for table, want := range map[string]string{"owner_bot_exchanges": "expired", "owner_bot_questions": "timed_out", "owner_runs": "failed"} {
 		var state string
 		if err := server.Database.Conn.QueryRow(`SELECT state FROM `+table+` WHERE owner_user_id=$1`, user.ID).Scan(&state); err != nil || state != want {
 			t.Errorf("%s is %s, %v, want %s", table, state, err, want)

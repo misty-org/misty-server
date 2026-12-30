@@ -209,7 +209,7 @@ func TestARequestIsCheckedBeforeItLeavesTheServer(t *testing.T) {
 		}, "invalid_proof"},
 		{"a proof for other args", func() string {
 			id := hostTestID("req")
-			w.send(t, w.phone, id, hostTestLaptop, "folder.read", `{"path":"b"}`, w.key.proof(t, id, hostTestLaptop, "folder.read", []byte(`{"path":"a"}`), time.Now()))
+			w.send(t, w.phone, id, hostTestLaptop, "changes.get", `{"path":"b"}`, w.key.proof(t, id, hostTestLaptop, "changes.get", []byte(`{"path":"a"}`), time.Now()))
 			return id
 		}, "invalid_proof"},
 		{"a proof for another computer", func() string {
@@ -394,7 +394,7 @@ func TestAStreamFlowsFromTheHostUntilEitherSideClosesIt(t *testing.T) {
 
 func TestAnAnswerTooLargeToRelayIsRefusedNotLost(t *testing.T) {
 	w := newHostTestWorld(t)
-	requestID := w.request(t, w.phone, "folder.read", `{"path":"notes.md"}`)
+	requestID := w.request(t, w.phone, "changes.get", `{"path":"notes"}`)
 	hostTestFrame(t, w.host)
 	w.answer(map[string]any{"request_id": requestID, "ok": true, "result": strings.Repeat("y", db.HostControlLimit)})
 	if got := hostTestRefusal(t, w.phone, requestID); got != "too_large" {

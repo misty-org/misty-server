@@ -33,6 +33,9 @@ func tell(ctx context.Context, store Store, targetID string, notice Notice) (Not
 		notice.NeedsYou, notice.Finished, notice.Quiet = digest.NeedsYou, digest.Finished, digest.Quiet
 		if cleanID(digest.Conversation) {
 			notice.Conversation = digest.Conversation
+			if digest.Ask != "" && cleanID(digest.Turn) && (digest.Request == "" || cleanID(digest.Request)) {
+				notice.Turn, notice.Request, notice.Ask = digest.Turn, digest.Request, digest.Ask
+			}
 		}
 		joining = notice.PushCollapse()
 	case Tasks:

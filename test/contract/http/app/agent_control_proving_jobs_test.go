@@ -249,47 +249,6 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 		t.Fatal("expected calendar changes recorded for Bot auto-move and owner suggestion")
 	}
 
-	// Two consecutive weekly automation runs via last_claimed_time (duplicate claim rejected!).
-	autoResp := owner.do(http.MethodPost, "/v1/me/automations", map[string]any{
-		"bot_id": "bot_school", "device_id": provingMacID, "name": "Sunday Night School Plan",
-		"cron_expr": "0 19 * * 0", "timezone": "UTC", "instructions": "Check assignments and plan the week",
-	}, nil)
-	var autoCreated struct {
-		ID string `json:"id"`
-	}
-	decodeBody(t, autoResp.Code, http.StatusCreated, autoResp.Body.String(), &autoCreated)
-
-	week1 := time.Date(2026, 12, 20, 19, 0, 0, 0, time.UTC)
-	week2 := week1.Add(7 * 24 * time.Hour)
-	claim1 := hostDo(http.MethodPost, "/v1/me/automations/"+autoCreated.ID+"/claim", map[string]any{
-		"scheduled_for": week1, "missed_count": 0,
-	})
-	var run1 struct {
-		ID string `json:"id"`
-	}
-	decodeBody(t, claim1.Code, http.StatusCreated, claim1.Body.String(), &run1)
-	// Duplicate claim for Week 1 MUST be rejected (409 already_claimed)!
-	dup1 := hostDo(http.MethodPost, "/v1/me/automations/"+autoCreated.ID+"/claim", map[string]any{
-		"scheduled_for": week1, "missed_count": 0,
-	})
-	if dup1.Code != http.StatusConflict {
-		t.Fatalf("expected 409 on duplicate automation claim, got %d %s", dup1.Code, dup1.Body.String())
-	}
-	decodeBody(t, hostDo(http.MethodPost, "/v1/me/automations/runs/"+run1.ID+"/result", map[string]any{
-		"state": "completed", "job_id": "job_week1",
-	}).Code, http.StatusOK, "", nil)
-
-	claim2 := hostDo(http.MethodPost, "/v1/me/automations/"+autoCreated.ID+"/claim", map[string]any{
-		"scheduled_for": week2, "missed_count": 0,
-	})
-	var run2 struct {
-		ID string `json:"id"`
-	}
-	decodeBody(t, claim2.Code, http.StatusCreated, claim2.Body.String(), &run2)
-	decodeBody(t, hostDo(http.MethodPost, "/v1/me/automations/runs/"+run2.ID+"/result", map[string]any{
-		"state": "completed",
-	}).Code, http.StatusOK, "", nil)
-
 	// --- PROVING JOBS 3 & 4 (Hard run-pass refusals + Owner-only Bot attribution + Memory-as-Files) ---
 	for _, tc := range []struct {
 		method string
@@ -394,60 +353,6 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 	}
 	if containsStr(mateFeed, "bot_school") {
 		t.Fatalf("teammate task feed MUST NOT expose owner's actor_bot_id, got: %s", mateFeed)
-	}
-
-	// --- PROVING JOB 5 (Watch & react quiet streak + 5-failure auto-disable) ---
-	watchResp := owner.do(http.MethodPost, "/v1/me/automations", map[string]any{
-		"bot_id": "bot_school", "device_id": provingMacID, "name": "Watch Grades",
-		"cron_expr": "0 */2 * * *", "timezone": "UTC", "instructions": "Check grades page for changes",
-	}, nil)
-	var watchAuto struct {
-		ID string `json:"id"`
-	}
-	decodeBody(t, watchResp.Code, http.StatusCreated, watchResp.Body.String(), &watchAuto)
-	baseT := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
-	// Quiet run increments quiet_streak without waking Bot.
-	var rQuiet struct {
-		ID string `json:"id"`
-	}
-	qClaim := hostDo(http.MethodPost, "/v1/me/automations/"+watchAuto.ID+"/claim", map[string]any{"scheduled_for": baseT})
-	decodeBody(t, qClaim.Code, http.StatusCreated, qClaim.Body.String(), &rQuiet)
-	qOut := hostDo(http.MethodPost, "/v1/me/automations/runs/"+rQuiet.ID+"/result", map[string]any{
-		"state": "quiet", "watch_snapshot_hash": "hash_v1",
-	})
-	var quietOutcome struct {
-		Automation struct {
-			QuietStreak int `json:"quiet_streak"`
-		} `json:"automation"`
-	}
-	decodeBody(t, qOut.Code, http.StatusOK, qOut.Body.String(), &quietOutcome)
-	if quietOutcome.Automation.QuietStreak != 1 {
-		t.Fatalf("expected quiet_streak=1, got %d", quietOutcome.Automation.QuietStreak)
-	}
-	// 5 consecutive failures auto-disable the automation and notify owner!
-	var finalOutcome struct {
-		AutoDisabled bool `json:"auto_disabled"`
-		NotifyOwner  bool `json:"notify_owner"`
-		Automation   struct {
-			Enabled             bool `json:"enabled"`
-			ConsecutiveFailures int  `json:"consecutive_failures"`
-		} `json:"automation"`
-	}
-	for i := 1; i <= 5; i++ {
-		c := hostDo(http.MethodPost, "/v1/me/automations/"+watchAuto.ID+"/claim", map[string]any{
-			"scheduled_for": baseT.Add(time.Duration(i+1) * time.Hour),
-		})
-		var r struct {
-			ID string `json:"id"`
-		}
-		decodeBody(t, c.Code, http.StatusCreated, c.Body.String(), &r)
-		res := hostDo(http.MethodPost, "/v1/me/automations/runs/"+r.ID+"/result", map[string]any{
-			"state": "failed", "error_text": "site unreachable",
-		})
-		decodeBody(t, res.Code, http.StatusOK, res.Body.String(), &finalOutcome)
-	}
-	if !finalOutcome.AutoDisabled || !finalOutcome.NotifyOwner || finalOutcome.Automation.Enabled {
-		t.Fatalf("expected 5 consecutive failures to auto-disable and notify owner, got %+v", finalOutcome)
 	}
 }
 

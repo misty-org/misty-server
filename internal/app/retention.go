@@ -85,9 +85,6 @@ func retentionTasks(server *Server) []retentionTask {
 			return int(n), err
 		}},
 		{"memory-facts", 500, func(ctx context.Context) (int, error) { return server.Database.CleanMemory(ctx, 500) }},
-		{"automations-retention", 500, func(ctx context.Context) (int, error) {
-			return server.Database.PurgeDeletedBotAutomations(ctx, time.Now().UTC().Add(-30*24*time.Hour))
-		}},
 	}
 	for _, name := range db.BotHistory() {
 		tasks = append(tasks, retentionTask{name, 500, func(ctx context.Context) (int, error) {

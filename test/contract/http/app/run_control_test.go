@@ -381,16 +381,6 @@ func TestTheProgramsOwnWordsAreUnderstood(t *testing.T) {
 	f.addBot(other)
 	type words = map[string]any
 
-	saved := words{"bot_id": f.bot, "device_id": runMacID, "name": "Morning", "cron_expr": "0 9 * * *", "timezone": "Europe/Rome",
-		"instructions": "Look at the mail", "script_text": nil, "script_tools_json": nil, "time_limit_seconds": nil}
-	var schedule struct{ ID, Name, Timezone, Instructions string }
-	f.ask(f.mac, http.MethodPost, "/me/automations", saved, http.StatusCreated, &schedule)
-	saved["name"], saved["timezone"], saved["instructions"] = "Noon", "", nil
-	f.ask(f.mac, http.MethodPatch, "/me/automations/"+schedule.ID, saved, http.StatusOK, &schedule)
-	if schedule.Name != "Noon" || schedule.Timezone != "Europe/Rome" || schedule.Instructions != "Look at the mail" {
-		t.Fatalf("a schedule with another name = %+v", schedule)
-	}
-
 	var page struct {
 		ID       string `json:"id"`
 		Title    string `json:"title"`

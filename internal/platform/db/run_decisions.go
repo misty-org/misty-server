@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"slices"
-	"strings"
 
 	"github.com/lib/pq"
 	"github.com/misty-org/misty-server/internal/agentrules"
@@ -84,9 +83,35 @@ var placesOf = map[string]string{
 	"task":    `SELECT 'team:'||t.team_id FROM space_tasks t WHERE t.space_id=$1 AND t.id=ANY($2)`,
 	"comment": `SELECT 'team:'||t.team_id FROM space_task_comments c JOIN space_tasks t ON t.id=c.task_id WHERE t.space_id=$1 AND c.id=ANY($2)`,
 	"project": `SELECT 'team:'||w.team_id FROM space_project_teams w WHERE w.space_id=$1 AND w.project_id=ANY($2)`,
-	"page": `SELECT 'page:'||around.id FROM space_artifacts a LEFT JOIN space_artifacts p ON p.id=a.page_id
-		CROSS JOIN LATERAL unnest(ARRAY[a.id,a.page_id,a.notebook_id,p.notebook_id]) AS around(id)
-		WHERE a.space_id=$1 AND a.id=ANY($2) AND around.id IS NOT NULL`,
+	"page": `WITH RECURSIVE anc AS (
+		SELECT a.id, a.page_id, a.parent_artifact_id, a.notebook_id, 0 AS depth
+		FROM space_artifacts a
+		WHERE a.space_id=$1 AND a.id=ANY($2)
+		UNION ALL
+		SELECT p.id, p.page_id, p.parent_artifact_id, p.notebook_id, anc.depth + 1
+		FROM anc
+		JOIN space_artifacts p ON p.id = COALESCE(anc.page_id, anc.parent_artifact_id, anc.notebook_id)
+		WHERE anc.depth < 32
+	)
+	SELECT DISTINCT 'page:'||around.id
+	FROM anc
+	CROSS JOIN LATERAL unnest(ARRAY[anc.id, anc.page_id, anc.parent_artifact_id, anc.notebook_id]) AS around(id)
+	WHERE around.id IS NOT NULL`,
+	"artifact_comment": `WITH RECURSIVE anc AS (
+		SELECT a.id, a.page_id, a.parent_artifact_id, a.notebook_id, 0 AS depth
+		FROM space_artifact_comments c
+		JOIN space_artifacts a ON a.id = c.artifact_id AND a.space_id = c.space_id
+		WHERE c.space_id=$1 AND c.id=ANY($2) AND c.deleted_at IS NULL
+		UNION ALL
+		SELECT p.id, p.page_id, p.parent_artifact_id, p.notebook_id, anc.depth + 1
+		FROM anc
+		JOIN space_artifacts p ON p.id = COALESCE(anc.page_id, anc.parent_artifact_id, anc.notebook_id)
+		WHERE anc.depth < 32
+	)
+	SELECT DISTINCT 'page:'||around.id
+	FROM anc
+	CROSS JOIN LATERAL unnest(ARRAY[anc.id, anc.page_id, anc.parent_artifact_id, anc.notebook_id]) AS around(id)
+	WHERE around.id IS NOT NULL`,
 	"workspace": `SELECT 'workspace:'||w.id FROM space_shared_workspaces w WHERE w.space_id=$1 AND w.id=ANY($2)`,
 }
 
@@ -340,114 +365,6 @@ func (db *Database) CheckRun(ctx context.Context, run *OwnerRun, req RunRequest)
 		return nil
 	})
 	return out, err
-}
-
-// AllowRun decides a request that is about to happen. When it may, what it reads and changes is kept, and a yes for
-// once is used up. ForgiveRun gives both back if nothing came of it. A family that used up its minutes or money may
-// do nothing more.
-func (db *Database) AllowRun(ctx context.Context, run *OwnerRun, req RunRequest) (*RunDecision, error) {
-	var out *RunDecision
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireRunRoomTx(ctx, tx, run.RootRunID); err != nil {
-			return err
-		}
-		if req.OutsideText || len(req.OutsideSources) > 0 {
-			if err := noteRunOutsideTx(ctx, tx, run.RootRunID, req.OutsideSources, req.OutsideText); err != nil {
-				return err
-			}
-		}
-		decided, err := decideRunTx(ctx, tx, run, req, true)
-		if err != nil {
-			return err
-		}
-		out = decided.RunDecision
-		shown := []string{}
-		if out.Decision == agentrules.DecidedAsk && req.Approval != "" {
-			approve := decided.approvedTx
-			if req.Staging {
-				approve = decided.coveredTx
-			}
-			approved, err := approve(ctx, tx, run, req.Approval)
-			if err != nil {
-				return err
-			}
-			if approved {
-				out.Decision, shown = agentrules.DecidedYes, decided.places
-			}
-		}
-		if out.Decision != agentrules.DecidedYes {
-			return nil
-		}
-		spaceIDs := []string{req.SpaceID}
-		if req.SpaceID == "" {
-			if spaceIDs, err = runSpacesTx(ctx, tx, run); err != nil {
-				return err
-			}
-		}
-		hidden, err := hiddenPlacesTx(ctx, tx, run.OwnerUserID, spaceIDs, out.Page, out.Rule, shown)
-		if err != nil {
-			return err
-		}
-		out.access = &RunAccess{run: run, hidden: hidden, approval: req.Approval}
-		if req.Staging {
-			return nil
-		}
-		return decided.noteTx(ctx, tx, run)
-	})
-	return out, err
-}
-
-func (d *decidedRun) keptPlaces() []string {
-	kept := []string{}
-	for _, rules := range d.call.Rules {
-		for _, key := range rules.Kept(d.Rule) {
-			if slices.Contains(d.places, key) && !slices.Contains(kept, key) {
-				kept = append(kept, key)
-			}
-		}
-	}
-	slices.Sort(kept)
-	return kept
-}
-
-func (d *decidedRun) placeApproved(questionPlace string) bool {
-	kept := d.keptPlaces()
-	if questionPlace == "" {
-		return len(kept) == 0
-	}
-	if !slices.Contains(d.places, questionPlace) {
-		return false
-	}
-	singlePage := len(d.reqPageIDs) == 1 && questionPlace == "page:"+d.reqPageIDs[0]
-	for _, key := range kept {
-		if key != questionPlace && (!singlePage || !strings.HasPrefix(key, "page:")) {
-			return false
-		}
-	}
-	return true
-}
-
-// allowPublicMemoryWriteTx enforces Space-audience sharing rules when a run updates an already-public How-to.
-func allowPublicMemoryWriteTx(ctx context.Context, tx *sql.Tx, access *RunAccess, spaceID string) error {
-	decided, err := decideRunTx(ctx, tx, access.run, RunRequest{
-		Tool: "memory.remember", SpaceID: spaceID, Audience: agentrules.Space, Approval: access.approval,
-	}, true)
-	if err != nil {
-		return err
-	}
-	if decided.Decision == agentrules.DecidedAsk && access.approval != "" {
-		approved, err := decided.approvedTx(ctx, tx, access.run, access.approval)
-		if err != nil {
-			return err
-		}
-		if approved {
-			decided.Decision = agentrules.DecidedYes
-		}
-	}
-	if decided.Decision != agentrules.DecidedYes {
-		return &RunDecisionError{Decision: decided.RunDecision}
-	}
-	return nil
 }
 
 // RunDocument gives a run the document of a page to read, and remembers that it did.

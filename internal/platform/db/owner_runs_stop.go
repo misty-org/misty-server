@@ -96,10 +96,7 @@ func stopBotRunsTx(ctx context.Context, tx *sql.Tx, userID, reason string) error
 	if err := stopRunsTx(ctx, tx, userID, runIDs, reason); err != nil {
 		return err
 	}
-	if err := closeExchangesTx(ctx, tx, userID, "canceled", `owner_user_id=$2`, userID); err != nil {
-		return err
-	}
-	return skipWaitingAutomationsTx(ctx, tx, userID)
+	return closeExchangesTx(ctx, tx, userID, "canceled", `owner_user_id=$2`, userID)
 }
 
 // stopRunsTx stops runs: their passes, their open questions, their Bots' jobs and what those asked other Bots for. A job

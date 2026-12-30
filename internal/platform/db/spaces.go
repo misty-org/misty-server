@@ -117,7 +117,7 @@ func (db *Database) ListSpaces(ctx context.Context, userID string) ([]Space, err
 			  AND si.revoked_at IS NULL AND si.consumed_at IS NULL),
 			(EXISTS(SELECT 1 FROM space_members sm WHERE sm.space_id=s.id AND sm.role='member') OR
 			 EXISTS(SELECT 1 FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW() AND si.revoked_at IS NULL AND si.consumed_at IS NULL)),
-			s.avatar_version,s.avatar_decoration,s.created_at,s.updated_at,s.general_channel_name
+			s.avatar_version,s.avatar_decoration,s.trash_retention_days,s.created_at,s.updated_at,s.general_channel_name
 			FROM spaces s JOIN space_members m ON m.space_id=s.id
 			WHERE m.user_id=$1 AND s.lifecycle_state='active' ORDER BY s.updated_at DESC`, userID)
 		if err != nil {
@@ -125,7 +125,7 @@ func (db *Database) ListSpaces(ctx context.Context, userID string) ([]Space, err
 		}
 		for rows.Next() {
 			var space Space
-			if err := rows.Scan(&space.ID, &space.SecurityDomainID, &space.OwnerUserID, &space.Name, &space.Role, &space.MemberCount, &space.PendingCount, &space.IsShared, &space.AvatarVersion, &space.AvatarDecoration, &space.CreatedAt, &space.UpdatedAt, &space.GeneralName); err != nil {
+			if err := rows.Scan(&space.ID, &space.SecurityDomainID, &space.OwnerUserID, &space.Name, &space.Role, &space.MemberCount, &space.PendingCount, &space.IsShared, &space.AvatarVersion, &space.AvatarDecoration, &space.TrashRetentionDays, &space.CreatedAt, &space.UpdatedAt, &space.GeneralName); err != nil {
 				rows.Close()
 				return err
 			}
@@ -159,9 +159,9 @@ func (db *Database) SpaceByID(ctx context.Context, userID, spaceID string) (*Spa
 			  AND si.revoked_at IS NULL AND si.consumed_at IS NULL),
 			(EXISTS(SELECT 1 FROM space_members sm WHERE sm.space_id=s.id AND sm.role='member') OR
 			 EXISTS(SELECT 1 FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW() AND si.revoked_at IS NULL AND si.consumed_at IS NULL)),
-			s.avatar_version,s.avatar_decoration,s.created_at,s.updated_at,s.general_channel_name
+			s.avatar_version,s.avatar_decoration,s.trash_retention_days,s.created_at,s.updated_at,s.general_channel_name
 			FROM spaces s JOIN space_members m ON m.space_id=s.id
-			WHERE s.id=$1 AND m.user_id=$2 AND s.lifecycle_state='active'`, spaceID, userID).Scan(&out.ID, &out.SecurityDomainID, &out.OwnerUserID, &out.Name, &out.Role, &out.MemberCount, &out.PendingCount, &out.IsShared, &out.AvatarVersion, &out.AvatarDecoration, &out.CreatedAt, &out.UpdatedAt, &out.GeneralName); err != nil {
+			WHERE s.id=$1 AND m.user_id=$2 AND s.lifecycle_state='active'`, spaceID, userID).Scan(&out.ID, &out.SecurityDomainID, &out.OwnerUserID, &out.Name, &out.Role, &out.MemberCount, &out.PendingCount, &out.IsShared, &out.AvatarVersion, &out.AvatarDecoration, &out.TrashRetentionDays, &out.CreatedAt, &out.UpdatedAt, &out.GeneralName); err != nil {
 			return err
 		}
 		permissions, err := spacePermissionListTx(ctx, tx, spaceID, userID)
@@ -211,6 +211,28 @@ func (db *Database) RenameGeneralChannel(ctx context.Context, userID, spaceID, n
 			return err
 		}
 		_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "space.updated", spaceID, map[string]any{"general_channel_name": name})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return db.SpaceByID(ctx, userID, spaceID)
+}
+
+func (db *Database) SetSpaceTrashRetention(ctx context.Context, userID, spaceID string, days int) (*Space, error) {
+	switch days {
+	case 7, 14, 30, 60, 90:
+	default:
+		return nil, ErrSpaceInvalid
+	}
+	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireSpacePermissionTx(ctx, tx, userID, spaceID, PermissionArtifactsManage); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET trash_retention_days=$1,updated_at=NOW() WHERE id=$2`, days, spaceID); err != nil {
+			return err
+		}
+		_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "space.updated", spaceID, map[string]any{"trash_retention_days": days})
 		return err
 	})
 	if err != nil {

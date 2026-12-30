@@ -79,9 +79,18 @@ func PutQueuedAttachment(database *db.Database) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		if r.ContentLength > db.MaxQueuedAttachmentBytes {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"code": "too_large"})
+			return
+		}
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, db.MaxQueuedAttachmentBytes))
 		if err != nil {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"code": "too_large"})
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"code": "too_large"})
+				return
+			}
+			writeQueueError(w, db.ErrOwnerSyncInvalid)
 			return
 		}
 		sum := sha256.Sum256(data)

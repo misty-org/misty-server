@@ -13,7 +13,7 @@ import (
 
 // grownTables are the ones that get longer with every run. What runs all day never reads one of them from end to end.
 var grownTables = []string{"owner_runs", "owner_run_passes", "owner_run_changes", "owner_run_sources", "owner_run_documents", "owner_run_requests",
-	"owner_bot_jobs", "owner_bot_questions", "owner_bot_exchanges", "owner_bot_automation_runs", "owner_bot_audit_log", "owner_queued_messages"}
+	"owner_bot_jobs", "owner_bot_questions", "owner_bot_exchanges", "owner_bot_audit_log", "owner_queued_messages"}
 
 // grow gives each person 250 families of three runs, with what such runs leave behind.
 func (f rolesFixture) grow(t *testing.T, owners []string) {
@@ -21,7 +21,6 @@ func (f rolesFixture) grow(t *testing.T, owners []string) {
 	for _, owner := range owners {
 		f.exec(t, `INSERT INTO owner_bots(id,server_id,owner_user_id,name,thread_id,default_device_id)
 			SELECT 'bot_'||side||$1,'srv_test',$1,'Bot','thr_'||side||$1,$2 FROM unnest(ARRAY['a_','b_']) side`, owner, memoryDevice)
-		f.exec(t, `INSERT INTO owner_bot_automations(id,owner_user_id,bot_id,device_id,name,cron_expr,prompt) VALUES('auto_'||$1,$1,'bot_a_'||$1,$2,'Report','0 9 * * *','Do it')`, owner, memoryDevice)
 	}
 	const families = `FROM unnest($1::text[]) owner, generate_series(1,250) n`
 	list := pq.Array(owners)
@@ -45,8 +44,6 @@ func (f rolesFixture) grow(t *testing.T, owners []string) {
 	f.exec(t, `INSERT INTO owner_bot_exchanges(id,owner_user_id,kind,from_bot_id,to_bot_id,from_job_id,to_job_id,prompt,state,expires_at,created_at)
 		SELECT 'x_'||n||owner,owner,'ask','bot_a_'||owner,'bot_b_'||owner,'j_'||n||owner,'t_'||n||owner,'Do it',CASE WHEN n>247 THEN 'queued' ELSE 'completed' END,
 			made+interval '1 day',made `+families+`, LATERAL (SELECT now()-make_interval(hours=>250-n) made) a`, list)
-	f.exec(t, `INSERT INTO owner_bot_automation_runs(id,owner_user_id,automation_id,bot_id,device_id,scheduled_for,state,started_at)
-		SELECT 'ar_'||n||owner,owner,'auto_'||owner,'bot_a_'||owner,$2,made,'completed',made `+families+`, LATERAL (SELECT now()-make_interval(hours=>250-n) made) a`, list, memoryDevice)
 	f.exec(t, `INSERT INTO owner_bot_audit_log(id,owner_user_id,bot_id,event_kind,summary,created_at)
 		SELECT 'l_'||n||'_'||k||owner,owner,'bot_a_'||owner,'x','Did it',now()-make_interval(hours=>250-n) `+families+`, generate_series(1,4) k`, list)
 	f.exec(t, `INSERT INTO owner_queued_messages(id,owner_user_id,session_id,target_device_id,from_device_id,from_jkt,op,args,proof,bot_id,position,state)
@@ -101,8 +98,7 @@ func TestManyRunsStayFast(t *testing.T) {
 		_, runs := f.database.TidyRuns(f.ctx, now)
 		_, questions := f.database.TimeoutExpiredBotQuestions(f.ctx, now)
 		_, exchanges := f.database.ExpireBotExchanges(f.ctx, now)
-		_, automations := f.database.CloseOldAutomationRuns(f.ctx, now)
-		return errors.Join(runs, questions, exchanges, automations)
+		return errors.Join(runs, questions, exchanges)
 	}
 	// It ran a minute ago in real life, so what is measured below is an ordinary minute.
 	if err := tidy(); err != nil {
@@ -112,7 +108,7 @@ func TestManyRunsStayFast(t *testing.T) {
 	ctx, cancel := context.WithTimeout(f.ctx, time.Minute)
 	defer cancel()
 	crew, now := f.crew.ID, time.Now()
-	automation, helper := "auto_"+crew, "bot_b_"+crew
+	helper := "bot_b_" + crew
 	started, err := f.database.StartRun(ctx, crew, StartRunInput{ID: "run_busy", Kind: "agent", DeviceID: memoryDevice})
 	if err != nil {
 		t.Fatal(err)
@@ -172,12 +168,6 @@ func TestManyRunsStayFast(t *testing.T) {
 			return err
 		}},
 		{"a Bot's exchanges", func() error { _, err := f.database.ListBotExchanges(ctx, crew, helper, 20); return err }},
-		{"an automation's runs", func() error { _, err := f.database.ListAutomationRuns(ctx, crew, automation, 20); return err }},
-		{"running an automation now", func() error { _, err := f.database.RunBotAutomationNow(ctx, crew, automation); return err }},
-		{"an automation that is due", func() error {
-			_, err := f.database.ClaimRequestedAutomationRun(ctx, crew, automation, memoryDevice)
-			return err
-		}},
 		{"stopping a branch", func() error { return f.database.StopRunBranch(ctx, crew, "run_busy_child") }},
 		{"stopping a family", func() error { return f.database.StopRun(ctx, crew, "run_busy") }},
 		{"the work of each minute", tidy},

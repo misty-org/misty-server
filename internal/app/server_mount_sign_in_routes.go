@@ -14,6 +14,10 @@ func (s *Server) mountSignInRoutes(prefix string) {
 	s.Router.Get(prefix+"/auth/device/lookup", api.LookupDeviceSignIn(s.Database))
 	s.Router.Post(prefix+"/auth/device/approve", s.liveSession(api.ApproveDeviceSignIn(s.Database)))
 	s.Router.Post(prefix+"/auth/device/refuse", api.RefuseDeviceSignIn(s.Database))
+	s.Router.Post(prefix+"/auth/device/pair", s.liveSession(api.StartDevicePairingOffer(s.Database)))
+	s.Router.Get(prefix+"/auth/device/pair/{offerID}", s.liveSession(api.GetDevicePairingOffer(s.Database)))
+	s.Router.Post(prefix+"/auth/device/pair/{offerID}/approve", s.liveSession(api.ApproveDevicePairingOffer(s.Database)))
+	s.Router.Post(prefix+"/auth/device/pair/{offerID}/refuse", s.liveSession(api.RefuseDevicePairingOffer(s.Database)))
 	s.Router.Get(prefix+"/auth/device/{deviceID}", api.WaitDeviceSignIn(s.Database))
 	s.Router.Get(prefix+"/me/sessions", api.ListSessions(s.Database))
 	s.Router.Delete(prefix+"/me/sessions/{sessionID}", api.SignOutSession(s.Database))
@@ -30,4 +34,5 @@ func (s *Server) mountSignInRoutes(prefix string) {
 	s.Router.Post(prefix+"/me/devices/{deviceID}/revoke", api.RemoveDevice(s.Database, s.Realtime))
 	s.Router.Put(prefix+"/me/devices/{deviceID}/capabilities", api.UpdateAccountDeviceCapabilities(s.Database))
 	s.Router.Put(prefix+"/me/devices/{deviceID}/main", api.MakeMainDevice(s.Database, s.Realtime))
+	s.Router.Patch(prefix+"/me/devices/{deviceID}", api.RenameDevice(s.Database))
 }

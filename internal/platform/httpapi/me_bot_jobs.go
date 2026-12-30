@@ -60,7 +60,7 @@ func CreateBotJob(database *db.Database) http.HandlerFunc {
 			writeBotError(w, err, nil)
 			return
 		}
-		tellAgents(r.Context(), database, userID, false)
+		tellAgentsWithSeverity(r.Context(), database, userID, job.DeviceID, db.NotificationSeverityDone)
 		writeJSON(w, http.StatusCreated, job)
 	}
 }
@@ -184,7 +184,14 @@ func CompleteBotJob(database *db.Database) http.HandlerFunc {
 			writeBotError(w, err, nil)
 			return
 		}
-		tellAgents(r.Context(), database, userID, job.State == "failed" || job.State == "stuck")
+		severity := db.NotificationSeverityDone
+		switch job.State {
+		case "failed":
+			severity = db.NotificationSeverityFailure
+		case "stuck":
+			severity = db.NotificationSeverityNeedsAction
+		}
+		tellAgentsWithSeverity(r.Context(), database, userID, job.DeviceID, severity)
 		writeJSON(w, http.StatusOK, job)
 	}
 }
@@ -206,7 +213,7 @@ func StopBotJob(database *db.Database) http.HandlerFunc {
 			writeBotError(w, err, nil)
 			return
 		}
-		tellAgents(r.Context(), database, userID, false)
+		tellAgentsWithSeverity(r.Context(), database, userID, job.DeviceID, db.NotificationSeverityDone)
 		writeJSON(w, http.StatusOK, job)
 	}
 }

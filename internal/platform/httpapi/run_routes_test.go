@@ -222,16 +222,11 @@ func TestTask4RoutesAndFieldGuards(t *testing.T) {
 		t.Fatalf("category_update = %+v known=%v err=%v", req, known, err)
 	}
 
-	// pages.restore & automations.restore.
+	// pages.restore.
 	req, known, err = askRunRoute(t, "/v1/me/pages/{pageID}/restore", http.MethodPost,
 		"/v1/me/pages/pg_1/restore", `{}`)
 	if err != nil || !known || req.Tool != "pages.restore" {
 		t.Fatalf("pages.restore = %+v known=%v err=%v", req, known, err)
-	}
-	req, known, err = askRunRoute(t, "/v1/me/automations/{automationID}/restore", http.MethodPost,
-		"/v1/me/automations/auto_1/restore", `{}`)
-	if err != nil || !known || req.Tool != "automations.restore" {
-		t.Fatalf("automations.restore = %+v known=%v err=%v", req, known, err)
 	}
 
 	// WithRunPassContext records RunID for ordinary chats too so own-comment checks distinguish them from humans.

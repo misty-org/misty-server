@@ -7,19 +7,22 @@ import (
 
 func TestSpaceEventFamiliesWithoutAnItemRule(t *testing.T) {
 	for eventType, want := range map[string]bool{
-		"space.updated":      true,
-		"member.joined":      true,
-		"owner.transferred":  true,
-		"role.created":       true,
-		"roles.reordered":    true,
-		"artifact.deleted":   true,
-		PermissionsEvent:     true,
-		SharedWorkspaceEvent: true,
-		"drive.changed":      false,
-		"folder.updated":     false,
-		"widget.created":     false,
-		"sheet.updated":      false,
-		"":                   false,
+		"space.updated":             true,
+		"member.joined":             true,
+		"owner.transferred":         true,
+		"role.created":              true,
+		"roles.reordered":           true,
+		"artifact.deleted":          true,
+		PermissionsEvent:            true,
+		SharedWorkspaceEvent:        false,
+		"shared_workspace.changed":  false,
+		"shared_workspace.reaction": false,
+		"shared_workspace.typing":   false,
+		"drive.changed":             false,
+		"folder.updated":            false,
+		"widget.created":            false,
+		"sheet.updated":             false,
+		"":                          false,
 	} {
 		got, err := spaceEventVisibleToUserTx(context.Background(), nil, "user", SpaceEvent{SpaceID: "space", EventType: eventType}, map[string]bool{})
 		if err != nil {

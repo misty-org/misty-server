@@ -17,7 +17,8 @@ type SharedLive struct {
 
 // SharedWord is what a running turn's computer hears back.
 type SharedWord struct {
-	Stop bool `json:"stop"`
+	Stop           bool                   `json:"stop"`
+	PendingAnswers []SharedQuestionAnswer `json:"pending_answers,omitempty"`
 }
 
 // NextShared hands a computer its turn when it is that computer's, and nothing otherwise.
@@ -57,16 +58,23 @@ func (w *sharedHeld) ownTurnTx(ctx context.Context, tx *sql.Tx, userID, deviceID
 	return stop, err
 }
 
-func (db *Database) KeepSharedTurn(ctx context.Context, userID, spaceID, workspaceID, deviceID, turnID string) (word SharedWord, err error) {
+func (db *Database) KeepSharedTurn(ctx context.Context, userID, spaceID, workspaceID, deviceID, turnID string, deliveredRequestIDs ...string) (word SharedWord, err error) {
 	err = db.inShared(ctx, userID, spaceID, workspaceID, func(tx *sql.Tx, w *sharedHeld) (err error) {
 		word.Stop, err = w.ownTurnTx(ctx, tx, userID, deviceID, turnID)
+		if err != nil {
+			return err
+		}
+		if err := markDeliveredQuestionAnswersTx(ctx, tx, w.ID, turnID, deliveredRequestIDs); err != nil {
+			return err
+		}
+		word.PendingAnswers, err = pendingQuestionAnswersTx(ctx, tx, w.ID, turnID)
 		return err
 	})
 	return word, err
 }
 
 // ShowSharedTurn saves how far a running turn is, and says who to tell. Its news isn't kept: there is one every second.
-func (db *Database) ShowSharedTurn(ctx context.Context, userID, spaceID, workspaceID, deviceID, turnID string, document json.RawMessage, sent int64) (SharedWord, *SharedLive, error) {
+func (db *Database) ShowSharedTurn(ctx context.Context, userID, spaceID, workspaceID, deviceID, turnID string, document json.RawMessage, sent int64, deliveredRequestIDs ...string) (SharedWord, *SharedLive, error) {
 	var word SharedWord
 	var live *SharedLive
 	if !validSharedDocument(document) {
@@ -75,6 +83,12 @@ func (db *Database) ShowSharedTurn(ctx context.Context, userID, spaceID, workspa
 	err := db.inShared(ctx, userID, spaceID, workspaceID, func(tx *sql.Tx, w *sharedHeld) error {
 		var err error
 		if word.Stop, err = w.ownTurnTx(ctx, tx, userID, deviceID, turnID); err != nil {
+			return err
+		}
+		if err := markDeliveredQuestionAnswersTx(ctx, tx, w.ID, turnID, deliveredRequestIDs); err != nil {
+			return err
+		}
+		if word.PendingAnswers, err = pendingQuestionAnswersTx(ctx, tx, w.ID, turnID); err != nil {
 			return err
 		}
 		change, err := w.changeTx(ctx, tx)
@@ -99,7 +113,7 @@ func (db *Database) ShowSharedTurn(ctx context.Context, userID, spaceID, workspa
 			return err
 		}
 		live = &SharedLive{Event: event}
-		live.UserIDs, err = idsTx(ctx, tx, `SELECT user_id FROM space_members WHERE space_id=$1`, spaceID)
+		live.UserIDs, err = idsTx(ctx, tx, `SELECT user_id FROM space_members WHERE space_id=$1 AND misty_sees_shared_workspace($2,user_id)`, spaceID, w.ID)
 		return err
 	})
 	return word, live, err
@@ -196,13 +210,8 @@ func (db *Database) StartSharedChat(ctx context.Context, userID, spaceID, worksp
 
 func (db *Database) readShared(ctx context.Context, userID, spaceID, workspaceID string, read func(*sql.Tx) error) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := sharedMemberTx(ctx, tx, spaceID, userID); err != nil {
+		if err := requireSharedWorkspaceAccessTx(ctx, tx, spaceID, workspaceID, userID); err != nil {
 			return err
-		}
-		if found, err := countedTx(ctx, tx, `SELECT count(*) FROM space_shared_workspaces WHERE id=$1 AND space_id=$2`, workspaceID, spaceID); err != nil {
-			return err
-		} else if found == 0 {
-			return ErrSpaceNotFound
 		}
 		return read(tx)
 	})

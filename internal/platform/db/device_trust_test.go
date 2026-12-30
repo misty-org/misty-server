@@ -32,8 +32,6 @@ func TestAccountPurgeTablesIncludeAllOwnerTablesAndDropLegacyMemory(t *testing.T
 		"owner_bot_group_messages.owner_user_id",
 		"owner_bot_groups.owner_user_id",
 		"owner_bot_exchanges.owner_user_id",
-		"owner_bot_automation_runs.owner_user_id",
-		"owner_bot_automations.owner_user_id",
 		"owner_calendar_changes.owner_user_id",
 		"owner_calendar_events.owner_user_id",
 		"owner_calendar_settings.owner_user_id",

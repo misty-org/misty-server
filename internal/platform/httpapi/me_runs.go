@@ -26,19 +26,18 @@ func StartRun(database *db.Database) http.HandlerFunc {
 			return
 		}
 		var body struct {
-			ID              string   `json:"id"`
-			Kind            string   `json:"kind"`
-			BotID           string   `json:"bot_id"`
-			JobID           string   `json:"job_id"`
-			SessionID       string   `json:"session_id"`
-			Title           string   `json:"title"`
-			ParentRunID     string   `json:"parent_run_id"`
-			ContinuesRunID  string   `json:"continues_run_id"`
-			ExchangeID      string   `json:"exchange_id"`
-			AutomationRunID string   `json:"automation_run_id"`
-			MinutesLimit    int      `json:"minutes_limit"`
-			CentsLimit      int      `json:"cents_limit"`
-			SpaceIDs        []string `json:"space_ids"`
+			ID             string   `json:"id"`
+			Kind           string   `json:"kind"`
+			BotID          string   `json:"bot_id"`
+			JobID          string   `json:"job_id"`
+			SessionID      string   `json:"session_id"`
+			Title          string   `json:"title"`
+			ParentRunID    string   `json:"parent_run_id"`
+			ContinuesRunID string   `json:"continues_run_id"`
+			ExchangeID     string   `json:"exchange_id"`
+			MinutesLimit   int      `json:"minutes_limit"`
+			CentsLimit     int      `json:"cents_limit"`
+			SpaceIDs       []string `json:"space_ids"`
 		}
 		if decodeJSONUpTo(w, r, &body, 64<<10) != nil {
 			return
@@ -46,7 +45,7 @@ func StartRun(database *db.Database) http.HandlerFunc {
 		started, err := database.StartRun(r.Context(), userID, db.StartRunInput{
 			ID: body.ID, Kind: body.Kind, BotID: body.BotID, JobID: body.JobID, SessionID: body.SessionID, Title: body.Title,
 			ParentRunID: body.ParentRunID, DeviceID: deviceID, MinutesLimit: body.MinutesLimit, CentsLimit: body.CentsLimit, SpaceIDs: body.SpaceIDs,
-			ContinuesRunID: body.ContinuesRunID, ExchangeID: body.ExchangeID, AutomationRunID: body.AutomationRunID,
+			ContinuesRunID: body.ContinuesRunID, ExchangeID: body.ExchangeID,
 		})
 		answerRun(w, http.StatusCreated, started, err)
 	}

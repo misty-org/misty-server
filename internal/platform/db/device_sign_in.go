@@ -185,9 +185,11 @@ func (db *Database) CompleteDeviceSignIn(ctx context.Context, idHash string, ses
 	outcome := DeviceSignInGone
 	userID := session.UserID
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-		var name, approvedUserID, jkt string
-		err := tx.QueryRowContext(ctx, `SELECT name,approved_user_id,dpop_jkt FROM device_sign_in_requests
-			WHERE id_hash=$1 AND state='approved' AND expires_at>now() FOR UPDATE`, idHash).Scan(&name, &approvedUserID, &jkt)
+		var name, approvedUserID, jkt, targetDeviceID, targetPlatform string
+		var confirmedAt sql.NullTime
+		err := tx.QueryRowContext(ctx, `SELECT name,approved_user_id,dpop_jkt,target_device_id,target_platform,confirmed_at FROM device_sign_in_requests
+			WHERE id_hash=$1 AND state='approved' AND expires_at>now() FOR UPDATE`, idHash).
+			Scan(&name, &approvedUserID, &jkt, &targetDeviceID, &targetPlatform, &confirmedAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -218,8 +220,20 @@ func (db *Database) CompleteDeviceSignIn(ctx context.Context, idHash string, ses
 			return err
 		}
 		session.Name = name
+		if targetDeviceID != "" {
+			session.DeviceID = targetDeviceID
+		}
+		if targetPlatform != "" && session.Platform == "" {
+			session.Platform = targetPlatform
+		}
 		if err := insertRefreshSessionTx(ctx, tx, session); err != nil {
 			return err
+		}
+		if confirmedAt.Valid {
+			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET device_confirmed_at=$2 WHERE token_hash=$1`,
+				session.SessionHash, confirmedAt.Time); err != nil {
+				return err
+			}
 		}
 		if err := recordSignInKeyTx(ctx, tx, session, alerts); err != nil {
 			return err
@@ -245,7 +259,10 @@ func (db *Database) PurgeExpiredDeviceSignIns(ctx context.Context, limit int) (i
 			return err
 		}
 		purged, err = result.RowsAffected()
-		return err
+		if err != nil {
+			return err
+		}
+		return purgeExpiredDevicePairingOffersTx(ctx, tx, limit)
 	})
 	return int(purged), err
 }

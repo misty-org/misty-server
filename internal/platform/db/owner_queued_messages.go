@@ -20,10 +20,10 @@ const (
 	OpBotAnswer           = "bot.answer"
 
 	MaxQueuedMessageArgs        = 64 << 10
-	MaxQueuedAttachmentBytes    = 10 << 20
+	MaxQueuedAttachmentBytes    = 64 << 20
 	MaxQueuedMessageAttachments = 10
 	maxQueuedMessages           = 100
-	maxQueuedAttachmentsBytes   = 100 << 20
+	maxQueuedAttachmentsBytes   = 256 << 20
 	queuedMessageKeep           = 14 * 24 * time.Hour
 	looseAttachmentKeep         = 24 * time.Hour
 

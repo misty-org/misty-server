@@ -125,6 +125,13 @@ func (h *hostControl) allowRequest(sessionID, op string) bool {
 	return h.requests.take(sessionID, time.Now())
 }
 
+// allowSharedChat holds a person's requests to an app in someone else's chat to what loading a page takes.
+func (h *hostControl) allowSharedChat(sessionID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.projectRequests.take(sessionID, time.Now())
+}
+
 func (h *hostControl) allowStreamBytes(connectionID string, size int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -18,7 +18,6 @@ var oldBotHistory = []struct {
 	{"bot-questions", `owner_bot_questions WHERE created_at<$1 AND state<>'pending'
 		AND NOT EXISTS (SELECT 1 FROM owner_runs r WHERE r.id=owner_bot_questions.run_id)`, 30 * day},
 	{"bot-exchanges", `owner_bot_exchanges WHERE created_at<$1 AND NOT ` + openExchangeSQL, 90 * day},
-	{"automation-runs", `owner_bot_automation_runs WHERE started_at<$1 AND state NOT IN ('waiting','running')`, 90 * day},
 	{"bot-jobs", `owner_bot_jobs WHERE created_at<$1 AND finished_at<$1 AND state NOT IN ('queued','running','waiting')
 		AND NOT EXISTS (SELECT 1 FROM owner_runs r WHERE r.id=owner_bot_jobs.id)`, 365 * day},
 	{"bot-usage", `owner_bot_usage_daily WHERE day_key<to_char($1::timestamptz AT TIME ZONE 'UTC','YYYY-MM-DD')`, 400 * day},

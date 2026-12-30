@@ -241,12 +241,16 @@ func CookieCSRFProtection(allowedOrigin func(string) bool) func(http.Handler) ht
 			_, accessErr := r.Cookie(SessionCookieName)
 			_, refreshErr := r.Cookie(RefreshCookieName)
 			path := strings.TrimPrefix(r.URL.Path, "/v1")
-			if path == "/auth/confirm-email" || path == "/auth/reset-password" {
+			if path == "/auth/confirm-email" || path == "/auth/reset-password" || path == "/auth/apple/callback" {
 				next.ServeHTTP(w, r)
 				return
 			}
 			login := path == "/login" || path == "/register" ||
-				path == "/auth/google" || path == "/auth/google/complete" || path == "/setup-keys/redeem" ||
+				path == "/auth/google" || path == "/auth/google/complete" ||
+				path == "/auth/github" || path == "/auth/github/complete" ||
+				path == "/auth/apple" || path == "/auth/apple/complete" ||
+				path == "/auth/email-code/start" || path == "/auth/email-code/verify" ||
+				path == "/setup-keys/redeem" ||
 				path == "/auth/confirm-email/sign-in" || path == "/auth/forgot-password"
 			if accessErr == nil || refreshErr == nil || login {
 				origin := r.Header.Get("Origin")

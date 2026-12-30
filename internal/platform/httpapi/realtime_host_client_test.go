@@ -94,7 +94,7 @@ func TestAComputerHearsOfStoppedRunsAndChangedDocuments(t *testing.T) {
 	if types, ids := kinds(db.AccountEvent{Topic: db.AccountTopicBotQuestion, ID: "q_1"}); !slices.Equal(types, []string{"bot_question"}) || !slices.Equal(ids, []string{"q_1"}) {
 		t.Fatalf("an answered question = %v %v", types, ids)
 	}
-	for _, topic := range []string{db.AccountTopicAutomation, db.AccountTopicDeviceConfirmed, db.AccountTopicDeviceRevoked, db.AccountTopicRecoveryCompleted} {
+	for _, topic := range []string{db.AccountTopicDeviceConfirmed, db.AccountTopicDeviceRevoked, db.AccountTopicRecoveryCompleted} {
 		if types, ids := kinds(db.AccountEvent{Topic: topic, ID: "x"}); !slices.Equal(types, []string{topic}) || !slices.Equal(ids, []string{"x"}) {
 			t.Fatalf("news of %s = %v %v", topic, types, ids)
 		}

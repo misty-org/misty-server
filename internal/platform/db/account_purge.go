@@ -17,8 +17,6 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"owner_bot_group_messages", "owner_user_id"},
 	{"owner_bot_groups", "owner_user_id"},
 	{"owner_bot_exchanges", "owner_user_id"},
-	{"owner_bot_automation_runs", "owner_user_id"},
-	{"owner_bot_automations", "owner_user_id"},
 	{"owner_calendar_changes", "owner_user_id"},
 	{"owner_calendar_events", "owner_user_id"},
 	{"owner_calendar_settings", "owner_user_id"},
@@ -42,6 +40,10 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"account_device_confirmations", "user_id"},
 	{"account_devices", "user_id"},
 	{"device_presence", "user_id"},
+	{"owner_drafts", "user_id"},
+	{"owner_notification_preferences", "owner_user_id"},
+	{"owner_agent_messages", "owner_user_id"},
+	{"owner_build_threads", "owner_user_id"},
 	{"user_work_sync", "user_id"},
 	{"user_status", "user_id"},
 	{"user_blocks", "blocker_id"},
@@ -53,11 +55,13 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"session_push_filters", "user_id"},
 	{"session_push_targets", "user_id"},
 	{"sessions", "user_id"},
+	{"device_pairing_offers", "user_id"},
 	{"device_sign_in_requests", "approved_user_id"},
 	{"password_reset_tokens", "user_id"},
 	{"google_reauthentication_tokens", "user_id"},
 	{"google_sign_in_flows", "user_id"},
 	{"google_sign_in_flows", "reauthenticate_user_id"},
+	{"oauth_sign_in_flows", "user_id"},
 	{"realtime_tickets", "user_id"},
 	{"account_setup_keys", "user_id"},
 	{"email_outbox", "user_id"},
@@ -72,6 +76,9 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"owner_queued_attachments", "owner_user_id"},
 	{"owner_queued_messages", "owner_user_id"},
 	{"owner_agent_turns", "owner_user_id"},
+	{"shared_build_chat_actions", "user_id"},
+	{"shared_build_chat_viewers", "user_id"},
+	{"shared_build_chats", "owner_user_id"},
 	{"owner_agent_sessions", "owner_user_id"},
 	{"owner_workspace_threads", "owner_user_id"},
 	{"owner_workspaces", "owner_user_id"},
@@ -83,6 +90,13 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"space_join_requests", "invited_by_user_id"},
 	{"space_team_members", "user_id"},
 	{"space_shared_members", "user_id"},
+	{"space_shared_workspace_members", "user_id"},
+	{"space_shared_workspace_invites", "invited_user_id"},
+	{"space_shared_workspace_invites", "invited_by_user_id"},
+	{"space_shared_workspace_transfers", "from_user_id"},
+	{"space_shared_workspace_transfers", "to_user_id"},
+	{"space_shared_turn_reactions", "user_id"},
+	{"space_comment_mentions", "mentioned_user_id"},
 	{"space_project_people", "user_id"},
 	{"space_task_views", "owner_user_id"},
 	{"space_task_favorites", "user_id"},
@@ -93,43 +107,55 @@ var accountPurgeTables = []struct{ Table, Column string }{
 }
 
 var accountPurgeKept = map[string]string{
-	"account_deletion_requests.user_id":          "the record that the deletion ran",
-	"space_messages.sender_user_id":              "messages in Spaces other people still use",
-	"space_message_reactions.user_id":            "reactions on those messages",
-	"space_message_attachments.uploader_user_id": "files attached to those messages",
-	"space_conversations.created_by_user_id":     "chats in those Spaces",
-	"space_conversations.left_user_id":           "who left a direct chat the other person keeps",
-	"space_library_uploads.user_id":              "uploads that became those files",
-	"space_artifacts.created_by":                 "artifacts in those Spaces",
-	"space_artifacts.updated_by":                 "artifacts in those Spaces",
-	"space_artifacts.trashed_by":                 "who put those artifacts in Trash",
-	"space_artifact_versions.saved_by_user_id":   "the versions of those artifacts",
-	"space_team_members.added_by_user_id":        "who added the Team's members",
-	"space_storage_contributions.user_id":        "the storage those items count against",
-	"space_upload_reservations.user_id":          "reservations in those Spaces",
-	"library_files.uploader_user_id":             "those attachments' files",
-	"space_events.actor_user_id":                 "activity in those Spaces, kept seven days",
-	"space_library_audit_events.actor_user_id":   "the Library audit trail of those Spaces",
-	"space_teams.created_by_user_id":             "teams in those Spaces",
-	"space_tasks.created_by_user_id":             "tasks in those Spaces",
-	"space_tasks.assignee_user_id":               "who those tasks were given to",
-	"space_task_comments.author_user_id":         "comments on those tasks",
-	"space_task_activity.actor_user_id":          "the history of those tasks",
-	"space_task_relations.created_by_user_id":    "links between those tasks",
-	"space_task_links.created_by_user_id":        "links on those tasks",
-	"space_task_comments.resolved_by_user_id":    "who resolved those comments",
-	"space_task_comment_reactions.user_id":       "reactions on those comments",
-	"space_task_resources.created_by_user_id":    "links pinned in those Spaces",
-	"space_task_inbox.actor_user_id":             "who other people's news is about",
-	"space_projects.created_by_user_id":          "projects in those Spaces",
-	"space_projects.lead_user_id":                "who led those projects",
-	"space_project_updates.author_user_id":       "updates on those projects",
-	"memory_exclusions.set_by_user_id":           "who turned memory off for those places",
-	"space_shared_workspaces.created_by":         "workspaces in those Spaces",
-	"space_shared_chats.created_by":              "chats in those workspaces",
-	"space_shared_turns.user_id":                 "messages in those chats",
-	"space_shared_turns.canceled_by":             "who stopped those messages",
-	"space_permission_documents.updated_by":      "who last changed what agents may do in those Spaces",
+	"account_deletion_requests.user_id":                      "the record that the deletion ran",
+	"space_messages.sender_user_id":                          "messages in Spaces other people still use",
+	"space_message_reactions.user_id":                        "reactions on those messages",
+	"space_message_attachments.uploader_user_id":             "files attached to those messages",
+	"space_conversations.created_by_user_id":                 "chats in those Spaces",
+	"space_conversations.left_user_id":                       "who left a direct chat the other person keeps",
+	"space_library_uploads.user_id":                          "uploads that became those files",
+	"space_artifacts.created_by":                             "artifacts in those Spaces",
+	"space_artifacts.updated_by":                             "artifacts in those Spaces",
+	"space_artifacts.trashed_by":                             "who put those artifacts in Trash",
+	"space_artifact_versions.saved_by_user_id":               "the versions of those artifacts",
+	"space_team_members.added_by_user_id":                    "who added the Team's members",
+	"space_storage_contributions.user_id":                    "the storage those items count against",
+	"space_upload_reservations.user_id":                      "reservations in those Spaces",
+	"library_files.uploader_user_id":                         "those attachments' files",
+	"space_events.actor_user_id":                             "activity in those Spaces, kept seven days",
+	"space_library_audit_events.actor_user_id":               "the Library audit trail of those Spaces",
+	"space_teams.created_by_user_id":                         "teams in those Spaces",
+	"space_tasks.created_by_user_id":                         "tasks in those Spaces",
+	"space_tasks.assignee_user_id":                           "who those tasks were given to",
+	"space_task_comments.author_user_id":                     "comments on those tasks",
+	"space_task_activity.actor_user_id":                      "the history of those tasks",
+	"space_task_relations.created_by_user_id":                "links between those tasks",
+	"space_task_links.created_by_user_id":                    "links on those tasks",
+	"space_task_comments.resolved_by_user_id":                "who resolved those comments",
+	"space_task_comment_reactions.user_id":                   "reactions on those comments",
+	"space_task_resources.created_by_user_id":                "links pinned in those Spaces",
+	"space_task_inbox.actor_user_id":                         "who other people's news is about",
+	"space_projects.created_by_user_id":                      "projects in those Spaces",
+	"space_projects.lead_user_id":                            "who led those projects",
+	"space_project_updates.author_user_id":                   "updates on those projects",
+	"memory_exclusions.set_by_user_id":                       "who turned memory off for those places",
+	"space_shared_workspaces.created_by":                     "workspaces in those Spaces",
+	"space_shared_chats.created_by":                          "chats in those workspaces",
+	"space_shared_turns.user_id":                             "messages in those chats",
+	"space_shared_turns.canceled_by":                         "who stopped those messages",
+	"space_shared_turn_question_answers.answered_by_user_id": "answers in shared workspaces other people still use",
+	"space_permission_documents.updated_by":                  "who last changed what agents may do in those Spaces",
+	"space_permission_document_history.updated_by":           "who saved earlier Space agent rule revisions",
+	"space_team_approval_policies.updated_by":                "who edited Space team approval policies",
+	"space_team_skills.updated_by":                           "who managed Space team skills",
+	"space_team_mcp_servers.updated_by":                      "who managed Space team MCP server entries",
+	"space_team_model_guides.updated_by":                     "who updated the Space model selection guide",
+	"space_shared_workspace_members.added_by":                "who granted access to a shared workspace",
+	"space_shared_workspace_teams.added_by":                  "who shared a workspace with a Space team",
+	"space_artifact_comments.author_user_id":                 "comments on artifacts in those Spaces",
+	"space_artifact_comments.resolved_by":                    "who resolved artifact comments in those Spaces",
+	"space_artifact_comment_replies.author_user_id":          "replies on artifact comments in those Spaces",
+	"space_comment_mentions.actor_user_id":                   "who mentioned collaborators in artifact comments",
 }
 
 func AccountPurgeKept() map[string]string { return accountPurgeKept }
@@ -143,8 +169,11 @@ func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
 		return err
 	}
 	// Their private pages go with them. Trash is emptied of what is this old the next time it is looked at.
-	if _, err := tx.ExecContext(ctx, `UPDATE space_artifacts a SET trashed_at='epoch',trashed_by=NULL
-		WHERE a.created_by=$1 AND a.page_id IS NULL AND NOT (a.shared AND NOT EXISTS(SELECT 1 FROM space_artifacts n WHERE n.id=a.notebook_id AND NOT n.shared))`, userID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE space_artifacts SET trashed_at='epoch',trashed_by=NULL
+		WHERE id IN (
+			SELECT a.id FROM space_artifacts a`+artifactAround+`
+			WHERE a.created_by=$1 AND a.page_id IS NULL AND NOT `+artifactOpen+`
+		)`, userID); err != nil {
 		return err
 	}
 	if err := handOverSharedSpacesTx(ctx, tx, userID); err != nil {
@@ -162,6 +191,9 @@ func purgeAccountDataTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	}
 	for _, spaceID := range shared {
 		if err := dropMemberPrivateChannelsTx(ctx, tx, spaceID, userID, userID); err != nil {
+			return err
+		}
+		if err := notifySharedBuildChatsOnMemberDepartureTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_members WHERE space_id=$1 AND user_id=$2`, spaceID, userID); err != nil {

@@ -225,16 +225,6 @@ func writeBotError(w http.ResponseWriter, err error, current any) {
 		writeJSON(w, http.StatusGone, map[string]string{"code": "question_expired"})
 	case errors.Is(err, db.ErrInvalidAnswerSignature):
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "invalid_answer_signature"})
-	case errors.Is(err, db.ErrAutomationLimit):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "automation_limit"})
-	case errors.Is(err, db.ErrAutomationAlreadyClaimed):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "already_claimed"})
-	case errors.Is(err, db.ErrAutomationWrongDevice):
-		writeJSON(w, http.StatusForbidden, map[string]string{"code": "wrong_device"})
-	case errors.Is(err, db.ErrAutomationDisabled):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "automation_disabled"})
-	case errors.Is(err, db.ErrAutomationScriptUnapprove):
-		writeJSON(w, http.StatusForbidden, map[string]string{"code": "script_approval_required"})
 	case errors.Is(err, db.ErrBotToBotDisabled):
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "bot_to_bot_disabled"})
 	case errors.Is(err, db.ErrBotDelegationDepth):

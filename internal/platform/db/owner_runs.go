@@ -115,8 +115,6 @@ type StartRunInput struct {
 	ContinuesRunID string
 	// ExchangeID is what another Bot asked for, when that is where the job came from.
 	ExchangeID string
-	// AutomationRunID is the automation's run that started the job.
-	AutomationRunID string
 }
 
 type StartedRun struct {
@@ -128,7 +126,7 @@ type StartedRun struct {
 // that is still going gives a new pass.
 func (db *Database) StartRun(ctx context.Context, userID string, in StartRunInput) (*StartedRun, error) {
 	for _, id := range []*string{&in.ID, &in.BotID, &in.JobID, &in.SessionID, &in.ParentRunID, &in.DeviceID, &in.ContinuesRunID,
-		&in.ExchangeID, &in.AutomationRunID} {
+		&in.ExchangeID} {
 		if *id = strings.TrimSpace(*id); len(*id) > 128 {
 			return nil, ErrOwnerSyncInvalid
 		}
@@ -138,7 +136,7 @@ func (db *Database) StartRun(ctx context.Context, userID string, in StartRunInpu
 	}
 	switch in.Kind {
 	case "agent":
-		if in.ExchangeID != "" || in.AutomationRunID != "" {
+		if in.ExchangeID != "" {
 			return nil, ErrOwnerSyncInvalid
 		}
 		in.BotID, in.JobID = "", ""

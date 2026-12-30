@@ -100,6 +100,17 @@ func runSpacesTx(ctx context.Context, tx *sql.Tx, run *OwnerRun) ([]string, erro
 // What notes several sources sorts them, so two calls of one family that note the same ones never wait for each other.
 const noteSourceSQL = ` ON CONFLICT (root_run_id,space_id,page,place) DO UPDATE SET private=owner_run_sources.private OR EXCLUDED.private`
 
+// NoteRunOutside records outside text read by a run family (such as a teammate's shared chat or workspace)
+// so the server enforces OutsideText rules on subsequent calls.
+func (db *Database) NoteRunOutside(ctx context.Context, rootRunID string) error {
+	if strings.TrimSpace(rootRunID) == "" {
+		return nil
+	}
+	return db.serviceTx(ctx, func(tx *sql.Tx) error {
+		return noteRunOutsideTx(ctx, tx, rootRunID, nil, true)
+	})
+}
+
 // noteRunOutsideTx records web or other outside text read by a run family so starting more agents asks the owner.
 func noteRunOutsideTx(ctx context.Context, tx *sql.Tx, rootRunID string, sources []string, outsideText bool) error {
 	cleaned := []string{}

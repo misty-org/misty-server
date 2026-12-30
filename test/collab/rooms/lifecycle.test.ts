@@ -2,10 +2,28 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { closedWith, docWith, notify, saved, storedDoc, textIs } from "../harness/helpers.js";
 import { startCollab } from "../harness/collab.js";
-import { CLOSE_CODES } from "../harness/runtime.js";
+import { CLOSE_CODES, type Client } from "../harness/runtime.js";
 import { suite } from "../harness/suite.js";
-import { pause } from "../harness/wait.js";
+import { pause, until } from "../harness/wait.js";
 import { call, world } from "../harness/world.js";
+
+interface HistoryReply {
+  type: string;
+  code?: string;
+  update?: string;
+  versions?: { id: string; at: string; size: number; by: string }[];
+}
+
+let asked = 0;
+
+/** Asks the room's saved versions something. The app has no screen for them, so this speaks the server's own messages. */
+async function history(client: Client, type: "list" | "read" | "restore", version?: string): Promise<HistoryReply> {
+  const request = ++asked;
+  client.send({ option: "history", type, request, ...(version ? { version } : {}) });
+  const answers = (message: Record<string, unknown>) => message.option === "history" && message.request === request;
+  await until(() => client.messages.some(answers), [client.messages.source], 10_000, `the answer to ${type}`);
+  return client.messages.items.find(answers) as unknown as HistoryReply;
+}
 
 describe("room lifecycle", () => {
   const s = suite("Lifecycle");
@@ -97,7 +115,7 @@ describe("room lifecycle", () => {
     const a = await s.open(ada, key, { options: { history: true } });
     const b = await s.open(ben, key, { options: { history: true } });
     await Promise.all([a.room.synced, b.room.synced]);
-    expect(await a.room.history.list()).toEqual([]);
+    expect((await history(a, "list")).versions).toEqual([]);
     await saved(a, () => a.doc.getText("content").insert(0, "first draft"));
     await saved(a, () => {
       const text = a.doc.getText("content");
@@ -105,18 +123,19 @@ describe("room lifecycle", () => {
       text.insert(0, "second draft");
     });
     await textIs(b, "content", "second draft");
-    const versions = await b.room.history.list();
+    const { versions } = await history(b, "list");
     expect(versions).toHaveLength(1);
-    const [version] = versions;
+    const version = versions?.[0];
     expect(version?.id).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(version?.size).toBeGreaterThan(0);
     expect(Number.isNaN(Date.parse(version?.at ?? ""))).toBe(false);
     expect(version?.by).toContain(ada.id);
-    const read = await b.room.history.read(version?.id ?? "");
+    const read = new Y.Doc();
+    Y.applyUpdate(read, Buffer.from((await history(b, "read", version?.id)).update ?? "", "base64"));
     expect(read.getText("content").toString()).toBe("first draft");
-    await expect(b.room.history.read("no-such-version")).rejects.toMatchObject({ code: "not_found" });
+    expect(await history(b, "read", "no-such-version")).toMatchObject({ type: "error", code: "not_found" });
 
-    await b.room.history.restore(version?.id ?? "");
+    await history(b, "restore", version?.id);
     await textIs(a, "content", "first draft");
     await textIs(b, "content", "first draft");
   });
@@ -125,6 +144,6 @@ describe("room lifecycle", () => {
     const { ada } = s.world.people;
     const a = await s.open(ada, s.key("no-history"));
     await a.room.synced;
-    await expect(a.room.history.list()).rejects.toBeTruthy();
+    expect((await history(a, "list")).type).toBe("error");
   });
 });

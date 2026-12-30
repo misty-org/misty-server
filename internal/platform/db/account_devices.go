@@ -390,3 +390,22 @@ func (db *Database) SetMainAccountDevice(ctx context.Context, userID, deviceID s
 	})
 	return stored, err
 }
+
+func (db *Database) RenameAccountDevice(ctx context.Context, userID, deviceID, name string) (AccountDevice, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" || len(trimmed) > 64 {
+		return AccountDevice{}, ErrSpaceInvalid
+	}
+	var stored AccountDevice
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		stored, err = scanAccountDevice(tx.QueryRowContext(ctx, `UPDATE account_devices SET name=$3
+			WHERE user_id=$1 AND device_id=$2 AND revoked_at IS NULL
+			RETURNING `+accountDeviceColumns, userID, deviceID, trimmed))
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrDeviceNotFound
+		}
+		return err
+	})
+	return stored, err
+}

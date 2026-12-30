@@ -4,7 +4,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -24,7 +23,6 @@ func TestHandlersForPeopleRefuseARunsPass(t *testing.T) {
 		"AnswerBotQuestion":           AnswerBotQuestion(&db.Database{}),
 		"AcceptCalendarSuggestion":    AcceptCalendarSuggestion(&db.Database{}),
 		"DeclineCalendarSuggestion":   DeclineCalendarSuggestion(&db.Database{}),
-		"ApproveAutomationScript":     ApproveAutomationScript(&db.Database{}),
 		"IssueBotRunPass":             IssueBotRunPass(&db.Database{}),
 		"StopBotJob":                  StopBotJob(&db.Database{}),
 		"CreateBotGroup":              CreateBotGroup(&db.Database{}),
@@ -73,43 +71,6 @@ func TestCalendarShortfallsAndReschedulePolicy(t *testing.T) {
 	dec := db.PlanMissedSessionReschedule(now, settings, events[1], &dueAt, nil)
 	if dec.Action != "move" || dec.NewStart == nil || !dec.NewStart.Equal(now) {
 		t.Fatalf("unexpected reschedule decision: %+v", dec)
-	}
-}
-
-func TestAutomationGuardsAndScriptSigning(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	jkt := security.Thumbprint(&key.PublicKey)
-	sha, _, err := db.ComputeAutomationScriptSHA256("curl -s https://example.com", json.RawMessage(`["web.fetch"]`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	scriptPayload := db.CanonicalAutomationScriptPayload(sha)
-	if string(scriptPayload) != `{"script_sha256":"`+sha+`"}` {
-		t.Fatalf("unexpected canonical automation script payload: %s", string(scriptPayload))
-	}
-	sig, err := security.SignRecord(key, security.DomainAutomationScript, scriptPayload, 1, time.Now().UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := security.VerifySignedRecord(sig, security.DomainAutomationScript, scriptPayload, jkt); err != nil {
-		t.Fatalf("valid script approval signature rejected: %v", err)
-	}
-	// Mutated script changes SHA and fails signature check.
-	shaTampered, _, _ := db.ComputeAutomationScriptSHA256("rm -rf /", json.RawMessage(`["web.fetch"]`))
-	if _, err := security.VerifySignedRecord(sig, security.DomainAutomationScript, db.CanonicalAutomationScriptPayload(shaTampered), jkt); err == nil {
-		t.Fatal("tampered script must fail signature verification")
-	}
-
-	// Single-claim guard + 5-failure auto-disable.
-	sched := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
-	if err := db.EvaluateAutomationClaim("dev_1", "dev_1", true, &sched, sched); !errors.Is(err, db.ErrAutomationAlreadyClaimed) {
-		t.Fatalf("duplicate claim = %v, want ErrAutomationAlreadyClaimed", err)
-	}
-	if n, disabled := db.NextAutomationFailureState(4, "failed"); n != 5 || !disabled {
-		t.Fatalf("5th failure = (%d, %v), want (5, true)", n, disabled)
 	}
 }
 

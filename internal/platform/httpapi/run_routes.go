@@ -52,7 +52,8 @@ var runRoutes = func() map[string]runRoute {
 	}
 	add(runRoute{}, "POST /me/runs/check", "GET /me/runs/document",
 		"POST /me/bots/questions", "GET /me/bots/questions", "GET /me/bots/questions/{questionID}",
-		"POST /me/bots/questions/{questionID}/withdraw")
+		"POST /me/bots/questions/{questionID}/withdraw",
+		"POST /me/agent-messages", "GET /me/agent-messages", "POST /me/agent-messages/{id}/reply")
 
 	add(runRoute{tool: "spaces.list"}, "GET /spaces")
 	add(runRoute{tool: "spaces.info"}, "GET /spaces/{spaceID}")
@@ -115,11 +116,16 @@ var runRoutes = func() map[string]runRoute {
 	add(runRoute{tool: "library.list"}, "GET /spaces/{spaceID}/artifacts")
 	add(runRoute{tool: "library.get"}, "GET /spaces/{spaceID}/artifacts/{artifactID}")
 	add(runRoute{tool: "library.read"}, "GET /spaces/{spaceID}/artifacts/{artifactID}/content")
+	add(runRoute{tool: "library.comments_list"}, "GET /spaces/{spaceID}/artifacts/{artifactID}/comments", "GET /spaces/{spaceID}/comments")
 	add(runRoute{tool: "library.versions_list"}, "GET /spaces/{spaceID}/artifacts/{artifactID}/versions")
 	add(runRoute{tool: "library.save", pageRule: "edit", staging: true},
 		"POST /spaces/{spaceID}/artifacts/uploads", "POST /spaces/{spaceID}/artifacts/uploads/{uploadID}/complete")
 	add(runRoute{tool: "library.save"}, "POST /spaces/{spaceID}/artifacts")
 	add(runRoute{tool: "library.save", rule: "edit"}, "POST /spaces/{spaceID}/artifacts/{artifactID}/versions")
+	add(runRoute{tool: "library.comments_reply"}, "POST /spaces/{spaceID}/comments/{threadID}/replies")
+	add(runRoute{tool: "library.comments_resolve"},
+		"POST /spaces/{spaceID}/comments/{threadID}/resolve",
+		"POST /spaces/{spaceID}/comments/{threadID}/reopen")
 	add(runRoute{tool: "library.version_restore"}, "POST /spaces/{spaceID}/artifacts/{artifactID}/versions/{version}/restore")
 	// Sharing a private page and deleting one are for people.
 	add(runRoute{tool: "library.rename", not: "shared trashed"}, "PATCH /spaces/{spaceID}/artifacts/{artifactID}")
@@ -152,25 +158,22 @@ var runRoutes = func() map[string]runRoute {
 	add(runRoute{tool: "pages.update"}, "PATCH /me/pages/{pageID}")
 	add(runRoute{tool: "pages.trash"}, "POST /me/pages/{pageID}/trash")
 	add(runRoute{tool: "pages.restore"}, "POST /me/pages/{pageID}/restore")
-	add(runRoute{tool: "automations.list"}, "GET /me/automations", "GET /me/bots/{botID}/automations")
-	add(runRoute{tool: "automations.get"}, "GET /me/automations/{automationID}")
-	add(runRoute{tool: "automations.history"}, "GET /me/automations/{automationID}/runs")
-	add(runRoute{tool: "automations.save"}, "POST /me/automations", "POST /me/bots/{botID}/automations", "PATCH /me/automations/{automationID}")
-	add(runRoute{tool: "automations.set_enabled"}, "POST /me/automations/{automationID}/enabled")
-	add(runRoute{tool: "automations.trash"}, "POST /me/automations/{automationID}/trash")
-	add(runRoute{tool: "automations.restore"}, "POST /me/automations/{automationID}/restore")
-	add(runRoute{tool: "automations.run_now"}, "POST /me/automations/{automationID}/run-now")
 
 	add(runRoute{tool: "workspaces.list"}, "GET /me/work-sync")
-	add(runRoute{tool: "chats.list"}, "GET /me/agent-sessions", "GET /me/workspaces/{workspaceID}/threads")
-	add(runRoute{tool: "chats.read"}, "GET /me/agent-sessions/{sessionID}/turns")
+	add(runRoute{tool: "chats.list"}, "GET /me/agent-sessions", "GET /me/workspaces/{workspaceID}/threads",
+		"GET /me/shared-build-chats")
+	add(runRoute{tool: "chats.read"}, "GET /me/agent-sessions/{sessionID}/turns",
+		"GET /me/shared-build-chats/{sessionID}/turns")
+	add(runRoute{tool: "chats.shared_list"}, "GET /spaces/{spaceID}/shared-workspaces",
+		"GET /spaces/{spaceID}/shared-workspaces/{workspaceID}/chats")
+	add(runRoute{tool: "chats.shared_read"}, "GET /spaces/{spaceID}/shared-workspaces/{workspaceID}/chats/{chatID}/turns")
 	add(runRoute{tool: "computers.list"}, "GET /me/devices")
 
 	add(runRoute{job: true}, "PATCH /me/bot-jobs/{jobID}", "PATCH /me/bots/{botID}/jobs/{jobID}",
 		"PATCH /me/bot-jobs/{jobID}/progress", "PATCH /me/bots/{botID}/jobs/{jobID}/progress",
 		"POST /me/bot-jobs/{jobID}/complete", "POST /me/bots/{botID}/jobs/{jobID}/complete",
 		"POST /me/bot-jobs/{jobID}/heartbeat", "POST /me/bots/{botID}/jobs/{jobID}/heartbeat",
-		"POST /me/bots/{botID}/audit-log", "POST /me/automations/runs/{runID}/result",
+		"POST /me/bots/{botID}/audit-log",
 		"PATCH /me/bots/exchanges/{exchangeID}", "POST /me/bots/exchanges/{exchangeID}/cancel",
 		"PATCH /me/bots/{botID}/mentions/{mentionID}", "POST /me/bot-groups/{groupID}/messages")
 	return routes
@@ -198,7 +201,7 @@ func findRunRoute(r *http.Request) (runRoute, *chi.Context, bool) {
 
 // runPlaceParams are the parts of a path that name a place, or something in one.
 var runPlaceParams = map[string]string{"conversationID": "channel", "messageID": "message", "teamID": "team", "taskID": "task",
-	"commentID": "comment", "projectID": "project", "artifactID": "page"}
+	"commentID": "comment", "projectID": "project", "artifactID": "page", "threadID": "artifact_comment", "workspaceID": "workspace"}
 
 // runPlaceFields are the parts of a body or a query that do.
 var runPlaceFields = map[string]string{"conversation_id": "channel", "reply_to_message_id": "message", "thread_root_id": "message",

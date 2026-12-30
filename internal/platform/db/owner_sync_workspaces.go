@@ -215,6 +215,19 @@ func (db *Database) UpsertOwnerAgentSession(ctx context.Context, userID string, 
 			return scanErr
 		}
 		out = s
+		if s.ArchivedAt != nil {
+			if err := revokeSharedBuildChatTx(ctx, tx, userID, s.ID); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, `UPDATE shared_build_chats SET title = $2, engine_id = $3, updated_at = now() WHERE session_id = $1 AND owner_user_id = $4`,
+				s.ID, sharedBuildChatTitle(s.Title), s.EngineID, userID); err != nil {
+				return err
+			}
+			if err := notifySharedBuildChatViewersTx(ctx, tx, s.ID); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	return out, err

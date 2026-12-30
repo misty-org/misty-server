@@ -153,7 +153,12 @@ func (s *SpaceArtifactService) ListArtifacts() http.HandlerFunc {
 		}
 		query := r.URL.Query()
 		filter := db.ArtifactFilter{
-			Cursor: query.Get("cursor"), Trash: query.Get("trash") == "1"}
+			Cursor:   query.Get("cursor"),
+			Trash:    query.Get("trash") == "1",
+			TaskID:   strings.TrimSpace(query.Get("task_id")),
+			ThreadID: strings.TrimSpace(query.Get("thread_id")),
+			DocType:  strings.TrimSpace(query.Get("doc_type")),
+		}
 		if raw := query.Get("limit"); raw != "" {
 			limit, err := strconv.Atoi(raw)
 			if err != nil {
@@ -201,12 +206,19 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 			Path     string `json:"path"`
 			UploadID string `json:"upload_id"`
 
-			Notebook   bool    `json:"notebook"`
-			NotebookID string  `json:"notebook_id"`
-			PageID     string  `json:"page_id"`
-			Shared     *bool   `json:"shared"`
-			Icon       string  `json:"icon"`
-			Position   float64 `json:"position"`
+			Notebook            bool    `json:"notebook"`
+			NotebookID          string  `json:"notebook_id"`
+			ParentArtifactID    string  `json:"parent_artifact_id"`
+			DocType             string  `json:"doc_type"`
+			TaskID              string  `json:"task_id"`
+			ThreadID            string  `json:"thread_id"`
+			PageID              string  `json:"page_id"`
+			Shared              *bool   `json:"shared"`
+			Icon                string  `json:"icon"`
+			Position            float64 `json:"position"`
+			ActorKind           string  `json:"actor_kind"`
+			ActorAgentLabel     string  `json:"actor_agent_label"`
+			ActorConversationID string  `json:"actor_conversation_id"`
 		}
 		if decodeJSONUpTo(w, r, &body, maxArtifactBodyBytes) != nil {
 			return
@@ -221,7 +233,11 @@ func (s *SpaceArtifactService) CreateArtifact() http.HandlerFunc {
 		result, err := s.database.CreateArtifact(r.Context(), db.ArtifactCreateInput{
 			UserID: userID, SpaceID: spaceID, ID: strings.TrimSpace(body.ID), Name: body.Name, MIME: body.MIME, Path: body.Path,
 			UploadID: uploadID, Notebook: body.Notebook, NotebookID: strings.TrimSpace(body.NotebookID),
+			ParentArtifactID: strings.TrimSpace(body.ParentArtifactID), DocType: strings.TrimSpace(body.DocType),
+			TaskID: strings.TrimSpace(body.TaskID), ThreadID: strings.TrimSpace(body.ThreadID),
 			PageID: strings.TrimSpace(body.PageID), Shared: body.Shared, Icon: body.Icon, Position: body.Position,
+			ActorKind: strings.TrimSpace(body.ActorKind), ActorAgentLabel: strings.TrimSpace(body.ActorAgentLabel),
+			ActorConversationID: strings.TrimSpace(body.ActorConversationID),
 		})
 		if err != nil {
 			writeArtifactError(w, err)
@@ -243,20 +259,25 @@ func (s *SpaceArtifactService) UpdateArtifact() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			Name       *string  `json:"name"`
-			Path       *string  `json:"path"`
-			Icon       *string  `json:"icon"`
-			Position   *float64 `json:"position"`
-			NotebookID *string  `json:"notebook_id"`
-			Shared     *bool    `json:"shared"`
-			Trashed    *bool    `json:"trashed"`
+			Name             *string  `json:"name"`
+			Path             *string  `json:"path"`
+			Icon             *string  `json:"icon"`
+			Position         *float64 `json:"position"`
+			NotebookID       *string  `json:"notebook_id"`
+			ParentArtifactID *string  `json:"parent_artifact_id"`
+			DocType          *string  `json:"doc_type"`
+			TaskID           *string  `json:"task_id"`
+			ThreadID         *string  `json:"thread_id"`
+			Shared           *bool    `json:"shared"`
+			Trashed          *bool    `json:"trashed"`
 		}
 		if decodeJSONUpTo(w, r, &body, maxArtifactBodyBytes) != nil {
 			return
 		}
 		artifact, err := s.database.UpdateArtifact(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "artifactID"),
 			db.ArtifactPatch{Name: body.Name, Path: body.Path, Icon: body.Icon, Position: body.Position,
-				NotebookID: body.NotebookID, Shared: body.Shared, Trashed: body.Trashed})
+				NotebookID: body.NotebookID, ParentArtifactID: body.ParentArtifactID, DocType: body.DocType,
+				TaskID: body.TaskID, ThreadID: body.ThreadID, Shared: body.Shared, Trashed: body.Trashed})
 		if err != nil {
 			writeArtifactError(w, err)
 			return
@@ -288,8 +309,11 @@ func (s *SpaceArtifactService) AddArtifactVersion() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			UploadID string `json:"upload_id"`
-			Version  int64  `json:"version"`
+			UploadID            string `json:"upload_id"`
+			Version             int64  `json:"version"`
+			ActorKind           string `json:"actor_kind"`
+			ActorAgentLabel     string `json:"actor_agent_label"`
+			ActorConversationID string `json:"actor_conversation_id"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
@@ -299,7 +323,8 @@ func (s *SpaceArtifactService) AddArtifactVersion() http.HandlerFunc {
 		s.landArtifactUpload(r, userID, spaceID, uploadID)
 		result, err := s.database.AddArtifactVersion(r.Context(), db.ArtifactVersionInput{
 			UserID: userID, SpaceID: spaceID, ArtifactID: chi.URLParam(r, "artifactID"), UploadID: uploadID,
-			Version: body.Version,
+			Version: body.Version, ActorKind: strings.TrimSpace(body.ActorKind),
+			ActorAgentLabel: strings.TrimSpace(body.ActorAgentLabel), ActorConversationID: strings.TrimSpace(body.ActorConversationID),
 		})
 		if err != nil {
 			writeArtifactError(w, err)

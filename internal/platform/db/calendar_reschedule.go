@@ -56,14 +56,6 @@ type CalendarReminder struct {
 	StartAt     time.Time `json:"start_at"`
 }
 
-type LateAutomationNotice struct {
-	AutomationID string    `json:"automation_id"`
-	OwnerUserID  string    `json:"owner_user_id"`
-	BotID        string    `json:"bot_id"`
-	Name         string    `json:"name"`
-	LateAfter    time.Time `json:"late_after"`
-}
-
 func parseHHMM(hhmm string) (int, int) {
 	parts := strings.Split(hhmm, ":")
 	if len(parts) != 2 {

@@ -66,118 +66,6 @@ func GetOwnerBot(database *db.Database) http.HandlerFunc {
 	}
 }
 
-func GetBotAutomation(database *db.Database) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
-		if !ok {
-			return
-		}
-		autoID := chi.URLParam(r, "automationID")
-		auto, err := database.GetBotAutomation(r.Context(), userID, autoID)
-		if err != nil {
-			writeBotError(w, err, nil)
-			return
-		}
-		if !rp.allowsBot(auto.BotID) {
-			refuseRunPass(w)
-			return
-		}
-		runs, _ := database.ListAutomationRuns(r.Context(), userID, autoID, 20)
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, map[string]any{"automation": auto, "runs": runs})
-	}
-}
-
-// allowsAutomation keeps a Bot's run to its own schedules.
-func allowsAutomation(w http.ResponseWriter, r *http.Request, database *db.Database, rp *RunPassContext, automationID string) bool {
-	if rp == nil || rp.BotID == "" {
-		return true
-	}
-	found, err := database.GetBotAutomation(r.Context(), rp.OwnerUserID, automationID)
-	if err != nil {
-		writeBotError(w, err, nil)
-		return false
-	}
-	if !rp.allowsBot(found.BotID) {
-		refuseRunPass(w)
-		return false
-	}
-	return true
-}
-
-func SetBotAutomationEnabled(database *db.Database) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
-		if !ok {
-			return
-		}
-		autoID := chi.URLParam(r, "automationID")
-		if !allowsAutomation(w, r, database, rp, autoID) {
-			return
-		}
-		var body struct {
-			Enabled          bool  `json:"enabled"`
-			ExpectedRevision int64 `json:"expected_revision"`
-		}
-		if decodeJSON(w, r, &body) != nil {
-			return
-		}
-		actor := "owner"
-		if rp != nil {
-			actor = "bot"
-		}
-		auto, err := database.UpdateBotAutomation(r.Context(), userID, autoID, db.UpdateBotAutomationInput{
-			Enabled:          &body.Enabled,
-			ExpectedRevision: body.ExpectedRevision,
-			ActorKind:        actor,
-		})
-		if err != nil {
-			writeBotError(w, err, auto)
-			return
-		}
-		writeJSON(w, http.StatusOK, auto)
-	}
-}
-
-func RestoreBotAutomation(database *db.Database) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
-		if !ok || !allowsAutomation(w, r, database, rp, chi.URLParam(r, "automationID")) {
-			return
-		}
-		auto, err := database.RestoreBotAutomation(r.Context(), userID, chi.URLParam(r, "automationID"))
-		if err != nil {
-			writeBotError(w, err, nil)
-			return
-		}
-		writeJSON(w, http.StatusOK, auto)
-	}
-}
-
-func RunBotAutomationNow(database *db.Database, realtime *RealtimeService) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
-		if !ok {
-			return
-		}
-		autoID := chi.URLParam(r, "automationID")
-		if !allowsAutomation(w, r, database, rp, autoID) {
-			return
-		}
-		run, err := database.RunBotAutomationNow(r.Context(), userID, autoID)
-		if err != nil {
-			writeBotError(w, err, nil)
-			return
-		}
-		if realtime != nil {
-			if target, err := database.HostControlTarget(r.Context(), userID, run.DeviceID); err == nil && target.Known {
-				realtime.wakeHost(target)
-			}
-		}
-		writeJSON(w, http.StatusCreated, run)
-	}
-}
-
 func MoveQueuedMessage(database *db.Database, realtime *RealtimeService) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, from, ok := queueRequester(w, r, database)
@@ -311,7 +199,14 @@ func RequestMemoryFilePublic(database *db.Database) http.HandlerFunc {
 			writeBotError(w, err, nil)
 			return
 		}
-		tellAgents(r.Context(), database, userID, true)
+		hostDeviceID := q.DeviceID
+		if hostDeviceID == "" && rp != nil {
+			hostDeviceID = rp.DeviceID
+		}
+		if hostDeviceID == "" {
+			hostDeviceID = callerBoundDeviceID(r, database, userID)
+		}
+		tellAgentsWithSeverity(r.Context(), database, userID, hostDeviceID, db.NotificationSeverityNeedsAction)
 		writeJSON(w, http.StatusCreated, map[string]any{"question": q, "file_id": file.ID, "version": file.Version})
 	}
 }

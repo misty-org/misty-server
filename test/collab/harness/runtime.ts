@@ -4,6 +4,7 @@ import {
   webSocketTransport,
   type TokenSource,
   type Transport,
+  type TransportConnection,
 } from "../../../../misty/packages/runtime/src/index.js";
 import type { RoomWireOptions } from "../../../../misty/packages/runtime/src/protocol.js";
 import type { RoomClient } from "../../../../misty/packages/runtime/src/room_client.js";
@@ -27,6 +28,8 @@ export interface Watched {
   closes: Recorder<Closes>;
   opens: Recorder<string>;
   frames: Recorder<string>;
+  messages: Recorder<Record<string, unknown>>;
+  send(message: Record<string, unknown>): void;
 }
 
 export function transportFor(url: string, token: TokenLike): Watched {
@@ -34,9 +37,11 @@ export function transportFor(url: string, token: TokenLike): Watched {
   const closes = new Recorder<Closes>();
   const opens = new Recorder<string>();
   const frames = new Recorder<string>();
+  const messages = new Recorder<Record<string, unknown>>();
+  let connection: TransportConnection | undefined;
   const transport: Transport = {
     open(request, events) {
-      return live.open(request, {
+      connection = live.open(request, {
         opened(said) {
           opens.push(request.url ?? url);
           events.opened(said);
@@ -48,15 +53,17 @@ export function transportFor(url: string, token: TokenLike): Watched {
         text(message) {
           frames.push(typeof message.type === "string" ? message.type : "text");
           events.text(message);
+          messages.push(message);
         },
         closed(code, reason) {
           closes.push({ code, reason });
           events.closed(code, reason);
         },
       });
+      return connection;
     },
   };
-  return { transport, closes, opens, frames };
+  return { transport, closes, opens, frames, messages, send: (message) => connection?.sendText(message) };
 }
 
 export interface Client {
@@ -67,6 +74,8 @@ export interface Client {
   opens: Recorder<string>;
   frames: Recorder<string>;
   problems: Recorder<{ code: string; message: string }>;
+  /** Sends the server a message of a room option, for the ones the app has no client for. */
+  send(message: Record<string, unknown>): void;
   close(): void;
 }
 
@@ -90,18 +99,17 @@ export function client(options: ClientOptions): Client {
     ...(options.person ? { identity: { user_id: options.person.id, name: options.person.username, tone: null } } : {}),
     ...(options.doc ? { doc: options.doc } : {}),
   });
-  const messages = new Recorder<Record<string, unknown>>();
   const problems = new Recorder<{ code: string; message: string }>();
-  room.onMessage((message) => messages.push(message));
   room.onProblem((problem) => problems.push({ code: problem.code, message: problem.message }));
   return {
     room,
     doc: room.doc,
-    messages,
+    messages: watched.messages,
     closes: watched.closes,
     opens: watched.opens,
     frames: watched.frames,
     problems,
+    send: watched.send,
     close: () => room.close(),
   };
 }

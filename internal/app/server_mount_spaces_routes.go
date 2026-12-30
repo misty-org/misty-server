@@ -77,6 +77,38 @@ func (s *Server) mountSpacesRoutes(prefix string, spaces *api.SpacesService, rea
 	s.Router.Post(prefix+"/spaces/{spaceID}/reports", spaces.CreateReport())
 	s.Router.Get(prefix+"/spaces/{spaceID}/reports", spaces.Reports())
 	s.Router.Patch(prefix+"/spaces/{spaceID}/reports/{reportID}", spaces.SettleReport())
+
+	// Team approval rule history, team skills/MCP servers & team model guide (TEAM-09, TEAM-10, TEAM-11).
+	teamEnv := prefix + "/spaces/{spaceID}/team-env"
+	s.Router.Get(teamEnv, api.GetSpaceTeamEnvironment(s.Database))
+	s.Router.Get(teamEnv+"/policy", api.GetSpaceTeamApprovalPolicy(s.Database))
+	s.Router.Put(teamEnv+"/policy", api.SaveSpaceTeamApprovalPolicy(s.Database))
+	s.Router.Get(teamEnv+"/policy/history", api.ListSpacePermissionHistory(s.Database))
+	s.Router.Post(teamEnv+"/policy/history/{historyID}/restore", api.RestoreSpacePermissionHistory(s.Database))
+	s.Router.Get(teamEnv+"/skills", api.ListSpaceTeamSkills(s.Database))
+	s.Router.Post(teamEnv+"/skills", api.CreateSpaceTeamSkill(s.Database))
+	s.Router.Patch(teamEnv+"/skills/{skillID}", api.UpdateSpaceTeamSkill(s.Database))
+	s.Router.Delete(teamEnv+"/skills/{skillID}", api.DeleteSpaceTeamSkill(s.Database))
+	s.Router.Get(teamEnv+"/mcp-servers", api.ListSpaceTeamMcpServers(s.Database))
+	s.Router.Post(teamEnv+"/mcp-servers", api.CreateSpaceTeamMcpServer(s.Database))
+	s.Router.Patch(teamEnv+"/mcp-servers/{serverID}", api.UpdateSpaceTeamMcpServer(s.Database))
+	s.Router.Delete(teamEnv+"/mcp-servers/{serverID}", api.DeleteSpaceTeamMcpServer(s.Database))
+	s.Router.Get(teamEnv+"/model-guide", api.GetSpaceTeamModelGuide(s.Database))
+	s.Router.Put(teamEnv+"/model-guide", api.SaveSpaceTeamModelGuide(s.Database))
+
+	// Unified artifact, canvas & HTML comments + page @mention notices (TEAM-20..23).
+	if comments, err := api.NewArtifactCommentsService(s.Database); err == nil {
+		space := prefix + "/spaces/{spaceID}"
+		s.Router.Get(space+"/artifacts/{artifactID}/comments", comments.ListArtifactComments())
+		s.Router.Post(space+"/artifacts/{artifactID}/comments", comments.CreateArtifactComment())
+		s.Router.Get(space+"/comments", comments.ListSpaceComments())
+		s.Router.Post(space+"/comments/{threadID}/replies", comments.CreateArtifactCommentReply())
+		s.Router.Post(space+"/comments/{threadID}/resolve", comments.ResolveArtifactComment())
+		s.Router.Post(space+"/comments/{threadID}/reopen", comments.ReopenArtifactComment())
+		s.Router.Delete(space+"/comments/{threadID}", comments.DeleteArtifactComment())
+		s.Router.Post(space+"/pages/{pageID}/comment-mentions", comments.NotifyPageCommentMentions())
+	}
+
 	s.mountSocialRoutes(prefix, api.NewSocialService(s.Database, realtime))
 	s.Router.Post(prefix+"/realtime/tickets", s.liveSession(realtime.Ticket()))
 	s.Router.Get(prefix+"/realtime", realtime.Connect())

@@ -14,6 +14,8 @@ const (
 	maxPagesShownBytes = 8 << 20
 )
 
+var ErrNotYoursToRestore = errors.New("an agent can only restore what it deleted itself")
+
 // ListWindow is a part of a long list: so many of the newest, after some that were seen already.
 type ListWindow struct{ Limit, Offset int }
 

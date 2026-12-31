@@ -44,6 +44,8 @@ func (s *Server) mountSpacesRoutes(prefix string, spaces *api.SpacesService, rea
 	s.Router.Get(prefix+"/spaces/{spaceID}/messages/{messageID}/around", spaces.MessagesAround())
 	s.Router.MethodFunc(http.MethodGet, prefix+"/spaces/{spaceID}/conversations", spaces.Conversations())
 	s.Router.MethodFunc(http.MethodPost, prefix+"/spaces/{spaceID}/conversations", spaces.Conversations())
+	s.Router.Post(prefix+"/spaces/{spaceID}/channels/import", spaces.ImportSpaceChannels())
+	s.Router.Delete(prefix+"/spaces/{spaceID}/channels/import/{batchID}", spaces.UndoSpaceChannelsImport())
 	s.Router.Post(prefix+"/spaces/{spaceID}/conversations/{conversationID}/hide", spaces.HideConversation())
 	s.Router.MethodFunc(http.MethodPatch, prefix+"/spaces/{spaceID}/conversations/{conversationID}", spaces.Conversation())
 	s.Router.MethodFunc(http.MethodDelete, prefix+"/spaces/{spaceID}/conversations/{conversationID}", spaces.Conversation())

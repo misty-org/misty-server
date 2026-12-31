@@ -19,6 +19,7 @@ DELETE /v1/spaces/{spaceID}/artifacts/{artifactID}
 DELETE /v1/spaces/{spaceID}/artifacts/{artifactID}/versions/{version}
 DELETE /v1/spaces/{spaceID}/avatar
 DELETE /v1/spaces/{spaceID}/categories/{categoryID}
+DELETE /v1/spaces/{spaceID}/channels/import/{batchID}
 DELETE /v1/spaces/{spaceID}/comments/{threadID}
 DELETE /v1/spaces/{spaceID}/conversations/{conversationID}
 DELETE /v1/spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}
@@ -40,6 +41,7 @@ DELETE /v1/spaces/{spaceID}/task-inbox/{itemID}
 DELETE /v1/spaces/{spaceID}/task-labels/{labelID}
 DELETE /v1/spaces/{spaceID}/task-resources/{resourceID}
 DELETE /v1/spaces/{spaceID}/task-views/{viewID}
+DELETE /v1/spaces/{spaceID}/tasks/import/{batchID}
 DELETE /v1/spaces/{spaceID}/tasks/{taskID}
 DELETE /v1/spaces/{spaceID}/tasks/{taskID}/attachments/{attachmentID}
 DELETE /v1/spaces/{spaceID}/team-env/mcp-servers/{serverID}
@@ -138,6 +140,8 @@ GET /v1/spaces/{spaceID}/task-inbox
 GET /v1/spaces/{spaceID}/task-resources
 GET /v1/spaces/{spaceID}/task-subscriptions
 GET /v1/spaces/{spaceID}/task-views
+GET /v1/spaces/{spaceID}/tasks/{taskID}/descriptions
+GET /v1/spaces/{spaceID}/team-cycles/{cycleID}/days
 GET /v1/spaces/{spaceID}/team-env
 GET /v1/spaces/{spaceID}/team-env/mcp-servers
 GET /v1/spaces/{spaceID}/team-env/model-guide
@@ -268,6 +272,7 @@ POST /v1/spaces
 POST /v1/spaces/invitations/{inviteID}/{action}
 POST /v1/spaces/{spaceID}/artifacts/{artifactID}/comments
 POST /v1/spaces/{spaceID}/artifacts/{artifactID}/versions/clear
+POST /v1/spaces/{spaceID}/channels/import
 POST /v1/spaces/{spaceID}/conversations/{conversationID}/hide
 POST /v1/spaces/{spaceID}/invitations/{inviteID}/resend
 POST /v1/spaces/{spaceID}/join-requests/{userID}
@@ -297,8 +302,10 @@ POST /v1/spaces/{spaceID}/shared-workspaces/{workspaceID}/typing
 POST /v1/spaces/{spaceID}/shared-workspaces/{workspaceID}/waiting-alert
 POST /v1/spaces/{spaceID}/task-inbox/read
 POST /v1/spaces/{spaceID}/task-inbox/restore
+POST /v1/spaces/{spaceID}/task-labels/{labelID}/merge
 POST /v1/spaces/{spaceID}/task-resources
 POST /v1/spaces/{spaceID}/task-views
+POST /v1/spaces/{spaceID}/tasks/import
 POST /v1/spaces/{spaceID}/team-env/mcp-servers
 POST /v1/spaces/{spaceID}/team-env/policy/history/{historyID}/restore
 POST /v1/spaces/{spaceID}/team-env/skills

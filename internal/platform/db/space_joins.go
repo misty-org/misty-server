@@ -106,6 +106,11 @@ func (db *Database) DecideSpaceJoin(ctx context.Context, userID, spaceID, joiner
 		if !approve {
 			return nil
 		}
+		if banned, err := isSpaceBannedTx(ctx, tx, spaceID, joinerID); err != nil {
+			return err
+		} else if banned {
+			return ErrSpaceBanned
+		}
 		if err := requireSpaceRoomTx(ctx, tx, joinerID); err != nil {
 			return err
 		}

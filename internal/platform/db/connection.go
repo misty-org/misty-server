@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"strings"
@@ -15,6 +16,16 @@ type Bytes []byte
 // connector opens connections that send a statement and its values in one trip, and a transaction's start together with its
 // settings. Otherwise each takes two, and a request makes many.
 type connector struct{ driver.Connector }
+
+// Open gives connections that carry a transaction's settings, which the database's own access rules read. A connection
+// opened any other way is nobody to them.
+func Open(dsn string) (*sql.DB, error) {
+	connector, err := newConnector(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(connector), nil
+}
 
 func newConnector(dsn string) (driver.Connector, error) {
 	config, err := pq.NewConfig(dsn)

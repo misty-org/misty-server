@@ -45,8 +45,15 @@ type SpaceTeamSetup struct {
 	CycleWeeks   int `json:"cycle_weeks"`
 	CycleWeekday int `json:"cycle_weekday"`
 	// CycleStarted and CycleDone put a task that is started or finished outside a cycle in the current one.
-	CycleStarted    bool                `json:"cycle_started"`
-	CycleDone       bool                `json:"cycle_done"`
+	CycleStarted bool `json:"cycle_started"`
+	CycleDone    bool `json:"cycle_done"`
+	// CloseAfterMonths cancels an open task that nobody touched for so long, and ArchiveAfterMonths puts a closed one away.
+	// Zero is never.
+	CloseAfterMonths   int `json:"close_after_months"`
+	ArchiveAfterMonths int `json:"archive_after_months"`
+	// CloseParents finishes a task once its last subtask is finished, and CloseSubtasks finishes its subtasks with it.
+	CloseParents    bool                `json:"close_parents"`
+	CloseSubtasks   bool                `json:"close_subtasks"`
 	TimeZone        string              `json:"time_zone"`
 	IncludeSubtasks bool                `json:"include_subtasks"`
 	Columns         []SpaceTeamColumn   `json:"columns"`
@@ -71,20 +78,24 @@ type SpaceTeamFieldInput struct {
 }
 
 type SpaceTeamSetupInput struct {
-	Icon            *string                   `json:"icon"`
-	Tone            *int                      `json:"tone"`
-	Triage          *bool                     `json:"triage"`
-	TriagePriority  *bool                     `json:"triage_priority"`
-	Estimates       *string                   `json:"estimates"`
-	CycleWeeks      *int                      `json:"cycle_weeks"`
-	CycleWeekday    *int                      `json:"cycle_weekday"`
-	CycleStarted    *bool                     `json:"cycle_started"`
-	CycleDone       *bool                     `json:"cycle_done"`
-	TimeZone        *string                   `json:"time_zone"`
-	IncludeSubtasks *bool                     `json:"include_subtasks"`
-	Columns         *[]SpaceTeamColumnInput   `json:"columns"`
-	Fields          *[]SpaceTeamFieldInput    `json:"fields"`
-	Templates       *[]SpaceTaskTemplateInput `json:"templates"`
+	Icon               *string                   `json:"icon"`
+	Tone               *int                      `json:"tone"`
+	Triage             *bool                     `json:"triage"`
+	TriagePriority     *bool                     `json:"triage_priority"`
+	Estimates          *string                   `json:"estimates"`
+	CycleWeeks         *int                      `json:"cycle_weeks"`
+	CycleWeekday       *int                      `json:"cycle_weekday"`
+	CycleStarted       *bool                     `json:"cycle_started"`
+	CycleDone          *bool                     `json:"cycle_done"`
+	CloseAfterMonths   *int                      `json:"close_after_months"`
+	ArchiveAfterMonths *int                      `json:"archive_after_months"`
+	CloseParents       *bool                     `json:"close_parents"`
+	CloseSubtasks      *bool                     `json:"close_subtasks"`
+	TimeZone           *string                   `json:"time_zone"`
+	IncludeSubtasks    *bool                     `json:"include_subtasks"`
+	Columns            *[]SpaceTeamColumnInput   `json:"columns"`
+	Fields             *[]SpaceTeamFieldInput    `json:"fields"`
+	Templates          *[]SpaceTaskTemplateInput `json:"templates"`
 }
 
 var columnKinds = map[string]bool{"todo": true, "in_progress": true, "in_review": true, "done": true}
@@ -108,9 +119,10 @@ func teamSetupTx(ctx context.Context, tx *sql.Tx, teamID string) (SpaceTeamSetup
 		Columns: []SpaceTeamColumn{}, Fields: []SpaceTeamField{}, Templates: []SpaceTaskTemplate{}}
 	setup.CycleWeekday, setup.CycleStarted, setup.CycleDone = 1, true, true
 	err := tx.QueryRowContext(ctx, `SELECT icon,include_subtasks,tone,triage,triage_priority,estimates,
-		cycle_weeks,cycle_weekday,cycle_started,cycle_done,time_zone FROM space_teams WHERE id=$1`, teamID).
+		cycle_weeks,cycle_weekday,cycle_started,cycle_done,time_zone,close_after_months,archive_after_months,close_parents,close_subtasks FROM space_teams WHERE id=$1`, teamID).
 		Scan(&setup.Icon, &setup.IncludeSubtasks, &setup.Tone, &setup.Triage, &setup.TriagePriority, &setup.Estimates,
-			&setup.CycleWeeks, &setup.CycleWeekday, &setup.CycleStarted, &setup.CycleDone, &setup.TimeZone)
+			&setup.CycleWeeks, &setup.CycleWeekday, &setup.CycleStarted, &setup.CycleDone, &setup.TimeZone,
+			&setup.CloseAfterMonths, &setup.ArchiveAfterMonths, &setup.CloseParents, &setup.CloseSubtasks)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return setup, err
 	}

@@ -82,6 +82,10 @@ func (s *Server) mountPublicProfileRoutes(prefix string, deps *mountDeps) {
 	s.mountOwnerRoutes(prefix)
 	s.Router.Put(prefix+"/me/buddy-name", api.UpdateBuddyName(s.Database))
 	s.Router.Put(prefix+"/me/username", api.UpdateUsername(s.Database))
+	s.Router.Put(prefix+"/me/profile", api.UpdateProfile(s.Database, s.Realtime))
+	s.Router.Put(prefix+"/me/activity", api.UpdateActivity(s.Database, s.Realtime))
+	s.Router.MethodFunc(http.MethodGet, prefix+"/me/person-notes/{userID}", api.PersonNote(s.Database))
+	s.Router.MethodFunc(http.MethodPut, prefix+"/me/person-notes/{userID}", api.PersonNote(s.Database))
 	s.Router.Get(prefix+"/me/space-people", api.SpacePeople(s.Database))
 }
 

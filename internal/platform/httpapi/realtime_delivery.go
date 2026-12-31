@@ -42,6 +42,9 @@ func (s *RealtimeService) deliver(client *RealtimeClient, payload []byte) {
 	if client.host && !forHost(payload) {
 		return
 	}
+	if client.unconfirmed.Load() && !forUnconfirmed(payload) {
+		return
+	}
 	select {
 	case <-client.Done:
 		return

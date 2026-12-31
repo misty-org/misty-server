@@ -256,6 +256,11 @@ func (db *Database) AddSpaceTaskRelation(ctx context.Context, userID, spaceID, t
 		if err != nil {
 			return err
 		}
+		if kind == "blocks" {
+			if err := tellOfTaskTx(ctx, tx, spaceID, actorID, other); err != nil {
+				return err
+			}
+		}
 		if kind == "duplicate" {
 			if err := closeDuplicateTx(ctx, tx, access, spaceID, source, taskID, actorID); err != nil {
 				return err
@@ -306,7 +311,10 @@ func (db *Database) RemoveSpaceTaskRelation(ctx context.Context, userID, spaceID
 		if err != nil {
 			return err
 		}
-		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, "relation", map[string]any{"kind": shown, "task": key, "added": false})
+		if err := recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, "relation", map[string]any{"kind": shown, "task": key, "added": false}); err != nil || kind != "blocks" {
+			return err
+		}
+		return tellOfTaskTx(ctx, tx, spaceID, actorID, other)
 	})
 }
 

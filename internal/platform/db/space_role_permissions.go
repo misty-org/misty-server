@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/misty-org/misty-server/internal/spaces"
 )
@@ -12,19 +13,32 @@ const (
 	PermissionAdministrator    = spaces.PermissionAdministrator
 	PermissionRolesManage      = spaces.PermissionRolesManage
 	PermissionChannelsManage   = spaces.PermissionChannelsManage
+	PermissionChannelsArchive  = spaces.PermissionChannelsArchive
+	PermissionAuditLogView     = spaces.PermissionAuditLogView
+	PermissionAnalyticsView    = spaces.PermissionAnalyticsView
+	PermissionEmojiManage      = spaces.PermissionEmojiManage
 	PermissionMessagesManage   = spaces.PermissionMessagesManage
 	PermissionMembersRemove    = spaces.PermissionMembersRemove
+	PermissionMembersBan       = spaces.PermissionMembersBan
+	PermissionMembersTimeout   = spaces.PermissionMembersTimeout
 	PermissionAgentRulesManage = spaces.PermissionAgentRulesManage
 	PermissionSpaceInvite      = spaces.PermissionSpaceInvite
 	PermissionSpaceRename      = spaces.PermissionSpaceRename
 	PermissionMessagesReact    = spaces.PermissionMessagesReact
+	PermissionAttachmentUpload = spaces.PermissionAttachmentUpload
 	PermissionMessagesPin      = spaces.PermissionMessagesPin
+	PermissionMentionEveryone  = spaces.PermissionMentionEveryone
+	PermissionPollsManage      = spaces.PermissionPollsManage
 	PermissionThreadsCreate    = spaces.PermissionThreadsCreate
+	PermissionThreadsManage    = spaces.PermissionThreadsManage
+	PermissionThreadsPrivate   = spaces.PermissionThreadsPrivate
 	PermissionVoiceConnect     = spaces.PermissionVoiceConnect
 	PermissionVoiceSpeak       = spaces.PermissionVoiceSpeak
 	PermissionVoiceVideo       = spaces.PermissionVoiceVideo
 	PermissionVoiceScreen      = spaces.PermissionVoiceScreen
 	PermissionVoiceMute        = spaces.PermissionVoiceMute
+	PermissionVoiceMove        = spaces.PermissionVoiceMove
+	PermissionVoiceDeafen      = spaces.PermissionVoiceDeafen
 
 	PermissionDirectStart = spaces.PermissionDirectStart
 )
@@ -35,8 +49,13 @@ type memberAccess struct {
 	everyoneRoleID string
 	roleIDs        []string
 	highest        int
+	timedOutUntil  *time.Time
 	base           spaces.PermissionSet
 	space          *spaceAccess
+}
+
+func (a *memberAccess) isTimedOut() bool {
+	return a != nil && !a.owner && a.timedOutUntil != nil && a.timedOutUntil.After(time.Now().UTC())
 }
 
 func memberAccessTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (*memberAccess, error) {
@@ -93,7 +112,7 @@ func channelPermissionsForTx(ctx context.Context, tx *sql.Tx, access *memberAcce
 	case runHides(ctx, access.userID, "channel", conversationID):
 		return nil, "", ErrSpaceNotFound
 	case rolesApply(channel.audience):
-		return access.channel(channel.overwrites), channel.kind, nil
+		return access.channelFor(channel), channel.kind, nil
 	case !channel.people[access.userID]:
 		return nil, "", ErrSpaceNotFound
 	}
@@ -115,7 +134,7 @@ func privatePermissionsTx(ctx context.Context, tx *sql.Tx, access *memberAccess,
 			readOnly = readOnly || blocked
 		}
 	}
-	return spaces.PrivatePermissions(access.base, readOnly), nil
+	return spaces.PrivatePermissions(access.base, readOnly || access.isTimedOut()), nil
 }
 
 func channelPermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (spaces.PermissionSet, string, error) {
@@ -141,6 +160,10 @@ func requireSpaceChannelPermissionTx(ctx context.Context, tx *sql.Tx, userID, sp
 		return ErrSpaceForbidden
 	}
 	return nil
+}
+
+func requireSpaceChannelReadTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) error {
+	return requireSpaceChannelPermissionTx(ctx, tx, userID, spaceID, conversationID, PermissionMessagesRead)
 }
 
 func requireSpaceChannelWriteTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) error {

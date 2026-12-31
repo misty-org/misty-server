@@ -39,12 +39,16 @@ type SpaceTask struct {
 	LabelIDs        []string          `json:"label_ids"`
 	SubtaskCount    int               `json:"subtask_count"`
 	SubtasksDone    int               `json:"subtasks_done"`
-	CanManage       bool              `json:"can_manage"`
-	Revision        int64             `json:"revision"`
-	CompletedAt     *time.Time        `json:"completed_at,omitempty"`
-	ArchivedAt      *time.Time        `json:"archived_at,omitempty"`
-	CreatedAt       time.Time         `json:"created_at"`
-	UpdatedAt       time.Time         `json:"updated_at"`
+	// BlockedBy and Blocks count the open tasks that hold this one up, and those that wait for it. Those of another team
+	// that is private are left out, since not everyone who reads this may know of them.
+	BlockedBy   int        `json:"blocked_by_count"`
+	Blocks      int        `json:"blocks_count"`
+	CanManage   bool       `json:"can_manage"`
+	Revision    int64      `json:"revision"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	ArchivedAt  *time.Time `json:"archived_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 type SpaceTaskDetail struct {
@@ -87,7 +91,13 @@ const spaceTaskColumns = `t.id,t.space_id,t.team_id,t.number,team.key,t.title,t.
 	(SELECT count(*) FROM space_tasks s WHERE s.parent_task_id=t.id AND s.archived_at IS NULL AND s.status='done'),
 	t.revision,t.completed_at,t.archived_at,t.created_at,t.updated_at,COALESCE(t.column_id,''),t.recurrence,
 	COALESCE((SELECT json_object_agg(v.field_id,v.value) FROM space_task_field_values v WHERE v.task_id=t.id),'{}'),
-	COALESCE(t.project_id,''),COALESCE(t.milestone_id,''),COALESCE(t.cycle_id,''),t.estimate`
+	COALESCE(t.project_id,''),COALESCE(t.milestone_id,''),COALESCE(t.cycle_id,''),t.estimate,
+	(SELECT count(*) FROM space_task_relations r JOIN space_tasks o ON o.id=r.source_task_id JOIN space_teams ot ON ot.id=o.team_id
+		WHERE r.target_task_id=t.id AND r.kind='blocks' AND ` + openRelatedSQL + `),
+	(SELECT count(*) FROM space_task_relations r JOIN space_tasks o ON o.id=r.target_task_id JOIN space_teams ot ON ot.id=o.team_id
+		WHERE r.source_task_id=t.id AND r.kind='blocks' AND ` + openRelatedSQL + `)`
+
+const openRelatedSQL = `o.archived_at IS NULL AND o.status NOT IN ('done','canceled') AND (o.team_id=t.team_id OR NOT ot.private)`
 
 // taskPlaceSQL narrows tasks to a team, a project and a cycle, each of which may be empty.
 const taskPlaceSQL = `t.space_id=$1 AND ($2='' OR t.team_id=$2) AND ($3='' OR t.project_id=$3) AND ($4='' OR t.cycle_id=$4)
@@ -101,7 +111,7 @@ func scanSpaceTask(row interface{ Scan(...any) error }, out *SpaceTask) error {
 		&out.Priority, &out.Rank, &out.AssigneeUserID, &out.StartOn, &out.DueOn, &out.ParentTaskID,
 		&out.CreatedByUserID, pq.Array(&out.LabelIDs), &out.SubtaskCount, &out.SubtasksDone,
 		&out.Revision, &out.CompletedAt, &out.ArchivedAt, &out.CreatedAt, &out.UpdatedAt, &out.ColumnID, &recurrence, &fields,
-		&out.ProjectID, &out.MilestoneID, &out.CycleID, &out.Estimate); err != nil {
+		&out.ProjectID, &out.MilestoneID, &out.CycleID, &out.Estimate, &out.BlockedBy, &out.Blocks); err != nil {
 		return err
 	}
 	if len(recurrence) > 0 && string(recurrence) != "null" {

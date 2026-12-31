@@ -24,11 +24,12 @@ type CalendarWorkerReport struct {
 	QuestionsTimedOut    int
 	DueTasksTold         int
 	CyclesTurned         int
+	TasksKeptUp          int
 }
 
 // CalendarWorker runs deterministic server-side maintenance passes (NO AI):
 // reminders -> missed-session rescheduler -> 15-min stale job interrupter ->
-// expired question timeout -> due tasks -> team cycles.
+// expired question timeout -> due tasks -> team cycles -> stale and finished tasks.
 type CalendarWorker struct {
 	Database        *db.Database
 	Interval        time.Duration
@@ -149,6 +150,13 @@ func (w *CalendarWorker) RunOnce(ctx context.Context) (CalendarWorkerReport, err
 		errs = append(errs, err)
 	} else {
 		report.CyclesTurned = n
+	}
+
+	// 8. Tasks that their team wants closed or put away by now
+	if n, err := w.Database.KeepUpTasks(ctx, now); err != nil {
+		errs = append(errs, err)
+	} else {
+		report.TasksKeptUp = n
 	}
 
 	return report, errors.Join(errs...)

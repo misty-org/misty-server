@@ -9,6 +9,7 @@ import (
 const (
 	ChannelKindText  = "text"
 	ChannelKindVoice = "voice"
+	ChannelKindForum = "forum"
 
 	ChannelAudienceSpace  = spaces.AudienceSpace
 	ChannelAudienceDirect = spaces.AudienceDirect
@@ -22,7 +23,7 @@ func NormalizeChannelKind(kind string) (string, error) {
 	if kind == "" {
 		return ChannelKindText, nil
 	}
-	if kind != ChannelKindText && kind != ChannelKindVoice {
+	if kind != ChannelKindText && kind != ChannelKindVoice && kind != ChannelKindForum {
 		return "", ErrSpaceInvalid
 	}
 	return kind, nil

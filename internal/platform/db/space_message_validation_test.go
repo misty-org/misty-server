@@ -19,7 +19,7 @@ func TestValidateSpaceMessageLimitsAndMentions(t *testing.T) {
 	if err := ValidateMessage([]MessageSpan{{Type: "mention", UserID: "user", RoleID: "role"}}, nil); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("ambiguous mention error = %v", err)
 	}
-	if err := ValidateMessage([]MessageSpan{{Type: "text", Text: "hello"}}, []string{"1", "2", "3", "4", "5", "6"}); !errors.Is(err, ErrSpaceInvalid) {
+	if err := ValidateMessage([]MessageSpan{{Type: "text", Text: "hello"}}, []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"}); !errors.Is(err, ErrSpaceInvalid) {
 		t.Fatalf("too many attachments error = %v", err)
 	}
 }

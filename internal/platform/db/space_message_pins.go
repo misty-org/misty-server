@@ -27,14 +27,22 @@ func (db *Database) SetSpaceMessagePinned(ctx context.Context, userID, spaceID, 
 		if err := requirePinRightTx(ctx, tx, userID, spaceID, conversationID); err != nil {
 			return err
 		}
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_messages WHERE id=$1 AND space_id=$2 AND COALESCE(conversation_id,'')=$3)`,
-			messageID, spaceID, conversationID).Scan(&exists); err != nil {
+		var threadRootID string
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(thread_root_id,'') FROM space_messages WHERE id=$1 AND space_id=$2 AND COALESCE(conversation_id,'')=$3`,
+			messageID, spaceID, conversationID).Scan(&threadRootID); errors.Is(err, sql.ErrNoRows) {
+			return ErrSpaceNotFound
+		} else if err != nil {
 			return err
 		}
-		if !exists {
-			return ErrSpaceNotFound
+		rootCheck := threadRootID
+		if rootCheck == "" {
+			rootCheck = messageID
 		}
+		if err := canViewThreadTx(ctx, tx, userID, spaceID, conversationID, rootCheck); err != nil {
+			return err
+		}
+		var isPrivateThread bool
+		_ = tx.QueryRowContext(ctx, `SELECT is_private FROM space_threads WHERE root_message_id=$1`, rootCheck).Scan(&isPrivateThread)
 		if pinned {
 			var count int
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_messages
@@ -52,9 +60,11 @@ func (db *Database) SetSpaceMessagePinned(ctx context.Context, userID, spaceID, 
 		if pinned {
 			eventType = "message.pinned"
 		}
-		_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, eventType, messageID,
-			map[string]any{"message_id": messageID, "conversation_id": conversationID})
-		return err
+		if pinned && !isPrivateThread {
+			_, _ = insertSystemMessageTx(ctx, tx, spaceID, conversationID, userID, "pinned", usernameForSystemTx(ctx, tx, userID)+" pinned a message")
+		}
+		return recordThreadAwareEventTx(ctx, tx, spaceID, userID, rootCheck, eventType, messageID,
+			map[string]any{"message_id": messageID, "conversation_id": conversationID, "thread_root_id": threadRootID})
 	})
 }
 
@@ -65,7 +75,7 @@ func (db *Database) SpacePinnedMessages(ctx context.Context, userID, spaceID, co
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+spaceMessageColumns+` FROM space_messages m LEFT JOIN users u ON u.id=m.sender_user_id
-			WHERE m.space_id=$1 AND m.pinned_at IS NOT NULL AND COALESCE(m.conversation_id,'')=$2 ORDER BY m.pinned_at DESC LIMIT $3`, spaceID, conversationID, maxPinnedMessages)
+			WHERE m.space_id=$1 AND m.pinned_at IS NOT NULL AND COALESCE(m.conversation_id,'')=$2 AND `+privateThreadVisibleSQL("m", "$4")+` ORDER BY m.pinned_at DESC LIMIT $3`, spaceID, conversationID, maxPinnedMessages, userID)
 		if err != nil {
 			return err
 		}

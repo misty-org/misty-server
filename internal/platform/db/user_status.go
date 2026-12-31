@@ -14,6 +14,8 @@ type ChosenStatus struct {
 	CustomText      string     `json:"custom_text,omitempty"`
 	CustomEmoji     string     `json:"custom_emoji,omitempty"`
 	CustomExpiresAt *time.Time `json:"custom_expires_at,omitempty"`
+	Activity        string     `json:"activity,omitempty"`
+	ShareActivity   bool       `json:"share_activity,omitempty"`
 }
 
 func (s ChosenStatus) live(now time.Time) ChosenStatus {
@@ -25,9 +27,10 @@ func (s ChosenStatus) live(now time.Time) ChosenStatus {
 
 func chosenStatusTx(ctx context.Context, tx *sql.Tx, userID string) (ChosenStatus, error) {
 	out := ChosenStatus{Chosen: "online"}
-	var text, emoji sql.NullString
+	var text, emoji, activity sql.NullString
 	var expires sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT status,status_text,status_emoji,status_expires_at FROM users WHERE id=$1`, userID).Scan(&out.Chosen, &text, &emoji, &expires)
+	var shareActivity bool
+	err := tx.QueryRowContext(ctx, `SELECT status,status_text,status_emoji,status_expires_at,share_activity,activity_label FROM users WHERE id=$1`, userID).Scan(&out.Chosen, &text, &emoji, &expires, &shareActivity, &activity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
@@ -35,6 +38,10 @@ func chosenStatusTx(ctx context.Context, tx *sql.Tx, userID string) (ChosenStatu
 		return out, err
 	}
 	out.CustomText, out.CustomEmoji = text.String, emoji.String
+	out.ShareActivity = shareActivity
+	if shareActivity {
+		out.Activity = activity.String
+	}
 	if expires.Valid {
 		out.CustomExpiresAt = &expires.Time
 	}
@@ -84,7 +91,7 @@ func (db *Database) SetChosenStatusFields(ctx context.Context, userID string, st
 			}
 			status = current
 		}
-		if status.Chosen != "online" && status.Chosen != "dnd" && status.Chosen != "invisible" {
+		if status.Chosen != "online" && status.Chosen != "idle" && status.Chosen != "dnd" && status.Chosen != "invisible" {
 			return ErrSpaceInvalid
 		}
 		status.CustomText = strings.TrimSpace(status.CustomText)

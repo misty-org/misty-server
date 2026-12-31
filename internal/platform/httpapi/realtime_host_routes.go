@@ -35,6 +35,7 @@ type hostRoute struct {
 	Device        string          `json:"d,omitempty"`
 	Online        *bool           `json:"on,omitempty"`
 	RemoteControl *bool           `json:"rc,omitempty"`
+	Capabilities  json.RawMessage `json:"cap,omitempty"`
 	Frame         json.RawMessage `json:"f,omitempty"`
 	Part          int             `json:"p,omitempty"`
 	Of            int             `json:"n,omitempty"`
@@ -169,6 +170,10 @@ func (s *RealtimeService) deliverPresence(route hostRoute) {
 	frame := map[string]any{"type": "device.presence", "device_id": route.Device, "online": *route.Online}
 	if route.RemoteControl != nil {
 		frame["remote_control"] = *route.RemoteControl
+		frame["host_online"] = *route.Online
+	}
+	if len(route.Capabilities) > 0 && json.Valid(route.Capabilities) {
+		frame["capabilities"] = route.Capabilities
 	}
 	out, err := json.Marshal(frame)
 	if err != nil {

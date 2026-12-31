@@ -41,12 +41,13 @@ func (s *SpacesService) Spaces() http.HandlerFunc {
 			writeJSON(w, http.StatusOK, map[string]any{"spaces": spaces, "invitations": invites, "owner_storage": storage})
 		case http.MethodPost:
 			var body struct {
-				Name string `json:"name"`
+				Name     string `json:"name"`
+				Template string `json:"template"`
 			}
 			if decodeJSON(w, r, &body) != nil {
 				return
 			}
-			result, err := s.database.CreateSpace(r.Context(), userID, body.Name, r.Header.Get("Idempotency-Key"))
+			result, err := s.database.CreateSpaceWithTemplate(r.Context(), userID, body.Name, r.Header.Get("Idempotency-Key"), body.Template)
 			if err != nil {
 				writeSpaceError(w, err)
 				return
@@ -77,6 +78,7 @@ func (s *SpacesService) Space() http.HandlerFunc {
 			var body struct {
 				Name               string  `json:"name"`
 				GeneralName        *string `json:"general_channel_name"`
+				GeneralTopic       *string `json:"general_channel_topic"`
 				TrashRetentionDays *int    `json:"trash_retention_days"`
 			}
 			if decodeJSON(w, r, &body) != nil {
@@ -86,6 +88,8 @@ func (s *SpacesService) Space() http.HandlerFunc {
 			var err error
 			if body.TrashRetentionDays != nil {
 				space, err = s.database.SetSpaceTrashRetention(r.Context(), userID, spaceID, *body.TrashRetentionDays)
+			} else if body.GeneralTopic != nil {
+				space, err = s.database.SetGeneralChannelTopic(r.Context(), userID, spaceID, *body.GeneralTopic)
 			} else if body.GeneralName != nil {
 				space, err = s.database.RenameGeneralChannel(r.Context(), userID, spaceID, *body.GeneralName)
 			} else {

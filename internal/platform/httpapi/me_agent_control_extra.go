@@ -238,6 +238,8 @@ func ApplyCalendarChanges(database *db.Database) http.HandlerFunc {
 				LinkedTaskID      *string         `json:"linked_task_id"`
 				AttachedPageID    *string         `json:"attached_page_id"`
 				EstimatedMinutes  *int            `json:"estimated_minutes"`
+				Location          *string         `json:"location"`
+				ReminderMinutes   *int            `json:"reminder_minutes"`
 				Done              *bool           `json:"done"`
 				Note              *string         `json:"note"`
 				MovedNote         *string         `json:"moved_note"`
@@ -280,6 +282,10 @@ func ApplyCalendarChanges(database *db.Database) http.HandlerFunc {
 						est = *item.EstimatedMinutes
 					}
 					link, linkedDue, linkedTask, attachedPage, note, movedNote, unschReason := "", "", "", "", body.Note, "", ""
+					location := ""
+					if item.Location != nil {
+						location = *item.Location
+					}
 					if item.Link != nil {
 						link = *item.Link
 					}
@@ -307,6 +313,7 @@ func ApplyCalendarChanges(database *db.Database) http.HandlerFunc {
 						Link: link, SourceSite: item.SourceSite, SourceID: item.SourceID,
 						LinkedDueID: linkedDue, LinkedTaskID: linkedTask, AttachedPageID: attachedPage,
 						EstimatedMinutes: est, Note: note, MovedNote: movedNote, UnscheduledReason: unschReason,
+						Location: location, ReminderMinutes: item.ReminderMinutes,
 						ActorKind: actorKind, ActorBotID: actorBotID, JobID: jobID,
 					})
 					if err != nil {
@@ -320,6 +327,7 @@ func ApplyCalendarChanges(database *db.Database) http.HandlerFunc {
 						LinkedTaskID: item.LinkedTaskID, AttachedPageID: item.AttachedPageID,
 						EstimatedMinutes: item.EstimatedMinutes, Done: item.Done, Note: item.Note,
 						MovedNote: item.MovedNote, UnscheduledReason: item.UnscheduledReason,
+						Location: item.Location, ReminderMinutes: item.ReminderMinutes,
 						ExpectedRevision: expRev, ActorKind: actorKind, ActorBotID: actorBotID, JobID: jobID,
 					})
 					if err != nil {

@@ -173,8 +173,8 @@ func TestMemoryFilesLifecycleVersionsSearchAndDeparture(t *testing.T) {
 		t.Fatalf("AccountPortableExport memory_files = (%+v, %v)", exp.MemoryFiles, err)
 	}
 
-	// Space member limit is capped at 15.
-	for i := 0; i < 14; i++ {
+	// Space member limit is capped at 50.
+	for i := 0; i < 49; i++ {
 		m, err := d.CreateUserWithUsername(fmt.Sprintf("cap_%d", i), fmt.Sprintf("cap_%d@example.com", i), "password123")
 		if err != nil {
 			t.Fatal(err)
@@ -187,11 +187,11 @@ func TestMemoryFilesLifecycleVersionsSearchAndDeparture(t *testing.T) {
 			t.Fatalf("accept #%d failed: %v", i+2, err)
 		}
 	}
-	sixteenth, err := d.CreateUserWithUsername("cap_16", "cap_16@example.com", "password123")
+	fiftyFirst, err := d.CreateUserWithUsername("cap_51", "cap_51@example.com", "password123")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.TestingInviteToSpace(ctx, alex.ID, spaceA.ID, sixteenth.Email); !errors.Is(err, db.ErrSpacePeopleLimit) {
-		t.Fatalf("16th member invite err = %v, want ErrSpacePeopleLimit", err)
+	if _, err := d.TestingInviteToSpace(ctx, alex.ID, spaceA.ID, fiftyFirst.Email); !errors.Is(err, db.ErrSpacePeopleLimit) {
+		t.Fatalf("51st member invite err = %v, want ErrSpacePeopleLimit", err)
 	}
 }

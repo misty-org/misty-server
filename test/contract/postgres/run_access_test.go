@@ -121,6 +121,8 @@ func TestListsAndSearchLeaveOutWhatADocumentHoldsBack(t *testing.T) {
 	run := f.run(t, f.crew, "run_1", "")
 	f.readRules(t, run, f.space.ID, agentrules.Social, agentrules.Tasks, agentrules.Library)
 
+	// Everything is read as the role the server runs with, since the database leaves the owner of its tables alone.
+	f.database = openRuntimeRoleDatabase(t, f.database)
 	titles := func(ctx context.Context) []string {
 		found := []string{}
 		channels, err := f.database.SpaceConversations(ctx, f.crew.ID, f.space.ID)

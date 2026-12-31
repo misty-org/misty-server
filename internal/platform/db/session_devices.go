@@ -78,6 +78,25 @@ func (db *Database) RealtimeSessionDevice(ctx context.Context, userID, sessionID
 	return device, client, err
 }
 
+// RealtimeSessionConfirmed is SessionDeviceConfirmed for a session known by its public ID.
+func (db *Database) RealtimeSessionConfirmed(ctx context.Context, userID, sessionID string) (bool, error) {
+	if userID == "" || sessionID == "" {
+		return false, nil
+	}
+	var hash string
+	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT token_hash FROM sessions
+			WHERE user_id=$1 AND misty_session_public_id(token_hash)=$2 AND expires_at>now()`, userID, sessionID).Scan(&hash)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return db.SessionDeviceConfirmed(ctx, userID, hash)
+}
+
 func bindSessionDeviceTx(ctx context.Context, tx *sql.Tx, userID, sessionID, deviceID string) error {
 	if sessionID == "" {
 		return nil

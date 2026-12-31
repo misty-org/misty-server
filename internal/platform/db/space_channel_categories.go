@@ -12,13 +12,14 @@ import (
 )
 
 type SpaceChannelCategory struct {
-	ID        string    `json:"id"`
-	SpaceID   string    `json:"space_id"`
-	Name      string    `json:"name"`
-	Default   bool      `json:"default"`
-	Position  int       `json:"position"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID         string                       `json:"id"`
+	SpaceID    string                       `json:"space_id"`
+	Name       string                       `json:"name"`
+	Default    bool                         `json:"default"`
+	Position   int                          `json:"position"`
+	Overwrites []SpaceConversationOverwrite `json:"overwrites,omitempty"`
+	CreatedAt  time.Time                    `json:"created_at"`
+	UpdatedAt  time.Time                    `json:"updated_at"`
 }
 
 func normalizeChannelCategoryName(name string) (string, error) {
@@ -93,7 +94,20 @@ func spaceChannelCategoriesTx(ctx context.Context, tx *sql.Tx, spaceID string) (
 		}
 		items = append(items, item)
 	}
-	return items, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	overwrites, err := loadCategoryOverwritesTx(ctx, tx, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].Overwrites = overwrites[items[i].ID]
+		if items[i].Overwrites == nil {
+			items[i].Overwrites = []SpaceConversationOverwrite{}
+		}
+	}
+	return items, nil
 }
 
 func loadSpaceChannelCategoryTx(ctx context.Context, tx *sql.Tx, spaceID, categoryID string) (*SpaceChannelCategory, error) {

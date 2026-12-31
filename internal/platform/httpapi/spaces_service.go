@@ -70,6 +70,27 @@ func (s *SpacesService) MemberAvatar() http.HandlerFunc {
 	}
 }
 
+func (s *SpacesService) MemberBanner() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		requestingUserID, ok := authenticatedUser(w, r, s.database)
+		if !ok {
+			return
+		}
+		spaceID := chi.URLParam(r, "spaceID")
+		memberID := chi.URLParam(r, "userID")
+		banner, err := s.database.SpaceMemberBannerReference(r.Context(), requestingUserID, spaceID, memberID)
+		if err != nil {
+			writeSpaceError(w, err)
+			return
+		}
+		if banner.Version == 0 {
+			writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
+			return
+		}
+		serveBannerObject(w, r, s.avatarStore, banner.ObjectKey, banner.Version)
+	}
+}
+
 func writeSpaceError(w http.ResponseWriter, err error) {
 	var closing db.AccountClosingError
 	switch {
@@ -81,6 +102,8 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "invitee_not_found"})
 	case errors.Is(err, db.ErrUserNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "user_not_found"})
+	case errors.Is(err, db.ErrSpaceBanned):
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "banned"})
 	case errors.Is(err, db.ErrSpaceForbidden), errors.Is(err, db.ErrLibraryForbidden):
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
 	case errors.Is(err, db.ErrSpaceLimit):
@@ -107,6 +130,8 @@ func writeSpaceError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})
 	case errors.Is(err, db.ErrSpaceInviteExpired):
 		writeJSON(w, http.StatusGone, map[string]string{"code": "invite_expired"})
+	case errors.Is(err, db.ErrAutoModBlocked):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": "automod_blocked"})
 	case errors.Is(err, db.ErrContentNotAllowed):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": "content_not_allowed"})
 	case errors.Is(err, db.ErrSpaceInvalid), errors.Is(err, db.ErrLibraryInvalid):

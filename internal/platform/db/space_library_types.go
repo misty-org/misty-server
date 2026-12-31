@@ -100,6 +100,11 @@ type MessageAttachment struct {
 	UploadID       string     `json:"upload_id"`
 	UploaderUserID string     `json:"uploader_user_id"`
 	DisplayName    string     `json:"display_name"`
+	AltText        string     `json:"alt_text,omitempty"`
+	Spoiler        bool       `json:"spoiler,omitempty"`
+	DurationMs     *int       `json:"duration_ms,omitempty"`
+	Waveform       []int      `json:"waveform,omitempty"`
+	Transcript     string     `json:"transcript,omitempty"`
 	LifecycleState string     `json:"lifecycle_state"`
 	CreatedAt      time.Time  `json:"created_at"`
 	DeletedAt      *time.Time `json:"deleted_at,omitempty"`

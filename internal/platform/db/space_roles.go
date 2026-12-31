@@ -16,6 +16,7 @@ type SpaceRole struct {
 	SpaceID     string    `json:"space_id"`
 	Name        string    `json:"name"`
 	Color       string    `json:"color"`
+	Icon        string    `json:"icon,omitempty"`
 	Position    int       `json:"position"`
 	Hoist       bool      `json:"hoist"`
 	Mentionable bool      `json:"mentionable"`
@@ -28,15 +29,16 @@ type SpaceRole struct {
 type SpaceRoleInput struct {
 	Name        *string   `json:"name"`
 	Color       *string   `json:"color"`
+	Icon        *string   `json:"icon"`
 	Hoist       *bool     `json:"hoist"`
 	Mentionable *bool     `json:"mentionable"`
 	Permissions *[]string `json:"permissions"`
 }
 
-const spaceRoleColumns = `id,space_id,name,color,position,hoist,mentionable,permissions,is_default,created_at,updated_at`
+const spaceRoleColumns = `id,space_id,name,color,icon,position,hoist,mentionable,permissions,is_default,created_at,updated_at`
 
 func scanSpaceRole(scanner interface{ Scan(...any) error }, role *SpaceRole) error {
-	if err := scanner.Scan(&role.ID, &role.SpaceID, &role.Name, &role.Color, &role.Position, &role.Hoist,
+	if err := scanner.Scan(&role.ID, &role.SpaceID, &role.Name, &role.Color, &role.Icon, &role.Position, &role.Hoist,
 		&role.Mentionable, pq.Array(&role.Permissions), &role.IsDefault, &role.CreatedAt, &role.UpdatedAt); err != nil {
 		return err
 	}
@@ -44,6 +46,23 @@ func scanSpaceRole(scanner interface{ Scan(...any) error }, role *SpaceRole) err
 		role.Permissions = []string{}
 	}
 	return nil
+}
+
+func normalizeRoleIcon(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if len([]rune(trimmed)) > 32 {
+		return "", false
+	}
+	return trimmed, true
+}
+
+func isBroadcastMentionLabel(label string) bool {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "everyone", "channel", "here":
+		return true
+	default:
+		return false
+	}
 }
 
 func spaceRolesTx(ctx context.Context, tx *sql.Tx, spaceID string) ([]SpaceRole, error) {
@@ -114,6 +133,12 @@ func (db *Database) CreateSpaceRole(ctx context.Context, userID, spaceID string,
 		color, colorOK = spaces.NormalizeRoleColor(*input.Color)
 		ok = ok && colorOK
 	}
+	icon := ""
+	if input.Icon != nil {
+		var iconOK bool
+		icon, iconOK = normalizeRoleIcon(*input.Icon)
+		ok = ok && iconOK
+	}
 	permissions := []string{}
 	if input.Permissions != nil {
 		var permissionsOK bool
@@ -146,8 +171,8 @@ func (db *Database) CreateSpaceRole(ctx context.Context, userID, spaceID string,
 			WHERE space_id=$1 AND NOT is_default`, spaceID); err != nil {
 			return err
 		}
-		if err := scanSpaceRole(tx.QueryRowContext(ctx, `INSERT INTO space_roles(space_id,name,color,position,hoist,mentionable,permissions)
-			VALUES($1,$2,$3,1,$4,$5,$6) RETURNING `+spaceRoleColumns, spaceID, name, color,
+		if err := scanSpaceRole(tx.QueryRowContext(ctx, `INSERT INTO space_roles(space_id,name,color,icon,position,hoist,mentionable,permissions)
+			VALUES($1,$2,$3,$4,1,$5,$6,$7) RETURNING `+spaceRoleColumns, spaceID, name, color, icon,
 			input.Hoist != nil && *input.Hoist, input.Mentionable != nil && *input.Mentionable, pq.Array(permissions)), role); err != nil {
 			return err
 		}
@@ -185,8 +210,8 @@ func (db *Database) UpdateSpaceRole(ctx context.Context, userID, spaceID, roleID
 			return err
 		}
 		if err := scanSpaceRole(tx.QueryRowContext(ctx, `UPDATE space_roles
-			SET name=$2,color=$3,hoist=$4,mentionable=$5,permissions=$6,updated_at=NOW()
-			WHERE id=$1 RETURNING `+spaceRoleColumns, role.ID, role.Name, role.Color, role.Hoist,
+			SET name=$2,color=$3,icon=$4,hoist=$5,mentionable=$6,permissions=$7,updated_at=NOW()
+			WHERE id=$1 RETURNING `+spaceRoleColumns, role.ID, role.Name, role.Color, role.Icon, role.Hoist,
 			role.Mentionable, pq.Array(role.Permissions)), role); err != nil {
 			return err
 		}
@@ -221,6 +246,13 @@ func applySpaceRoleInput(role *SpaceRole, input SpaceRoleInput) error {
 			return ErrSpaceInvalid
 		}
 		role.Color = color
+	}
+	if input.Icon != nil {
+		icon, ok := normalizeRoleIcon(*input.Icon)
+		if !ok || role.IsDefault && icon != role.Icon {
+			return ErrSpaceInvalid
+		}
+		role.Icon = icon
 	}
 	if input.Hoist != nil {
 		if role.IsDefault && *input.Hoist != role.Hoist {
@@ -281,15 +313,75 @@ func (db *Database) DeleteSpaceRole(ctx context.Context, userID, spaceID, roleID
 	})
 }
 
-func validateRoleMentionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, content, kept []MessageSpan) error {
+func (db *Database) DuplicateSpaceRole(ctx context.Context, userID, spaceID, roleID string) (*SpaceRole, error) {
+	created := &SpaceRole{}
+	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		access, err := requireRolesManagerTx(ctx, tx, spaceID, userID)
+		if err != nil {
+			return err
+		}
+		source, err := spaceRoleForUpdateTx(ctx, tx, spaceID, roleID)
+		if err != nil {
+			return err
+		}
+		if !access.owner && !spaces.HoldsChanges(access.base, nil, source.Permissions) {
+			return ErrSpaceForbidden
+		}
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_roles WHERE space_id=$1`, spaceID).Scan(&count); err != nil {
+			return err
+		}
+		if count >= spaces.MaxRolesPerSpace {
+			return ErrSpaceInvalid
+		}
+		baseName := source.Name
+		if source.IsDefault {
+			baseName = "Everyone"
+		}
+		copyName := baseName + " copy"
+		if len([]rune(copyName)) > spaces.MaxRoleNameRunes {
+			copyName = string([]rune(baseName)[:spaces.MaxRoleNameRunes-5]) + " copy"
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE space_roles SET position=position+1,updated_at=NOW()
+			WHERE space_id=$1 AND NOT is_default`, spaceID); err != nil {
+			return err
+		}
+		if err := scanSpaceRole(tx.QueryRowContext(ctx, `INSERT INTO space_roles(space_id,name,color,icon,position,hoist,mentionable,permissions)
+			VALUES($1,$2,$3,$4,1,$5,$6,$7) RETURNING `+spaceRoleColumns,
+			spaceID, copyName, source.Color, source.Icon, source.Hoist, source.Mentionable, pq.Array(source.Permissions)), created); err != nil {
+			return err
+		}
+		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "role.created", created.ID, created)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+func validateRoleMentionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string, content, kept []MessageSpan) error {
 	already := map[string]bool{}
+	alreadyBroadcast := map[string]bool{}
 	for _, span := range kept {
 		if span.RoleID != "" {
 			already[span.RoleID] = true
+		} else if span.Type == "mention" && span.UserID == "" && isBroadcastMentionLabel(span.Label) {
+			alreadyBroadcast[strings.ToLower(strings.TrimSpace(span.Label))] = true
 		}
 	}
 	var access *memberAccess
 	for _, span := range content {
+		if span.Type == "mention" && span.UserID == "" && span.RoleID == "" && isBroadcastMentionLabel(span.Label) {
+			key := strings.ToLower(strings.TrimSpace(span.Label))
+			if alreadyBroadcast[key] {
+				continue
+			}
+			if err := requireSpaceChannelPermissionTx(ctx, tx, userID, spaceID, conversationID, PermissionMentionEveryone); err != nil {
+				return ErrSpaceForbidden
+			}
+			continue
+		}
 		if span.RoleID == "" || already[span.RoleID] {
 			continue
 		}

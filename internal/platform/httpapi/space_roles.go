@@ -66,6 +66,21 @@ func (s *SpacesService) Role() http.HandlerFunc {
 	}
 }
 
+func (s *SpacesService) DuplicateRole() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := authenticatedUser(w, r, s.database)
+		if !ok {
+			return
+		}
+		role, err := s.database.DuplicateSpaceRole(r.Context(), userID, chi.URLParam(r, "spaceID"), chi.URLParam(r, "roleID"))
+		if err != nil {
+			writeSpaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, role)
+	}
+}
+
 func (s *SpacesService) RoleOrder() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)

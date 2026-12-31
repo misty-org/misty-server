@@ -34,19 +34,11 @@ func TestAMemberGetsACallTokenForTheirOwnRoomOnly(t *testing.T) {
 	if claims["sub"] != ana.ID || video["room"] != room || video["roomJoin"] != true {
 		t.Fatalf("token claims %v", claims)
 	}
-	if !fake.saw("CreateRoom " + room) {
-		t.Fatal("the room was not prepared before the token")
+	if fake.saw("CreateRoom "+room) || fake.saw("ListParticipants "+room) {
+		t.Fatal("the token waited for LiveKit, which opens the room itself")
 	}
 	cai.Do(http.MethodPost, "/v1/calls/"+room+"/token", nil).Want(http.StatusForbidden)
 	ana.Do(http.MethodPost, "/v1/calls/lobby/token", nil).Want(http.StatusForbidden)
-}
-
-func TestACallTokenIsRefusedOnceTheRoomIsFull(t *testing.T) {
-	s, fake := startWithLiveKit(t)
-	ana := s.Person("ana")
-	room := voiceChannel(t, ana, ana.Space("Harbor"))
-	fake.put(room, "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8")
-	ana.Do(http.MethodPost, "/v1/calls/"+room+"/token", nil).Want(http.StatusConflict)
 }
 
 func TestACallTokenStillComesWhenLiveKitCannotBeAsked(t *testing.T) {

@@ -70,6 +70,11 @@ func (db *Database) respondToSpaceInvite(ctx context.Context, userID, inviteID, 
 			_, err := tx.ExecContext(ctx, `UPDATE space_invitations SET revoked_at=NOW() WHERE id=$1`, inviteID)
 			return err
 		}
+		if banned, err := isSpaceBannedTx(ctx, tx, spaceID, userID); err != nil {
+			return err
+		} else if banned {
+			return ErrSpaceBanned
+		}
 		if err := requireSpaceRoomTx(ctx, tx, userID); err != nil {
 			return err
 		}

@@ -27,7 +27,7 @@ type MemoryPlace struct {
 type learning struct{ page, kind, shared, own, never string }
 
 var memoryPages = []learning{
-	{agentrules.Social, "channel", "Channels that everyone in the Space can open", "", "Private channels, direct messages and groups"},
+	{agentrules.Social, "channel", "Channels that everyone in the Space can open", "", "Private channels, private threads, direct messages and groups"},
 	{agentrules.Tasks, "team", "Tasks and comments in open teams", "", "Private teams"},
 	{agentrules.Library, "page", "Shared notebooks and pages", "", "Anything marked Private"},
 	{agentrules.Work, "workspace", "", "", "Shared chats, code and files"},

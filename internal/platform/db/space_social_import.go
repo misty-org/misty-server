@@ -39,11 +39,11 @@ type SpaceSocialBatchImportInput struct {
 }
 
 type SpaceSocialBatchImportResult struct {
-	BatchID       string   `json:"batch_id"`
-	ChannelCount  int      `json:"channel_count"`
-	MessageCount  int      `json:"message_count"`
-	AlreadyRan    bool     `json:"already_ran"`
-	ChannelIDs    []string `json:"channel_ids"`
+	BatchID      string   `json:"batch_id"`
+	ChannelCount int      `json:"channel_count"`
+	MessageCount int      `json:"message_count"`
+	AlreadyRan   bool     `json:"already_ran"`
+	ChannelIDs   []string `json:"channel_ids"`
 }
 
 // BatchImportSpaceChannels creates Misty text channels and imports historical messages & threads

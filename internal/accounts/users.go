@@ -23,6 +23,10 @@ type User struct {
 	AvatarVersion       int64
 	AvatarDecoration    avatars.Decoration
 	BannerVersion       int64
+	DisplayName         string
+	AboutMe             string
+	Pronouns            string
+	ShareActivity       bool
 	BuddyName           string
 	EmailUpdatesEnabled bool
 	CreatedAt           time.Time
@@ -242,10 +246,11 @@ func (db Store) GetUserByID(id string) (*User, error) {
 		return tx.QueryRowContext(
 			context.Background(),
 			`SELECT id, username, email, avatar_version, avatar_decoration, banner_version,
+			        COALESCE(display_name,''), COALESCE(about_me,''), COALESCE(pronouns,''), share_activity,
 			        COALESCE(buddy_name,''), email_updates_enabled, created_at, provider, COALESCE(provider_subject,'')
 			 FROM users WHERE id=$1 AND lifecycle_state='active'`,
 			id,
-		).Scan(&u.ID, &u.Username, &u.Email, &u.AvatarVersion, &u.AvatarDecoration, &u.BannerVersion, &u.BuddyName, &u.EmailUpdatesEnabled, &u.CreatedAt, &u.Provider, &u.ProviderSubject)
+		).Scan(&u.ID, &u.Username, &u.Email, &u.AvatarVersion, &u.AvatarDecoration, &u.BannerVersion, &u.DisplayName, &u.AboutMe, &u.Pronouns, &u.ShareActivity, &u.BuddyName, &u.EmailUpdatesEnabled, &u.CreatedAt, &u.Provider, &u.ProviderSubject)
 	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

@@ -15,6 +15,7 @@ type AccountStatus struct {
 	CustomText      string     `json:"custom_text,omitempty"`
 	CustomEmoji     string     `json:"custom_emoji,omitempty"`
 	CustomExpiresAt *time.Time `json:"custom_expires_at,omitempty"`
+	Activity        string     `json:"activity,omitempty"`
 }
 
 func (s *RealtimeService) setIdle(client *RealtimeClient, idle bool) {
@@ -49,10 +50,15 @@ func shownStatus(userID, connection string, chosen db.ChosenStatus) AccountStatu
 	}
 	if chosen.Chosen == "dnd" {
 		out.Status = "dnd"
+	} else if chosen.Chosen == "idle" {
+		out.Status = "idle"
 	}
 	out.CustomText, out.CustomEmoji = chosen.CustomText, chosen.CustomEmoji
 	if out.CustomText != "" || out.CustomEmoji != "" {
 		out.CustomExpiresAt = chosen.CustomExpiresAt
+	}
+	if chosen.ShareActivity && chosen.Activity != "" {
+		out.Activity = chosen.Activity
 	}
 	return out
 }
@@ -86,7 +92,7 @@ func (s *RealtimeService) PublishStatus(userID string) {
 	status := shownStatus(userID, s.connectionStatusLocked(userID), chosen[userID])
 	key := ""
 	if status.Status != "offline" {
-		key = status.Status + "\x00" + status.CustomText + "\x00" + status.CustomEmoji
+		key = status.Status + "\x00" + status.CustomText + "\x00" + status.CustomEmoji + "\x00" + status.Activity
 		if status.CustomExpiresAt != nil {
 			key += "\x00" + status.CustomExpiresAt.UTC().Format(time.RFC3339Nano)
 		}

@@ -25,6 +25,13 @@ func (db *Database) CreateCalendarEvent(ctx context.Context, userID string, in C
 	if in.StartAt != nil && in.EndAt != nil && !in.EndAt.After(*in.StartAt) {
 		return nil, ErrOwnerSyncInvalid
 	}
+	location, reminderMinutes := strings.TrimSpace(in.Location), remindAsSet
+	if in.ReminderMinutes != nil {
+		reminderMinutes = *in.ReminderMinutes
+	}
+	if !validCalendarDetails(location, in.Color, reminderMinutes) {
+		return nil, ErrOwnerSyncInvalid
+	}
 	rec, okR := normalizeJSONObject(in.RecurrenceJSON)
 	if !okR {
 		return nil, ErrOwnerSyncInvalid
@@ -56,18 +63,21 @@ func (db *Database) CreateCalendarEvent(ctx context.Context, userID string, in C
 				id, owner_user_id, kind, title, start_at, end_at, due_at, all_day, recurrence_json,
 				link, source_site, source_id, linked_due_id, linked_task_id, attached_page_id,
 				estimated_minutes, note, moved_note, unscheduled_reason,
-				created_by_kind, created_by_bot_id, owner_touched_at, last_changed_by
+				created_by_kind, created_by_bot_id, owner_touched_at, last_changed_by,
+				location, color, reminder_minutes
 			) VALUES (
 				$1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb,
 				$10, $11, $12, $13, $14, $15,
 				$16, $17, $18, $19,
-				$20, $21, $22, $23
+				$20, $21, $22, $23,
+				$24, $25, $26
 			) RETURNING `+calendarEventColumns,
 			id, userID, in.Kind, title, in.StartAt, in.EndAt, in.DueAt, in.AllDay, string(rec),
 			strings.TrimSpace(in.Link), strings.TrimSpace(in.SourceSite), strings.TrimSpace(in.SourceID),
 			strings.TrimSpace(in.LinkedDueID), strings.TrimSpace(in.LinkedTaskID), strings.TrimSpace(in.AttachedPageID),
 			in.EstimatedMinutes, strings.TrimSpace(in.Note), strings.TrimSpace(in.MovedNote),
-			strings.TrimSpace(in.UnscheduledReason), actorKind, createdBot, ownerTouched, lastChangedBy))
+			strings.TrimSpace(in.UnscheduledReason), actorKind, createdBot, ownerTouched, lastChangedBy,
+			location, in.Color, reminderMinutes))
 		if err != nil {
 			return err
 		}
@@ -131,7 +141,8 @@ func (db *Database) UpdateCalendarEvent(ctx context.Context, userID, eventID str
 			lastChangedBy = "owner"
 		}
 		resetReminder := (cur.StartAt == nil) != (proposed.StartAt == nil) ||
-			(cur.StartAt != nil && proposed.StartAt != nil && !cur.StartAt.Equal(*proposed.StartAt))
+			(cur.StartAt != nil && proposed.StartAt != nil && !cur.StartAt.Equal(*proposed.StartAt)) ||
+			cur.ReminderMinutes != proposed.ReminderMinutes
 		remArg := any(cur.ReminderSentAt)
 		if resetReminder {
 			remArg = nil
@@ -143,6 +154,7 @@ func (db *Database) UpdateCalendarEvent(ctx context.Context, userID, eventID str
 				attached_page_id = $12, estimated_minutes = $13, done_at = $14, note = $15,
 				moved_note = $16, unscheduled_reason = $17,
 				owner_touched_at = $18, last_changed_by = $19, reminder_sent_at = $20,
+				location = $22, color = $23, reminder_minutes = $24,
 				revision = revision + 1, updated_at = now()
 			WHERE id = $1 AND owner_user_id = $2 AND revision = $21
 			RETURNING `+calendarEventColumns,
@@ -150,7 +162,8 @@ func (db *Database) UpdateCalendarEvent(ctx context.Context, userID, eventID str
 			string(proposed.RecurrenceJSON), proposed.Link, proposed.LinkedDueID, proposed.LinkedTaskID,
 			proposed.AttachedPageID, proposed.EstimatedMinutes, proposed.DoneAt, proposed.Note,
 			proposed.MovedNote, proposed.UnscheduledReason,
-			touchedArg, lastChangedBy, remArg, cur.Revision))
+			touchedArg, lastChangedBy, remArg, cur.Revision,
+			proposed.Location, proposed.Color, proposed.ReminderMinutes))
 		if err != nil {
 			return err
 		}
@@ -219,6 +232,18 @@ func applyCalendarEventPatch(cur CalendarEvent, in UpdateCalendarEventInput) (Ca
 			return CalendarEvent{}, ErrOwnerSyncInvalid
 		}
 		next.EstimatedMinutes = *in.EstimatedMinutes
+	}
+	if in.Location != nil {
+		next.Location = strings.TrimSpace(*in.Location)
+	}
+	if in.Color != nil {
+		next.Color = *in.Color
+	}
+	if in.ReminderMinutes != nil {
+		next.ReminderMinutes = *in.ReminderMinutes
+	}
+	if !validCalendarDetails(next.Location, next.Color, next.ReminderMinutes) {
+		return CalendarEvent{}, ErrOwnerSyncInvalid
 	}
 	if in.Done != nil {
 		if *in.Done {

@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"strings"
 	"testing"
 
@@ -124,9 +123,9 @@ func openRuntimeRoleDatabase(t *testing.T, adminDatabase *Database) *Database {
 		t.Fatalf("grant runtime role sequence access error = %v", err)
 	}
 
-	conn, err := sql.Open("postgres", testkit.DatabaseDSN(t, runtimeUser, runtimePassword))
+	conn, err := Open(testkit.DatabaseDSN(t, runtimeUser, runtimePassword))
 	if err != nil {
-		t.Fatalf("sql.Open() runtime role error = %v", err)
+		t.Fatalf("Open() runtime role error = %v", err)
 	}
 	if err := conn.Ping(); err != nil {
 		_ = conn.Close()

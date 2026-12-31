@@ -17,6 +17,7 @@ type SpaceTeamCycle struct {
 	TeamID       string     `json:"team_id"`
 	Number       int        `json:"number"`
 	Name         string     `json:"name"`
+	Description  string     `json:"description"`
 	StartsOn     string     `json:"starts_on"`
 	EndsOn       string     `json:"ends_on"`
 	TaskCount    int        `json:"task_count"`
@@ -26,7 +27,10 @@ type SpaceTeamCycle struct {
 }
 
 type SpaceTeamCycleInput struct {
-	Name *string `json:"name"`
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	// EndsOn moves the last day of a cycle that isn't over, and every cycle after it along.
+	EndsOn *string `json:"ends_on"`
 }
 
 // upcomingCycles is how many cycles after the current one are ready to plan.
@@ -56,7 +60,7 @@ func (db *Database) SpaceTeamCycles(ctx context.Context, userID, spaceID, teamID
 }
 
 func teamCyclesTx(ctx context.Context, tx *sql.Tx, where string, args ...any) ([]SpaceTeamCycle, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT c.id,c.team_id,c.number,c.name,to_char(c.starts_on,'YYYY-MM-DD'),to_char(c.ends_on,'YYYY-MM-DD'),c.completed_at,
+	rows, err := tx.QueryContext(ctx, `SELECT c.id,c.team_id,c.number,c.name,c.description,to_char(c.starts_on,'YYYY-MM-DD'),to_char(c.ends_on,'YYYY-MM-DD'),c.completed_at,
 			CASE WHEN c.completed_at IS NULL THEN work.tasks ELSE GREATEST(c.closed_tasks,work.tasks) END,work.started,
 			CASE WHEN c.completed_at IS NULL THEN work.done ELSE GREATEST(c.closed_done,work.done) END
 		FROM space_team_cycles c CROSS JOIN LATERAL (SELECT count(*) AS tasks,count(*) FILTER (WHERE t.status IN ('in_progress','in_review')) AS started,
@@ -70,7 +74,7 @@ func teamCyclesTx(ctx context.Context, tx *sql.Tx, where string, args ...any) ([
 	items := []SpaceTeamCycle{}
 	for rows.Next() {
 		var item SpaceTeamCycle
-		if err := rows.Scan(&item.ID, &item.TeamID, &item.Number, &item.Name, &item.StartsOn, &item.EndsOn, &item.CompletedAt,
+		if err := rows.Scan(&item.ID, &item.TeamID, &item.Number, &item.Name, &item.Description, &item.StartsOn, &item.EndsOn, &item.CompletedAt,
 			&item.TaskCount, &item.StartedCount, &item.DoneCount); err != nil {
 			return nil, err
 		}
@@ -80,13 +84,6 @@ func teamCyclesTx(ctx context.Context, tx *sql.Tx, where string, args ...any) ([
 }
 
 func (db *Database) UpdateSpaceTeamCycle(ctx context.Context, userID, spaceID, cycleID string, input SpaceTeamCycleInput) (*SpaceTeamCycle, error) {
-	name := ""
-	if input.Name != nil {
-		name = strings.Join(strings.Fields(*input.Name), " ")
-	}
-	if utf8.RuneCountInString(name) > 80 {
-		return nil, ErrSpaceInvalid
-	}
 	var out SpaceTeamCycle
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
@@ -100,9 +97,26 @@ func (db *Database) UpdateSpaceTeamCycle(ctx context.Context, userID, spaceID, c
 			return ErrSpaceNotFound
 		}
 		out = found[0]
-		out.Name = name
-		if _, err := tx.ExecContext(ctx, `UPDATE space_team_cycles SET name=$2 WHERE id=$1`, cycleID, name); err != nil {
+		if input.Name != nil {
+			out.Name = strings.Join(strings.Fields(*input.Name), " ")
+		}
+		if input.Description != nil {
+			out.Description = strings.TrimSpace(*input.Description)
+		}
+		if utf8.RuneCountInString(out.Name) > 80 || utf8.RuneCountInString(out.Description) > 2000 {
+			return ErrSpaceInvalid
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE space_team_cycles SET name=$2,description=$3 WHERE id=$1`, cycleID, out.Name, out.Description); err != nil {
 			return err
+		}
+		if input.EndsOn != nil {
+			if err := requireTeamAdminTx(ctx, tx, out.TeamID, userID); err != nil {
+				return err
+			}
+			if err := endCycleOnTx(ctx, tx, out, *input.EndsOn); err != nil {
+				return err
+			}
+			out.EndsOn = *input.EndsOn
 		}
 		return recordCyclesEventTx(ctx, tx, spaceID, userID, out.TeamID)
 	})

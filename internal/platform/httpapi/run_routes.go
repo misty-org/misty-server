@@ -65,9 +65,9 @@ var runRoutes = func() map[string]runRoute {
 	add(runRoute{tool: "spaces.thread_read"}, "GET /spaces/{spaceID}/messages/{messageID}/replies")
 	// An agent makes channels. Who is let into one, and direct messages, are for people.
 	add(runRoute{tool: "spaces.channel_create", not: "participants participant_user_ids user_id overwrites"}, "POST /spaces/{spaceID}/conversations")
-	add(runRoute{tool: "spaces.channel_update"}, "PATCH /spaces/{spaceID}/conversations/{conversationID}")
-	add(runRoute{tool: "spaces.category_create"}, "POST /spaces/{spaceID}/categories")
-	add(runRoute{tool: "spaces.category_update"}, "PATCH /spaces/{spaceID}/categories/{categoryID}")
+	add(runRoute{tool: "spaces.channel_update", not: "overwrites"}, "PATCH /spaces/{spaceID}/conversations/{conversationID}")
+	add(runRoute{tool: "spaces.category_create", not: "overwrites"}, "POST /spaces/{spaceID}/categories")
+	add(runRoute{tool: "spaces.category_update", not: "overwrites"}, "PATCH /spaces/{spaceID}/categories/{categoryID}")
 	add(runRoute{tool: "spaces.pin"},
 		"PUT /spaces/{spaceID}/messages/{messageID}/pin", "DELETE /spaces/{spaceID}/messages/{messageID}/pin",
 		"PUT /spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/pin",

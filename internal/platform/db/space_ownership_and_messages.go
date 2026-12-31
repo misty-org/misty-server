@@ -82,10 +82,13 @@ func validateMessageWithReferences(content []MessageSpan, referenceCount int) er
 					named++
 				}
 			}
-			if named != 1 {
+			if named == 0 && isBroadcastMentionLabel(span.Label) {
+				chars += len([]rune(span.Label))
+			} else if named != 1 {
 				return ErrSpaceInvalid
+			} else {
+				chars += len([]rune(span.Label))
 			}
-			chars += len([]rune(span.Label))
 		case "link":
 			if strings.TrimSpace(span.Label) == "" || !strings.HasPrefix(span.URL, "/spaces/") {
 				return ErrSpaceInvalid
@@ -116,14 +119,14 @@ func requireAllowedWords(content []MessageSpan) error {
 	return nil
 }
 
-func (db *Database) CreateSpaceMessageWithReferencesAndClientNonce(ctx context.Context, userID, spaceID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID, clientNonce string) (*SpaceMessage, []string, error) {
-	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, "", content, artifactIDs, attachmentIDs, replyToMessageID, "", clientNonce)
+func (db *Database) CreateSpaceMessageWithReferencesAndClientNonce(ctx context.Context, userID, spaceID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID, clientNonce string, opts ...MessageSendOptions) (*SpaceMessage, []string, error) {
+	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, "", content, artifactIDs, attachmentIDs, replyToMessageID, "", clientNonce, opts...)
 }
 
-func (db *Database) CreateSpaceConversationMessageWithReferencesAndClientNonce(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID, clientNonce string) (*SpaceMessage, []string, error) {
-	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, conversationID, content, artifactIDs, attachmentIDs, replyToMessageID, "", clientNonce)
+func (db *Database) CreateSpaceConversationMessageWithReferencesAndClientNonce(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, artifactIDs, attachmentIDs []string, replyToMessageID, clientNonce string, opts ...MessageSendOptions) (*SpaceMessage, []string, error) {
+	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, conversationID, content, artifactIDs, attachmentIDs, replyToMessageID, "", clientNonce, opts...)
 }
 
-func (db *Database) CreateSpaceThreadReplyWithClientNonce(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, artifactIDs, attachmentIDs []string, threadRootID, clientNonce string) (*SpaceMessage, []string, error) {
-	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, conversationID, content, artifactIDs, attachmentIDs, "", threadRootID, clientNonce)
+func (db *Database) CreateSpaceThreadReplyWithClientNonce(ctx context.Context, userID, spaceID, conversationID string, content []MessageSpan, artifactIDs, attachmentIDs []string, threadRootID, clientNonce string, opts ...MessageSendOptions) (*SpaceMessage, []string, error) {
+	return db.createSpaceMessageWithReferences(ctx, userID, spaceID, conversationID, content, artifactIDs, attachmentIDs, "", threadRootID, clientNonce, opts...)
 }

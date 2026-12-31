@@ -12,9 +12,9 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
-func TestSpaceMaxMembersIsFifteen(t *testing.T) {
-	if maxSpaceMembers != 15 {
-		t.Fatalf("maxSpaceMembers = %d, want 15", maxSpaceMembers)
+func TestSpaceMaxMembersIsFifty(t *testing.T) {
+	if maxSpaceMembers != 50 {
+		t.Fatalf("maxSpaceMembers = %d, want 50", maxSpaceMembers)
 	}
 }
 

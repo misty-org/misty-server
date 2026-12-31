@@ -19,10 +19,17 @@ func pushChannel(conversationID string) string {
 
 // A message or a turn is saved whether or not phones can be told, so these only log what went wrong.
 func tellChat(ctx context.Context, database *db.Database, message *db.SpaceMessage) {
+	if message.Silent {
+		return
+	}
+	replySender := message.ReplyToSenderUserID
+	if !message.ReplyNotify {
+		replySender = ""
+	}
 	notice, err := push.New(push.Chat, push.Fields{Space: message.SpaceID, Channel: pushChannel(message.ConversationID)})
 	if err == nil {
 		err = database.QueueChatPush(context.WithoutCancel(ctx), db.ChatPush{SpaceID: message.SpaceID, ConversationID: message.ConversationID,
-			SenderID: message.SenderUserID, ThreadRootID: message.ThreadRootID, Content: message.Content}, notice)
+			SenderID: message.SenderUserID, ThreadRootID: message.ThreadRootID, ReplyToSenderID: replySender, Silent: message.Silent, Content: message.Content}, notice)
 	}
 	if err != nil {
 		log.Printf("queue chat push: %v", err)

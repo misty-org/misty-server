@@ -1,6 +1,7 @@
 package realtimeauth
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -79,13 +80,22 @@ func TestATextChannelIsNoVoiceRoom(t *testing.T) {
 }
 
 func TestAFullVoiceChannelTurnsTheNextPersonAway(t *testing.T) {
+	t.Setenv("LIVEKIT_URL", "ws://127.0.0.1:1")
+	t.Setenv("LIVEKIT_API_KEY", "voice-livekit-key")
+	t.Setenv("LIVEKIT_API_SECRET", "voice-livekit-secret-that-is-long-enough")
 	r := sharedTrio(t)
 	room := channel(t, r.ana, r.shared, "Hall", true)
 	r.anaS.send(map[string]any{"type": "voice", "space_id": r.shared, "channel_id": room})
 	r.anaS.until(peopleAre(room, r.ana.ID))
-	for i := 0; i < 7; i++ {
+	for i := 0; i < 14; i++ {
 		guest := r.l.Person("guest" + string(rune('a'+i)))
-		r.ana.Invite(r.shared, guest)
+		inv, err := r.l.Database.TestingInviteToSpace(t.Context(), r.ana.ID, r.shared, guest.Email)
+		if err != nil {
+			t.Fatalf("invite guest %d: %v", i, err)
+		}
+		if _, err := r.l.Database.RespondToSpaceInvite(t.Context(), guest.ID, inv.ID, true); err != nil {
+			t.Fatalf("accept guest %d: %v", i, err)
+		}
 		s := r.l.connect(t, guest)
 		s.send(map[string]any{"type": "voice", "space_id": r.shared, "channel_id": room})
 		s.until(func(m message) bool { return voiceIn(r.shared)(m) && len(voicePeople(m, room)) == i+2 })
@@ -95,4 +105,7 @@ func TestAFullVoiceChannelTurnsTheNextPersonAway(t *testing.T) {
 	if full.text("channel_id") != room {
 		t.Fatalf("full %v", full)
 	}
+	token := "/v1/calls/space:" + r.shared + ":voice:" + room + "/token"
+	r.bo.Do(http.MethodPost, token, nil).Want(http.StatusConflict)
+	r.ana.Do(http.MethodPost, token, nil).Want(http.StatusOK)
 }

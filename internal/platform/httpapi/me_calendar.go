@@ -93,6 +93,9 @@ func CreateCalendarEvent(database *db.Database) http.HandlerFunc {
 			LinkedTaskID      string          `json:"linked_task_id"`
 			AttachedPageID    string          `json:"attached_page_id"`
 			EstimatedMinutes  int             `json:"estimated_minutes"`
+			Location          string          `json:"location"`
+			Color             int             `json:"color"`
+			ReminderMinutes   *int            `json:"reminder_minutes"`
 			Note              string          `json:"note"`
 			MovedNote         string          `json:"moved_note"`
 			UnscheduledReason string          `json:"unscheduled_reason"`
@@ -110,6 +113,7 @@ func CreateCalendarEvent(database *db.Database) http.HandlerFunc {
 			Link: body.Link, SourceSite: body.SourceSite, SourceID: body.SourceID,
 			LinkedDueID: body.LinkedDueID, LinkedTaskID: body.LinkedTaskID, AttachedPageID: body.AttachedPageID,
 			EstimatedMinutes: body.EstimatedMinutes, Note: body.Note,
+			Location: body.Location, Color: body.Color, ReminderMinutes: body.ReminderMinutes,
 			MovedNote: body.MovedNote, UnscheduledReason: body.UnscheduledReason,
 			ActorKind: actorKind, ActorBotID: actorBotID, JobID: jobID,
 		})
@@ -142,6 +146,9 @@ func UpdateCalendarEvent(database *db.Database) http.HandlerFunc {
 			LinkedTaskID      *string         `json:"linked_task_id"`
 			AttachedPageID    *string         `json:"attached_page_id"`
 			EstimatedMinutes  *int            `json:"estimated_minutes"`
+			Location          *string         `json:"location"`
+			Color             *int            `json:"color"`
+			ReminderMinutes   *int            `json:"reminder_minutes"`
 			Done              *bool           `json:"done"`
 			Note              *string         `json:"note"`
 			MovedNote         *string         `json:"moved_note"`
@@ -161,6 +168,7 @@ func UpdateCalendarEvent(database *db.Database) http.HandlerFunc {
 			RecurrenceJSON: firstRawJSON(body.RecurrenceJSON, body.Recurrence), Link: body.Link, LinkedDueID: body.LinkedDueID,
 			LinkedTaskID: body.LinkedTaskID, AttachedPageID: body.AttachedPageID,
 			EstimatedMinutes: body.EstimatedMinutes, Done: body.Done, Note: body.Note,
+			Location: body.Location, Color: body.Color, ReminderMinutes: body.ReminderMinutes,
 			MovedNote: body.MovedNote, UnscheduledReason: body.UnscheduledReason,
 			ExpectedRevision: firstPositiveInt64(body.ExpectedRevision, body.Revision),
 			ActorKind:        actorKind, ActorBotID: actorBotID, JobID: jobID,

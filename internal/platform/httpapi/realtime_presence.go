@@ -13,7 +13,7 @@ import (
 )
 
 func (s *RealtimeService) HandleClientMessage(client *RealtimeClient, payload []byte) {
-	if s.handleVoiceMessage(client, payload) || s.handleHostMessage(client, payload) {
+	if s.handleVoiceMessage(client, payload) || s.refuseUnconfirmed(client, payload) || s.handleHostMessage(client, payload) {
 		return
 	}
 	var msg struct {

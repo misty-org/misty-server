@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/misty-org/misty-server/internal/spaces"
 )
@@ -21,16 +22,19 @@ type spaceAccess struct {
 }
 
 type memberRoles struct {
-	owner   bool
-	roleIDs []string
+	owner         bool
+	roleIDs       []string
+	timedOutUntil *time.Time
 }
 
 type channelAccess struct {
-	kind       string
-	audience   string
-	left       bool
-	people     map[string]bool
-	overwrites []spaces.Overwrite
+	kind               string
+	audience           string
+	left               bool
+	archived           bool
+	people             map[string]bool
+	categoryOverwrites []spaces.Overwrite
+	overwrites         []spaces.Overwrite
 }
 
 const spaceAccessKept = 20_000
@@ -87,11 +91,14 @@ func readSpaceAccessTx(ctx context.Context, tx *sql.Tx, spaceID string) (int64, 
 	err := tx.QueryRowContext(ctx, `SELECT s.access_version,
 		COALESCE((SELECT json_agg(json_build_object('id',r.id,'position',r.position,'permissions',r.permissions,'default',r.is_default))
 			FROM space_roles r WHERE r.space_id=s.id),'[]'),
-		COALESCE((SELECT json_agg(json_build_object('user',m.user_id,'owner',m.role='owner','roles',ARRAY(
+		COALESCE((SELECT json_agg(json_build_object('user',m.user_id,'owner',m.role='owner','timed_out_until',m.timed_out_until,'roles',ARRAY(
 			SELECT mr.role_id FROM space_member_roles mr WHERE mr.space_id=m.space_id AND mr.user_id=m.user_id)))
 			FROM space_members m WHERE m.space_id=s.id),'[]'),
-		COALESCE((SELECT json_agg(json_build_object('id',c.id,'kind',c.kind,'audience',c.audience,'left',c.left_at IS NOT NULL,
+		COALESCE((SELECT json_agg(json_build_object('id',c.id,'kind',c.kind,'audience',c.audience,'left',c.left_at IS NOT NULL,'archived',c.archived_at IS NOT NULL,
 			'people',ARRAY(SELECT cm.user_id FROM space_conversation_members cm WHERE cm.conversation_id=c.id),
+			'category_overwrites',(SELECT json_agg(json_build_object('role',co.role_id,'user',co.user_id,'allow',co.allow,'deny',co.deny)
+				ORDER BY co.user_id IS NOT NULL,(SELECT r.position FROM space_roles r WHERE r.id=co.role_id),co.role_id,co.user_id)
+				FROM space_category_permissions co WHERE co.category_id=c.category_id),
 			'overwrites',(SELECT json_agg(json_build_object('role',o.role_id,'user',o.user_id,'allow',o.allow,'deny',o.deny)
 				ORDER BY o.user_id IS NOT NULL,(SELECT r.position FROM space_roles r WHERE r.id=o.role_id),o.role_id,o.user_id)
 				FROM permissions o WHERE o.conversation_id=c.id)))
@@ -111,16 +118,24 @@ func readSpaceAccessTx(ctx context.Context, tx *sql.Tx, spaceID string) (int64, 
 			Default     bool     `json:"default"`
 		}
 		Members []struct {
-			User  string   `json:"user"`
-			Owner bool     `json:"owner"`
-			Roles []string `json:"roles"`
+			User          string     `json:"user"`
+			Owner         bool       `json:"owner"`
+			TimedOutUntil *time.Time `json:"timed_out_until"`
+			Roles         []string   `json:"roles"`
 		}
 		Channels []struct {
-			ID         string   `json:"id"`
-			Kind       string   `json:"kind"`
-			Audience   string   `json:"audience"`
-			Left       bool     `json:"left"`
-			People     []string `json:"people"`
+			ID                 string   `json:"id"`
+			Kind               string   `json:"kind"`
+			Audience           string   `json:"audience"`
+			Left               bool     `json:"left"`
+			Archived           bool     `json:"archived"`
+			People             []string `json:"people"`
+			CategoryOverwrites []struct {
+				Role  string   `json:"role"`
+				User  string   `json:"user"`
+				Allow []string `json:"allow"`
+				Deny  []string `json:"deny"`
+			} `json:"category_overwrites"`
 			Overwrites []struct {
 				Role  string   `json:"role"`
 				User  string   `json:"user"`
@@ -144,12 +159,15 @@ func readSpaceAccessTx(ctx context.Context, tx *sql.Tx, spaceID string) (int64, 
 		access.roles[""] = spaces.Role{IsDefault: true, Permissions: spaces.DefaultEveryonePermissions()}
 	}
 	for _, member := range said.Members {
-		access.members[member.User] = memberRoles{owner: member.Owner, roleIDs: member.Roles}
+		access.members[member.User] = memberRoles{owner: member.Owner, roleIDs: member.Roles, timedOutUntil: member.TimedOutUntil}
 	}
 	for _, channel := range said.Channels {
-		kept := channelAccess{kind: channel.Kind, audience: channel.Audience, left: channel.Left, people: map[string]bool{}}
+		kept := channelAccess{kind: channel.Kind, audience: channel.Audience, left: channel.Left, archived: channel.Archived, people: map[string]bool{}}
 		for _, person := range channel.People {
 			kept.people[person] = true
+		}
+		for _, overwrite := range channel.CategoryOverwrites {
+			kept.categoryOverwrites = append(kept.categoryOverwrites, spaces.Overwrite{RoleID: overwrite.Role, UserID: overwrite.User, Allow: overwrite.Allow, Deny: overwrite.Deny})
 		}
 		for _, overwrite := range channel.Overwrites {
 			kept.overwrites = append(kept.overwrites, spaces.Overwrite{RoleID: overwrite.Role, UserID: overwrite.User, Allow: overwrite.Allow, Deny: overwrite.Deny})
@@ -171,17 +189,52 @@ func (s *spaceAccess) member(userID string) (*memberAccess, bool) {
 		}
 	}
 	member := &memberAccess{userID: userID, owner: held.owner, everyoneRoleID: s.everyoneRoleID, roleIDs: held.roleIDs,
-		highest: spaces.HighestPosition(roles), space: s}
+		highest: spaces.HighestPosition(roles), timedOutUntil: held.timedOutUntil, space: s}
 	if held.owner {
 		member.base = spaces.OwnerPermissions()
 	} else {
 		member.base = spaces.BasePermissions(roles)
+		if member.isTimedOut() {
+			stripTimedOutPermissions(member.base)
+		}
 	}
 	return member, true
 }
 
+func stripTimedOutPermissions(perms spaces.PermissionSet) {
+	delete(perms, PermissionMessagesWrite)
+	delete(perms, PermissionMessagesReact)
+	delete(perms, PermissionMessagesPin)
+	delete(perms, PermissionThreadsCreate)
+	delete(perms, PermissionAttachmentUpload)
+	delete(perms, PermissionVoiceConnect)
+	delete(perms, PermissionVoiceSpeak)
+	delete(perms, PermissionVoiceVideo)
+	delete(perms, PermissionVoiceScreen)
+	delete(perms, PermissionDirectStart)
+}
+
 func (a *memberAccess) channel(overwrites []spaces.Overwrite) spaces.PermissionSet {
 	return spaces.ChannelPermissions(a.base, a.everyoneRoleID, a.roleIDs, a.userID, overwrites)
+}
+
+func (a *memberAccess) channelFor(channel channelAccess) spaces.PermissionSet {
+	base := a.base
+	if len(channel.categoryOverwrites) > 0 {
+		base = spaces.ChannelPermissions(base, a.everyoneRoleID, a.roleIDs, a.userID, channel.categoryOverwrites)
+	}
+	perms := spaces.ChannelPermissions(base, a.everyoneRoleID, a.roleIDs, a.userID, channel.overwrites)
+	if channel.archived {
+		delete(perms, PermissionMessagesWrite)
+		delete(perms, PermissionMessagesReact)
+		delete(perms, PermissionMessagesPin)
+		delete(perms, PermissionThreadsCreate)
+		delete(perms, PermissionAttachmentUpload)
+	}
+	if a.isTimedOut() {
+		stripTimedOutPermissions(perms)
+	}
+	return perms
 }
 
 // readers says who may read each channel that is open to the whole Space.
@@ -195,7 +248,7 @@ func (s *spaceAccess) readers() map[string]map[string]bool {
 	for userID := range s.members {
 		member, _ := s.member(userID)
 		for channelID, readers := range out {
-			if member.channel(s.channels[channelID].overwrites).Has(PermissionMessagesRead) {
+			if member.channelFor(s.channels[channelID]).Has(PermissionMessagesRead) {
 				readers[userID] = true
 			}
 		}

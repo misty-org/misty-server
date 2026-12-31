@@ -26,24 +26,39 @@ type SpaceConversationParticipant struct {
 }
 
 type SpaceConversation struct {
-	ID              string                         `json:"id"`
-	SpaceID         string                         `json:"space_id"`
-	Title           string                         `json:"title"`
-	Kind            string                         `json:"kind"`
-	Audience        string                         `json:"audience"`
-	CreatedByUserID string                         `json:"created_by_user_id"`
-	VisibleToSpace  bool                           `json:"visible_to_space"`
-	CategoryID      *string                        `json:"category_id"`
-	Position        int                            `json:"position"`
-	Participants    []SpaceConversationParticipant `json:"participants"`
-	Overwrites      []SpaceConversationOverwrite   `json:"overwrites"`
-	Permissions     []string                       `json:"permissions"`
-	UnreadCount     int64                          `json:"unread_count"`
-	LeftUserID      *string                        `json:"left_user_id"`
-	LeftName        string                         `json:"left_name,omitempty"`
-	LeftAt          *time.Time                     `json:"left_at"`
-	CreatedAt       time.Time                      `json:"created_at"`
-	UpdatedAt       time.Time                      `json:"updated_at"`
+	ID                 string                         `json:"id"`
+	SpaceID            string                         `json:"space_id"`
+	Title              string                         `json:"title"`
+	Topic              string                         `json:"topic,omitempty"`
+	Kind               string                         `json:"kind"`
+	Audience           string                         `json:"audience"`
+	AvatarVersion      int64                          `json:"avatar_version,omitempty"`
+	UserLimit          int                            `json:"user_limit,omitempty"`
+	VoiceStatus        string                         `json:"voice_status,omitempty"`
+	IsAnnouncement     bool                           `json:"is_announcement,omitempty"`
+	ForumGuidelines    string                         `json:"forum_guidelines,omitempty"`
+	ForumRequireTag    bool                           `json:"forum_require_tag,omitempty"`
+	ForumDefaultLayout string                         `json:"forum_default_layout,omitempty"`
+	ForumTags          []SpaceForumTag                `json:"forum_tags,omitempty"`
+	ArchivedAt         *time.Time                     `json:"archived_at,omitempty"`
+	ArchivedByID       *string                        `json:"archived_by_user_id,omitempty"`
+	CreatedByUserID    string                         `json:"created_by_user_id"`
+	VisibleToSpace     bool                           `json:"visible_to_space"`
+	CategoryID         *string                        `json:"category_id"`
+	Position           int                            `json:"position"`
+	Participants       []SpaceConversationParticipant `json:"participants"`
+	Overwrites         []SpaceConversationOverwrite   `json:"overwrites"`
+	Permissions        []string                       `json:"permissions"`
+	UnreadCount        int64                          `json:"unread_count"`
+	MentionCount       int64                          `json:"mention_count"`
+	Joined             bool                           `json:"joined"`
+	MemberCount        int                            `json:"member_count,omitempty"`
+	LastMessageAt      *time.Time                     `json:"last_message_at,omitempty"`
+	LeftUserID         *string                        `json:"left_user_id"`
+	LeftName           string                         `json:"left_name,omitempty"`
+	LeftAt             *time.Time                     `json:"left_at"`
+	CreatedAt          time.Time                      `json:"created_at"`
+	UpdatedAt          time.Time                      `json:"updated_at"`
 }
 
 func normalizeConversationTitle(title string) (string, error) {
@@ -57,6 +72,17 @@ func normalizeConversationTitle(title string) (string, error) {
 	return title, nil
 }
 
+func normalizeConversationTopic(topic string) (string, error) {
+	topic = strings.TrimSpace(topic)
+	if utf8.RuneCountInString(topic) > 500 {
+		return "", ErrSpaceInvalid
+	}
+	if topic != "" && !wordfilter.Allows(topic) {
+		return "", ErrContentNotAllowed
+	}
+	return topic, nil
+}
+
 func requireSpaceConversationMemberTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) error {
 	if conversationID == "" {
 		return ErrSpaceForbidden
@@ -64,24 +90,37 @@ func requireSpaceConversationMemberTx(ctx context.Context, tx *sql.Tx, userID, s
 	return requireSpaceChannelPermissionTx(ctx, tx, userID, spaceID, conversationID, PermissionMessagesRead)
 }
 
-// loadParticipantsTx fills in who is in each conversation of one Space.
+// loadParticipantsTx fills in who joined each text/private conversation, or who can see each voice channel.
 func loadParticipantsTx(ctx context.Context, tx *sql.Tx, access *spaceAccess, conversations ...*SpaceConversation) error {
 	if len(conversations) == 0 {
 		return nil
 	}
 	readers := access.readers()
-	private := []string{}
+	joinedIDs := []string{}
+	needVoiceSpaceMembers := false
 	for _, conversation := range conversations {
 		conversation.Participants = []SpaceConversationParticipant{}
-		if !conversation.VisibleToSpace {
-			private = append(private, conversation.ID)
+		if conversation.VisibleToSpace && conversation.Kind == ChannelKindVoice {
+			needVoiceSpaceMembers = true
+		} else {
+			joinedIDs = append(joinedIDs, conversation.ID)
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT '',sm.user_id,u.username,u.email,sm.joined_at
-		FROM space_members sm JOIN users u ON u.id=sm.user_id WHERE sm.space_id=$1
-		UNION ALL SELECT cm.conversation_id,cm.user_id,u.username,u.email,cm.joined_at
-		FROM space_conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=ANY($2)
-		ORDER BY 3,4`, conversations[0].SpaceID, pq.Array(private))
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if needVoiceSpaceMembers {
+		rows, err = tx.QueryContext(ctx, `SELECT '',sm.user_id,u.username,u.email,sm.joined_at
+			FROM space_members sm JOIN users u ON u.id=sm.user_id WHERE sm.space_id=$1
+			UNION ALL SELECT cm.conversation_id,cm.user_id,u.username,u.email,cm.joined_at
+			FROM space_conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=ANY($2)
+			ORDER BY 3,4`, conversations[0].SpaceID, pq.Array(joinedIDs))
+	} else {
+		rows, err = tx.QueryContext(ctx, `SELECT cm.conversation_id,cm.user_id,u.username,u.email,cm.joined_at
+			FROM space_conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=ANY($1)
+			ORDER BY u.username,u.email`, pq.Array(joinedIDs))
+	}
 	if err != nil {
 		return err
 	}
@@ -95,55 +134,83 @@ func loadParticipantsTx(ctx context.Context, tx *sql.Tx, access *spaceAccess, co
 		for _, conversation := range conversations {
 			reads, known := readers[conversation.ID]
 			switch {
-			case in == conversation.ID, in == "" && conversation.VisibleToSpace && (!known || reads[participant.UserID]):
+			case in == conversation.ID:
+				if !conversation.VisibleToSpace || !known || reads[participant.UserID] {
+					conversation.Participants = append(conversation.Participants, participant)
+				}
+			case in == "" && conversation.VisibleToSpace && conversation.Kind == ChannelKindVoice && (!known || reads[participant.UserID]):
 				conversation.Participants = append(conversation.Participants, participant)
 			}
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, conversation := range conversations {
+		conversation.MemberCount = len(conversation.Participants)
+	}
+	return nil
 }
 
 const spaceUnreadCap = 100
 
-const conversationColumns = `c.id,c.space_id,c.title,c.kind,c.audience,COALESCE(c.created_by_user_id,''),c.visible_to_space,
+const conversationColumns = `c.id,c.space_id,c.title,c.topic,c.kind,c.audience,c.avatar_version,c.user_limit,c.voice_status,c.is_announcement,c.forum_guidelines,c.forum_require_tag,c.forum_default_layout,c.archived_at,c.archived_by_user_id,COALESCE(c.created_by_user_id,''),c.visible_to_space,
 	CASE WHEN c.audience='space' THEN c.category_id ELSE cm.category_id END,
 	CASE WHEN c.audience='space' THEN c.position ELSE COALESCE(cm.position,0) END,
 	c.left_user_id,COALESCE(lu.username,''),c.left_at,c.created_at,c.updated_at`
 
 func conversationFields(item *SpaceConversation) []any {
-	return []any{&item.ID, &item.SpaceID, &item.Title, &item.Kind, &item.Audience, &item.CreatedByUserID,
+	return []any{&item.ID, &item.SpaceID, &item.Title, &item.Topic, &item.Kind, &item.Audience, &item.AvatarVersion, &item.UserLimit, &item.VoiceStatus, &item.IsAnnouncement, &item.ForumGuidelines, &item.ForumRequireTag, &item.ForumDefaultLayout, &item.ArchivedAt, &item.ArchivedByID, &item.CreatedByUserID,
 		&item.VisibleToSpace, &item.CategoryID, &item.Position, &item.LeftUserID, &item.LeftName, &item.LeftAt,
 		&item.CreatedAt, &item.UpdatedAt}
 }
 
 func (db *Database) SpaceConversations(ctx context.Context, userID, spaceID string) ([]SpaceConversation, error) {
-	items, _, err := db.spaceConversations(ctx, userID, spaceID, false)
+	items, _, _, err := db.spaceConversations(ctx, userID, spaceID, false)
 	return items, err
 }
 
 func (db *Database) SpaceConversationsWithUnread(ctx context.Context, userID, spaceID string) ([]SpaceConversation, int64, error) {
+	items, unread, _, err := db.spaceConversations(ctx, userID, spaceID, true)
+	return items, unread, err
+}
+
+func (db *Database) SpaceConversationsWithCounts(ctx context.Context, userID, spaceID string) ([]SpaceConversation, int64, int64, error) {
 	return db.spaceConversations(ctx, userID, spaceID, true)
 }
 
-func (db *Database) spaceConversations(ctx context.Context, userID, spaceID string, withUnread bool) ([]SpaceConversation, int64, error) {
+func (db *Database) spaceConversations(ctx context.Context, userID, spaceID string, withUnread bool) ([]SpaceConversation, int64, int64, error) {
 	items := []SpaceConversation{}
-	var everyoneUnread int64
+	var everyoneUnread, everyoneMentions int64
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err
 		}
-		unread, args := `0`, []any{spaceID, userID}
+		unread, mentions, args := `0`, `0`, []any{spaceID, userID}
 		if withUnread {
 			args = append(args, spaceUnreadCap)
-			unread = `(SELECT count(*) FROM (SELECT 1 FROM space_messages m
+			unread = `CASE WHEN cm.user_id IS NULL THEN 0 ELSE (SELECT count(*) FROM (SELECT 1 FROM space_messages m
 				WHERE m.space_id=c.space_id AND m.conversation_id=c.id AND m.sender_user_id<>$2 AND m.thread_root_id IS NULL
 				  AND m.seq>COALESCE((SELECT r.read_message_seq FROM read_positions r
 				      WHERE r.place_id=c.id AND r.user_id=$2),0)
-				  AND (cm.joined_at IS NULL OR m.created_at>=cm.joined_at)
-				LIMIT $3) unread)`
+				  AND m.created_at>=cm.joined_at
+				LIMIT $3) unread) END`
+			mentions = `CASE WHEN cm.user_id IS NULL THEN 0 ELSE (SELECT count(*) FROM (SELECT 1 FROM space_messages m
+				WHERE m.space_id=c.space_id AND m.conversation_id=c.id AND m.sender_user_id<>$2 AND m.thread_root_id IS NULL AND NOT m.silent
+				  AND m.seq>COALESCE((SELECT r.read_message_seq FROM read_positions r
+				      WHERE r.place_id=c.id AND r.user_id=$2),0)
+				  AND m.created_at>=cm.joined_at
+				  AND (c.audience IN ('direct','group')
+				    OR EXISTS (SELECT 1 FROM jsonb_array_elements(m.content) span WHERE span->>'user_id'=$2
+				      OR (span->>'type'='mention' AND COALESCE(span->>'user_id','')='' AND COALESCE(span->>'role_id','')='' AND lower(COALESCE(span->>'label','')) IN ('everyone','channel','here'))
+				      OR EXISTS (SELECT 1 FROM space_member_roles r WHERE r.space_id=$1 AND r.user_id=$2 AND r.role_id::text=span->>'role_id'))
+				    OR (m.reply_notify AND EXISTS (SELECT 1 FROM space_messages orig WHERE orig.id=m.reply_to_message_id AND orig.sender_user_id=$2)))
+				LIMIT $3) mentioned) END`
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT `+conversationColumns+`,`+unread+`
+		rows, err := tx.QueryContext(ctx, `SELECT `+conversationColumns+`,`+unread+`,`+mentions+`,
+			(c.kind='voice' OR cm.user_id IS NOT NULL),
+			(SELECT MAX(m.created_at) FROM space_messages m WHERE m.conversation_id=c.id AND m.thread_root_id IS NULL)
 			FROM space_conversations c
 			LEFT JOIN space_conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$2
 			LEFT JOIN users lu ON lu.id=c.left_user_id
@@ -155,7 +222,7 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 		}
 		for rows.Next() {
 			var item SpaceConversation
-			if err := rows.Scan(append(conversationFields(&item), &item.UnreadCount)...); err != nil {
+			if err := rows.Scan(append(conversationFields(&item), &item.UnreadCount, &item.MentionCount, &item.Joined, &item.LastMessageAt)...); err != nil {
 				rows.Close()
 				return err
 			}
@@ -193,16 +260,30 @@ func (db *Database) spaceConversations(ctx context.Context, userID, spaceID stri
 		if err := loadParticipantsTx(ctx, tx, access.space, shown...); err != nil {
 			return err
 		}
+		if err := loadForumTagsTx(ctx, tx, shown...); err != nil {
+			return err
+		}
 		if !withUnread || !access.base.Has(PermissionMessagesRead) {
 			return nil
 		}
-		return tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM space_messages m
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM space_messages m
 			JOIN space_members sm ON sm.space_id=m.space_id AND sm.user_id=$2
 			WHERE m.space_id=$1 AND m.conversation_id IS NULL AND m.sender_user_id<>$2 AND m.thread_root_id IS NULL
 			  AND m.seq>sm.read_message_seq AND m.created_at>=sm.joined_at
-			LIMIT $3) unread`, spaceID, userID, spaceUnreadCap).Scan(&everyoneUnread)
+			LIMIT $3) unread`, spaceID, userID, spaceUnreadCap).Scan(&everyoneUnread); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM space_messages m
+			JOIN space_members sm ON sm.space_id=m.space_id AND sm.user_id=$2
+			WHERE m.space_id=$1 AND m.conversation_id IS NULL AND m.sender_user_id<>$2 AND m.thread_root_id IS NULL AND NOT m.silent
+			  AND m.seq>sm.read_message_seq AND m.created_at>=sm.joined_at
+			  AND (EXISTS (SELECT 1 FROM jsonb_array_elements(m.content) span WHERE span->>'user_id'=$2
+			      OR (span->>'type'='mention' AND COALESCE(span->>'user_id','')='' AND COALESCE(span->>'role_id','')='' AND lower(COALESCE(span->>'label','')) IN ('everyone','channel','here'))
+			      OR EXISTS (SELECT 1 FROM space_member_roles r WHERE r.space_id=$1 AND r.user_id=$2 AND r.role_id::text=span->>'role_id'))
+			    OR (m.reply_notify AND EXISTS (SELECT 1 FROM space_messages orig WHERE orig.id=m.reply_to_message_id AND orig.sender_user_id=$2)))
+			LIMIT $3) mentioned`, spaceID, userID, spaceUnreadCap).Scan(&everyoneMentions)
 	})
-	return items, everyoneUnread, err
+	return items, everyoneUnread, everyoneMentions, err
 }
 
 func normalizeSpaceActorRefs(values []SpaceActorRef) []SpaceActorRef {

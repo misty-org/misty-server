@@ -13,6 +13,8 @@ import (
 )
 
 type SpaceTaskInput struct {
+	// byRule marks a change that no person made, but a rule of the team.
+	byRule         bool
 	TeamID         *string            `json:"team_id"`
 	Title          *string            `json:"title"`
 	Description    *string            `json:"description"`

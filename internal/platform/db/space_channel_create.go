@@ -11,8 +11,13 @@ import (
 
 type NewSpaceChannel struct {
 	Title              string
+	Topic              string
 	Kind               string
 	Audience           string
+	IsAnnouncement     bool
+	ForumGuidelines    string
+	ForumRequireTag    bool
+	ForumDefaultLayout string
 	CategoryID         string
 	PeerUserID         string
 	ParticipantUserIDs []string
@@ -63,6 +68,10 @@ func (db *Database) createSpaceChannel(ctx context.Context, userID, spaceID stri
 	if err != nil {
 		return nil, err
 	}
+	topic, err := normalizeConversationTopic(in.Topic)
+	if err != nil {
+		return nil, err
+	}
 	categoryID := strings.TrimSpace(in.CategoryID)
 	if strings.TrimSpace(in.PeerUserID) != "" {
 		return nil, ErrSpaceInvalid
@@ -74,10 +83,26 @@ func (db *Database) createSpaceChannel(ctx context.Context, userID, spaceID stri
 	participants := normalizeSpaceActorRefs(in.Participants)
 	if kind != ChannelKindText {
 		participants = nil
+		in.IsAnnouncement = false
+	}
+	forumLayout := "list"
+	forumGuidelines := ""
+	forumRequireTag := false
+	if kind == ChannelKindForum {
+		forumGuidelines = strings.TrimSpace(in.ForumGuidelines)
+		if len([]rune(forumGuidelines)) > 2000 {
+			return nil, ErrSpaceInvalid
+		}
+		forumRequireTag = in.ForumRequireTag
+		if in.ForumDefaultLayout == "gallery" {
+			forumLayout = "gallery"
+		}
 	}
 	out := &SpaceConversation{
-		ID: "space_conversation_" + uuid.NewString(), SpaceID: spaceID, Title: title,
-		Kind: kind, Audience: ChannelAudienceSpace, CreatedByUserID: userID, VisibleToSpace: true,
+		ID: "space_conversation_" + uuid.NewString(), SpaceID: spaceID, Title: title, Topic: topic,
+		Kind: kind, Audience: ChannelAudienceSpace, IsAnnouncement: in.IsAnnouncement,
+		ForumGuidelines: forumGuidelines, ForumRequireTag: forumRequireTag, ForumDefaultLayout: forumLayout,
+		CreatedByUserID: userID, VisibleToSpace: true,
 	}
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		if err := lockSpaceRolesTx(ctx, tx, spaceID); err != nil {
@@ -89,6 +114,25 @@ func (db *Database) createSpaceChannel(ctx context.Context, userID, spaceID stri
 		}
 		if !access.base.Has(PermissionChannelsManage) {
 			return ErrSpaceForbidden
+		}
+		if in.IsAnnouncement && access.everyoneRoleID != "" {
+			hasEveryone := false
+			for idx := range normalized {
+				if normalized[idx].RoleID == access.everyoneRoleID {
+					hasEveryone = true
+					if !containsPermission(normalized[idx].Deny, PermissionMessagesWrite) {
+						normalized[idx].Deny = append(normalized[idx].Deny, PermissionMessagesWrite)
+					}
+					break
+				}
+			}
+			if !hasEveryone {
+				normalized = append(normalized, spaces.Overwrite{
+					RoleID: access.everyoneRoleID,
+					Deny:   []string{PermissionMessagesWrite},
+				})
+			}
+			normalized, _ = spaces.NormalizeOverwrites(normalized)
 		}
 		if !access.owner && !spaces.OverwriteChangesHeld(access.base, nil, normalized) {
 			return ErrSpaceForbidden
@@ -103,20 +147,51 @@ func (db *Database) createSpaceChannel(ctx context.Context, userID, spaceID stri
 			return err
 		}
 		out.CategoryID = &categoryID
-		if err := tx.QueryRowContext(ctx, `INSERT INTO space_conversations(id,space_id,title,created_by_user_id,visible_to_space,audience,kind,category_id,position)
-			VALUES($1,$2,$3,$4,TRUE,'space',$5,NULLIF($6,''),(SELECT COALESCE(max(position)+1,0) FROM space_conversations
-			  WHERE space_id=$2 AND category_id IS NOT DISTINCT FROM NULLIF($6,'')))
-			RETURNING position,created_at,updated_at`, out.ID, spaceID, title, userID, kind, categoryID).
+		if err := tx.QueryRowContext(ctx, `INSERT INTO space_conversations(id,space_id,title,topic,created_by_user_id,visible_to_space,audience,kind,is_announcement,forum_guidelines,forum_require_tag,forum_default_layout,category_id,position)
+			VALUES($1,$2,$3,$4,$5,TRUE,'space',$6,$7,$8,$9,$10,NULLIF($11,''),(SELECT COALESCE(max(position)+1,0) FROM space_conversations
+			  WHERE space_id=$2 AND category_id IS NOT DISTINCT FROM NULLIF($11,'')))
+			RETURNING position,created_at,updated_at`, out.ID, spaceID, title, topic, userID, kind, in.IsAnnouncement, forumGuidelines, forumRequireTag, forumLayout, categoryID).
 			Scan(&out.Position, &out.CreatedAt, &out.UpdatedAt); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO space_conversation_members(conversation_id,user_id)
-			SELECT $1,user_id FROM space_members WHERE space_id=$2`, out.ID, spaceID); err != nil {
 			return err
 		}
 		if err := insertConversationOverwritesTx(ctx, tx, out.ID, normalized); err != nil {
 			return err
 		}
+		if access, err = memberAccessTx(ctx, tx, spaceID, userID); err != nil {
+			return err
+		}
+		if kind != ChannelKindVoice {
+			readers := access.space.readers()[out.ID]
+			initialMembers := []string{userID}
+			seen := map[string]bool{userID: true}
+			for memberID := range access.space.members {
+				if !seen[memberID] && (readers == nil || readers[memberID]) {
+					seen[memberID] = true
+					initialMembers = append(initialMembers, memberID)
+				}
+			}
+			for _, id := range in.ParticipantUserIDs {
+				id = strings.TrimSpace(id)
+				if id != "" && !seen[id] {
+					seen[id] = true
+					initialMembers = append(initialMembers, id)
+				}
+			}
+			for _, ref := range participants {
+				if ref.UserID != "" && !seen[ref.UserID] {
+					seen[ref.UserID] = true
+					initialMembers = append(initialMembers, ref.UserID)
+				}
+			}
+			for _, memberID := range initialMembers {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO space_conversation_members(conversation_id,user_id)
+					SELECT $1,sm.user_id FROM space_members sm WHERE sm.space_id=$2 AND sm.user_id=$3
+					ON CONFLICT DO NOTHING`, out.ID, spaceID, memberID); err != nil {
+					return err
+				}
+			}
+		}
+		out.Joined = true
 		payload := map[string]any{"conversation_id": out.ID, "title": title, "kind": kind, "audience": ChannelAudienceSpace}
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "conversation.created", out.ID, payload); err != nil {
 			return err

@@ -162,8 +162,8 @@ func (db *Database) CollectDueReminders(ctx context.Context, now time.Time) ([]C
 				LEFT JOIN owner_calendar_settings s ON s.owner_user_id = e.owner_user_id
 				WHERE e.trashed_at IS NULL AND e.done_at IS NULL AND e.reminder_sent_at IS NULL
 				  AND e.start_at IS NOT NULL AND e.start_at > $1
-				  AND COALESCE(s.reminder_minutes_before, 15) > 0
-				  AND e.start_at <= $1 + make_interval(mins => COALESCE(s.reminder_minutes_before, 15))
+				  AND COALESCE(NULLIF(e.reminder_minutes, -1), s.reminder_minutes_before, 15) > 0
+				  AND e.start_at <= $1 + make_interval(mins => COALESCE(NULLIF(e.reminder_minutes, -1), s.reminder_minutes_before, 15))
 				FOR UPDATE OF e SKIP LOCKED
 			)
 			UPDATE owner_calendar_events e

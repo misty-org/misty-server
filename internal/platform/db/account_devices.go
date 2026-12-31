@@ -255,7 +255,14 @@ func (db *Database) HelloAccountDevice(ctx context.Context, userID, sessionID st
 				user_present_jwk=CASE WHEN account_devices.confirmed_at IS NOT NULL AND account_devices.user_present_jkt<>'' THEN account_devices.user_present_jwk WHEN EXCLUDED.user_present_jkt<>'' THEN EXCLUDED.user_present_jwk ELSE account_devices.user_present_jwk END,
 				background_jkt=CASE WHEN account_devices.confirmed_at IS NOT NULL AND account_devices.background_jkt<>'' THEN account_devices.background_jkt WHEN EXCLUDED.background_jkt<>'' THEN EXCLUDED.background_jkt ELSE account_devices.background_jkt END,
 				background_jwk=CASE WHEN account_devices.confirmed_at IS NOT NULL AND account_devices.background_jkt<>'' THEN account_devices.background_jwk WHEN EXCLUDED.background_jkt<>'' THEN EXCLUDED.background_jwk ELSE account_devices.background_jwk END,
-				capabilities=CASE WHEN EXCLUDED.capabilities<>'{}'::jsonb THEN EXCLUDED.capabilities ELSE account_devices.capabilities END,
+				capabilities=CASE
+					WHEN EXCLUDED.capabilities<>'{}'::jsonb AND (
+						CASE WHEN COALESCE(EXCLUDED.capabilities->>'updated_at_ms','') ~ '^[0-9]+$' THEN (EXCLUDED.capabilities->>'updated_at_ms')::bigint ELSE 0 END
+						>=
+						CASE WHEN COALESCE(account_devices.capabilities->>'updated_at_ms','') ~ '^[0-9]+$' THEN (account_devices.capabilities->>'updated_at_ms')::bigint ELSE 0 END
+					) THEN EXCLUDED.capabilities
+					ELSE account_devices.capabilities
+				END,
 				last_seen_at=now()
 			RETURNING `+accountDeviceColumns,
 			userID, device.ID, device.Name, device.Platform, root, !hasConfirmed,

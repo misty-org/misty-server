@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -58,6 +59,9 @@ type RealtimeClient struct {
 	jkt            string
 	presenceRole   string
 	presence       bool
+	// unconfirmed holds while the account's other devices have yet to confirm this one. It hears of the Spaces, and
+	// nothing of the person's computers.
+	unconfirmed atomic.Bool
 	// asker marks one HTTP request that asks a computer for something. Only its connection ID leads to it.
 	asker bool
 }

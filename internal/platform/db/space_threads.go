@@ -10,10 +10,20 @@ import (
 )
 
 type SpaceThread struct {
-	Root        SpaceMessage `json:"root"`
-	ReplyCount  int          `json:"reply_count"`
-	LastReplyAt time.Time    `json:"last_reply_at"`
-	UnreadCount int          `json:"unread_count"`
+	Root           SpaceMessage `json:"root"`
+	Name           string       `json:"name,omitempty"`
+	State          string       `json:"state,omitempty"`
+	IsPrivate      bool         `json:"is_private,omitempty"`
+	AutoCloseHours int          `json:"auto_close_hours,omitempty"`
+	ClosedByUserID string       `json:"closed_by_user_id,omitempty"`
+	ClosedAt       *time.Time   `json:"closed_at,omitempty"`
+	Following      bool         `json:"following,omitempty"`
+	Muted          bool         `json:"muted,omitempty"`
+	MemberUserIDs  []string     `json:"member_user_ids,omitempty"`
+	TagIDs         []string     `json:"tag_ids,omitempty"`
+	ReplyCount     int          `json:"reply_count"`
+	LastReplyAt    time.Time    `json:"last_reply_at"`
+	UnreadCount    int          `json:"unread_count"`
 }
 
 func followThreadTx(ctx context.Context, tx *sql.Tx, userID, rootID string, seq int64) error {
@@ -93,7 +103,7 @@ func (db *Database) SpaceThreadReplies(ctx context.Context, userID, spaceID, roo
 		if err != nil {
 			return err
 		}
-		if err := threadAccessTx(ctx, tx, userID, spaceID, conversationID); err != nil {
+		if err := canViewThreadTx(ctx, tx, userID, spaceID, conversationID, rootID); err != nil {
 			return err
 		}
 		query := `SELECT ` + spaceMessageColumns + ` FROM space_messages m
@@ -150,7 +160,7 @@ func (db *Database) SpaceThreadRepliesAfter(ctx context.Context, userID, spaceID
 		if err != nil {
 			return err
 		}
-		if err := threadAccessTx(ctx, tx, userID, spaceID, conversationID); err != nil {
+		if err := canViewThreadTx(ctx, tx, userID, spaceID, conversationID, rootID); err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+spaceMessageColumns+` FROM space_messages m
@@ -188,7 +198,7 @@ func (db *Database) MarkSpaceThreadRead(ctx context.Context, userID, spaceID, ro
 		if err != nil {
 			return err
 		}
-		if err := threadAccessTx(ctx, tx, userID, spaceID, conversationID); err != nil {
+		if err := canViewThreadTx(ctx, tx, userID, spaceID, conversationID, rootID); err != nil {
 			return err
 		}
 		var maximum int64
@@ -223,14 +233,20 @@ func (db *Database) SpaceThreads(ctx context.Context, userID, spaceID string, li
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT `+spaceMessageColumns+`,t.n,t.last,t.unread
+		rows, err := tx.QueryContext(ctx, `SELECT `+spaceMessageColumns+`,
+			COALESCE(st.name,''),COALESCE(st.state,'open'),COALESCE(st.is_private,false),COALESCE(st.auto_close_hours,168),
+			COALESCE(st.closed_by_user_id,''),st.closed_at,COALESCE(tm.muted,false),
+			t.n,COALESCE(t.last,st.last_reply_at,m.created_at),t.unread
 			FROM read_positions f
 			JOIN space_messages m ON m.id=f.thread_root_id AND m.space_id=$2
 			LEFT JOIN users u ON u.id=m.sender_user_id
+			LEFT JOIN space_threads st ON st.root_message_id=m.id
+			LEFT JOIN space_thread_members tm ON tm.root_message_id=m.id AND tm.user_id=$1
 			JOIN LATERAL (SELECT count(*) AS n,max(r.created_at) AS last,
 				count(*) FILTER (WHERE r.seq>f.read_message_seq AND r.sender_user_id<>$1) AS unread
-				FROM space_messages r WHERE r.thread_root_id=m.id) t ON t.n>0
-			WHERE f.user_id=$1 ORDER BY t.last DESC LIMIT $3`, userID, spaceID, limit)
+				FROM space_messages r WHERE r.thread_root_id=m.id) t ON (t.n>0 OR st.root_message_id IS NOT NULL)
+			WHERE f.user_id=$1 AND COALESCE(st.state,'open')='open' AND (NOT COALESCE(st.is_private,false) OR tm.user_id IS NOT NULL)
+			ORDER BY COALESCE(t.last,st.last_reply_at,m.created_at) DESC LIMIT $3`, userID, spaceID, limit)
 		if err != nil {
 			return err
 		}
@@ -239,7 +255,9 @@ func (db *Database) SpaceThreads(ctx context.Context, userID, spaceID string, li
 			var raw []byte
 			var files string
 			var last time.Time
-			if err := rows.Scan(&item.Root.Seq, &item.Root.ID, &item.Root.SpaceID, &item.Root.ConversationID, &item.Root.SenderUserID, &item.Root.SenderName, &item.Root.SenderAvatarVersion, &item.Root.SenderAvatarDecoration, &raw, &files, &item.Root.EditedAt, &item.Root.CreatedAt, &item.Root.ReplyToMessageID, &item.Root.ThreadRootID, &item.ReplyCount, &last, &item.UnreadCount); err != nil {
+			if err := rows.Scan(&item.Root.Seq, &item.Root.ID, &item.Root.SpaceID, &item.Root.ConversationID, &item.Root.SenderUserID, &item.Root.SenderKind, &item.Root.SystemKind, &item.Root.SenderName, &item.Root.SenderAvatarVersion, &item.Root.SenderAvatarDecoration, &raw, &files, &item.Root.EditedAt, &item.Root.CreatedAt, &item.Root.ReplyToMessageID, &item.Root.ThreadRootID, &item.Root.Silent, &item.Root.ReplyNotify,
+				&item.Name, &item.State, &item.IsPrivate, &item.AutoCloseHours, &item.ClosedByUserID, &item.ClosedAt, &item.Muted,
+				&item.ReplyCount, &last, &item.UnreadCount); err != nil {
 				rows.Close()
 				return err
 			}
@@ -247,6 +265,10 @@ func (db *Database) SpaceThreads(ctx context.Context, userID, spaceID string, li
 				rows.Close()
 				return err
 			}
+			if item.Name == "" {
+				item.Name = deriveThreadName(item.Root.Content)
+			}
+			item.Following = true
 			item.LastReplyAt = last
 			item.Root.ReplyCount, item.Root.LastReplyAt = item.ReplyCount, &last
 			out = append(out, item)

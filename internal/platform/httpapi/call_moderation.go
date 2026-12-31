@@ -13,11 +13,16 @@ import (
 )
 
 type callModeration struct {
-	Action string `json:"action"`
-	Person string `json:"person"`
+	Action          string `json:"action"`
+	Person          string `json:"person"`
+	TargetChannelID string `json:"target_channel_id,omitempty"`
 }
 
 func (w *LiveKitRoomWatcher) Moderate(database *db.Database) http.HandlerFunc {
+	return w.ModerateWithRealtime(database, nil)
+}
+
+func (w *LiveKitRoomWatcher) ModerateWithRealtime(database *db.Database, realtime *RealtimeService) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(rw, r, database)
 		if !ok {
@@ -34,17 +39,57 @@ func (w *LiveKitRoomWatcher) Moderate(database *db.Database) http.HandlerFunc {
 		}
 		var body callModeration
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body); err != nil ||
-			body.Person == "" || (body.Action != "mute" && body.Action != "remove") {
+			body.Person == "" || (body.Action != "mute" && body.Action != "remove" && body.Action != "deafen" && body.Action != "move") {
 			writeJSON(rw, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
 			return
 		}
-		if err := database.RequireCallModerator(r.Context(), userID, room, body.Person); err != nil {
+		destName, err := database.RequireCallModeratorAction(r.Context(), userID, room, body.Person, body.Action, body.TargetChannelID)
+		if err != nil {
 			writeSpaceError(rw, err)
 			return
 		}
-		if body.Action == "mute" {
+		switch body.Action {
+		case "mute":
 			err = w.muteAudio(r.Context(), room, body.Person)
-		} else {
+		case "deafen":
+			err = w.muteAudio(r.Context(), room, body.Person)
+			if err == nil || liveKitRoomMissing(err) {
+				err = w.call(r.Context(), "UpdateParticipant", room, map[string]any{
+					"room":       room,
+					"identity":   body.Person,
+					"permission": map[string]any{"can_subscribe": false, "can_publish": false, "can_publish_data": true},
+				}, nil)
+				if liveKitRoomMissing(err) {
+					err = nil
+				}
+			}
+			if err == nil && realtime != nil {
+				broadcastRingEvent(realtime, []string{body.Person}, map[string]any{
+					"type":     "call.deafened",
+					"room":     room,
+					"deafened": true,
+				})
+			}
+		case "move":
+			err = w.dropFromRoom(r.Context(), room, body.Person)
+			if liveKitRoomMissing(err) {
+				err = nil
+			}
+			if err == nil {
+				if spaceID, channelID, ok := splitVoiceRoom(room); ok {
+					clearVoiceMember(spaceID, channelID, body.Person)
+					if realtime != nil {
+						broadcastRingEvent(realtime, []string{body.Person}, map[string]any{
+							"type":            "call.moved",
+							"space_id":        spaceID,
+							"from_channel_id": channelID,
+							"to_channel_id":   body.TargetChannelID,
+							"to_channel_name": destName,
+						})
+					}
+				}
+			}
+		default:
 			err = w.dropFromRoom(r.Context(), room, body.Person)
 			if err == nil {
 				if spaceID, channelID, ok := splitVoiceRoom(room); ok {

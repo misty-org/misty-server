@@ -28,24 +28,32 @@ func (s *SpacesService) Messages() http.HandlerFunc {
 			return
 		}
 		var body struct {
-			Content          []db.MessageSpan `json:"content"`
-			ArtifactIDs      []string         `json:"artifact_ids"`
-			AttachmentIDs    []string         `json:"attachment_ids"`
-			LibraryItemIDs   []string         `json:"library_item_ids"`
-			ReplyToMessageID string           `json:"reply_to_message_id"`
-			ThreadRootID     string           `json:"thread_root_id"`
-			ClientNonce      string           `json:"client_nonce"`
-			InputModality    string           `json:"input_modality"`
+			Content           []db.MessageSpan `json:"content"`
+			ArtifactIDs       []string         `json:"artifact_ids"`
+			AttachmentIDs     []string         `json:"attachment_ids"`
+			LibraryItemIDs    []string         `json:"library_item_ids"`
+			ReplyToMessageID  string           `json:"reply_to_message_id"`
+			ThreadRootID      string           `json:"thread_root_id"`
+			AlsoSendToChannel bool             `json:"also_send_to_channel"`
+			Silent            bool             `json:"silent"`
+			ReplyNotify       *bool            `json:"reply_notify"`
+			ClientNonce       string           `json:"client_nonce"`
+			InputModality     string           `json:"input_modality"`
 		}
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
+		opts := db.MessageSendOptions{
+			AlsoSendToChannel: body.AlsoSendToChannel,
+			Silent:            body.Silent,
+			ReplyNotify:       body.ReplyNotify,
+		}
 		var message *db.SpaceMessage
 		var err error
 		if body.ThreadRootID != "" {
-			message, _, err = s.database.CreateSpaceThreadReplyWithClientNonce(r.Context(), userID, spaceID, "", body.Content, body.ArtifactIDs, body.AttachmentIDs, body.ThreadRootID, body.ClientNonce)
+			message, _, err = s.database.CreateSpaceThreadReplyWithClientNonce(r.Context(), userID, spaceID, "", body.Content, body.ArtifactIDs, body.AttachmentIDs, body.ThreadRootID, body.ClientNonce, opts)
 		} else {
-			message, _, err = s.database.CreateSpaceMessageWithReferencesAndClientNonce(r.Context(), userID, spaceID, body.Content, body.ArtifactIDs, body.AttachmentIDs, body.ReplyToMessageID, body.ClientNonce)
+			message, _, err = s.database.CreateSpaceMessageWithReferencesAndClientNonce(r.Context(), userID, spaceID, body.Content, body.ArtifactIDs, body.AttachmentIDs, body.ReplyToMessageID, body.ClientNonce, opts)
 		}
 		if err != nil {
 			writeSpaceError(w, err)

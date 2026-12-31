@@ -116,19 +116,20 @@ func (db *Database) Start() error {
 	if err != nil {
 		return err
 	}
-	connector, err := newConnector(db.poolDSN())
+	conn, err := Open(db.poolDSN())
 	if err != nil {
 		log.Println("Failed to open database:", err)
 		return err
 	}
-	direct, err := newConnector(db.GetDSN())
+	direct, err := Open(db.GetDSN())
 	if err != nil {
+		_ = conn.Close()
 		return err
 	}
-	conn := sql.OpenDB(connector)
 
 	if err := conn.Ping(); err != nil {
 		_ = conn.Close()
+		_ = direct.Close()
 		log.Println("Failed to connect to database:", err)
 		return err
 	}
@@ -136,7 +137,7 @@ func (db *Database) Start() error {
 	warnIfRoleBypassesRLS(conn)
 
 	db.Conn = conn
-	db.direct = sql.OpenDB(direct)
+	db.direct = direct
 	db.direct.SetMaxIdleConns(2)
 	db.direct.SetConnMaxIdleTime(time.Minute)
 	if err := db.CheckSchemaVersion(); err != nil {

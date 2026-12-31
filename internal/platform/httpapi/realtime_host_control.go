@@ -179,9 +179,10 @@ func (s *RealtimeService) hostHello(client *RealtimeClient, frame hostFrame) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := s.database.HelloAccountDevice(ctx, client.UserID, client.SessionID, db.AccountDevice{
+	storedDevice, err := s.database.HelloAccountDevice(ctx, client.UserID, client.SessionID, db.AccountDevice{
 		ID: deviceID, Name: strings.TrimSpace(frame.Name), Platform: platform, Capabilities: frame.Capabilities,
-	}); err != nil {
+	})
+	if err != nil {
 		s.refuseDevice(client, deviceID, err)
 		return
 	}
@@ -191,7 +192,18 @@ func (s *RealtimeService) hostHello(client *RealtimeClient, frame hostFrame) {
 		return
 	}
 	on, remote := true, stored.RemoteControl
-	_ = s.routeHost(hostRoute{Kind: hostRoutePresence, User: client.UserID, Device: deviceID, Online: &on, RemoteControl: &remote})
+	var caps json.RawMessage
+	if len(frame.Capabilities) > 0 && len(storedDevice.Capabilities) > 0 && len(storedDevice.Capabilities) <= 6000 {
+		caps = storedDevice.Capabilities
+	}
+	_ = s.routeHost(hostRoute{
+		Kind:          hostRoutePresence,
+		User:          client.UserID,
+		Device:        deviceID,
+		Online:        &on,
+		RemoteControl: &remote,
+		Capabilities:  caps,
+	})
 }
 
 func (s *RealtimeService) refuseHostRequest(client *RealtimeClient, requestID, code string) {

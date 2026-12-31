@@ -124,7 +124,15 @@ func (db *Database) SettleSpaceReport(ctx context.Context, userID, spaceID, repo
 		}
 		out, err = settleReportTx(ctx, tx, status, "space", userID, `r.space_id=$1 AND `+reportSeenByAdmin+` AND r.id=$5`,
 			append(args, reportID)...)
-		return err
+		if err != nil {
+			return err
+		}
+		_, _ = recordSpaceEventTx(ctx, tx, spaceID, userID, "report.settled", reportID, map[string]any{
+			"status":           status,
+			"reported_user_id": out.Reported.UserID,
+			"reason":           out.Reason,
+		})
+		return nil
 	})
 	if err != nil {
 		return nil, err

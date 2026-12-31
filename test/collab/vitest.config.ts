@@ -16,7 +16,7 @@ export default defineConfig({
   },
   test: {
     include: ["rooms/**/*.test.ts"],
-    globalSetup: ["harness/global_setup.ts"],
+    globalSetup: ["harness/globalSetup.ts"],
     environment: "node",
     pool: "forks",
     fileParallelism: false,

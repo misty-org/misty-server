@@ -112,5 +112,6 @@ func backgroundWork(server *Server) []Worker {
 		WorkerFunc(func(ctx context.Context) { email.Run(ctx, server.Database) }),
 		NewCalendarWorker(server.Database),
 		&SharedWorkspaceWorker{Database: server.Database},
+		&SocialDueWorker{Database: server.Database},
 	}
 }

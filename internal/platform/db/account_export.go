@@ -110,6 +110,7 @@ type AccountExportCalendarEvent struct {
 	AllDay         bool            `json:"all_day"`
 	RecurrenceJSON json.RawMessage `json:"recurrence_json"`
 	Link           string          `json:"link,omitempty"`
+	Location       string          `json:"location,omitempty"`
 	Note           string          `json:"note,omitempty"`
 	DoneAt         *time.Time      `json:"done_at,omitempty"`
 	TrashedAt      *time.Time      `json:"trashed_at,omitempty"`

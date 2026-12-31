@@ -2,7 +2,6 @@ package testkit
 
 import (
 	"context"
-	"database/sql"
 	"io/fs"
 	"path/filepath"
 	"runtime"
@@ -35,9 +34,9 @@ func OpenDatabase(t testing.TB) *db.Database {
 	ApplySettings(t)
 	config := loadDatabaseConfig(t)
 
-	connection, err := sql.Open("postgres", config.dsn())
+	connection, err := db.Open(config.dsn())
 	if err != nil {
-		t.Fatalf("sql.Open() error = %v", err)
+		t.Fatalf("db.Open() error = %v", err)
 	}
 	if err := connection.Ping(); err != nil {
 		_ = connection.Close()

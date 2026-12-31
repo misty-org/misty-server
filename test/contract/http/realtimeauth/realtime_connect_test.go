@@ -158,7 +158,7 @@ func TestAnArtifactOnlyConnectionGetsNoOtherEvents(t *testing.T) {
 	none(t, socket.flush(), spaceEvent(space), "an artifact-only connection got a channel event")
 }
 
-func TestARemovedMemberIsToldAndDisconnected(t *testing.T) {
+func TestARemovedMemberIsToldAndHearsNoMoreOfTheSpace(t *testing.T) {
 	l := startLive(t)
 	ana, bo := l.Person("ana"), l.Person("bo")
 	shared := ana.Space("Shared")
@@ -170,16 +170,13 @@ func TestARemovedMemberIsToldAndDisconnected(t *testing.T) {
 	if control.text("action") != "member.removed" || control.text("space_id") != shared {
 		t.Fatalf("control message %v", control)
 	}
-	if !boSocket.closed() {
-		t.Fatal("the removed member's connection stayed open")
-	}
 
-	again := l.connect(t, bo)
+	// The connection is the person's, not the Space's, so it stays open for everything else.
 	own := bo.Space("Bo's")
 	channel(t, ana, shared, "after", false)
 	channel(t, bo, own, "mine", false)
-	_, seen := again.until(spaceEvent(own))
-	none(t, seen, spaceEvent(shared), "a removed member still received the Space's events")
+	_, seen := boSocket.until(spaceEvent(own))
+	none(t, append(seen, boSocket.flush()...), spaceEvent(shared), "a removed member still received the Space's events")
 }
 
 func TestSigningOutClosesThatSessionsConnection(t *testing.T) {

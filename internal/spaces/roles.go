@@ -60,21 +60,22 @@ func permissionSetOf(values []string) PermissionSet {
 
 var allPermissions = []string{
 	PermissionAdministrator,
-	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact,
-	PermissionThreadsCreate, PermissionMessagesPin, PermissionMessagesManage,
-	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute,
+	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact, PermissionMentionEveryone,
+	PermissionThreadsCreate, PermissionThreadsManage, PermissionThreadsPrivate, PermissionMessagesPin, PermissionMessagesManage, PermissionPollsManage,
+	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute, PermissionVoiceMove, PermissionVoiceDeafen,
 	PermissionStorageViewOwn,
 	PermissionArtifactsWrite, PermissionArtifactsManage, PermissionTasksManage,
 	PermissionDirectStart,
-	PermissionTeamsCreate, PermissionChannelsManage, PermissionRolesManage, PermissionAgentRulesManage,
-	PermissionMembersRemove, PermissionSpaceInvite, PermissionSpaceRename, PermissionSpaceLeave,
+	PermissionTeamsCreate, PermissionChannelsManage, PermissionChannelsArchive, PermissionAuditLogView, PermissionAnalyticsView, PermissionEmojiManage, PermissionRolesManage, PermissionAgentRulesManage,
+	PermissionMembersRemove, PermissionMembersBan, PermissionMembersTimeout,
+	PermissionSpaceInvite, PermissionSpaceRename, PermissionSpaceLeave,
 	PermissionSpaceTransfer, PermissionSpaceDelete,
 }
 
 var channelPermissions = []string{
-	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact,
-	PermissionThreadsCreate, PermissionMessagesPin, PermissionMessagesManage,
-	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute,
+	PermissionMessagesRead, PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact, PermissionMentionEveryone,
+	PermissionThreadsCreate, PermissionThreadsManage, PermissionThreadsPrivate, PermissionMessagesPin, PermissionMessagesManage, PermissionPollsManage,
+	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen, PermissionVoiceMute, PermissionVoiceMove, PermissionVoiceDeafen,
 }
 
 var defaultEveryonePermissions = []string{
@@ -214,7 +215,13 @@ func PrivatePermissions(base PermissionSet, readOnly bool) PermissionSet {
 	}
 	delete(out, PermissionChannelsManage)
 	delete(out, PermissionVoiceMute)
+	delete(out, PermissionVoiceMove)
+	delete(out, PermissionVoiceDeafen)
 	delete(out, PermissionMessagesManage)
+	delete(out, PermissionMentionEveryone)
+	delete(out, PermissionThreadsManage)
+	delete(out, PermissionThreadsPrivate)
+	delete(out, PermissionPollsManage)
 	if readOnly {
 		for _, permission := range writePermissions {
 			delete(out, permission)

@@ -38,7 +38,7 @@ func (db *Database) OperatorSpaceByID(ctx context.Context, spaceID string) (*Ope
 	return out, err
 }
 
-const maxSpaceMembers = 15
+const maxSpaceMembers = 50
 
 func requireSpaceMembersRoom(here int64, ownerLimit *int64) error {
 	if here >= maxSpaceMembers || (ownerLimit != nil && here >= *ownerLimit) {

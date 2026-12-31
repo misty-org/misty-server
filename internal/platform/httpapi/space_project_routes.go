@@ -131,6 +131,28 @@ func (s *SpacesService) UpdateSpaceTeamCycle() http.HandlerFunc {
 	})
 }
 
+// SpaceTeamCycleDays tells how a cycle went, day by day.
+func (s *SpacesService) SpaceTeamCycleDays() http.HandlerFunc {
+	return s.taskSpaceAction(http.StatusOK, func(r *http.Request, userID, spaceID string) (any, error) {
+		days, err := s.database.SpaceTeamCycleDays(r.Context(), userID, spaceID, chi.URLParam(r, "cycleID"))
+		return map[string]any{"days": days}, err
+	})
+}
+
+func (s *SpacesService) MergeSpaceTaskLabel() http.HandlerFunc {
+	return taskSpaceChange(s, http.StatusOK, func(r *http.Request, userID, spaceID string, input db.SpaceTaskLabelMergeInput) (any, error) {
+		return nil, s.database.MergeSpaceTaskLabel(r.Context(), userID, spaceID, chi.URLParam(r, "labelID"), input)
+	})
+}
+
+// SpaceTaskTexts lists what a task's description said before.
+func (s *SpacesService) SpaceTaskTexts() http.HandlerFunc {
+	return s.taskSpaceAction(http.StatusOK, func(r *http.Request, userID, spaceID string) (any, error) {
+		texts, err := s.database.SpaceTaskTexts(r.Context(), userID, spaceID, chi.URLParam(r, "taskID"))
+		return map[string]any{"descriptions": texts}, err
+	})
+}
+
 func (s *SpacesService) SpaceTaskViews() http.HandlerFunc {
 	return s.taskSpaceAction(http.StatusOK, func(r *http.Request, userID, spaceID string) (any, error) {
 		views, err := s.database.SpaceTaskViews(r.Context(), userID, spaceID)

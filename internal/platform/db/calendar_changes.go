@@ -251,10 +251,12 @@ func (db *Database) AcceptCalendarSuggestion(ctx context.Context, userID, change
 				SET title = $3, start_at = $4, end_at = $5, due_at = $6, all_day = $7,
 					note = $8, moved_note = $9, unscheduled_reason = $10, trashed_at = $11,
 					owner_touched_at = now(), last_changed_by = 'owner',
+					location = $12, color = $13, reminder_minutes = $14,
 					reminder_sent_at = NULL, revision = revision + 1, updated_at = now()
 				WHERE id = $1 AND owner_user_id = $2
 			`, item.ID, userID, item.Title, item.StartAt, item.EndAt, item.DueAt, item.AllDay,
-				item.Note, item.MovedNote, item.UnscheduledReason, item.TrashedAt); err != nil {
+				item.Note, item.MovedNote, item.UnscheduledReason, item.TrashedAt,
+				item.Location, item.Color, item.ReminderMinutes); err != nil {
 				return err
 			}
 		}
@@ -359,10 +361,12 @@ func (db *Database) UndoCalendarChange(ctx context.Context, userID, changeID str
 				if _, err := tx.ExecContext(ctx, `UPDATE owner_calendar_events
 					SET title = $3, start_at = $4, end_at = $5, due_at = $6, note = $7, moved_note = $8,
 						unscheduled_reason = $9, trashed_at = $10, last_changed_by = 'owner_undo',
+						location = $11, color = $12, reminder_minutes = $13,
 						reminder_sent_at = NULL, revision = revision + 1, updated_at = now()
 					WHERE id = $1 AND owner_user_id = $2`,
 					prev.ID, userID, prev.Title, prev.StartAt, prev.EndAt, prev.DueAt,
-					prev.Note, prev.MovedNote, prev.UnscheduledReason, prev.TrashedAt); err != nil {
+					prev.Note, prev.MovedNote, prev.UnscheduledReason, prev.TrashedAt,
+					prev.Location, prev.Color, prev.ReminderMinutes); err != nil {
 					return err
 				}
 			}

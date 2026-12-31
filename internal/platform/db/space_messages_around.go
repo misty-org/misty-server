@@ -24,10 +24,21 @@ func (db *Database) SpaceMessagesAround(ctx context.Context, userID, spaceID, me
 		if err := threadAccessTx(ctx, tx, userID, spaceID, conversationID); err != nil {
 			return err
 		}
+		checkRoot := threadRootID
+		if checkRoot == "" {
+			checkRoot = messageID
+		}
+		if err := canViewThreadTx(ctx, tx, userID, spaceID, conversationID, checkRoot); err != nil {
+			return err
+		}
 		read := func(query string, limit int) ([]SpaceMessage, error) {
+			extraFilter := ""
+			if threadRootID == "" {
+				extraFilter = ` AND NOT EXISTS (SELECT 1 FROM space_threads st WHERE st.root_message_id=m.id AND st.is_private)`
+			}
 			rows, err := tx.QueryContext(ctx, `SELECT `+spaceMessageColumns+` FROM space_messages m
 				LEFT JOIN users u ON u.id=m.sender_user_id
-				WHERE m.space_id=$1 AND COALESCE(m.conversation_id,'')=$2 AND COALESCE(m.thread_root_id,'')=$3 AND `+query+` LIMIT $5`,
+				WHERE m.space_id=$1 AND COALESCE(m.conversation_id,'')=$2 AND COALESCE(m.thread_root_id,'')=$3`+extraFilter+` AND `+query+` LIMIT $5`,
 				spaceID, conversationID, threadRootID, seq, limit)
 			if err != nil {
 				return nil, err

@@ -65,11 +65,30 @@ func scanLibraryUpload(scanner interface{ Scan(...any) error }, out *LibraryUplo
 }
 
 const messageAttachmentSelect = `SELECT a.id,a.space_id,COALESCE(a.message_id,''),a.blob_id,a.upload_id,a.uploader_user_id,
-    a.display_name,a.lifecycle_state,a.created_at,a.deleted_at,a.recover_until,
+    a.display_name,a.alt_text,a.spoiler,a.duration_ms,a.waveform,a.transcript,a.lifecycle_state,a.created_at,a.deleted_at,a.recover_until,
     COALESCE(b.server_detected_mime_type,''),COALESCE(b.byte_size,0)
     FROM space_message_attachments a
     LEFT JOIN library_blobs b ON b.id=a.blob_id AND a.lifecycle_state='ready' AND b.lifecycle_state='ready'`
 
 func scanMessageAttachment(scanner interface{ Scan(...any) error }, out *MessageAttachment) error {
-	return scanner.Scan(&out.ID, &out.SpaceID, &out.MessageID, &out.FileID, &out.UploadID, &out.UploaderUserID, &out.DisplayName, &out.LifecycleState, &out.CreatedAt, &out.DeletedAt, &out.RecoverUntil, &out.MIMEType, &out.SizeBytes)
+	var durationMs sql.NullInt64
+	var rawWaveform []byte
+	if err := scanner.Scan(&out.ID, &out.SpaceID, &out.MessageID, &out.FileID, &out.UploadID, &out.UploaderUserID, &out.DisplayName, &out.AltText, &out.Spoiler, &durationMs, &rawWaveform, &out.Transcript, &out.LifecycleState, &out.CreatedAt, &out.DeletedAt, &out.RecoverUntil, &out.MIMEType, &out.SizeBytes); err != nil {
+		return err
+	}
+	if durationMs.Valid {
+		v := int(durationMs.Int64)
+		out.DurationMs = &v
+	} else {
+		out.DurationMs = nil
+	}
+	if len(rawWaveform) > 0 {
+		var bars []int
+		if json.Unmarshal(rawWaveform, &bars) == nil && len(bars) > 0 {
+			out.Waveform = bars
+		}
+	} else {
+		out.Waveform = nil
+	}
+	return nil
 }

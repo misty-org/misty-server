@@ -148,6 +148,13 @@ func reportSubjectTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, in
 	if err := requireSpaceChannelPermissionTx(ctx, tx, userID, spaceID, message.ConversationID, PermissionMessagesRead); err != nil {
 		return nil, err
 	}
+	rootCheck := message.ThreadRootID
+	if rootCheck == "" {
+		rootCheck = message.ID
+	}
+	if err := canViewThreadTx(ctx, tx, userID, spaceID, message.ConversationID, rootCheck); err != nil {
+		return nil, err
+	}
 	if in.ConversationID != "" && in.ConversationID != message.ConversationID {
 		return nil, ErrSpaceNotFound
 	}

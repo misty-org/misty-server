@@ -33,6 +33,10 @@ func TestVoiceChannelCallsFollowWhoMayReadTheChannel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSpaceConversation(text) error = %v", err)
 	}
+	forum, _, err := f.database.CreateSpaceChannel(f.ctx, f.owner.ID, f.space.ID, NewSpaceChannel{Title: "Forum", Kind: ChannelKindForum})
+	if err != nil {
+		t.Fatalf("CreateSpaceChannel(forum) error = %v", err)
+	}
 	room := func(spaceID, channelID string) string { return "space:" + spaceID + ":voice:" + channelID }
 
 	cases := []struct {
@@ -46,7 +50,8 @@ func TestVoiceChannelCallsFollowWhoMayReadTheChannel(t *testing.T) {
 		{"the owner joins any of them", f.owner.ID, room(f.space.ID, hidden.ID), true},
 		{"a member it hides from can't", f.rest.ID, room(f.space.ID, hidden.ID), false},
 		{"someone outside the Space can't", outsider.ID, room(f.space.ID, open.ID), false},
-		{"a text channel has no call", f.rest.ID, room(f.space.ID, text.ID), false},
+		{"a text channel supports huddles", f.rest.ID, room(f.space.ID, text.ID), true},
+		{"a forum channel has no call", f.rest.ID, room(f.space.ID, forum.ID), false},
 		{"a channel under another Space's id isn't one", f.rest.ID, room("spc_elsewhere", open.ID), false},
 		{"a channel that doesn't exist isn't one", f.rest.ID, room(f.space.ID, "cnv_missing"), false},
 		{"a room name of no known kind is closed", f.rest.ID, "space:" + f.space.ID, false},

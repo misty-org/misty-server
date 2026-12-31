@@ -37,7 +37,7 @@ func newSpaceRouteFixture(t *testing.T) *spaceRouteFixture {
 	database := testkit.OpenDatabase(t)
 	if os.Getenv("MISTY_TEST_HOST_BIN") != "" {
 		dsn := testkit.DatabaseDSN(t, os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD"))
-		conn, err := sql.Open("postgres", dsn)
+		conn, err := db.Open(dsn)
 		if err != nil {
 			t.Fatal(err)
 		}

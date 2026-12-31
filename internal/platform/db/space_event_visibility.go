@@ -21,7 +21,7 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 			return false, err
 		}
 		return payload.UserID == userID, nil
-	case strings.HasPrefix(event.EventType, "message."), strings.HasPrefix(event.EventType, "conversation."):
+	case strings.HasPrefix(event.EventType, "message."), strings.HasPrefix(event.EventType, "conversation."), strings.HasPrefix(event.EventType, "thread."):
 		var payload struct {
 			ConversationID     string   `json:"conversation_id"`
 			ParticipantUserIDs []string `json:"participant_user_ids"`
@@ -147,11 +147,18 @@ func conversationEventVisibleTx(ctx context.Context, tx *sql.Tx, userID, spaceID
 
 func conversationReadableTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (bool, error) {
 	access, err := memberAccessTx(ctx, tx, spaceID, userID)
-	if errors.Is(err, ErrSpaceForbidden) || (err == nil && !access.space.channels[conversationID].people[userID]) {
+	if errors.Is(err, ErrSpaceForbidden) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	ch, ok := access.space.channels[conversationID]
+	if !ok {
+		return false, nil
+	}
+	if ch.audience != ChannelAudienceSpace && !ch.people[userID] {
+		return false, nil
 	}
 	permissions, _, err := channelPermissionsForTx(ctx, tx, access, conversationID)
 	switch {
@@ -192,7 +199,7 @@ func sharedWorkspaceEventVisibleTx(ctx context.Context, tx *sql.Tx, userID strin
 	return visible, nil
 }
 
-var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "team.", "task.", "task_comment.", "task_label.", "space_team_env."}
+var spaceWideEventFamilies = []string{"space.", "member.", "owner.", "role.", "roles.", "team.", "task.", "task_comment.", "task_label.", "space_team_env.", "emoji.", "sticker."}
 
 func spaceWideEvent(eventType string) bool {
 	if eventType == PermissionsEvent {

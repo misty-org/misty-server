@@ -19,13 +19,35 @@ func (db *Database) SpaceMemberAvatarReference(ctx context.Context, requestingUs
 		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, memberID); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx, `SELECT avatar_version,COALESCE(avatar_object_key,'avatars/'||id) FROM users WHERE id=$1`, memberID).Scan(&avatar.Version, &avatar.ObjectKey)
+		err := tx.QueryRowContext(ctx, `SELECT
+			CASE WHEN m.space_avatar_version>0 THEN m.space_avatar_version ELSE u.avatar_version END,
+			CASE WHEN m.space_avatar_version>0 THEN COALESCE(m.space_avatar_object_key,'space-avatars/'||m.space_id||'/'||m.user_id) ELSE COALESCE(u.avatar_object_key,'avatars/'||u.id) END
+			FROM space_members m JOIN users u ON u.id=m.user_id
+			WHERE m.space_id=$1 AND m.user_id=$2`, spaceID, memberID).Scan(&avatar.Version, &avatar.ObjectKey)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
 	})
 	return avatar, err
+}
+
+func (db *Database) SpaceMemberBannerReference(ctx context.Context, requestingUserID, spaceID, memberID string) (UserAvatarReference, error) {
+	var banner UserAvatarReference
+	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, requestingUserID); err != nil {
+			return err
+		}
+		if _, err := requireSpaceMemberTx(ctx, tx, spaceID, memberID); err != nil {
+			return err
+		}
+		err := tx.QueryRowContext(ctx, `SELECT banner_version,COALESCE(banner_object_key,'banners/'||id) FROM users WHERE id=$1`, memberID).Scan(&banner.Version, &banner.ObjectKey)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return banner, err
 }
 
 func (db *Database) InviteToSpaceWithToken(
@@ -110,6 +132,15 @@ func (db *Database) inviteToSpace(
 			Scan(&out.InvitedUserID, &out.InvitedUserName, &out.InvitedEmail)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+		if out.InvitedUserID != nil {
+			banned, err := isSpaceBannedTx(ctx, tx, spaceID, *out.InvitedUserID)
+			if err != nil {
+				return err
+			}
+			if banned {
+				return ErrSpaceBanned
+			}
 		}
 		if !byAccount && out.InvitedUserID != nil {
 			blocked, err := blockedEitherWayTx(ctx, tx, ownerID, *out.InvitedUserID)

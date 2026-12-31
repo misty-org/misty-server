@@ -124,7 +124,7 @@ func TestUploadRequestsAreCheckedFirst(t *testing.T) {
 	}
 	for _, change := range []func(map[string]any){
 		func(b map[string]any) { b["byte_size"] = 0 },
-		func(b map[string]any) { b["byte_size"] = 11 << 20 },
+		func(b map[string]any) { b["byte_size"] = 26 << 20 },
 		func(b map[string]any) { b["sha256"] = "abc" },
 	} {
 		body := attachmentBody("ok.txt", "text/plain", content)

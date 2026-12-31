@@ -23,6 +23,10 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	return decodeJSONUpTo(w, r, dst, maxJSONBodyBytes)
 }
 
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	return decodeJSON(w, r, dst) == nil
+}
+
 func decodeJSONUpTo(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 
@@ -60,20 +64,6 @@ func normalizeRoutePath(rawPath string) string {
 	return p
 }
 
-func IsAllowedUnconfirmedPath(rawPath string) bool {
-	p := normalizeRoutePath(rawPath)
-	switch {
-	case p == "/logout",
-		p == "/auth/refresh",
-		p == "/me/device-confirmations/current",
-		p == "/me/recovery",
-		strings.HasPrefix(p, "/me/recovery/"):
-		return true
-	default:
-		return false
-	}
-}
-
 // deviceConfirmedKey marks a request whose device was already checked, with the person it is for.
 type deviceConfirmedKey struct{}
 
@@ -81,7 +71,7 @@ func requireConfirmedDevice(w http.ResponseWriter, r *http.Request, database *db
 	if checked, _ := r.Context().Value(deviceConfirmedKey{}).(string); checked != "" && checked == userID {
 		return true
 	}
-	if database == nil || database.Conn == nil || IsAllowedUnconfirmedPath(r.URL.Path) {
+	if database == nil || database.Conn == nil || AllowedUnconfirmed(r) {
 		return true
 	}
 	sessionHash := currentSessionHash(r)
@@ -104,7 +94,7 @@ func requireConfirmedDevice(w http.ResponseWriter, r *http.Request, database *db
 func RequireConfirmedDeviceMiddleware(database *db.Database) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if IsAllowedUnconfirmedPath(r.URL.Path) {
+			if AllowedUnconfirmed(r) {
 				next.ServeHTTP(w, r)
 				return
 			}

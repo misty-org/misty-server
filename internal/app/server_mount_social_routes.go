@@ -15,5 +15,5 @@ func (s *Server) mountSocialRoutes(prefix string, social *api.SocialService) {
 	s.Router.Get(prefix+"/calls/config", social.CallConfig())
 	s.Router.Post(prefix+"/calls/{room}/token", s.liveSession(social.CallToken()))
 	s.Router.Post(prefix+"/calls/livekit-events", s.LiveKitRooms.Webhook())
-	s.Router.Post(prefix+"/calls/{room}/moderate", s.LiveKitRooms.Moderate(s.Database))
+	s.Router.Post(prefix+"/calls/{room}/moderate", s.LiveKitRooms.ModerateWithRealtime(s.Database, s.Realtime))
 }

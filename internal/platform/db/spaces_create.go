@@ -16,9 +16,17 @@ type CreateSpaceResult struct {
 }
 
 func (db *Database) CreateSpace(ctx context.Context, userID, name, idempotencyKey string) (*CreateSpaceResult, error) {
+	return db.CreateSpaceWithTemplate(ctx, userID, name, idempotencyKey, "")
+}
+
+func (db *Database) CreateSpaceWithTemplate(ctx context.Context, userID, name, idempotencyKey, template string) (*CreateSpaceResult, error) {
 	name, err := normalizeSpaceName(name)
 	if err != nil {
 		return nil, err
+	}
+	templateSpec, validTemplate := spaceTemplateByID(template)
+	if !validTemplate {
+		return nil, ErrSpaceInvalid
 	}
 	idempotencyKey = strings.TrimSpace(idempotencyKey)
 	if len(idempotencyKey) > 200 {
@@ -74,6 +82,9 @@ func (db *Database) CreateSpace(ctx context.Context, userID, name, idempotencyKe
 			return err
 		}
 		if _, err := defaultChannelCategoryTx(ctx, tx, result.Space.ID); err != nil {
+			return err
+		}
+		if err := applySpaceTemplateTx(ctx, tx, result.Space.ID, userID, templateSpec); err != nil {
 			return err
 		}
 		if _, err := createTeamTx(ctx, tx, userID, result.Space.ID, SpaceTeam{Name: name, IsDefault: true}); err != nil {

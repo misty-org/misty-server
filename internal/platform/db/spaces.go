@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 func requireSpaceOwnerTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
@@ -87,14 +88,16 @@ func notifySpaceControlTx(ctx context.Context, tx *sql.Tx, payload any) error {
 			COALESCE((SELECT access_version FROM spaces WHERE id=$1::jsonb->>'space_id'),0)))::text)`, string(raw))
 		return err
 	}
-	base := len(raw)
+	// Postgres writes each notice with a space after every comma and colon, and adds the version to it.
+	const perUser, forVersion = 4, 64
+	base := len(raw) + forVersion
 	for _, userID := range userIDs {
 		base -= len(userID) + 3
 	}
 	for start := 0; start < len(userIDs); {
 		end, size := start, base
-		for end < len(userIDs) && (end == start || size+len(userIDs[end])+3 <= spaceControlNotifyBytes) {
-			size += len(userIDs[end]) + 3
+		for end < len(userIDs) && (end == start || size+len(userIDs[end])+perUser <= spaceControlNotifyBytes) {
+			size += len(userIDs[end]) + perUser
 			end++
 		}
 		chunk := make(map[string]any, len(fields))
@@ -119,7 +122,7 @@ func (db *Database) ListSpaces(ctx context.Context, userID string) ([]Space, err
 			  AND si.revoked_at IS NULL AND si.consumed_at IS NULL),
 			(EXISTS(SELECT 1 FROM space_members sm WHERE sm.space_id=s.id AND sm.role='member') OR
 			 EXISTS(SELECT 1 FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW() AND si.revoked_at IS NULL AND si.consumed_at IS NULL)),
-			s.avatar_version,s.avatar_decoration,s.trash_retention_days,s.created_at,s.updated_at,s.general_channel_name,s.access_version
+			s.avatar_version,s.avatar_decoration,s.trash_retention_days,s.created_at,s.updated_at,s.general_channel_name,s.general_channel_topic,s.access_version
 			FROM spaces s JOIN space_members m ON m.space_id=s.id
 			WHERE m.user_id=$1 AND s.lifecycle_state='active' ORDER BY s.updated_at DESC`, userID)
 		if err != nil {
@@ -129,7 +132,7 @@ func (db *Database) ListSpaces(ctx context.Context, userID string) ([]Space, err
 		for rows.Next() {
 			var space Space
 			var version int64
-			if err := rows.Scan(&space.ID, &space.OwnerUserID, &space.Name, &space.Role, &space.MemberCount, &space.PendingCount, &space.IsShared, &space.AvatarVersion, &space.AvatarDecoration, &space.TrashRetentionDays, &space.CreatedAt, &space.UpdatedAt, &space.GeneralName, &version); err != nil {
+			if err := rows.Scan(&space.ID, &space.OwnerUserID, &space.Name, &space.Role, &space.MemberCount, &space.PendingCount, &space.IsShared, &space.AvatarVersion, &space.AvatarDecoration, &space.TrashRetentionDays, &space.CreatedAt, &space.UpdatedAt, &space.GeneralName, &space.GeneralTopic, &version); err != nil {
 				rows.Close()
 				return err
 			}
@@ -165,9 +168,9 @@ func (db *Database) SpaceByID(ctx context.Context, userID, spaceID string) (*Spa
 			  AND si.revoked_at IS NULL AND si.consumed_at IS NULL),
 			(EXISTS(SELECT 1 FROM space_members sm WHERE sm.space_id=s.id AND sm.role='member') OR
 			 EXISTS(SELECT 1 FROM space_invitations si WHERE si.space_id=s.id AND si.expires_at>NOW() AND si.revoked_at IS NULL AND si.consumed_at IS NULL)),
-			s.avatar_version,s.avatar_decoration,s.trash_retention_days,s.created_at,s.updated_at,s.general_channel_name
+			s.avatar_version,s.avatar_decoration,s.trash_retention_days,s.created_at,s.updated_at,s.general_channel_name,s.general_channel_topic
 			FROM spaces s JOIN space_members m ON m.space_id=s.id
-			WHERE s.id=$1 AND m.user_id=$2 AND s.lifecycle_state='active'`, spaceID, userID).Scan(&out.ID, &out.OwnerUserID, &out.Name, &out.Role, &out.MemberCount, &out.PendingCount, &out.IsShared, &out.AvatarVersion, &out.AvatarDecoration, &out.TrashRetentionDays, &out.CreatedAt, &out.UpdatedAt, &out.GeneralName); err != nil {
+			WHERE s.id=$1 AND m.user_id=$2 AND s.lifecycle_state='active'`, spaceID, userID).Scan(&out.ID, &out.OwnerUserID, &out.Name, &out.Role, &out.MemberCount, &out.PendingCount, &out.IsShared, &out.AvatarVersion, &out.AvatarDecoration, &out.TrashRetentionDays, &out.CreatedAt, &out.UpdatedAt, &out.GeneralName, &out.GeneralTopic); err != nil {
 			return err
 		}
 		permissions, err := spacePermissionListTx(ctx, tx, spaceID, userID)
@@ -213,10 +216,36 @@ func (db *Database) RenameGeneralChannel(ctx context.Context, userID, spaceID, n
 		if err := requireChannelsManageTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
+		var prev string
+		_ = tx.QueryRowContext(ctx, `SELECT general_channel_name FROM spaces WHERE id=$1`, spaceID).Scan(&prev)
 		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET general_channel_name=$1,updated_at=NOW() WHERE id=$2`, name, spaceID); err != nil {
 			return err
 		}
+		if prev != name {
+			_, _ = insertSystemMessageTx(ctx, tx, spaceID, "", userID, "renamed", usernameForSystemTx(ctx, tx, userID)+" renamed the channel to #"+name)
+		}
 		_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "space.updated", spaceID, map[string]any{"general_channel_name": name})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return db.SpaceByID(ctx, userID, spaceID)
+}
+
+func (db *Database) SetGeneralChannelTopic(ctx context.Context, userID, spaceID, topic string) (*Space, error) {
+	topic, err := normalizeConversationTopic(topic)
+	if err != nil {
+		return nil, err
+	}
+	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		if err := requireChannelsManageTx(ctx, tx, spaceID, userID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET general_channel_topic=$1,updated_at=NOW() WHERE id=$2`, topic, spaceID); err != nil {
+			return err
+		}
+		_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "space.updated", spaceID, map[string]any{"general_channel_topic": topic})
 		return err
 	})
 	if err != nil {
@@ -304,19 +333,27 @@ func (db *Database) SpaceMembers(ctx context.Context, userID, spaceID string) ([
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT m.space_id,m.user_id,u.username,u.email,m.role,m.joined_at,m.read_message_seq,u.avatar_version,u.avatar_decoration,m.portrait_slot
+		rows, err := tx.QueryContext(ctx, `SELECT m.space_id,m.user_id,
+			COALESCE(NULLIF(m.nickname,''),NULLIF(u.display_name,''),u.username),
+			u.username,COALESCE(u.display_name,''),COALESCE(m.nickname,''),COALESCE(u.about_me,''),COALESCE(u.pronouns,''),
+			u.email,m.role,m.joined_at,m.read_message_seq,u.avatar_version,m.space_avatar_version,u.banner_version,u.avatar_decoration,m.portrait_slot,m.timed_out_until
 			FROM space_members m
 			JOIN users u ON u.id=m.user_id
 			WHERE m.space_id=$1
-			ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END,u.username`, spaceID)
+			ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END,COALESCE(NULLIF(m.nickname,''),NULLIF(u.display_name,''),u.username)`, spaceID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var m SpaceMember
-			if err := rows.Scan(&m.SpaceID, &m.UserID, &m.Name, &m.Email, &m.Role, &m.JoinedAt, &m.ReadSeq, &m.AvatarVersion, &m.AvatarDecoration, &m.PortraitSlot); err != nil {
+			var timedOut sql.NullTime
+			if err := rows.Scan(&m.SpaceID, &m.UserID, &m.Name, &m.Username, &m.DisplayName, &m.Nickname, &m.AboutMe, &m.Pronouns, &m.Email, &m.Role, &m.JoinedAt, &m.ReadSeq, &m.AvatarVersion, &m.SpaceAvatarVersion, &m.BannerVersion, &m.AvatarDecoration, &m.PortraitSlot, &timedOut); err != nil {
 				return err
+			}
+			if timedOut.Valid && timedOut.Time.After(time.Now().UTC()) {
+				t := timedOut.Time.UTC()
+				m.TimedOutUntil = &t
 			}
 			m.RoleIDs = roleIDs[m.UserID]
 			if m.RoleIDs == nil {

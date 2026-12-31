@@ -18,19 +18,31 @@ const (
 	PermissionSpaceLeave       = "space.leave"
 	PermissionMessagesReact    = "messages.react"
 	PermissionMessagesPin      = "messages.pin"
+	PermissionMentionEveryone  = "messages.mention_everyone"
+	PermissionPollsManage      = "polls.manage"
 	PermissionThreadsCreate    = "threads.create"
+	PermissionThreadsManage    = "threads.manage"
+	PermissionThreadsPrivate   = "threads.private"
 	PermissionVoiceConnect     = "voice.connect"
 	PermissionVoiceSpeak       = "voice.speak"
 	PermissionVoiceVideo       = "voice.video"
 	PermissionVoiceScreen      = "voice.screen"
 	PermissionVoiceMute        = "voice.mute"
+	PermissionVoiceMove        = "voice.move"
+	PermissionVoiceDeafen      = "voice.deafen"
 	PermissionDirectStart      = "direct.start"
 
 	PermissionAdministrator    = "administrator"
 	PermissionRolesManage      = "roles.manage"
 	PermissionChannelsManage   = "channels.manage"
+	PermissionChannelsArchive  = "channels.archive"
+	PermissionAuditLogView     = "audit_log.view"
+	PermissionAnalyticsView    = "analytics.view"
+	PermissionEmojiManage      = "emoji.manage"
 	PermissionMessagesManage   = "messages.manage"
 	PermissionMembersRemove    = "members.remove"
+	PermissionMembersBan       = "members.ban"
+	PermissionMembersTimeout   = "members.timeout"
 	PermissionAgentRulesManage = "agent_rules.manage"
 )
 
@@ -40,7 +52,7 @@ const (
 )
 
 const (
-	DefaultChatAttachmentMaxFileBytes = int64(10 << 20)
+	DefaultChatAttachmentMaxFileBytes = int64(25 << 20)
 )
 
 func MaxUploadBytesForPurpose(purpose string) int64 {

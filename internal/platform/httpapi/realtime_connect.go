@@ -60,6 +60,17 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "internal_error"})
 			return
 		}
+		confirmed, err := s.database.RealtimeSessionConfirmed(r.Context(), userID, sessionID)
+		if err != nil {
+			log.Printf("Realtime WebSocket device confirmation for user %s: %v", userID, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"code": "internal_error"})
+			return
+		}
+		asHost := r.URL.Query().Get("client") == "host"
+		if asHost && !confirmed {
+			writeJSON(w, http.StatusForbidden, map[string]string{"code": "device_confirmation_required"})
+			return
+		}
 		conn, err := realtimeUpgrader.Upgrade(w, r, nil)
 		if err != nil {
 			log.Printf("Realtime WebSocket upgrade failed: %v", err)
@@ -67,6 +78,7 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 		}
 		client := &RealtimeClient{sessionClient: sessionClient, UserID: userID, SessionID: sessionID, DeviceID: deviceID, jkt: ticket.JKT, conn: conn,
 			Send: make(chan []byte, 256), First: make(chan []byte, 64), Done: make(chan struct{})}
+		client.unconfirmed.Store(!confirmed)
 		client.presenceRole = db.PresenceApp
 		if sessionClient == db.SessionClientHost {
 			client.presenceRole = db.PresenceHost
@@ -74,7 +86,7 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 		if only := r.URL.Query().Get("only"); only == "artifact." {
 			client.eventPrefix = only
 		}
-		if r.URL.Query().Get("client") == "host" {
+		if asHost {
 			client.host, client.eventPrefix = true, "host."
 		}
 		s.Register(client)
@@ -103,6 +115,7 @@ func (s *RealtimeService) Connect() http.HandlerFunc {
 		if !resync {
 			events = append(recent, events...)
 		}
+		events = heardBy(client, events)
 		replayMessage := map[string]any{"type": "replay", "events": events, "resync_required": resync, "connection_id": client.ConnectionID}
 		if client.host {
 			replayMessage["device_id"] = deviceID

@@ -32,8 +32,9 @@ const (
 )
 
 type ChatPush struct {
-	SpaceID, ConversationID, SenderID, ThreadRootID string
-	Content                                         []MessageSpan
+	SpaceID, ConversationID, SenderID, ThreadRootID, ReplyToSenderID string
+	Silent                                                           bool
+	Content                                                          []MessageSpan
 }
 
 func pushParts(message PushMessage) (body []byte, err error) {
@@ -63,11 +64,15 @@ const joinWaitingPush = `, waiting AS (
 // QueueChatPush tells the phones of everyone a new message concerns. Direct messages, groups, mentions and replies in a
 // thread someone follows go soon. The rest of a channel goes only to people who asked for all of it, and rests in between.
 func (db *Database) QueueChatPush(ctx context.Context, chat ChatPush, message PushMessage) error {
+	if chat.Silent {
+		return nil
+	}
 	body, err := pushParts(message)
 	if err != nil {
 		return err
 	}
 	users, roles := []string{}, []string{}
+	hasBroadcast := false
 	for _, span := range chat.Content {
 		if span.UserID != "" {
 			users = append(users, span.UserID)
@@ -75,31 +80,85 @@ func (db *Database) QueueChatPush(ctx context.Context, chat ChatPush, message Pu
 		if span.RoleID != "" {
 			roles = append(roles, span.RoleID)
 		}
+		if span.Type == "mention" && span.UserID == "" && span.RoleID == "" && isBroadcastMentionLabel(span.Label) {
+			hasBroadcast = true
+		}
 	}
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
+		var categoryID string
+		if chat.ConversationID != "" {
+			_ = tx.QueryRowContext(ctx, `SELECT COALESCE(category_id,'') FROM space_conversations WHERE id=$1`, chat.ConversationID).Scan(&categoryID)
+		}
+		channelKey := "channel:" + chat.SpaceID + "/" + chat.ConversationID
+		if chat.ConversationID == "" {
+			channelKey = "channel:" + chat.SpaceID + "/everyone"
+		}
+		spaceKey := "space:" + chat.SpaceID
+		categoryKey := ""
+		if categoryID != "" {
+			categoryKey = "category:" + chat.SpaceID + "/" + categoryID
+		}
+		// Find users suppressed by account-level quiet hours right now.
+		quietUsers := []string{}
+		if qRows, qErr := tx.QueryContext(ctx, `SELECT user_id,quiet_hours_start,quiet_hours_end,quiet_hours_tz
+			FROM user_notification_prefs WHERE quiet_hours_enabled`); qErr == nil {
+			now := time.Now().UTC()
+			for qRows.Next() {
+				var uid, qs, qe, qtz string
+				if qRows.Scan(&uid, &qs, &qe, &qtz) == nil && isQuietHoursNow(true, qs, qe, qtz, now) {
+					quietUsers = append(quietUsers, uid)
+				}
+			}
+			qRows.Close()
+		}
 		_, err := tx.ExecContext(ctx, `WITH targets AS (
-				SELECT t.id,COALESCE(f.spaces,'mentions') AS spaces,shown.alerted_at,
+				SELECT t.id,
+					COALESCE(
+						NULLIF(up.overrides_json->$17->>'level',''),
+						CASE WHEN $18<>'' THEN NULLIF(up.overrides_json->$18->>'level','') END,
+						NULLIF(up.overrides_json->$19->>'level',''),
+						NULLIF(up.default_level,''),
+						f.spaces,
+						'mentions'
+					) AS spaces,
+					shown.alerted_at,
 					COALESCE((SELECT audience<>'space' FROM space_conversations WHERE id=$7),false)
+						OR $21
 						OR t.user_id=ANY($10)
+						OR ($16<>'' AND t.user_id=$16)
 						OR EXISTS (SELECT 1 FROM space_member_roles r WHERE r.space_id=$6 AND r.user_id=t.user_id AND r.role_id::text=ANY($11))
 						OR ($9<>'' AND EXISTS (SELECT 1 FROM read_positions r WHERE r.place_id=$9 AND r.user_id=t.user_id)) AS aimed
 				FROM session_push_targets t
 				JOIN sessions s ON s.token_hash=t.session_hash AND s.user_id=t.user_id
 				JOIN space_members m ON m.space_id=$6 AND m.user_id=t.user_id
 				LEFT JOIN notification_settings f ON f.session_hash=t.session_hash
+				LEFT JOIN user_notification_prefs up ON up.user_id=t.user_id
 				LEFT JOIN push_shown shown ON shown.target_id=t.id AND shown.collapse=$1
 				WHERE t.user_id<>$8 AND t.kind=ANY($5)
+					AND NOT (t.user_id=ANY($20))
+					AND ($7='' OR EXISTS (SELECT 1 FROM space_conversation_members cm WHERE cm.conversation_id=$7 AND cm.user_id=t.user_id))
+					AND ($9='' OR NOT EXISTS (SELECT 1 FROM space_threads st WHERE st.root_message_id=$9 AND st.is_private)
+						OR EXISTS (SELECT 1 FROM space_thread_members tm WHERE tm.root_message_id=$9 AND tm.user_id=t.user_id))
+					AND ($9='' OR NOT EXISTS (SELECT 1 FROM space_thread_members tm WHERE tm.root_message_id=$9 AND tm.user_id=t.user_id AND tm.muted))
 					AND s.expires_at>now() AND s.last_used_at>now()-make_interval(secs => $12)
-					AND COALESCE(f.spaces,'mentions')<>'off'
+					AND NOT (
+						COALESCE((up.overrides_json->$17->>'muted_forever')::boolean,false)
+						OR (up.overrides_json->$17->>'muted_until' IS NOT NULL AND (up.overrides_json->$17->>'muted_until')::timestamptz > now())
+						OR ($18<>'' AND (COALESCE((up.overrides_json->$18->>'muted_forever')::boolean,false)
+							OR (up.overrides_json->$18->>'muted_until' IS NOT NULL AND (up.overrides_json->$18->>'muted_until')::timestamptz > now())))
+						OR COALESCE((up.overrides_json->$19->>'muted_forever')::boolean,false)
+						OR (up.overrides_json->$19->>'muted_until' IS NOT NULL AND (up.overrides_json->$19->>'muted_until')::timestamptz > now())
+					)
 					AND NOT ($6=ANY(COALESCE(f.muted,'{}')) OR ($6||'/'||COALESCE(NULLIF($7,''),'everyone'))=ANY(COALESCE(f.muted,'{}')))
 			), due AS (
 				SELECT id,CASE WHEN aimed THEN now()+make_interval(secs => $13)
 					ELSE GREATEST(now()+make_interval(secs => $14),alerted_at+make_interval(secs => $15)) END AS at
-				FROM targets WHERE aimed OR (spaces='all' AND $9='')
+				FROM targets WHERE spaces<>'off' AND (aimed OR (spaces='all' AND $9=''))
 			)`+joinWaitingPush,
 			message.PushCollapse(), message.PushCode(), string(body), message.PushExpiry().Seconds(), pq.Array(message.PushKinds()),
 			chat.SpaceID, chat.ConversationID, chat.SenderID, chat.ThreadRootID, pq.Array(users), pq.Array(roles),
-			accounts.SessionIdleTTL.Seconds(), aimedWait.Seconds(), channelWait.Seconds(), channelRest.Seconds())
+			accounts.SessionIdleTTL.Seconds(), aimedWait.Seconds(), channelWait.Seconds(), channelRest.Seconds(), chat.ReplyToSenderID,
+			channelKey, categoryKey, spaceKey, pq.Array(quietUsers), hasBroadcast)
 		return err
 	})
 }
@@ -169,14 +228,15 @@ func (db *Database) ChatPushDigest(ctx context.Context, targetID, collapse, spac
 		}
 		rows, err := tx.QueryContext(ctx, `WITH unread AS (
 				SELECT m.seq,m.sender_user_id,m.thread_root_id,
-					EXISTS (SELECT 1 FROM jsonb_array_elements(m.content) span WHERE span->>'user_id'=$1
-						OR EXISTS (SELECT 1 FROM space_member_roles r WHERE r.space_id=$2 AND r.user_id=$1 AND r.role_id::text=span->>'role_id')) AS mention,
+					(EXISTS (SELECT 1 FROM jsonb_array_elements(m.content) span WHERE span->>'user_id'=$1
+						OR EXISTS (SELECT 1 FROM space_member_roles r WHERE r.space_id=$2 AND r.user_id=$1 AND r.role_id::text=span->>'role_id'))
+						OR (m.reply_notify AND EXISTS (SELECT 1 FROM space_messages orig WHERE orig.id=m.reply_to_message_id AND orig.sender_user_id=$1))) AS mention,
 					followed.user_id IS NOT NULL AS followed
 				FROM space_messages m
 				JOIN space_members me ON me.space_id=m.space_id AND me.user_id=$1
 				LEFT JOIN read_positions reads ON reads.place_id=m.conversation_id AND reads.user_id=$1
 				LEFT JOIN read_positions followed ON followed.place_id=m.thread_root_id AND followed.user_id=$1
-				WHERE m.space_id=$2 AND COALESCE(m.conversation_id,'')=$3 AND m.sender_user_id<>$1
+				WHERE m.space_id=$2 AND COALESCE(m.conversation_id,'')=$3 AND m.sender_user_id<>$1 AND NOT m.silent
 					AND m.created_at>GREATEST(me.joined_at,now()-make_interval(secs => $5))
 					AND m.seq>CASE WHEN m.thread_root_id IS NOT NULL THEN COALESCE(followed.read_message_seq,0)
 						WHEN $3='' THEN me.read_message_seq ELSE COALESCE(reads.read_message_seq,0) END

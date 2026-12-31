@@ -25,6 +25,19 @@ func (db *Database) deleteSpaceMessage(ctx context.Context, userID, spaceID, con
 			sender != userID && !permissions.Has(PermissionMessagesManage) {
 			return ErrSpaceForbidden
 		}
+		rootCheck := threadRootID
+		if rootCheck == "" {
+			rootCheck = messageID
+		}
+		if err := canViewThreadTx(ctx, tx, userID, spaceID, conversationID, rootCheck); err != nil {
+			return err
+		}
+		var isPrivateThread bool
+		var privateMembers []string
+		_ = tx.QueryRowContext(ctx, `SELECT is_private FROM space_threads WHERE root_message_id=$1`, rootCheck).Scan(&isPrivateThread)
+		if isPrivateThread {
+			privateMembers, _ = idsTx(ctx, tx, `SELECT user_id FROM space_thread_members WHERE root_message_id=$1`, rootCheck)
+		}
 		replyIDs := []string{}
 		if threadRootID == "" {
 			if replyIDs, err = threadReplyIDsTx(ctx, tx, spaceID, messageID); err != nil {
@@ -34,8 +47,25 @@ func (db *Database) deleteSpaceMessage(ctx context.Context, userID, spaceID, con
 		if err := cleanupSpaceMessagesTx(ctx, tx, spaceID, append([]string{messageID}, replyIDs...)); err != nil {
 			return err
 		}
+		emitDeleted := func(targetID string, payload map[string]any) error {
+			if !isPrivateThread {
+				_, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "message.deleted", targetID, payload)
+				return err
+			}
+			for _, memberID := range privateMembers {
+				scoped := make(map[string]any, len(payload)+1)
+				for k, v := range payload {
+					scoped[k] = v
+				}
+				scoped["viewer_user_id"] = memberID
+				if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "message.deleted", targetID, scoped); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		for _, replyID := range replyIDs {
-			if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "message.deleted", replyID, map[string]any{
+			if err := emitDeleted(replyID, map[string]any{
 				"message_id": replyID, "conversation_id": conversationID, "thread_root_id": messageID,
 			}); err != nil {
 				return err
@@ -45,8 +75,7 @@ func (db *Database) deleteSpaceMessage(ctx context.Context, userID, spaceID, con
 		if threadRootID != "" {
 			payload["thread_root_id"] = threadRootID
 		}
-		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "message.deleted", messageID, payload)
-		return err
+		return emitDeleted(messageID, payload)
 	})
 }
 

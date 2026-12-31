@@ -142,7 +142,7 @@ func spaceTaskCommentsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, 
 }
 
 func spaceTaskActivityTx(ctx context.Context, tx *sql.Tx, viewerUserID, taskID string) ([]SpaceTaskActivity, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT seq,COALESCE(actor_user_id,''),actor_bot_id,run_id,kind,data,created_at FROM (
+	rows, err := tx.QueryContext(ctx, `SELECT seq,COALESCE(actor_user_id,''),actor_bot_id,run_id,kind,data-CASE kind WHEN 'description' THEN 'from' ELSE '' END,created_at FROM (
 		SELECT * FROM history WHERE task_id=$1 ORDER BY seq DESC LIMIT $2) a ORDER BY seq`, taskID, maxTaskActivity)
 	if err != nil {
 		return nil, err

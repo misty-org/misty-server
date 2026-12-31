@@ -262,6 +262,12 @@ func applyTeamHabitsTx(ctx context.Context, tx *sql.Tx, teamID string, input Spa
 	if err := within("tone", input.Tone, 0, 7); err != nil {
 		return err
 	}
+	if err := within("close_after_months", input.CloseAfterMonths, 0, 12); err != nil {
+		return err
+	}
+	if err := within("archive_after_months", input.ArchiveAfterMonths, 0, 12); err != nil {
+		return err
+	}
 	if input.Triage != nil {
 		if err := set(`triage=$2`, *input.Triage); err != nil {
 			return err
@@ -273,7 +279,8 @@ func applyTeamHabitsTx(ctx context.Context, tx *sql.Tx, teamID string, input Spa
 			}
 		}
 	}
-	for column, value := range map[string]*bool{"triage_priority": input.TriagePriority, "cycle_started": input.CycleStarted, "cycle_done": input.CycleDone} {
+	for column, value := range map[string]*bool{"triage_priority": input.TriagePriority, "cycle_started": input.CycleStarted, "cycle_done": input.CycleDone,
+		"close_parents": input.CloseParents, "close_subtasks": input.CloseSubtasks} {
 		if value == nil {
 			continue
 		}

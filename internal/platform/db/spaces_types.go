@@ -14,13 +14,14 @@ import (
 
 const (
 	MaxMessageChars      = 4000
-	MaxMessageFiles      = 5
+	MaxMessageFiles      = 10
 	MaxSpaceStorageBytes = int64(1_000_000_000)
 )
 
 var (
 	ErrSpaceNotFound        = errors.New("space not found")
 	ErrSpaceForbidden       = errors.New("space permission denied")
+	ErrSpaceBanned          = errors.New("user is banned from this space")
 	ErrSpaceLimit           = errors.New("space limit reached")
 	ErrSpaceOwnershipLimit  = errors.New("space ownership limit reached")
 	ErrSpaceCountLimit      = errors.New("spaces limit reached")
@@ -39,6 +40,7 @@ type Space struct {
 	OwnerUserID        string             `json:"owner_user_id"`
 	Name               string             `json:"name"`
 	GeneralName        string             `json:"general_channel_name"`
+	GeneralTopic       string             `json:"general_channel_topic,omitempty"`
 	Role               string             `json:"role"`
 	MemberCount        int                `json:"member_count"`
 	PendingCount       int                `json:"pending_count"`
@@ -52,17 +54,25 @@ type Space struct {
 }
 
 type SpaceMember struct {
-	PortraitSlot     *int               `json:"portrait_slot"`
-	SpaceID          string             `json:"space_id"`
-	UserID           string             `json:"user_id"`
-	Name             string             `json:"name"`
-	Email            string             `json:"email"`
-	Role             string             `json:"role"`
-	JoinedAt         time.Time          `json:"joined_at"`
-	ReadSeq          int64              `json:"read_message_seq"`
-	AvatarVersion    int64              `json:"avatar_version"`
-	AvatarDecoration avatars.Decoration `json:"avatar_decoration"`
-	RoleIDs          []string           `json:"role_ids"`
+	PortraitSlot       *int               `json:"portrait_slot"`
+	SpaceID            string             `json:"space_id"`
+	UserID             string             `json:"user_id"`
+	Name               string             `json:"name"`
+	Username           string             `json:"username"`
+	DisplayName        string             `json:"display_name,omitempty"`
+	Nickname           string             `json:"nickname,omitempty"`
+	AboutMe            string             `json:"about_me,omitempty"`
+	Pronouns           string             `json:"pronouns,omitempty"`
+	Email              string             `json:"email"`
+	Role               string             `json:"role"`
+	JoinedAt           time.Time          `json:"joined_at"`
+	ReadSeq            int64              `json:"read_message_seq"`
+	AvatarVersion      int64              `json:"avatar_version"`
+	SpaceAvatarVersion int64              `json:"space_avatar_version,omitempty"`
+	BannerVersion      int64              `json:"banner_version,omitempty"`
+	AvatarDecoration   avatars.Decoration `json:"avatar_decoration"`
+	TimedOutUntil      *time.Time         `json:"timed_out_until,omitempty"`
+	RoleIDs            []string           `json:"role_ids"`
 }
 
 type SpaceInvitation struct {
@@ -105,11 +115,13 @@ type SpaceMessage struct {
 	ClientNonce            string                 `json:"client_nonce,omitempty"`
 	SpaceID                string                 `json:"space_id"`
 	ConversationID         string                 `json:"conversation_id,omitempty"`
+	ConversationAudience   string                 `json:"conversation_audience,omitempty"`
 	SenderUserID           string                 `json:"sender_user_id"`
 	SenderName             string                 `json:"sender_name"`
 	SenderAvatarVersion    int64                  `json:"sender_avatar_version,omitempty"`
 	SenderAvatarDecoration avatars.Decoration     `json:"sender_avatar_decoration"`
 	SenderKind             string                 `json:"sender_kind"`
+	SystemKind             string                 `json:"system_kind,omitempty"`
 	Sender                 SpaceMessageSender     `json:"sender"`
 	Content                []MessageSpan          `json:"content"`
 	ArtifactIDs            []string               `json:"-"`
@@ -117,11 +129,27 @@ type SpaceMessage struct {
 	Attachments            []MessageAttachment    `json:"attachments"`
 	Reactions              []SpaceMessageReaction `json:"reactions"`
 	ReplyToMessageID       string                 `json:"reply_to_message_id,omitempty"`
+	ReplyToSenderUserID    string                 `json:"reply_to_sender_user_id,omitempty"`
+	Forwarded              *ForwardedMessage      `json:"forwarded,omitempty"`
+	Poll                   *SpacePoll             `json:"poll,omitempty"`
+	Event                  *SpaceCalendarEvent    `json:"event,omitempty"`
+	Silent                 bool                   `json:"silent,omitempty"`
+	ReplyNotify            bool                   `json:"reply_notify"`
 	ThreadRootID           string                 `json:"thread_root_id,omitempty"`
 	ReplyCount             int                    `json:"reply_count,omitempty"`
 	LastReplyAt            *time.Time             `json:"last_reply_at,omitempty"`
 	EditedAt               *time.Time             `json:"edited_at,omitempty"`
 	CreatedAt              time.Time              `json:"created_at"`
+}
+
+type ForwardedMessage struct {
+	MessageID        string     `json:"message_id,omitempty"`
+	ConversationID   string     `json:"conversation_id,omitempty"`
+	ChannelName      string     `json:"channel_name,omitempty"`
+	SenderName       string     `json:"sender_name"`
+	Preview          string     `json:"preview"`
+	CreatedAt        *time.Time `json:"created_at,omitempty"`
+	SourceAccessible bool       `json:"source_accessible"`
 }
 
 type SpaceMessageSender struct {

@@ -79,7 +79,7 @@ func fillConversationAccessTx(ctx context.Context, tx *sql.Tx, access *memberAcc
 		return nil
 	}
 	conversation.Overwrites = shownOverwrites(channel.overwrites)
-	conversation.Permissions = access.channel(channel.overwrites).List()
+	conversation.Permissions = access.channelFor(channel).List()
 	return nil
 }
 
@@ -89,10 +89,10 @@ func loadSpaceConversationTx(ctx context.Context, tx *sql.Tx, spaceID, conversat
 
 func loadSpaceConversationForTx(ctx context.Context, tx *sql.Tx, spaceID, conversationID, viewerID string) (*SpaceConversation, error) {
 	out := &SpaceConversation{}
-	err := tx.QueryRowContext(ctx, `SELECT `+conversationColumns+` FROM space_conversations c
+	err := tx.QueryRowContext(ctx, `SELECT `+conversationColumns+`,(c.kind='voice' OR cm.user_id IS NOT NULL) FROM space_conversations c
 		LEFT JOIN space_conversation_members cm ON cm.conversation_id=c.id AND cm.user_id=$3
 		LEFT JOIN users lu ON lu.id=c.left_user_id
-		WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID, viewerID).Scan(conversationFields(out)...)
+		WHERE c.id=$1 AND c.space_id=$2`, conversationID, spaceID, viewerID).Scan(append(conversationFields(out), &out.Joined)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSpaceNotFound
 	}
@@ -104,6 +104,9 @@ func loadSpaceConversationForTx(ctx context.Context, tx *sql.Tx, spaceID, conver
 		return nil, err
 	}
 	if err := loadParticipantsTx(ctx, tx, access, out); err != nil {
+		return nil, err
+	}
+	if err := loadForumTagsTx(ctx, tx, out); err != nil {
 		return nil, err
 	}
 	out.Overwrites = []SpaceConversationOverwrite{}

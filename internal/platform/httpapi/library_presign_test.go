@@ -265,8 +265,8 @@ func TestUploadLimitsAreEnforcedPerPurpose(t *testing.T) {
 	if limits.Max("library") != 0 {
 		t.Fatalf("library limit = %d, want 0", limits.Max("library"))
 	}
-	if limits.Max(UploadPurposeChatAttachment) != 10<<20 {
-		t.Fatalf("chat limit = %d, want 10MB", limits.Max(UploadPurposeChatAttachment))
+	if limits.Max(UploadPurposeChatAttachment) != 25<<20 {
+		t.Fatalf("chat limit = %d, want 25MB", limits.Max(UploadPurposeChatAttachment))
 	}
 	if limits.Max("avatar") != 0 {
 		t.Fatalf("unknown purpose limit = %d, want 0", limits.Max("avatar"))

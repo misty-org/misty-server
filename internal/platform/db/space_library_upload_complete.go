@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -47,8 +48,9 @@ func (db *Database) CompleteLibraryUpload(ctx context.Context, userID, spaceID, 
 		} else if objectKey != upload.ObjectKey {
 			result.DiscardObjectKey = upload.ObjectKey
 		}
-		attachment := &MessageAttachment{MIMEType: blobMIME, SizeBytes: verifiedSize, ID: "attachment_" + uuid.NewString(), SpaceID: spaceID, FileID: blobID, UploadID: upload.ID, UploaderUserID: userID, DisplayName: upload.OriginalFilename, LifecycleState: "ready"}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO space_message_attachments(id,space_id,blob_id,upload_id,uploader_user_id,display_name,byte_size) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING created_at`, attachment.ID, spaceID, blobID, upload.ID, userID, upload.OriginalFilename, verifiedSize).Scan(&attachment.CreatedAt); err != nil {
+		spoiler := strings.HasPrefix(upload.OriginalFilename, "SPOILER_")
+		attachment := &MessageAttachment{MIMEType: blobMIME, SizeBytes: verifiedSize, ID: "attachment_" + uuid.NewString(), SpaceID: spaceID, FileID: blobID, UploadID: upload.ID, UploaderUserID: userID, DisplayName: upload.OriginalFilename, Spoiler: spoiler, LifecycleState: "ready"}
+		if err := tx.QueryRowContext(ctx, `INSERT INTO space_message_attachments(id,space_id,blob_id,upload_id,uploader_user_id,display_name,byte_size,spoiler) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING created_at`, attachment.ID, spaceID, blobID, upload.ID, userID, upload.OriginalFilename, verifiedSize, spoiler).Scan(&attachment.CreatedAt); err != nil {
 			return err
 		}
 		result.Attachment, result.File = attachment, attachedFile(attachment)

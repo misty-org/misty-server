@@ -249,7 +249,7 @@ func loadExportCalendarEvents(
 	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
 ) error {
 	return scanExportQuery(ctx, tx, `
-			SELECT id,kind,title,start_at,end_at,due_at,all_day,recurrence_json,link,note,done_at,trashed_at,created_at,updated_at
+			SELECT id,kind,title,start_at,end_at,due_at,all_day,recurrence_json,link,location,note,done_at,trashed_at,created_at,updated_at
 			FROM owner_calendar_events
 			WHERE owner_user_id=$1
 			ORDER BY created_at,id`, userID, func(rows *sql.Rows) error {
@@ -258,7 +258,7 @@ func loadExportCalendarEvents(
 		var recurrence []byte
 		if err := rows.Scan(
 			&item.ID, &item.Kind, &item.Title, &startAt, &endAt, &dueAt, &item.AllDay,
-			&recurrence, &item.Link, &item.Note, &doneAt, &trashedAt, &item.CreatedAt, &item.UpdatedAt,
+			&recurrence, &item.Link, &item.Location, &item.Note, &doneAt, &trashedAt, &item.CreatedAt, &item.UpdatedAt,
 		); err != nil {
 			return err
 		}

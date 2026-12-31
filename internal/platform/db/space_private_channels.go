@@ -100,6 +100,9 @@ func (db *Database) createOrOpenDirect(ctx context.Context, userID, spaceID stri
 				return err
 			}
 		case errors.Is(err, sql.ErrNoRows):
+			if err := checkPeerDMPrivacyTx(ctx, tx, spaceID, userID, peerID); err != nil {
+				return err
+			}
 			if peerName == "" || len([]rune(peerName)) > 80 {
 				peerName = "Direct chat"
 			}

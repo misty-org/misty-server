@@ -8,9 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -47,35 +47,51 @@ type CalendarSettingsInput struct {
 }
 
 type CalendarEvent struct {
-	ID                string          `json:"id"`
-	OwnerUserID       string          `json:"owner_user_id"`
-	Kind              string          `json:"kind"`
-	Title             string          `json:"title"`
-	StartAt           *time.Time      `json:"start_at,omitempty"`
-	EndAt             *time.Time      `json:"end_at,omitempty"`
-	DueAt             *time.Time      `json:"due_at,omitempty"`
-	AllDay            bool            `json:"all_day"`
-	RecurrenceJSON    json.RawMessage `json:"recurrence_json"`
-	Link              string          `json:"link,omitempty"`
-	SourceSite        string          `json:"source_site,omitempty"`
-	SourceID          string          `json:"source_id,omitempty"`
-	LinkedDueID       string          `json:"linked_due_id,omitempty"`
-	LinkedTaskID      string          `json:"linked_task_id,omitempty"`
-	AttachedPageID    string          `json:"attached_page_id,omitempty"`
-	EstimatedMinutes  int             `json:"estimated_minutes"`
-	DoneAt            *time.Time      `json:"done_at,omitempty"`
-	Note              string          `json:"note,omitempty"`
-	MovedNote         string          `json:"moved_note,omitempty"`
-	UnscheduledReason string          `json:"unscheduled_reason,omitempty"`
-	CreatedByKind     string          `json:"created_by_kind"`
-	CreatedByBotID    string          `json:"created_by_bot_id,omitempty"`
-	OwnerTouchedAt    *time.Time      `json:"owner_touched_at,omitempty"`
-	LastChangedBy     string          `json:"last_changed_by,omitempty"`
-	ReminderSentAt    *time.Time      `json:"reminder_sent_at,omitempty"`
-	Revision          int64           `json:"revision"`
-	TrashedAt         *time.Time      `json:"trashed_at,omitempty"`
-	CreatedAt         time.Time       `json:"created_at"`
-	UpdatedAt         time.Time       `json:"updated_at"`
+	ID               string          `json:"id"`
+	OwnerUserID      string          `json:"owner_user_id"`
+	Kind             string          `json:"kind"`
+	Title            string          `json:"title"`
+	StartAt          *time.Time      `json:"start_at,omitempty"`
+	EndAt            *time.Time      `json:"end_at,omitempty"`
+	DueAt            *time.Time      `json:"due_at,omitempty"`
+	AllDay           bool            `json:"all_day"`
+	RecurrenceJSON   json.RawMessage `json:"recurrence_json"`
+	Link             string          `json:"link,omitempty"`
+	SourceSite       string          `json:"source_site,omitempty"`
+	SourceID         string          `json:"source_id,omitempty"`
+	LinkedDueID      string          `json:"linked_due_id,omitempty"`
+	LinkedTaskID     string          `json:"linked_task_id,omitempty"`
+	AttachedPageID   string          `json:"attached_page_id,omitempty"`
+	EstimatedMinutes int             `json:"estimated_minutes"`
+	Location         string          `json:"location,omitempty"`
+	// Color is a tag's number, 1 to 7, or 0 for the color its kind has.
+	Color int `json:"color,omitempty"`
+	// ReminderMinutes is how long before its start the owner is told: 0 is never, -1 as the settings say.
+	ReminderMinutes   int        `json:"reminder_minutes"`
+	DoneAt            *time.Time `json:"done_at,omitempty"`
+	Note              string     `json:"note,omitempty"`
+	MovedNote         string     `json:"moved_note,omitempty"`
+	UnscheduledReason string     `json:"unscheduled_reason,omitempty"`
+	CreatedByKind     string     `json:"created_by_kind"`
+	CreatedByBotID    string     `json:"created_by_bot_id,omitempty"`
+	OwnerTouchedAt    *time.Time `json:"owner_touched_at,omitempty"`
+	LastChangedBy     string     `json:"last_changed_by,omitempty"`
+	ReminderSentAt    *time.Time `json:"reminder_sent_at,omitempty"`
+	Revision          int64      `json:"revision"`
+	TrashedAt         *time.Time `json:"trashed_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+// UnmarshalJSON reads an item kept in the history before it had a reminder of its own.
+func (e *CalendarEvent) UnmarshalJSON(data []byte) error {
+	type plain CalendarEvent
+	item := plain{ReminderMinutes: remindAsSet}
+	if err := json.Unmarshal(data, &item); err != nil {
+		return err
+	}
+	*e = CalendarEvent(item)
+	return nil
 }
 
 type CalendarSpaceTaskDue struct {
@@ -115,6 +131,9 @@ type CreateCalendarEventInput struct {
 	LinkedTaskID      string
 	AttachedPageID    string
 	EstimatedMinutes  int
+	Location          string
+	Color             int
+	ReminderMinutes   *int
 	Note              string
 	MovedNote         string
 	UnscheduledReason string
@@ -135,6 +154,9 @@ type UpdateCalendarEventInput struct {
 	LinkedTaskID      *string
 	AttachedPageID    *string
 	EstimatedMinutes  *int
+	Location          *string
+	Color             *int
+	ReminderMinutes   *int
 	Done              *bool
 	Note              *string
 	MovedNote         *string
@@ -155,8 +177,17 @@ type CalendarEventWriteResult struct {
 
 const calendarEventColumns = `id, owner_user_id, kind, title, start_at, end_at, due_at, all_day,
 	recurrence_json, link, source_site, source_id, linked_due_id, linked_task_id, attached_page_id,
-	estimated_minutes, done_at, note, moved_note, unscheduled_reason, created_by_kind, created_by_bot_id,
+	estimated_minutes, location, color, reminder_minutes, done_at, note, moved_note, unscheduled_reason, created_by_kind, created_by_bot_id,
 	owner_touched_at, last_changed_by, reminder_sent_at, revision, trashed_at, created_at, updated_at`
+
+// remindAsSet is an item's reminder when it has none of its own.
+const remindAsSet = -1
+
+// validCalendarDetails checks an item's place, color and reminder.
+func validCalendarDetails(location string, color, reminderMinutes int) bool {
+	return utf8.RuneCountInString(location) <= 512 && color >= 0 && color <= 7 &&
+		reminderMinutes >= remindAsSet && reminderMinutes <= 40320
+}
 
 func defaultCalendarSettings(userID string) CalendarSettings {
 	return CalendarSettings{
@@ -183,7 +214,7 @@ func scanCalendarEvent(scanner interface{ Scan(...any) error }) (*CalendarEvent,
 	if err := scanner.Scan(
 		&e.ID, &e.OwnerUserID, &e.Kind, &e.Title, &startAt, &endAt, &dueAt, &e.AllDay,
 		&rec, &e.Link, &e.SourceSite, &e.SourceID, &e.LinkedDueID, &e.LinkedTaskID, &e.AttachedPageID,
-		&e.EstimatedMinutes, &doneAt, &e.Note, &e.MovedNote, &e.UnscheduledReason, &e.CreatedByKind, &e.CreatedByBotID,
+		&e.EstimatedMinutes, &e.Location, &e.Color, &e.ReminderMinutes, &doneAt, &e.Note, &e.MovedNote, &e.UnscheduledReason, &e.CreatedByKind, &e.CreatedByBotID,
 		&touched, &e.LastChangedBy, &rem, &e.Revision, &trs, &e.CreatedAt, &e.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -390,106 +421,4 @@ func (db *Database) ListCalendarRange(ctx context.Context, userID string, from, 
 		return nil
 	})
 	return out, err
-}
-
-// calendarRepeat is how an item repeats, as recurrence_json keeps it.
-type calendarRepeat struct {
-	Freq      string `json:"freq"`
-	Interval  int    `json:"interval"`
-	ByWeekday []int  `json:"by_weekday"`
-	Until     string `json:"until"`
-	Count     int    `json:"count"`
-	// Skip lists the days, in the calendar's time zone, whose repeat was removed or became its own item.
-	Skip []string `json:"skip"`
-}
-
-func (r calendarRepeat) skips(at time.Time, loc *time.Location) bool {
-	return slices.Contains(r.Skip, at.In(loc).Format(time.DateOnly))
-}
-
-func calendarLocation(timezone string) *time.Location {
-	loc, err := time.LoadLocation(timezone)
-	if err != nil {
-		return time.UTC
-	}
-	return loc
-}
-
-// ExpandCalendarRecurrence expands a recurring event's occurrences overlapping [from, to], each at the
-// same time of day in the calendar's time zone.
-func ExpandCalendarRecurrence(ev CalendarEvent, from, to time.Time, loc *time.Location) []CalendarEvent {
-	if ev.StartAt == nil {
-		return nil
-	}
-	var rule calendarRepeat
-	if json.Unmarshal(ev.RecurrenceJSON, &rule) != nil || rule.Freq == "" {
-		return nil
-	}
-	interval := max(1, rule.Interval)
-	var until *time.Time
-	if rule.Until != "" {
-		if parsed, err := time.Parse(time.RFC3339, rule.Until); err == nil {
-			until = &parsed
-		}
-	}
-	dur := time.Hour
-	if ev.EndAt != nil && ev.EndAt.After(*ev.StartAt) {
-		dur = ev.EndAt.Sub(*ev.StartAt)
-	}
-	start := ev.StartAt.In(loc)
-	year, month, day := start.Date()
-	weekdays := []int{}
-	for _, weekday := range rule.ByWeekday {
-		weekdays = append(weekdays, ((weekday%7)+7)%7)
-	}
-	if len(weekdays) == 0 {
-		weekdays = append(weekdays, int(start.Weekday()))
-	}
-	slices.Sort(weekdays)
-	weekdays = slices.Compact(weekdays)
-
-	out := []CalendarEvent{}
-	count := 0
-	// add reports whether there can be more after the occurrence on this day.
-	add := func(year int, month time.Month, day int) bool {
-		at := time.Date(year, month, day, start.Hour(), start.Minute(), start.Second(), start.Nanosecond(), loc).UTC()
-		if at.Before(*ev.StartAt) {
-			return true
-		}
-		if at.After(to) || (until != nil && at.After(*until)) || (rule.Count > 0 && count >= rule.Count) {
-			return false
-		}
-		count++
-		end := at.Add(dur)
-		if !end.Before(from) && at.Before(to) && !rule.skips(at, loc) {
-			copyEv := ev
-			copyEv.StartAt, copyEv.EndAt = &at, &end
-			out = append(out, copyEv)
-		}
-		return true
-	}
-	for step := 0; step < maxCalendarRepeatSteps && len(out) < maxCalendarExpandEvents; step++ {
-		switch strings.ToLower(rule.Freq) {
-		case "daily":
-			if !add(year, month, day+step*interval) {
-				return out
-			}
-		case "weekly":
-			sunday := day - int(start.Weekday()) + step*interval*7
-			for _, weekday := range weekdays {
-				if !add(year, month, sunday+weekday) {
-					return out
-				}
-			}
-		case "monthly":
-			// A month without this day has it on its last.
-			last := time.Date(year, month+time.Month(step*interval)+1, 0, 0, 0, 0, 0, time.UTC)
-			if !add(last.Year(), last.Month(), min(day, last.Day())) {
-				return out
-			}
-		default:
-			return out
-		}
-	}
-	return out
 }

@@ -33,6 +33,12 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 		if !record {
 			return nil
 		}
+		if input.byRule {
+			if data == nil {
+				data = map[string]any{}
+			}
+			data["by_rule"] = true
+		}
 		return recordTaskActivityTx(ctx, tx, spaceID, taskID, actorID, kind, data)
 	}
 	set := func(query string, args ...any) error {
@@ -62,7 +68,7 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 			if err := set(`description=$2`, description); err != nil {
 				return err
 			}
-			if err := note("description", nil); err != nil {
+			if err := noteDescriptionTx(ctx, tx, taskID, actorID, before.description, note); err != nil {
 				return err
 			}
 			if err := tellNewlyNamedTx(ctx, tx, spaceID, taskID, actorID, before.description, description); err != nil {
@@ -224,6 +230,11 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 			return err
 		}
 	}
+	if record && status != before.status && taskClosed(status) {
+		if err := finishFamilyTx(ctx, tx, spaceID, taskID, before.teamID, before.parent, actorID, status); err != nil {
+			return err
+		}
+	}
 	if input.Archived != nil {
 		if err := set(`archived_at=CASE WHEN $2 THEN COALESCE(archived_at,now()) END`, *input.Archived); err != nil {
 			return err
@@ -235,6 +246,9 @@ func applySpaceTaskInputTx(ctx context.Context, tx *sql.Tx, spaceID, taskID stri
 		if err := note(kind, nil); err != nil {
 			return err
 		}
+	}
+	if record && (taskClosed(status) != taskClosed(before.status) || input.Archived != nil) {
+		return tellBlockedTx(ctx, tx, spaceID, taskID, actorID)
 	}
 	return nil
 }
@@ -335,6 +349,10 @@ func applyTaskLabelsTx(ctx context.Context, tx *sql.Tx, spaceID, taskID string, 
 	}
 	if known != len(labels) {
 		return ErrSpaceInvalid
+	}
+	labels, err := onePerGroupTx(ctx, tx, labels)
+	if err != nil {
+		return err
 	}
 	var current []string
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(array_agg(label_id ORDER BY label_id),'{}') FROM space_task_label_links WHERE task_id=$1`, taskID).Scan(pq.Array(&current)); err != nil {

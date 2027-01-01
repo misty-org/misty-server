@@ -67,7 +67,7 @@ func (db *Database) SetSpaceWelcome(ctx context.Context, actorID, spaceID, messa
 		if err != nil {
 			return err
 		}
-		if !access.owner && !access.base.Has(PermissionAdministrator) && !access.base.Has(PermissionSpaceRename) {
+		if !access.base.Has(PermissionSpaceRename) {
 			return ErrSpaceForbidden
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET welcome_message=$2,welcome_checklist_json=$3,updated_at=NOW() WHERE id=$1`, spaceID, message, raw); err != nil {
@@ -190,8 +190,7 @@ func (db *Database) SetSpaceOnboarding(ctx context.Context, actorID, spaceID str
 		if err != nil {
 			return err
 		}
-		if !access.owner && !access.base.Has(PermissionAdministrator) &&
-			!access.base.Has(PermissionRolesManage) && !access.base.Has(PermissionChannelsManage) {
+		if !access.base.Has(PermissionRolesManage) && !access.base.Has(PermissionChannelsManage) {
 			return ErrSpaceForbidden
 		}
 		roles, err := spaceRolesTx(ctx, tx, spaceID)
@@ -346,9 +345,6 @@ func (db *Database) SubmitMyOnboarding(ctx context.Context, userID, spaceID stri
 					return err
 				}
 			}
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET access_version=nextval('space_access_versions') WHERE id=$1`, spaceID); err != nil {
-			return err
 		}
 
 		access, err := spaceAccessTx(ctx, tx, spaceID)

@@ -207,7 +207,7 @@ func canDeleteArtifactComment(authorID, userID string, access *memberAccess, isA
 	if authorID != "" && authorID == userID {
 		return true
 	}
-	return access != nil && (access.owner || access.base.Has(PermissionArtifactsManage))
+	return access != nil && access.base.Has(PermissionArtifactsManage)
 }
 
 func resolveCommentMentionsTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID, actorID, body string, explicit []string) ([]string, error) {
@@ -239,7 +239,7 @@ func resolveCommentMentionsTx(ctx context.Context, tx *sql.Tx, spaceID, artifact
 		JOIN users u ON u.id = m.user_id
 		WHERE m.space_id = $1
 		  AND u.id <> $2
-		  AND misty_sees_artifact($3, u.id)
+		  AND permit_sees(u.id,'page',$3)
 		  AND (lower(u.username) = ANY($4) OR u.id = ANY($5))
 		ORDER BY u.id
 		LIMIT $6`,

@@ -31,12 +31,8 @@ func isSpaceBannedTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (b
 func (db *Database) SpaceBans(ctx context.Context, actorID, spaceID string) ([]SpaceBan, error) {
 	out := []SpaceBan{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, actorID)
-		if err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, actorID, PermissionMembersBan); err != nil {
 			return err
-		}
-		if !access.owner && !access.base.Has(PermissionAdministrator) && !access.base.Has(PermissionMembersBan) {
-			return ErrSpaceForbidden
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT b.space_id,b.user_id,u.username,u.avatar_version,
 			COALESCE(b.banned_by_user_id,''),COALESCE(actor.username,''),b.reason,b.created_at
@@ -80,7 +76,7 @@ func (db *Database) BanSpaceMember(ctx context.Context, actorID, spaceID, target
 		if err != nil {
 			return err
 		}
-		if !access.owner && !access.base.Has(PermissionAdministrator) && !access.base.Has(PermissionMembersBan) {
+		if !access.base.Has(PermissionMembersBan) {
 			return ErrSpaceForbidden
 		}
 		var spaceOwnerID string
@@ -215,9 +211,6 @@ func (db *Database) BanSpaceMember(ctx context.Context, actorID, spaceID, target
 			}
 		}
 
-		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET access_version=nextval('space_access_versions') WHERE id=$1`, spaceID); err != nil {
-			return err
-		}
 		var actorName string
 		_ = tx.QueryRowContext(ctx, `SELECT username FROM users WHERE id=$1`, actorID).Scan(&actorName)
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, actorID, "member.banned", targetUserID, map[string]any{
@@ -249,12 +242,8 @@ func (db *Database) BanSpaceMember(ctx context.Context, actorID, spaceID, target
 
 func (db *Database) UnbanSpaceMember(ctx context.Context, actorID, spaceID, targetUserID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, actorID)
-		if err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, actorID, PermissionMembersBan); err != nil {
 			return err
-		}
-		if !access.owner && !access.base.Has(PermissionAdministrator) && !access.base.Has(PermissionMembersBan) {
-			return ErrSpaceForbidden
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM space_bans WHERE space_id=$1 AND user_id=$2`, spaceID, targetUserID)
 		if err != nil {
@@ -284,7 +273,7 @@ func (db *Database) SetSpaceMemberTimeout(ctx context.Context, actorID, spaceID,
 		if err != nil {
 			return err
 		}
-		if !access.owner && !access.base.Has(PermissionAdministrator) && !access.base.Has(PermissionMembersTimeout) {
+		if !access.base.Has(PermissionMembersTimeout) {
 			return ErrSpaceForbidden
 		}
 		if err := outrankedMemberTx(ctx, tx, access, actorID, spaceID, targetUserID); err != nil {
@@ -301,7 +290,7 @@ func (db *Database) SetSpaceMemberTimeout(ctx context.Context, actorID, spaceID,
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrSpaceNotFound
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET access_version=nextval('space_access_versions') WHERE id=$1`, spaceID); err != nil {
+		if err := notifyCollabAccessTx(ctx, tx, spaceID); err != nil { // an open page turns read-only with it
 			return err
 		}
 		eventType := "member.timeout_cleared"

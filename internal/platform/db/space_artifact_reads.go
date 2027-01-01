@@ -17,7 +17,7 @@ func (db *Database) Artifacts(ctx context.Context, userID, spaceID string, filte
 	if limit < 1 || limit > MaxArtifactPage {
 		return nil, ErrLibraryInvalid
 	}
-	query := artifactSelect + ` WHERE a.space_id=$1 AND a.page_id IS NULL AND misty_sees_artifact(a.id,$2)`
+	query := artifactSelect + ` WHERE a.space_id=$1 AND a.page_id IS NULL AND permit_sees($2,'page',a.id)`
 	if filter.Trash {
 		query += ` AND a.trashed_at IS NOT NULL`
 	} else {

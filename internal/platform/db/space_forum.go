@@ -255,7 +255,7 @@ func validateForumTagIDsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, con
 	if err != nil {
 		return nil, err
 	}
-	canMod := perms.Has(spaces.PermissionThreadsManage) || perms.Has(PermissionChannelsManage) || perms.Has(PermissionAdministrator)
+	canMod := perms.Has(spaces.PermissionThreadsManage) || perms.Has(PermissionChannelsManage)
 	rows, err := tx.QueryContext(ctx, `SELECT id,moderated FROM space_forum_tags WHERE conversation_id=$1 AND id=ANY($2)`, conversationID, pq.Array(clean))
 	if err != nil {
 		return nil, err
@@ -301,7 +301,7 @@ func (db *Database) SetThreadTags(ctx context.Context, userID, spaceID, rootID s
 		if err != nil {
 			return err
 		}
-		canManage := perms.Has(spaces.PermissionThreadsManage) || perms.Has(PermissionChannelsManage) || perms.Has(PermissionAdministrator)
+		canManage := perms.Has(spaces.PermissionThreadsManage) || perms.Has(PermissionChannelsManage)
 		if userID != creatorID && !canManage {
 			return ErrSpaceForbidden
 		}
@@ -364,7 +364,7 @@ func (db *Database) ForumPosts(ctx context.Context, userID, spaceID, conversatio
 			LEFT JOIN space_thread_members tm ON tm.root_message_id=st.root_message_id AND tm.user_id=$1
 			WHERE st.space_id=$2 AND st.conversation_id=$3
 			  AND ($4 OR st.state='open')
-			  AND (NOT st.is_private OR tm.user_id IS NOT NULL)
+			  AND (NOT st.is_private OR permit_sees($1,'thread',st.root_message_id))
 			  AND ($5='' OR EXISTS (SELECT 1 FROM space_thread_tags tt WHERE tt.root_message_id=st.root_message_id AND tt.tag_id=$5))
 			  AND ($6='' OR st.name ILIKE '%'||$6||'%' OR m.content::text ILIKE '%'||$6||'%')
 			ORDER BY `+orderClause+` LIMIT $7`, userID, spaceID, conversationID, includeClosed, strings.TrimSpace(tagID), q, limit)

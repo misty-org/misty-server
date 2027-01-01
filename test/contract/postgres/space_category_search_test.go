@@ -60,8 +60,8 @@ func TestACategoryClosesItsChannelsEverywhere(t *testing.T) {
 			}
 		}
 		var open, remembered bool
-		if err := f.database.Conn.QueryRow(`SELECT misty_open_place('channel',$1),
-			EXISTS(SELECT 1 FROM misty_memory_places(ARRAY[$2]) p WHERE p.place_id=$1)`, channel.ID, f.space.ID).Scan(&open, &remembered); err != nil {
+		if err := f.database.Conn.QueryRow(`SELECT permit_open('channel',$1),
+			EXISTS(SELECT 1 FROM permit_open_places(ARRAY[$2]) p WHERE p.place_id=$1)`, channel.ID, f.space.ID).Scan(&open, &remembered); err != nil {
 			t.Fatal(err)
 		}
 		if everybody := c.crew && c.rest; open != everybody || remembered != everybody {

@@ -75,7 +75,7 @@ func readRules(page agentrules.Page, own bool, row *sql.Row) (savedRules, error)
 
 func spaceRulesTx(ctx context.Context, tx *sql.Tx, spaceID string, page agentrules.Page) (savedRules, error) {
 	return readRules(page, false, tx.QueryRowContext(ctx, `SELECT d.rules,d.revision,COALESCE(u.username,''),d.updated_at,'',''
-		FROM permissions d LEFT JOIN users u ON u.id=d.updated_by WHERE d.space_id=$1 AND d.page=$2`, spaceID, page.ID))
+		FROM permit_rules d LEFT JOIN users u ON u.id=d.updated_by WHERE d.space_id=$1 AND d.page=$2`, spaceID, page.ID))
 }
 
 // ownRulesTx reads the owner's own rules for a page as they last signed them. They hold on after the computer they were
@@ -83,7 +83,7 @@ func spaceRulesTx(ctx context.Context, tx *sql.Tx, spaceID string, page agentrul
 // allowed beyond Misty's defaults doesn't count anymore, because that is the one someone may have lost.
 func ownRulesTx(ctx context.Context, tx *sql.Tx, userID string, page agentrules.Page) (savedRules, error) {
 	saved, err := readRules(page, true, tx.QueryRowContext(ctx, `SELECT d.rules,d.revision,'',d.updated_at,d.signature,d.signed_by_device_id
-		FROM permissions d WHERE d.owner_user_id=$1 AND d.page=$2 AND d.signature<>''`, userID, page.ID))
+		FROM permit_rules d WHERE d.owner_user_id=$1 AND d.page=$2 AND d.signature<>''`, userID, page.ID))
 	if err != nil || saved.revision == 0 {
 		return saved, err
 	}
@@ -234,9 +234,9 @@ func (db *Database) ChangePagePermit(ctx context.Context, userID, spaceID, pageI
 		if err != nil {
 			return err
 		}
-		query := `UPDATE permissions SET revision=revision+1,rules=$4,updated_by=$5,updated_at=now() WHERE space_id=$1 AND page=$2 AND revision=$3`
+		query := `UPDATE permit_rules SET revision=revision+1,rules=$4,updated_by=$5,updated_at=now() WHERE space_id=$1 AND page=$2 AND revision=$3`
 		if revision == 0 {
-			query = `INSERT INTO permissions(space_id,page,revision,rules,updated_by) VALUES($1,$2,$3::bigint+1,$4,$5) ON CONFLICT DO NOTHING`
+			query = `INSERT INTO permit_rules(space_id,page,revision,rules,updated_by) VALUES($1,$2,$3::bigint+1,$4,$5) ON CONFLICT DO NOTHING`
 		}
 		saved, err := tx.ExecContext(ctx, query, spaceID, page.ID, revision, string(raw), userID)
 		if err != nil {
@@ -371,7 +371,7 @@ func (db *Database) ChangeOwnPermit(ctx context.Context, userID, pageID string, 
 			!agentrules.Loosens(before.Rules, rules)); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO permissions(owner_user_id,page,revision,rules,signature,signed_by_device_id)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO permit_rules(owner_user_id,page,revision,rules,signature,signed_by_device_id)
 			VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(owner_user_id,page) DO UPDATE SET revision=EXCLUDED.revision,rules=EXCLUDED.rules,
 				signature=EXCLUDED.signature,signed_by_device_id=EXCLUDED.signed_by_device_id,updated_at=now()`,
 			userID, page.ID, next, string(signed), signature, deviceID); err != nil {

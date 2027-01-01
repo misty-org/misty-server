@@ -317,8 +317,8 @@ func applySpaceTemplateTx(ctx context.Context, tx *sql.Tx, spaceID, ownerUserID 
 	}
 	for idx, r := range spec.Roles {
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO space_roles(id, space_id, name, color, position, hoist, mentionable, permissions, is_default)
-			 VALUES($1, $2, $3, $4, $5, false, true, '{}'::text[], false)`,
+			`INSERT INTO space_roles(id, space_id, name, color, position, hoist, mentionable, is_default)
+			 VALUES($1, $2, $3, $4, $5, false, true, false)`,
 			uuid.NewString(), spaceID, r.Name, r.Color, len(spec.Roles)-idx,
 		); err != nil {
 			return err

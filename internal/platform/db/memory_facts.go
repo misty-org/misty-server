@@ -67,7 +67,7 @@ const memoryScope = `WITH RECURSIVE mine AS MATERIALIZED (
 	SELECT m.space_id FROM space_members m JOIN spaces s ON s.id=m.space_id
 	WHERE m.user_id=$1 AND s.lifecycle_state='active' AND ($2::text[] IS NULL OR m.space_id=ANY($2))
 ), places AS MATERIALIZED (
-	SELECT kind,place_id FROM misty_memory_places(ARRAY(SELECT space_id FROM mine)) WHERE remember
+	SELECT kind,place_id FROM permit_open_places(ARRAY(SELECT space_id FROM mine)) WHERE remember
 		AND NOT misty_run_hides(kind,place_id,$1) AND NOT misty_run_hides('page',parent_id,$1)
 ), seen AS MATERIALIZED (
 	SELECT f.* FROM memory_facts f

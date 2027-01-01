@@ -91,7 +91,7 @@ func mentionedNames(body string) []string {
 func (db *Database) QueueTaskCommentPush(ctx context.Context, spaceID string, comment *SpaceTaskComment, message PushMessage) error {
 	return db.serviceTx(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT u.id,lower(u.username)=ANY($4) FROM space_tasks t
-			JOIN space_members m ON m.space_id=t.space_id AND misty_sees_team(t.team_id,m.user_id)
+			JOIN space_members m ON m.space_id=t.space_id AND permit_sees(m.user_id,'team',t.team_id)
 			JOIN users u ON u.id=m.user_id
 			WHERE t.space_id=$1 AND t.id=$2 AND u.id<>$3 AND (lower(u.username)=ANY($4) OR u.id=t.assignee_user_id)`,
 			spaceID, comment.TaskID, comment.AuthorUserID, pq.Array(mentionedNames(comment.Body)))
@@ -143,7 +143,7 @@ func (db *Database) QueueDueTasksPush(ctx context.Context, now time.Time, messag
 			SELECT DISTINCT ON (task.assignee_user_id,task.id) task.assignee_user_id,task.id,task.space_id,'due',phones.local::date::text,
 				task.due_on-phones.local::date,$1
 			FROM phones JOIN space_tasks task ON task.assignee_user_id=phones.user_id
-			JOIN space_members m ON m.space_id=task.space_id AND m.user_id=task.assignee_user_id AND misty_sees_team(task.team_id,m.user_id)
+			JOIN space_members m ON m.space_id=task.space_id AND m.user_id=task.assignee_user_id AND permit_sees(m.user_id,'team',task.team_id)
 			WHERE task.due_on IS NOT NULL AND task.archived_at IS NULL AND task.completed_at IS NULL
 				AND task.due_on<=phones.local::date+3
 				AND extract(hour FROM phones.local)>=$2 AND extract(hour FROM phones.local)<$3
@@ -197,7 +197,7 @@ func (db *Database) TasksPushDigest(ctx context.Context, targetID string) (Tasks
 			), told AS (
 				SELECT n.* FROM target JOIN task_push_news n ON n.user_id=target.user_id
 				JOIN space_tasks task ON task.id=n.task_id AND task.archived_at IS NULL
-				JOIN space_members m ON m.space_id=task.space_id AND m.user_id=n.user_id AND misty_sees_team(task.team_id,n.user_id)
+				JOIN space_members m ON m.space_id=task.space_id AND m.user_id=n.user_id AND permit_sees(n.user_id,'team',task.team_id)
 				LEFT JOIN notification_settings f ON f.session_hash=target.session_hash
 				WHERE n.at>GREATEST(target.seen,now()-make_interval(secs => $3)) AND `+taskNewsWanted+`
 					AND (n.kind<>'assigned' OR task.assignee_user_id=n.user_id)

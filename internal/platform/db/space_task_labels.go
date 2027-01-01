@@ -225,12 +225,8 @@ func (db *Database) UpdateSpaceTaskLabel(ctx context.Context, userID, spaceID, l
 
 func (db *Database) DeleteSpaceTaskLabel(ctx context.Context, userID, spaceID, labelID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionTasksManage); err != nil {
 			return err
-		}
-		if !access.owner && !access.base.Has(PermissionTasksManage) {
-			return ErrSpaceForbidden
 		}
 		result, err := tx.ExecContext(ctx, `DELETE FROM space_task_labels WHERE space_id=$1 AND id=$2`, spaceID, labelID)
 		if err != nil {
@@ -254,12 +250,8 @@ func (db *Database) MergeSpaceTaskLabel(ctx context.Context, userID, spaceID, la
 		return ErrSpaceInvalid
 	}
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionTasksManage); err != nil {
 			return err
-		}
-		if !access.owner && !access.base.Has(PermissionTasksManage) {
-			return ErrSpaceForbidden
 		}
 		known, err := idsTx(ctx, tx, `SELECT id FROM space_task_labels WHERE space_id=$1 AND id=ANY($2) ORDER BY id FOR UPDATE`, spaceID, pq.Array([]string{labelID, into}))
 		if err != nil {

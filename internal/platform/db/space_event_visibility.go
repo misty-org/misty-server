@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -26,12 +27,20 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 			ConversationID     string   `json:"conversation_id"`
 			ParticipantUserIDs []string `json:"participant_user_ids"`
 			ViewerUserID       string   `json:"viewer_user_id"`
+			ThreadRootID       string   `json:"thread_root_id"`
 		}
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return false, err
 		}
 		if payload.ViewerUserID != "" && payload.ViewerUserID != userID {
 			return false, nil
+		}
+		// A message in a private thread names who hears of it, but they may have been taken out since.
+		if payload.ViewerUserID != "" && strings.HasPrefix(event.EventType, "message.") && event.EventType != "message.deleted" {
+			sees, err := seesTx(ctx, tx, "thread", cmp.Or(payload.ThreadRootID, event.EntityID), userID)
+			if err != nil || !sees {
+				return false, err
+			}
 		}
 		if payload.ConversationID == "" && strings.HasPrefix(event.EventType, "conversation.") {
 			payload.ConversationID = event.EntityID
@@ -94,12 +103,11 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 		var payload struct {
 			ArtifactID string `json:"artifact_id"`
 		}
-		if err := json.Unmarshal(event.Payload, &payload); err == nil && payload.ArtifactID != "" {
-			synthetic := event
-			synthetic.EntityID = payload.ArtifactID
-			return artifactEventVisibleTx(ctx, tx, userID, synthetic, permissionCache)
+		if err := json.Unmarshal(event.Payload, &payload); err != nil || payload.ArtifactID == "" {
+			return false, err
 		}
-		return true, nil
+		event.EntityID = payload.ArtifactID
+		return artifactEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case event.EventType == SharedWorkspaceEvent, strings.HasPrefix(event.EventType, "shared_workspace."):
 		return sharedWorkspaceEventVisibleTx(ctx, tx, userID, event, permissionCache)
 	case spaceWideEvent(event.EventType):
@@ -112,7 +120,7 @@ func spaceEventVisibleToUserTx(ctx context.Context, tx *sql.Tx, userID string, e
 		return allowed, nil
 	}
 	allowed, err := hasSpacePermissionTx(ctx, tx, userID, event.SpaceID, permission)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrSpaceForbidden) { // one person who may not hear it doesn't keep it from the others
 		return false, err
 	}
 	permissionCache[key] = allowed
@@ -124,7 +132,7 @@ func artifactEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, even
 	if visible, ok := cache[key]; ok {
 		return visible, nil
 	}
-	visible, err := seesTx(ctx, tx, "misty_sees_artifact", event.EntityID, userID)
+	visible, err := seesTx(ctx, tx, "page", event.EntityID, userID)
 	if err != nil {
 		return false, err
 	}
@@ -146,21 +154,7 @@ func conversationEventVisibleTx(ctx context.Context, tx *sql.Tx, userID, spaceID
 }
 
 func conversationReadableTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (bool, error) {
-	access, err := memberAccessTx(ctx, tx, spaceID, userID)
-	if errors.Is(err, ErrSpaceForbidden) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	ch, ok := access.space.channels[conversationID]
-	if !ok {
-		return false, nil
-	}
-	if ch.audience != ChannelAudienceSpace && !ch.people[userID] {
-		return false, nil
-	}
-	permissions, _, err := channelPermissionsForTx(ctx, tx, access, conversationID)
+	permissions, _, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
 	switch {
 	case errors.Is(err, ErrSpaceForbidden), errors.Is(err, ErrSpaceNotFound):
 		return false, nil
@@ -191,7 +185,7 @@ func sharedWorkspaceEventVisibleTx(ctx context.Context, tx *sql.Tx, userID strin
 	if visible, ok := cache[key]; ok {
 		return visible, nil
 	}
-	visible, err := seesTx(ctx, tx, "misty_sees_shared_workspace", workspaceID, userID)
+	visible, err := seesTx(ctx, tx, "workspace", workspaceID, userID)
 	if err != nil {
 		return false, err
 	}
@@ -252,7 +246,7 @@ func taskPlaceEventVisibleTx(ctx context.Context, tx *sql.Tx, userID string, eve
 	if visible, ok := cache[key]; ok {
 		return visible, nil
 	}
-	visible, err := seesTx(ctx, tx, "misty_sees_project", payload.ProjectID, userID)
+	visible, err := seesTx(ctx, tx, "project", payload.ProjectID, userID)
 	if err != nil {
 		return false, err
 	}

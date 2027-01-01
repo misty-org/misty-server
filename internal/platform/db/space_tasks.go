@@ -264,7 +264,7 @@ func (db *Database) SpaceTaskDetail(ctx context.Context, userID, spaceID, taskID
 		}
 		out.Task = *task
 		rows, err := tx.QueryContext(ctx, `SELECT `+spaceTaskColumns+spaceTaskJoins+`
-			WHERE t.space_id=$1 AND t.parent_task_id=$2 AND t.archived_at IS NULL AND misty_sees_team(t.team_id,$3) ORDER BY t.rank,t.id`, spaceID, taskID, userID)
+			WHERE t.space_id=$1 AND t.parent_task_id=$2 AND t.archived_at IS NULL AND permit_sees($3,'team',t.team_id) ORDER BY t.rank,t.id`, spaceID, taskID, userID)
 		if err != nil {
 			return err
 		}

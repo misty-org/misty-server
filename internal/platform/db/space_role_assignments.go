@@ -137,7 +137,7 @@ func applyMemberRolesTx(ctx context.Context, tx *sql.Tx, access *memberAccess, s
 		if current[roleID] || !spaces.CanManageRole(access.owner, access.highest, positions[roleID]) {
 			continue
 		}
-		if !access.owner && !spaces.HoldsChanges(access.base, nil, permissions[roleID]) {
+		if !access.base.HasAll(spaces.Changed(nil, permissions[roleID])) {
 			return false, ErrSpaceForbidden
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_member_roles(space_id,user_id,role_id) VALUES($1,$2,$3)`, spaceID, memberID, roleID); err != nil {
@@ -149,7 +149,7 @@ func applyMemberRolesTx(ctx context.Context, tx *sql.Tx, access *memberAccess, s
 		if desired[roleID] || !spaces.CanManageRole(access.owner, access.highest, positions[roleID]) {
 			continue
 		}
-		if !access.owner && !spaces.HoldsChanges(access.base, permissions[roleID], nil) {
+		if !access.base.HasAll(spaces.Changed(permissions[roleID], nil)) {
 			return false, ErrSpaceForbidden
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_member_roles WHERE space_id=$1 AND user_id=$2 AND role_id=$3`, spaceID, memberID, roleID); err != nil {

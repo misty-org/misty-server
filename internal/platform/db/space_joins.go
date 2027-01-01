@@ -17,12 +17,8 @@ type SpaceJoinRequest struct {
 }
 
 func requireSpaceModeratorTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
-	access, err := memberAccessTx(ctx, tx, spaceID, userID)
-	if err != nil {
+	if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionMembersRemove); err != nil {
 		return err
-	}
-	if !access.owner && !access.base.Has(PermissionAdministrator) && !access.base.Has(PermissionMembersRemove) {
-		return ErrSpaceForbidden
 	}
 	return nil
 }
@@ -145,7 +141,7 @@ func (db *Database) SetSpaceSecurity(ctx context.Context, userID, spaceID string
 		if err != nil {
 			return err
 		}
-		if !access.owner && !access.base.Has(PermissionAdministrator) {
+		if !access.base.Has(PermissionAdministrator) {
 			return ErrSpaceForbidden
 		}
 		if settings.RequireSecondFactor {

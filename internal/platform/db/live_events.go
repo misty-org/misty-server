@@ -91,17 +91,17 @@ func sharedAnswersIn(ctx context.Context) *sharedAnswers {
 	return answers
 }
 
-// seesTx asks one of the database's own rules, such as misty_sees_team, whether someone may see something.
-func seesTx(ctx context.Context, tx *sql.Tx, rule, id, userID string) (bool, error) {
+// seesTx asks permit_sees whether someone may see a team, project, page, workspace or thread.
+func seesTx(ctx context.Context, tx *sql.Tx, kind, id, userID string) (bool, error) {
 	answers := sharedAnswersIn(ctx)
 	if answers == nil {
 		var sees bool
-		err := tx.QueryRowContext(ctx, `SELECT `+rule+`($1,$2)`, id, userID).Scan(&sees)
+		err := tx.QueryRowContext(ctx, `SELECT permit_sees($1,$2,$3)`, userID, kind, id).Scan(&sees)
 		return sees, err
 	}
-	key := rule + "\x00" + id
+	key := kind + "\x00" + id
 	if _, asked := answers.yes[key]; !asked {
-		yes, err := usersTx(ctx, tx, `SELECT person FROM unnest($2::text[]) person WHERE `+rule+`($1,person)`, id, pq.Array(answers.userIDs))
+		yes, err := usersTx(ctx, tx, `SELECT person FROM unnest($1::text[]) person WHERE permit_sees(person,$2,$3)`, pq.Array(answers.userIDs), kind, id)
 		if err != nil {
 			return false, err
 		}

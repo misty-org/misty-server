@@ -57,9 +57,6 @@ func (db *Database) SetSpaceConversationArchived(ctx context.Context, userID, sp
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET access_version=nextval('space_access_versions') WHERE id=$1`, spaceID); err != nil {
-			return err
-		}
 		if curArchived != archived {
 			verb := "archived"
 			if !archived {
@@ -145,11 +142,8 @@ func (db *Database) DuplicateSpaceConversation(ctx context.Context, userID, spac
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO permissions(conversation_id,role_id,user_id,allow,deny)
-			SELECT $1,role_id,user_id,allow,deny FROM permissions WHERE conversation_id=$2`, newID, sourceID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET access_version=nextval('space_access_versions') WHERE id=$1`, spaceID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO permit_rules(conversation_id,role_id,user_id,allow,deny)
+			SELECT $1,role_id,user_id,allow,deny FROM permit_rules WHERE conversation_id=$2`, newID, sourceID); err != nil {
 			return err
 		}
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "conversation.created", newID, map[string]any{
@@ -173,7 +167,7 @@ func (db *Database) DuplicateSpaceConversation(ctx context.Context, userID, spac
 func loadCategoryOverwritesTx(ctx context.Context, tx *sql.Tx, spaceID string) (map[string][]SpaceConversationOverwrite, error) {
 	out := map[string][]SpaceConversationOverwrite{}
 	rows, err := tx.QueryContext(ctx, `SELECT cp.category_id,COALESCE(cp.role_id::text,''),COALESCE(cp.user_id,''),cp.allow,cp.deny
-		FROM space_category_permissions cp
+		FROM permit_rules cp
 		JOIN space_channel_categories cc ON cc.id=cp.category_id
 		WHERE cc.space_id=$1`, spaceID)
 	if err != nil {
@@ -214,17 +208,14 @@ func (db *Database) SetSpaceChannelCategoryOverwrites(ctx context.Context, userI
 		if err := requireSpaceRoleIDsTx(ctx, tx, spaceID, normalized); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM space_category_permissions WHERE category_id=$1`, categoryID); err != nil {
+		before, err := loadCategoryOverwritesTx(ctx, tx, spaceID)
+		if err != nil {
 			return err
 		}
-		for _, ov := range normalized {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO space_category_permissions(category_id,role_id,user_id,allow,deny)
-				VALUES($1,NULLIF($2,'')::uuid,NULLIF($3,''),$4,$5)`,
-				categoryID, ov.RoleID, ov.UserID, pq.Array(ov.Allow), pq.Array(ov.Deny)); err != nil {
-				return err
-			}
+		if !access.base.HasAll(spaces.OverwritesChanged(domainOverwrites(before[categoryID]), normalized)) {
+			return ErrSpaceForbidden
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET access_version=nextval('space_access_versions') WHERE id=$1`, spaceID); err != nil {
+		if err := setPlaceRulesTx(ctx, tx, "category_id", categoryID, normalized); err != nil {
 			return err
 		}
 		loaded, err := loadSpaceChannelCategoryTx(ctx, tx, spaceID, categoryID)
@@ -233,7 +224,10 @@ func (db *Database) SetSpaceChannelCategoryOverwrites(ctx context.Context, userI
 		}
 		loaded.Overwrites = shownOverwrites(normalized)
 		out = loaded
-		return recordChannelCategoryEventTx(ctx, tx, spaceID, userID, "channel_category.updated", categoryID)
+		if err := recordChannelCategoryEventTx(ctx, tx, spaceID, userID, "channel_category.updated", categoryID); err != nil {
+			return err
+		}
+		return announceChannelAccessTx(ctx, tx, spaceID, userID, access.space.readers(), "")
 	})
 	return out, err
 }

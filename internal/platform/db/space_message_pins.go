@@ -77,7 +77,7 @@ func (db *Database) SpacePinnedMessages(ctx context.Context, userID, spaceID, co
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+spaceMessageColumns+` FROM space_messages m LEFT JOIN users u ON u.id=m.sender_user_id
-			WHERE m.space_id=$1 AND m.pinned_at IS NOT NULL AND COALESCE(m.conversation_id,'')=$2 AND `+privateThreadVisibleSQL("m", "$4")+` ORDER BY m.pinned_at DESC LIMIT $3`, spaceID, conversationID, maxPinnedMessages, userID)
+			WHERE m.space_id=$1 AND m.pinned_at IS NOT NULL AND COALESCE(m.conversation_id,'')=$2 AND `+threadSeenSQL("m", "$4")+` ORDER BY m.pinned_at DESC LIMIT $3`, spaceID, conversationID, maxPinnedMessages, userID)
 		if err != nil {
 			return err
 		}

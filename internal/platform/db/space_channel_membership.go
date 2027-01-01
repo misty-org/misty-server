@@ -269,7 +269,7 @@ func (db *Database) RemoveSpaceConversationMember(ctx context.Context, actorID, 
 		if !actorInGroup {
 			return ErrSpaceNotFound
 		}
-		if actorID != createdBy && !access.owner && !access.base.Has(PermissionAdministrator) {
+		if actorID != createdBy && !access.base.Has(PermissionAdministrator) {
 			return ErrSpaceForbidden
 		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM space_conversation_members WHERE conversation_id=$1 AND user_id=$2`, conversationID, targetUserID)

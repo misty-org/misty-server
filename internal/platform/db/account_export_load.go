@@ -320,7 +320,7 @@ func loadExportAgentRules(
 	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
 ) error {
 	return scanExportQuery(ctx, tx, `
-			SELECT page,rules,updated_at FROM permissions
+			SELECT page,rules,updated_at FROM permit_rules
 			WHERE owner_user_id=$1 ORDER BY page`, userID, func(rows *sql.Rows) error {
 		var item AccountExportRules
 		var rules []byte

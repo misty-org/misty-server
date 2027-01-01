@@ -242,7 +242,7 @@ func artifactTx(ctx context.Context, tx *sql.Tx, userID, spaceID, artifactID str
 			return Artifact{}, err
 		}
 	}
-	out, err := scanArtifact(tx.QueryRowContext(ctx, artifactSelect+` WHERE a.id=$1 AND a.space_id=$2 AND misty_sees_artifact(a.id,$3)`,
+	out, err := scanArtifact(tx.QueryRowContext(ctx, artifactSelect+` WHERE a.id=$1 AND a.space_id=$2 AND permit_sees($3,'page',a.id)`,
 		artifactID, spaceID, userID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Artifact{}, ErrArtifactNotFound

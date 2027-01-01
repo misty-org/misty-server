@@ -113,7 +113,7 @@ func (db *Database) ShowSharedTurn(ctx context.Context, userID, spaceID, workspa
 			return err
 		}
 		live = &SharedLive{Event: event}
-		live.UserIDs, err = idsTx(ctx, tx, `SELECT user_id FROM space_members WHERE space_id=$1 AND misty_sees_shared_workspace($2,user_id)`, spaceID, w.ID)
+		live.UserIDs, err = idsTx(ctx, tx, `SELECT user_id FROM space_members WHERE space_id=$1 AND permit_sees(user_id,'workspace',$2)`, spaceID, w.ID)
 		return err
 	})
 	return word, live, err

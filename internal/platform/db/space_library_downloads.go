@@ -22,26 +22,15 @@ func messageAttachmentDownloadTx(ctx context.Context, tx *sql.Tx, userID, spaceI
 	if err := requireSpacePermissionTx(ctx, tx, userID, spaceID, PermissionMessagesRead); err != nil {
 		return ErrLibraryForbidden
 	}
-	var taskTeam string
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(t.team_id,'') FROM space_message_attachments a
-			LEFT JOIN space_tasks t ON t.id=a.task_id WHERE a.id=$1 AND a.space_id=$2`, attachmentID, spaceID).Scan(&taskTeam); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if taskTeam != "" {
-		sees, err := userSeesTeamTx(ctx, tx, userID, taskTeam)
-		if err != nil {
-			return err
-		}
-		if !sees {
-			return sql.ErrNoRows
-		}
-	}
 	return tx.QueryRowContext(ctx, `SELECT b.r2_object_key,a.display_name,b.server_detected_mime_type,b.byte_size,b.sha256
 			FROM space_message_attachments a
 			JOIN library_blobs b ON b.id=a.blob_id
 			LEFT JOIN space_messages m ON m.id=a.message_id
 			WHERE a.id=$1 AND a.space_id=$2 AND a.lifecycle_state='ready' AND b.lifecycle_state='ready'
-			  AND ((a.message_id IS NULL AND a.task_id IS NULL AND a.shared_turn_id IS NULL AND a.uploader_user_id=$3) OR a.task_id IS NOT NULL OR a.shared_turn_id IS NOT NULL OR (m.id IS NOT NULL AND `+spaceMessageVisibleTo("$3")+`))`, attachmentID, spaceID, userID).
+			  AND CASE WHEN a.message_id IS NOT NULL THEN permit_sees($3,'thread',COALESCE(m.thread_root_id,m.id))
+				WHEN a.task_id IS NOT NULL THEN permit_sees($3,'team',(SELECT team_id FROM space_tasks WHERE id=a.task_id))
+				WHEN a.shared_turn_id IS NOT NULL THEN permit_sees($3,'workspace',(SELECT workspace_id FROM space_shared_turns WHERE id=a.shared_turn_id))
+				ELSE a.uploader_user_id=$3 END`, attachmentID, spaceID, userID).
 		Scan(&out.ObjectKey, &out.Filename, &out.MIMEType, &out.ByteSize, &out.SHA256)
 }
 

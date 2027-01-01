@@ -54,8 +54,8 @@ func (db *Database) SpaceTaskResources(ctx context.Context, userID, spaceID stri
 			return err
 		}
 		var err error
-		items, err = taskResourcesTx(ctx, tx, `r.space_id=$1 AND (r.team_id IS NULL OR misty_sees_team(r.team_id,$2))
-			AND (r.project_id IS NULL OR misty_sees_project(r.project_id,$2))`, spaceID, userID)
+		items, err = taskResourcesTx(ctx, tx, `r.space_id=$1 AND (r.team_id IS NULL OR permit_sees($2,'team',r.team_id))
+			AND (r.project_id IS NULL OR permit_sees($2,'project',r.project_id))`, spaceID, userID)
 		return err
 	})
 	return items, err

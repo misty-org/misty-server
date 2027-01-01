@@ -89,7 +89,7 @@ func memoryDocument(spaceName string, places []MemoryPlace) string {
 
 func memoryPlacesTx(ctx context.Context, tx *sql.Tx, spaceID string) ([]MemoryPlace, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT kind,place_id,parent_id,name,is_group,remember
-		FROM misty_memory_places(ARRAY[$1]::text[]) ORDER BY lower(name),place_id`, spaceID)
+		FROM permit_open_places(ARRAY[$1]::text[]) ORDER BY lower(name),place_id`, spaceID)
 	if err != nil {
 		return nil, err
 	}

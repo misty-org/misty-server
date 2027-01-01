@@ -35,7 +35,8 @@ type SpaceRoleInput struct {
 	Permissions *[]string `json:"permissions"`
 }
 
-const spaceRoleColumns = `id,space_id,name,color,icon,position,hoist,mentionable,permissions,is_default,created_at,updated_at`
+const spaceRoleColumns = `id,space_id,name,color,icon,position,hoist,mentionable,
+	COALESCE((SELECT allow FROM permit_rules r WHERE r.space_id=space_roles.space_id AND r.role_id=space_roles.id),'{}'),is_default,created_at,updated_at`
 
 func scanSpaceRole(scanner interface{ Scan(...any) error }, role *SpaceRole) error {
 	if err := scanner.Scan(&role.ID, &role.SpaceID, &role.Name, &role.Color, &role.Icon, &role.Position, &role.Hoist,
@@ -148,36 +149,17 @@ func (db *Database) CreateSpaceRole(ctx context.Context, userID, spaceID string,
 	if !ok {
 		return nil, ErrSpaceInvalid
 	}
-	role := &SpaceRole{}
+	role := &SpaceRole{SpaceID: spaceID, Name: name, Color: color, Icon: icon, Hoist: input.Hoist != nil && *input.Hoist,
+		Mentionable: input.Mentionable != nil && *input.Mentionable, Permissions: permissions}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		access, err := requireRolesManagerTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err
 		}
-		if !access.owner && !spaces.HoldsChanges(access.base, nil, permissions) {
+		if !access.base.HasAll(spaces.Changed(nil, permissions)) {
 			return ErrSpaceForbidden
 		}
-		if err := ensureEveryoneRoleTx(ctx, tx, spaceID); err != nil {
-			return err
-		}
-		var count int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_roles WHERE space_id=$1`, spaceID).Scan(&count); err != nil {
-			return err
-		}
-		if count >= spaces.MaxRolesPerSpace {
-			return ErrSpaceInvalid
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE space_roles SET position=position+1,updated_at=NOW()
-			WHERE space_id=$1 AND NOT is_default`, spaceID); err != nil {
-			return err
-		}
-		if err := scanSpaceRole(tx.QueryRowContext(ctx, `INSERT INTO space_roles(space_id,name,color,icon,position,hoist,mentionable,permissions)
-			VALUES($1,$2,$3,$4,1,$5,$6,$7) RETURNING `+spaceRoleColumns, spaceID, name, color, icon,
-			input.Hoist != nil && *input.Hoist, input.Mentionable != nil && *input.Mentionable, pq.Array(permissions)), role); err != nil {
-			return err
-		}
-		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "role.created", role.ID, role)
-		return err
+		return addSpaceRoleTx(ctx, tx, userID, role)
 	})
 	if err != nil {
 		return nil, err
@@ -202,17 +184,20 @@ func (db *Database) UpdateSpaceRole(ctx context.Context, userID, spaceID, roleID
 		if err := applySpaceRoleInput(role, input); err != nil {
 			return err
 		}
-		if !access.owner && !spaces.HoldsChanges(access.base, previous, role.Permissions) {
+		if !access.base.HasAll(spaces.Changed(previous, role.Permissions)) {
 			return ErrSpaceForbidden
 		}
 		readers, err := channelReadersTx(ctx, tx, spaceID)
 		if err != nil {
 			return err
 		}
+		if err := setRolePermissionsTx(ctx, tx, role); err != nil {
+			return err
+		}
 		if err := scanSpaceRole(tx.QueryRowContext(ctx, `UPDATE space_roles
-			SET name=$2,color=$3,icon=$4,hoist=$5,mentionable=$6,permissions=$7,updated_at=NOW()
+			SET name=$2,color=$3,icon=$4,hoist=$5,mentionable=$6,updated_at=NOW()
 			WHERE id=$1 RETURNING `+spaceRoleColumns, role.ID, role.Name, role.Color, role.Icon, role.Hoist,
-			role.Mentionable, pq.Array(role.Permissions)), role); err != nil {
+			role.Mentionable), role); err != nil {
 			return err
 		}
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "role.updated", role.ID, role); err != nil {
@@ -227,6 +212,40 @@ func (db *Database) UpdateSpaceRole(ctx context.Context, userID, spaceID, roleID
 		return nil, err
 	}
 	return role, nil
+}
+
+// addSpaceRoleTx puts a new role right above everyone's.
+func addSpaceRoleTx(ctx context.Context, tx *sql.Tx, userID string, role *SpaceRole) error {
+	if err := ensureEveryoneRoleTx(ctx, tx, role.SpaceID); err != nil {
+		return err
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_roles WHERE space_id=$1`, role.SpaceID).Scan(&count); err != nil {
+		return err
+	}
+	if count >= spaces.MaxRolesPerSpace {
+		return ErrSpaceInvalid
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE space_roles SET position=position+1,updated_at=NOW()
+		WHERE space_id=$1 AND NOT is_default`, role.SpaceID); err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, `INSERT INTO space_roles(space_id,name,color,icon,position,hoist,mentionable)
+		VALUES($1,$2,$3,$4,1,$5,$6) RETURNING id,position,created_at,updated_at`, role.SpaceID, role.Name, role.Color, role.Icon,
+		role.Hoist, role.Mentionable).Scan(&role.ID, &role.Position, &role.CreatedAt, &role.UpdatedAt); err != nil {
+		return err
+	}
+	if err := setRolePermissionsTx(ctx, tx, role); err != nil {
+		return err
+	}
+	_, err := recordSpaceEventTx(ctx, tx, role.SpaceID, userID, "role.created", role.ID, role)
+	return err
+}
+
+func setRolePermissionsTx(ctx context.Context, tx *sql.Tx, role *SpaceRole) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO permit_rules(space_id,role_id,allow) VALUES($1,$2,$3)
+		ON CONFLICT(space_id,role_id) DO UPDATE SET allow=excluded.allow,updated_at=NOW()`, role.SpaceID, role.ID, pq.Array(role.Permissions))
+	return err
 }
 
 func applySpaceRoleInput(role *SpaceRole, input SpaceRoleInput) error {
@@ -324,15 +343,8 @@ func (db *Database) DuplicateSpaceRole(ctx context.Context, userID, spaceID, rol
 		if err != nil {
 			return err
 		}
-		if !access.owner && !spaces.HoldsChanges(access.base, nil, source.Permissions) {
+		if !access.base.HasAll(spaces.Changed(nil, source.Permissions)) {
 			return ErrSpaceForbidden
-		}
-		var count int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_roles WHERE space_id=$1`, spaceID).Scan(&count); err != nil {
-			return err
-		}
-		if count >= spaces.MaxRolesPerSpace {
-			return ErrSpaceInvalid
 		}
 		baseName := source.Name
 		if source.IsDefault {
@@ -342,17 +354,9 @@ func (db *Database) DuplicateSpaceRole(ctx context.Context, userID, spaceID, rol
 		if len([]rune(copyName)) > spaces.MaxRoleNameRunes {
 			copyName = string([]rune(baseName)[:spaces.MaxRoleNameRunes-5]) + " copy"
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE space_roles SET position=position+1,updated_at=NOW()
-			WHERE space_id=$1 AND NOT is_default`, spaceID); err != nil {
-			return err
-		}
-		if err := scanSpaceRole(tx.QueryRowContext(ctx, `INSERT INTO space_roles(space_id,name,color,icon,position,hoist,mentionable,permissions)
-			VALUES($1,$2,$3,$4,1,$5,$6,$7) RETURNING `+spaceRoleColumns,
-			spaceID, copyName, source.Color, source.Icon, source.Hoist, source.Mentionable, pq.Array(source.Permissions)), created); err != nil {
-			return err
-		}
-		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, "role.created", created.ID, created)
-		return err
+		created = &SpaceRole{SpaceID: spaceID, Name: copyName, Color: source.Color, Icon: source.Icon, Hoist: source.Hoist,
+			Mentionable: source.Mentionable, Permissions: source.Permissions}
+		return addSpaceRoleTx(ctx, tx, userID, created)
 	})
 	if err != nil {
 		return nil, err

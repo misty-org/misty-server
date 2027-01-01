@@ -76,12 +76,8 @@ func (db *Database) BatchImportSpaceChannels(ctx context.Context, userID, spaceI
 		if err := lockSpaceRolesTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionChannelsManage); err != nil {
 			return err
-		}
-		if !access.base.Has(PermissionChannelsManage) {
-			return ErrSpaceForbidden
 		}
 
 		// Idempotency check on (space_id, batch_id)
@@ -213,12 +209,8 @@ func (db *Database) UndoSpaceSocialImportBatch(ctx context.Context, userID, spac
 	}
 	var removed int
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionChannelsManage); err != nil {
 			return err
-		}
-		if !access.base.Has(PermissionChannelsManage) {
-			return ErrSpaceForbidden
 		}
 		var kind string
 		var createdRaw []byte

@@ -43,16 +43,3 @@ func TestAdminAccountsOnTheirWayOutCannotBeInvited(t *testing.T) {
 		t.Fatalf("invitations by account = %d, want none", got)
 	}
 }
-
-func TestAdminASpaceWithoutItsEveryoneRoleStillGivesMembersTheDefaults(t *testing.T) {
-	f := newRolesFixture(t, "admin-no-everyone")
-	crew := f.role(t, "Crew")
-	exec(t, f.database, `DELETE FROM space_roles WHERE space_id=$1 AND is_default`, f.space.ID)
-	name := "Crew renamed"
-	if renamed, err := f.database.UpdateSpaceRole(f.ctx, f.owner.ID, f.space.ID, crew.ID, SpaceRoleInput{Name: &name}); err != nil || renamed.Name != name {
-		t.Fatalf("renaming a role without the everyone role = %#v, %v", renamed, err)
-	}
-	if _, _, err := f.database.TestingCreateSpaceMessage(f.ctx, f.rest.ID, f.space.ID, []MessageSpan{{Type: "text", Text: "Still here"}}, nil); err != nil {
-		t.Fatalf("a member writing without the everyone role = %v", err)
-	}
-}

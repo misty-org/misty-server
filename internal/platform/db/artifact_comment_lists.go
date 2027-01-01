@@ -113,7 +113,7 @@ func (db *Database) ListSpaceArtifactComments(ctx context.Context, userID, space
 			LEFT JOIN users ru ON ru.id = c.resolved_by_user_id
 			WHERE c.space_id = $1 AND c.artifact_id IS NOT NULL AND c.parent_id IS NULL AND c.deleted_at IS NULL
 			  AND a.trashed_at IS NULL AND NOT anc_info.ancestor_trashed
-			  AND misty_sees_artifact(a.id, $2)
+			  AND permit_sees($2,'page',a.id)
 			  AND NOT anc_info.run_hidden
 			  AND ($3 = 'all' OR (c.resolved_at IS NULL) = ($3 = 'open'))
 			ORDER BY c.updated_at DESC, c.id DESC

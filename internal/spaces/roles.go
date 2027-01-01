@@ -2,6 +2,7 @@ package spaces
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -12,13 +13,6 @@ const (
 	MaxRolesPerSpace = 250
 )
 
-type Role struct {
-	ID          string
-	Position    int
-	Permissions []string
-	IsDefault   bool
-}
-
 type Overwrite struct {
 	RoleID string
 	UserID string
@@ -28,23 +22,11 @@ type Overwrite struct {
 
 type PermissionSet map[string]bool
 
-func (s PermissionSet) Has(permission string) bool { return s[permission] }
-
 func (s PermissionSet) List() []string {
 	out := []string{}
 	for _, permission := range allPermissions {
 		if s[permission] {
 			out = append(out, permission)
-		}
-	}
-	return out
-}
-
-func (s PermissionSet) clone() PermissionSet {
-	out := make(PermissionSet, len(s))
-	for permission, held := range s {
-		if held {
-			out[permission] = true
 		}
 	}
 	return out
@@ -118,130 +100,17 @@ func IsAssignablePermission(permission string) bool {
 	return false
 }
 
-func OwnerPermissions() PermissionSet {
+// OwnerPermissions is everything but leaving: an owner hands the Space over first.
+func OwnerPermissions() []string {
 	out := permissionSetOf(allPermissions)
 	delete(out, PermissionSpaceLeave)
-	return out
-}
-
-func BasePermissions(roles []Role) PermissionSet {
-	out := PermissionSet{}
-	for _, role := range roles {
-		for _, permission := range role.Permissions {
-			if IsAssignablePermission(permission) {
-				out[permission] = true
-			}
-		}
-	}
-	if out[PermissionAdministrator] {
-		for _, permission := range allPermissions {
-			if !IsOwnerOnlyPermission(permission) {
-				out[permission] = true
-			}
-		}
-	}
-	out[PermissionSpaceLeave] = true
-	return out
-}
-
-func ChannelPermissions(base PermissionSet, everyoneRoleID string, memberRoleIDs []string, userID string, overwrites []Overwrite) PermissionSet {
-	out := base.clone()
-	if base[PermissionAdministrator] {
-		return out
-	}
-	byRole := make(map[string]Overwrite, len(overwrites))
-	var own *Overwrite
-	for index, overwrite := range overwrites {
-		if overwrite.UserID != "" {
-			if userID != "" && overwrite.UserID == userID {
-				own = &overwrites[index]
-			}
-			continue
-		}
-		byRole[overwrite.RoleID] = overwrite
-	}
-	if overwrite, ok := byRole[everyoneRoleID]; ok && everyoneRoleID != "" {
-		applyOverwrite(out, overwrite.Deny, overwrite.Allow)
-	}
-	var allow, deny []string
-	for _, roleID := range memberRoleIDs {
-		if overwrite, ok := byRole[roleID]; ok && roleID != everyoneRoleID {
-			allow = append(allow, overwrite.Allow...)
-			deny = append(deny, overwrite.Deny...)
-		}
-	}
-	applyOverwrite(out, deny, allow)
-	if own != nil {
-		applyOverwrite(out, own.Deny, own.Allow)
-	}
-	if !out[PermissionMessagesRead] {
-		for _, permission := range channelPermissions {
-			delete(out, permission)
-		}
-	}
-	return out
-}
-
-func applyOverwrite(set PermissionSet, deny, allow []string) {
-	for _, permission := range deny {
-		if IsChannelPermission(permission) {
-			delete(set, permission)
-		}
-	}
-	for _, permission := range allow {
-		if IsChannelPermission(permission) {
-			set[permission] = true
-		}
-	}
+	return out.List()
 }
 
 const (
 	AudienceSpace  = "space"
 	AudienceDirect = "direct"
 )
-
-var writePermissions = []string{
-	PermissionMessagesWrite, PermissionAttachmentUpload, PermissionMessagesReact, PermissionThreadsCreate, PermissionMessagesPin,
-	PermissionVoiceConnect, PermissionVoiceSpeak, PermissionVoiceVideo, PermissionVoiceScreen,
-}
-
-// PrivatePermissions is what a member holds in a direct or group chat.
-func PrivatePermissions(base PermissionSet, readOnly bool) PermissionSet {
-	out := PermissionSet{}
-	for _, permission := range channelPermissions {
-		if base[permission] {
-			out[permission] = true
-		}
-	}
-	delete(out, PermissionChannelsManage)
-	delete(out, PermissionVoiceMute)
-	delete(out, PermissionVoiceMove)
-	delete(out, PermissionVoiceDeafen)
-	delete(out, PermissionMessagesManage)
-	delete(out, PermissionMentionEveryone)
-	delete(out, PermissionThreadsManage)
-	delete(out, PermissionThreadsPrivate)
-	delete(out, PermissionPollsManage)
-	if readOnly {
-		for _, permission := range writePermissions {
-			delete(out, permission)
-		}
-	}
-	if !out[PermissionMessagesRead] {
-		return PermissionSet{}
-	}
-	return out
-}
-
-func HighestPosition(roles []Role) int {
-	highest := 0
-	for _, role := range roles {
-		if role.Position > highest {
-			highest = role.Position
-		}
-	}
-	return highest
-}
 
 func CanManageRole(actorIsOwner bool, actorHighest, rolePosition int) bool {
 	return actorIsOwner || rolePosition < actorHighest
@@ -254,35 +123,25 @@ func CanRemoveMember(actorIsOwner bool, actorHighest int, targetIsOwner bool, ta
 	return actorIsOwner || targetHighest < actorHighest
 }
 
-func HoldsChanges(actor PermissionSet, before, after []string) bool {
-	old, next := permissionSetOf(before), permissionSetOf(after)
-	for permission := range next {
-		if !old[permission] && !actor[permission] {
-			return false
-		}
+// Changed is every permission that is in only one of the two lists.
+func Changed(before, after []string) []string {
+	old, next, out := permissionSetOf(before), permissionSetOf(after), PermissionSet{}
+	for _, permission := range allPermissions {
+		out[permission] = old[permission] != next[permission]
 	}
-	for permission := range old {
-		if !next[permission] && !actor[permission] {
-			return false
-		}
-	}
-	return true
+	return out.List()
 }
 
-func OverwriteChangesHeld(actor PermissionSet, before, after []Overwrite) bool {
-	old, next := overwritesByTarget(before), overwritesByTarget(after)
-	for key := range next {
-		if _, ok := old[key]; !ok {
-			old[key] = Overwrite{}
+// OverwritesChanged is every permission that some role or person is given, or is no longer given, by one of two lists.
+func OverwritesChanged(before, after []Overwrite) []string {
+	old, next, out := overwritesByTarget(before), overwritesByTarget(after), PermissionSet{}
+	for _, overwrite := range slices.Concat(before, after) {
+		was, now := old[overwriteKey(overwrite)], next[overwriteKey(overwrite)]
+		for _, permission := range append(Changed(was.Allow, now.Allow), Changed(was.Deny, now.Deny)...) {
+			out[permission] = true
 		}
 	}
-	for key, previous := range old {
-		changed := next[key]
-		if !HoldsChanges(actor, previous.Allow, changed.Allow) || !HoldsChanges(actor, previous.Deny, changed.Deny) {
-			return false
-		}
-	}
-	return true
+	return out.List()
 }
 
 func overwriteKey(overwrite Overwrite) string {

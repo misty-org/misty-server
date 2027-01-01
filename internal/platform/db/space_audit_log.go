@@ -232,12 +232,8 @@ func (db *Database) SpaceAuditLog(ctx context.Context, userID, spaceID string, q
 	}
 	entries := []AuditLogEntry{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, spaces.PermissionAuditLogView); err != nil {
 			return err
-		}
-		if !access.owner && !access.base.Has(PermissionAdministrator) && !access.base.Has(spaces.PermissionAuditLogView) {
-			return ErrSpaceForbidden
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT e.id,e.event_type,COALESCE(e.actor_user_id,''),COALESCE(u.username,'System'),
 			COALESCE(e.entity_id,''),e.payload,e.created_at
@@ -249,7 +245,7 @@ func (db *Database) SpaceAuditLog(ctx context.Context, userID, spaceID string, q
 			  AND NOT (e.payload ? 'viewer_user_id')
 			  AND ($3='' OR e.actor_user_id=$3)
 			  AND ($4::bigint=0 OR e.id<$4::bigint)
-			  AND (c.id IS NULL OR (c.audience='space' AND `+conversationReadableSQL("c.id", "$5")+`))
+			  AND (c.id IS NULL OR (c.audience='space' AND permit_sees($5,'channel',c.id)))
 			ORDER BY e.id DESC LIMIT $6`,
 			spaceID, pq.Array(allowedTypes), strings.TrimSpace(q.ActorUserID), q.Before, userID, q.Limit)
 		if err != nil {

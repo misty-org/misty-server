@@ -47,7 +47,7 @@ func (db *Database) SpaceTeamCycles(ctx context.Context, userID, spaceID, teamID
 		if err != nil {
 			return err
 		}
-		if items, err = teamCyclesTx(ctx, tx, `c.space_id=$1 AND misty_sees_team(c.team_id,$2) AND ($3='' OR c.team_id=$3)`, spaceID, userID, teamID); err != nil {
+		if items, err = teamCyclesTx(ctx, tx, `c.space_id=$1 AND permit_sees($2,'team',c.team_id) AND ($3='' OR c.team_id=$3)`, spaceID, userID, teamID); err != nil {
 			return err
 		}
 		teamIDs := make([]string, 0, len(items))
@@ -89,7 +89,7 @@ func (db *Database) UpdateSpaceTeamCycle(ctx context.Context, userID, spaceID, c
 		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		found, err := teamCyclesTx(ctx, tx, `c.space_id=$1 AND c.id=$2 AND misty_sees_team(c.team_id,$3)`, spaceID, cycleID, userID)
+		found, err := teamCyclesTx(ctx, tx, `c.space_id=$1 AND c.id=$2 AND permit_sees($3,'team',c.team_id)`, spaceID, cycleID, userID)
 		if err != nil {
 			return err
 		}

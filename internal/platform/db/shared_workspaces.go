@@ -254,7 +254,7 @@ func (db *Database) SharedWorkspaces(ctx context.Context, userID, spaceID string
 			item, err := scanSharedWorkspace(rows)
 			out = append(out, item)
 			return err
-		}, sharedWorkspaceSQL+` WHERE w.space_id=$1 AND misty_sees_shared_workspace(w.id,$2) AND NOT misty_run_hides('workspace',w.id,$2) ORDER BY w.created_at,w.id`, spaceID, userID); err != nil {
+		}, sharedWorkspaceSQL+` WHERE w.space_id=$1 AND permit_sees($2,'workspace',w.id) ORDER BY w.created_at,w.id`, spaceID, userID); err != nil {
 			return err
 		}
 		ids := make([]string, 0, len(out))

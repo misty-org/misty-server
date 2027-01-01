@@ -38,7 +38,7 @@ type PermitSpace struct {
 // permitTx puts a run's permit together. A page whose rules were never changed has Misty's own at revision 0.
 func permitTx(ctx context.Context, tx *sql.Tx, run *OwnerRun) (*Permit, error) {
 	permit := &Permit{Own: []PermitRules{}, Spaces: []PermitSpace{}}
-	signed, err := idsTx(ctx, tx, `SELECT page FROM permissions WHERE owner_user_id=$1 AND signature<>''`, run.OwnerUserID)
+	signed, err := idsTx(ctx, tx, `SELECT page FROM permit_rules WHERE owner_user_id=$1 AND signature<>''`, run.OwnerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func permitTx(ctx context.Context, tx *sql.Tx, run *OwnerRun) (*Permit, error) {
 		rules.Rules = raw
 		saved[spaceID+" "+rules.Page] = rules
 		return nil
-	}, `SELECT space_id,page,revision,rules FROM permissions WHERE space_id=ANY($1) AND page<>'' AND rules IS NOT NULL`, pq.Array(spaceIDs)); err != nil {
+	}, `SELECT space_id,page,revision,rules FROM permit_rules WHERE space_id=ANY($1) AND page<>'' AND rules IS NOT NULL`, pq.Array(spaceIDs)); err != nil {
 		return nil, err
 	}
 	err = eachRowTx(ctx, tx, func(rows *sql.Rows) error {

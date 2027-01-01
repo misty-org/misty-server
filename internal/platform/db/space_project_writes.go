@@ -295,14 +295,14 @@ func applyProjectTeamsTx(ctx context.Context, tx *sql.Tx, actorID, spaceID, proj
 		return ErrSpaceInvalid
 	}
 	var known int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_teams WHERE space_id=$1 AND id=ANY($2) AND misty_sees_team(id,$3)`,
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_teams WHERE space_id=$1 AND id=ANY($2) AND permit_sees($3,'team',id)`,
 		spaceID, pq.Array(teams), actorID).Scan(&known); err != nil {
 		return err
 	}
 	if known != len(teams) {
 		return ErrSpaceInvalid
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM space_project_teams WHERE project_id=$1 AND NOT (team_id=ANY($2)) AND misty_sees_team(team_id,$3)`,
+	if _, err := tx.ExecContext(ctx, `DELETE FROM space_project_teams WHERE project_id=$1 AND NOT (team_id=ANY($2)) AND permit_sees($3,'team',team_id)`,
 		projectID, pq.Array(teams), actorID); err != nil {
 		return err
 	}
@@ -356,7 +356,7 @@ func applyProjectPeopleTx(ctx context.Context, tx *sql.Tx, actorID, spaceID, pro
 
 func requireProjectReadersTx(ctx context.Context, tx *sql.Tx, projectID string, users []string) error {
 	var outside bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM unnest($2::text[]) u WHERE NOT misty_sees_project($1,u))`, projectID, pq.Array(users)).Scan(&outside); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM unnest($2::text[]) u WHERE NOT permit_sees(u,'project',$1))`, projectID, pq.Array(users)).Scan(&outside); err != nil {
 		return err
 	}
 	if outside {

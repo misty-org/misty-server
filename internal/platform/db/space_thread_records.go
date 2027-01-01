@@ -97,16 +97,13 @@ func threadIsPrivateTx(ctx context.Context, tx *sql.Tx, rootID string) (bool, er
 }
 
 // requirePrivateThreadMemberTx lets in only the people in the thread, like a direct message. Owning the Space opens
-// neither. Search says the same in privateThreadVisibleSQL.
+// neither.
 func requirePrivateThreadMemberTx(ctx context.Context, tx *sql.Tx, userID, rootID string) error {
-	var isMember bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_thread_members WHERE root_message_id=$1 AND user_id=$2)`, rootID, userID).Scan(&isMember); err != nil {
-		return err
-	}
-	if !isMember {
+	sees, err := seesTx(ctx, tx, "thread", rootID, userID)
+	if err == nil && !sees {
 		return ErrSpaceNotFound
 	}
-	return nil
+	return err
 }
 
 func canViewThreadTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID, rootID string) error {
@@ -314,7 +311,7 @@ func (db *Database) UpdateSpaceThread(ctx context.Context, userID, spaceID, root
 		if err != nil {
 			return err
 		}
-		canManage := perms.Has(spaces.PermissionThreadsManage) || perms.Has(PermissionMessagesManage) || perms.Has(PermissionAdministrator)
+		canManage := perms.Has(spaces.PermissionThreadsManage) || perms.Has(PermissionMessagesManage)
 		if patch.State != nil && *patch.State == "locked" && !canManage {
 			return ErrSpaceForbidden
 		}

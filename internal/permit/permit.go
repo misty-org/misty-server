@@ -1,8 +1,8 @@
 // Package permit answers one question: may this person, or the agent they run, do this here?
 //
-// NOTHING CALLS IT YET. The checks in spaces, platform/db and agentrules still decide. They move here one at a time,
-// and until then a change here changes nobody's access. The app has the same function in misty-agents, and both run
-// the cases in cases.json.
+// People's rights in a Space are asked here (permits.go in platform/db), and who sees what is the same rule in SQL
+// (permit_sees). Agents' rules are still decided by agentrules and move here next. The app has the same function in
+// misty-agents, and both run the cases in cases.json.
 package permit
 
 import (

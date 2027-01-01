@@ -86,8 +86,8 @@ func hiddenPlacesTx(ctx context.Context, tx *sql.Tx, userID string, spaceIDs []s
 			hidden = append(hidden, rules.Kept(rule)...)
 		}
 		return nil
-	}, `SELECT page,rules FROM permissions WHERE space_id=ANY($1) AND rules->'places'<>'{}'::jsonb
-		UNION ALL SELECT d.page,d.rules FROM permissions d
+	}, `SELECT page,rules FROM permit_rules WHERE space_id=ANY($1) AND rules->'places'<>'{}'::jsonb
+		UNION ALL SELECT d.page,d.rules FROM permit_rules d
 		WHERE d.owner_user_id=$2 AND d.signature<>'' AND d.rules->'places'<>'{}'::jsonb`,
 		pq.Array(spaceIDs), userID)
 	if err != nil {
@@ -153,7 +153,7 @@ func noteRunPlacesTx(ctx context.Context, tx *sql.Tx, spaceID, kind string, ids 
 	}
 	pages := map[string]string{"channel": agentrules.Social, "team": agentrules.Tasks, "page": agentrules.Library, "workspace": agentrules.Work}
 	_, err := tx.ExecContext(ctx, `INSERT INTO owner_run_sources(root_run_id,space_id,page,place,private)
-		SELECT DISTINCT $1,$2,$3,$4||':'||p.id,NOT misty_open_place($4,p.id) FROM unnest($5::text[]) AS p(id) WHERE p.id<>'' ORDER BY 4`+noteSourceSQL,
+		SELECT DISTINCT $1,$2,$3,$4||':'||p.id,NOT permit_open($4,p.id) FROM unnest($5::text[]) AS p(id) WHERE p.id<>'' ORDER BY 4`+noteSourceSQL,
 		access.run.RootRunID, spaceID, pages[kind], kind, pq.Array(ids))
 	return err
 }
@@ -256,7 +256,7 @@ func noteRunMemoryTx(ctx context.Context, tx *sql.Tx, ids []string) error {
 			UNION SELECT space_id,'','' FROM memory_files WHERE id=ANY($2))
 		INSERT INTO owner_run_sources(root_run_id,space_id,page,place,private)
 		SELECT DISTINCT $1,f.space_id,CASE f.kind WHEN 'channel' THEN 'social' WHEN 'team' THEN 'tasks' WHEN 'page' THEN 'library' ELSE 'memory' END,
-			CASE WHEN f.kind='' THEN '' ELSE f.kind||':'||f.place_id END,f.kind<>'' AND NOT misty_open_place(f.kind,f.place_id)
+			CASE WHEN f.kind='' THEN '' ELSE f.kind||':'||f.place_id END,f.kind<>'' AND NOT permit_open(f.kind,f.place_id)
 		FROM found f WHERE COALESCE(f.space_id,'')<>'' ORDER BY 2,3,4`+noteSourceSQL, access.run.RootRunID, pq.Array(ids))
 	return err
 }

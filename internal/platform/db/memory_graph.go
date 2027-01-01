@@ -141,7 +141,7 @@ func graphFactsTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, out *
 func (db *Database) CleanMemory(ctx context.Context, limit int) (int, error) {
 	var gone int64
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `WITH places AS MATERIALIZED (SELECT kind,place_id FROM misty_memory_places(NULL) WHERE remember),
+		if _, err := tx.ExecContext(ctx, `WITH places AS MATERIALIZED (SELECT kind,place_id FROM permit_open_places(NULL) WHERE remember),
 			state AS (SELECT f.id,EXISTS(SELECT 1 FROM memory_fact_sources s WHERE s.fact_id=f.id AND s.kind IN ('channel','team','page')
 				AND (s.kind,s.place_id) NOT IN (SELECT kind,place_id FROM places))
 				OR (f.shared AND NOT EXISTS(SELECT 1 FROM space_members m WHERE m.space_id=f.space_id AND m.user_id=f.owner_user_id)) AS closed

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/lib/pq"
 )
 
 const SpaceSearchMaxQuery = 500
@@ -27,17 +29,22 @@ func spaceSearchQuery(text string) string {
 	return strings.Join(terms, " & ")
 }
 
-func privateThreadVisibleSQL(alias, user string) string {
-	return `NOT EXISTS (
-		SELECT 1 FROM space_threads st
-		WHERE st.root_message_id = COALESCE(` + alias + `.thread_root_id, ` + alias + `.id)
-		  AND st.is_private
-		  AND NOT EXISTS (SELECT 1 FROM space_thread_members stm WHERE stm.root_message_id = st.root_message_id AND stm.user_id = ` + user + `)
-	)`
+// threadSeenSQL leaves out the private threads of a channel that someone isn't in. Whether they read the channel is asked
+// before.
+func threadSeenSQL(alias, user string) string {
+	return `NOT EXISTS (SELECT 1 FROM space_threads st WHERE st.root_message_id=COALESCE(` + alias + `.thread_root_id,` + alias + `.id)
+		AND st.is_private AND NOT permit_sees(` + user + `,'thread',st.root_message_id))`
 }
 
-func spaceMessageVisibleTo(user string) string {
-	return `((m.conversation_id IS NULL OR ` + conversationReadableSQL("m.conversation_id", user) + `) AND ` + privateThreadVisibleSQL("m", user) + `)`
+// reads is what a search may look through: the channels and chats of a Space this person may read.
+func (a *memberAccess) reads(ctx context.Context) []string {
+	ids := []string{}
+	for id, channel := range a.space.channels {
+		if !runHides(ctx, a.userID, "channel", id) && a.in(channel).Has(PermissionMessagesRead) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 type SpaceSearchFilter struct {
@@ -88,8 +95,12 @@ func (db *Database) SearchSpaceMessagesFiltered(ctx context.Context, userID, spa
 	total := 0
 	tsQuery := spaceSearchQuery(f.Query)
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireSpacePermissionTx(ctx, tx, userID, spaceID, PermissionMessagesRead); err != nil {
+		access, err := memberAccessTx(ctx, tx, spaceID, userID)
+		if err != nil {
 			return err
+		}
+		if !access.base.Has(PermissionMessagesRead) {
+			return ErrLibraryForbidden
 		}
 		if !f.HasAnyCriteria() {
 			return nil
@@ -101,7 +112,8 @@ func (db *Database) SearchSpaceMessagesFiltered(ctx context.Context, userID, spa
 		}
 		where := []string{
 			"m.space_id=$1",
-			spaceMessageVisibleTo("$2"),
+			"(m.conversation_id IS NULL OR m.conversation_id=ANY(" + addArg(pq.Array(access.reads(ctx))) + "))",
+			threadSeenSQL("m", "$2"),
 		}
 		rankExpr := "0"
 		if tsQuery != "" {
@@ -255,7 +267,7 @@ func (db *Database) ChannelSharedMedia(ctx context.Context, userID, spaceID, con
 				JOIN space_messages m ON m.id=a.message_id
 				LEFT JOIN users u ON u.id=m.sender_user_id
 				WHERE a.space_id=$1 AND COALESCE(m.conversation_id,'')=$2 AND a.lifecycle_state='ready'
-				  AND `+privateThreadVisibleSQL("m", "$3")+`
+				  AND `+threadSeenSQL("m", "$3")+`
 				  AND ($4='' OR a.display_name ILIKE '%'||$4||'%')
 				  AND ($5='' OR m.sender_user_id=$5)
 				ORDER BY m.created_at DESC, a.created_at DESC LIMIT $6 OFFSET $7`,
@@ -289,7 +301,7 @@ func (db *Database) ChannelSharedMedia(ctx context.Context, userID, spaceID, con
 				LEFT JOIN users u ON u.id=m.sender_user_id
 				WHERE m.space_id=$1 AND COALESCE(m.conversation_id,'')=$2
 				  AND m.content::text ~* 'https?://'
-				  AND `+privateThreadVisibleSQL("m", "$3")+`
+				  AND `+threadSeenSQL("m", "$3")+`
 				  AND ($4='' OR m.content::text ILIKE '%'||$4||'%')
 				  AND ($5='' OR m.sender_user_id=$5)
 				ORDER BY m.created_at DESC LIMIT $6 OFFSET $7`,
@@ -373,25 +385,36 @@ func (db *Database) SearchSpaces(ctx context.Context, userID, text, spaceID stri
 	hits := []SpaceSearchHit{}
 	query := spaceSearchQuery(text)
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if spaceID != "" {
-			if _, err := requireSpaceMemberTx(ctx, tx, spaceID, userID); err != nil {
-				return err
+		var in []*memberAccess
+		var err error
+		if spaceID == "" {
+			in, err = memberAccessesTx(ctx, tx, userID)
+		} else {
+			in = make([]*memberAccess, 1)
+			in[0], err = memberAccessTx(ctx, tx, spaceID, userID)
+		}
+		if err != nil {
+			return err
+		}
+		mine, open, channels := []string{}, []string{}, []string{}
+		for _, access := range in {
+			mine = append(mine, access.space.id)
+			if access.base.Has(PermissionMessagesRead) {
+				open = append(open, access.space.id)
 			}
+			channels = append(channels, access.reads(ctx)...)
 		}
 		if query == "" {
 			return nil
 		}
 		rows, err := tx.QueryContext(ctx, `
-			WITH mine AS (
-				SELECT s.id,s.name FROM spaces s JOIN space_members member ON member.space_id=s.id
-				WHERE member.user_id=$1 AND s.lifecycle_state='active' AND ($3='' OR s.id=$3)
-			)
-				SELECT 'message',m.id,CASE WHEN m.conversation_id IS NULL THEN 'Space chat' ELSE COALESCE(NULLIF(c.title,''),'Conversation') END,m.content::text,m.space_id,mine.name
-				FROM space_messages m JOIN mine ON mine.id=m.space_id LEFT JOIN space_conversations c ON c.id=m.conversation_id
-				CROSS JOIN to_tsquery('simple',$2) q
-				WHERE m.search_tsv @@ q AND `+spaceMessageVisibleTo("$1")+`
+			SELECT 'message',m.id,CASE WHEN m.conversation_id IS NULL THEN 'Space chat' ELSE COALESCE(NULLIF(c.title,''),'Conversation') END,m.content::text,m.space_id,s.name
+			FROM space_messages m JOIN spaces s ON s.id=m.space_id LEFT JOIN space_conversations c ON c.id=m.conversation_id
+			CROSS JOIN to_tsquery('simple',$2) q
+			WHERE m.search_tsv @@ q AND m.space_id=ANY($6) AND CASE WHEN m.conversation_id IS NULL THEN m.space_id=ANY($3) ELSE m.conversation_id=ANY($5) END
+				AND `+threadSeenSQL("m", "$1")+`
 			ORDER BY ts_rank_cd(m.search_tsv,q) DESC,m.created_at DESC,m.id LIMIT $4`,
-			userID, query, spaceID, limit)
+			userID, query, pq.Array(open), limit, pq.Array(channels), pq.Array(mine))
 		if err != nil {
 			return err
 		}

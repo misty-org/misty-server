@@ -183,7 +183,7 @@ func (db *Database) ForwardSpaceMessage(ctx context.Context, userID, spaceID, so
 			return err
 		}
 		if !sourceRestricted && srcConvID != "" {
-			if err := tx.QueryRowContext(ctx, `SELECT NOT misty_open_place('channel',$1)`, srcConvID).Scan(&sourceRestricted); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT NOT permit_open('channel',$1)`, srcConvID).Scan(&sourceRestricted); err != nil {
 				return err
 			}
 		}

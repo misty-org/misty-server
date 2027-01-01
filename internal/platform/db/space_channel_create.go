@@ -134,7 +134,7 @@ func (db *Database) createSpaceChannel(ctx context.Context, userID, spaceID stri
 			}
 			normalized, _ = spaces.NormalizeOverwrites(normalized)
 		}
-		if !access.owner && !spaces.OverwriteChangesHeld(access.base, nil, normalized) {
+		if !access.base.HasAll(spaces.OverwritesChanged(nil, normalized)) {
 			return ErrSpaceForbidden
 		}
 		if err := requireSpaceRoleIDsTx(ctx, tx, spaceID, normalized); err != nil {
@@ -154,7 +154,7 @@ func (db *Database) createSpaceChannel(ctx context.Context, userID, spaceID stri
 			Scan(&out.Position, &out.CreatedAt, &out.UpdatedAt); err != nil {
 			return err
 		}
-		if err := insertConversationOverwritesTx(ctx, tx, out.ID, normalized); err != nil {
+		if err := setPlaceRulesTx(ctx, tx, "conversation_id", out.ID, normalized); err != nil {
 			return err
 		}
 		if access, err = memberAccessTx(ctx, tx, spaceID, userID); err != nil {

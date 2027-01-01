@@ -143,7 +143,7 @@ func spaceTaskExtrasTx(ctx context.Context, tx *sql.Tx, userID, spaceID, taskID 
 			SELECT parent_task_id,1 FROM space_tasks WHERE id=$1 AND parent_task_id IS NOT NULL
 			UNION ALL SELECT s.parent_task_id,u.depth+1 FROM space_tasks s JOIN up u ON s.id=u.id WHERE s.parent_task_id IS NOT NULL AND u.depth<64)
 		SELECT `+taskSummaryColumns+` FROM up JOIN space_tasks t ON t.id=up.id JOIN space_teams team ON team.id=t.team_id
-			WHERE misty_sees_team(t.team_id,$2) ORDER BY up.depth DESC`, taskID, userID)
+			WHERE permit_sees($2,'team',t.team_id) ORDER BY up.depth DESC`, taskID, userID)
 	if err != nil {
 		return err
 	}

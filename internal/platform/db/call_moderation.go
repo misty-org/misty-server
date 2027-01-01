@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/misty-org/misty-server/internal/spaces"
 	"github.com/misty-org/misty-server/internal/wordfilter"
 )
 
@@ -42,23 +41,23 @@ func (db *Database) CallGrant(ctx context.Context, userID, room string) (CallGra
 	return grant, err
 }
 
-func voiceChannelPermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, channelID string) (spaces.PermissionSet, error) {
+func voiceChannelPermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, channelID string) (permits, error) {
 	var callable bool
 	err := tx.QueryRowContext(ctx, `SELECT kind IN ('voice','text') OR audience IN ('direct','group') FROM space_conversations WHERE id=$1 AND space_id=$2 AND archived_at IS NULL`,
 		channelID, spaceID).Scan(&callable)
 	if errors.Is(err, sql.ErrNoRows) {
-		return spaces.PermissionSet{}, nil
+		return permits{}, nil
 	}
 	if err != nil || !callable {
-		return spaces.PermissionSet{}, err
+		return permits{}, err
 	}
 	readable, err := conversationReadableTx(ctx, tx, userID, spaceID, channelID)
 	if err != nil || !readable {
-		return spaces.PermissionSet{}, err
+		return permits{}, err
 	}
 	permissions, _, err := channelPermissionsTx(ctx, tx, userID, spaceID, channelID)
 	if errors.Is(err, ErrSpaceForbidden) || errors.Is(err, ErrSpaceNotFound) {
-		return spaces.PermissionSet{}, nil
+		return permits{}, nil
 	}
 	return permissions, err
 }

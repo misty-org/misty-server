@@ -64,7 +64,7 @@ func TestCanReadSpaceConversationFunctionMatchesTheAPI(t *testing.T) {
 	}
 	canRead := func(conversationID, userID string) bool {
 		var readable bool
-		if err := f.database.Conn.QueryRow(`SELECT misty_can_read_space_conversation($1,$2)`, conversationID, userID).Scan(&readable); err != nil {
+		if err := f.database.Conn.QueryRow(`SELECT permit_sees($2,'channel',$1)`, conversationID, userID).Scan(&readable); err != nil {
 			t.Fatal(err)
 		}
 		return readable

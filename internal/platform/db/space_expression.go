@@ -42,12 +42,8 @@ type ExpressionObjectRef struct {
 }
 
 func requireEmojiManagerTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
-	access, err := memberAccessTx(ctx, tx, spaceID, userID)
-	if err != nil {
+	if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionEmojiManage); err != nil {
 		return err
-	}
-	if !access.owner && !access.base.Has(PermissionAdministrator) && !access.base.Has(PermissionEmojiManage) {
-		return ErrSpaceForbidden
 	}
 	return nil
 }

@@ -371,8 +371,7 @@ func (db *Database) ListCalendarRange(ctx context.Context, userID string, from, 
 		taskRows, err := tx.QueryContext(ctx, `
 			SELECT t.id, t.space_id, t.team_id, t.title, t.status, t.priority, to_char(t.due_on, 'YYYY-MM-DD')
 			FROM space_tasks t
-			JOIN space_members sm ON sm.space_id = t.space_id AND sm.user_id = $1
-			WHERE t.assignee_user_id = $1 AND t.archived_at IS NULL AND NOT misty_run_hides('team', t.team_id, $1)
+			WHERE t.assignee_user_id = $1 AND t.archived_at IS NULL AND permit_sees($1, 'team', t.team_id)
 			  AND t.status NOT IN ('done', 'canceled')
 			  AND t.due_on IS NOT NULL AND t.due_on >= $2::date AND t.due_on <= $3::date
 			ORDER BY t.due_on ASC, t.id ASC

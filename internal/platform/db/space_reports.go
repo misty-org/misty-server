@@ -73,6 +73,7 @@ type reportSubject struct {
 	conversationID string
 	reportedUserID string
 	message        *ReportedMessage
+	threadRootID   string
 }
 
 // CreateSpaceReport files a report. While a report is open, reporting the same thing again returns
@@ -94,7 +95,7 @@ func (db *Database) CreateSpaceReport(ctx context.Context, userID, spaceID strin
 		if subject.reportedUserID == userID {
 			return ErrSpaceInvalid
 		}
-		private, err := privateConversationTx(ctx, tx, subject.conversationID)
+		private, err := subject.privateTx(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -165,6 +166,7 @@ func reportSubjectTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, in
 	return &reportSubject{
 		conversationID: message.ConversationID,
 		reportedUserID: message.SenderUserID,
+		threadRootID:   rootCheck,
 		message: &ReportedMessage{
 			Content: message.Content, Artifacts: artifacts, CreatedAt: message.CreatedAt, EditedAt: message.EditedAt,
 		},
@@ -188,12 +190,15 @@ func reportedPersonTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, i
 	return &reportSubject{conversationID: in.ConversationID, reportedUserID: in.UserID}, nil
 }
 
-func privateConversationTx(ctx context.Context, tx *sql.Tx, conversationID string) (bool, error) {
-	if conversationID == "" {
-		return false, nil
+// privateTx holds for what was said in a direct message, a group or a private thread. Only Misty sees those reports.
+func (s *reportSubject) privateTx(ctx context.Context, tx *sql.Tx) (bool, error) {
+	if s.conversationID != "" {
+		audience, err := conversationAudienceTx(ctx, tx, s.conversationID)
+		if err != nil || !rolesApply(audience) {
+			return err == nil, err
+		}
 	}
-	audience, err := conversationAudienceTx(ctx, tx, conversationID)
-	return err == nil && !rolesApply(audience), err
+	return threadIsPrivateTx(ctx, tx, s.threadRootID)
 }
 
 func openReportTx(ctx context.Context, tx *sql.Tx, userID, spaceID, messageID, reportedUserID string, private bool, out *FiledReport) error {

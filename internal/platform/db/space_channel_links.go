@@ -84,7 +84,7 @@ func (db *Database) SpaceChannelLinks(ctx context.Context, userID, spaceID, conv
 		for index := range items {
 			if items[index].Kind == "artifact" && items[index].TargetID != "" {
 				var sees bool
-				if err := tx.QueryRowContext(ctx, `SELECT misty_sees_artifact($1,$2)`, items[index].TargetID, userID).Scan(&sees); err != nil {
+				if err := tx.QueryRowContext(ctx, `SELECT permit_sees($2,'page',$1)`, items[index].TargetID, userID).Scan(&sees); err != nil {
 					return err
 				}
 				if !sees {
@@ -139,7 +139,7 @@ func (db *Database) CreateSpaceChannelLink(ctx context.Context, userID, spaceID,
 		}
 		if kind == "artifact" {
 			var ok bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_artifacts WHERE id=$1 AND space_id=$2 AND deleted_at IS NULL) AND misty_sees_artifact($1,$3)`,
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_artifacts WHERE id=$1 AND space_id=$2 AND deleted_at IS NULL) AND permit_sees($3,'page',$1)`,
 				targetID, spaceID, userID).Scan(&ok); err != nil || !ok {
 				return ErrSpaceForbidden
 			}

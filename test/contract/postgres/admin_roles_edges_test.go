@@ -12,8 +12,8 @@ import (
 func TestAdminASpaceHoldsNoMoreThanItsRoleLimit(t *testing.T) {
 	f := newRolesFixture(t, "admin-role-limit")
 	f.everyone(t)
-	exec(t, f.database, `INSERT INTO space_roles(space_id,name,position,permissions)
-		SELECT $1,'Filler '||i,i,'{}' FROM generate_series(1,$2::int) i`, f.space.ID, spaces.MaxRolesPerSpace-2)
+	exec(t, f.database, `INSERT INTO space_roles(space_id,name,position)
+		SELECT $1,'Filler '||i,i FROM generate_series(1,$2::int) i`, f.space.ID, spaces.MaxRolesPerSpace-2)
 	last := f.role(t, "Last one")
 	if last.Position != 1 {
 		t.Fatalf("the newest role sits at %d, want 1", last.Position)

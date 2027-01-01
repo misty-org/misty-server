@@ -80,7 +80,7 @@ const spaceReportSelect = `SELECT r.seq,r.id,r.space_id,COALESCE(r.conversation_
 // channel they cannot read. $2 is the admin, $3 whether they are an administrator, $4 whether they
 // can read the Space's general channel.
 const reportSeenByAdmin = `NOT r.private AND r.reported_user_id<>$2 AND (r.message_id IS NULL OR $3
-	OR (r.conversation_id IS NULL AND $4) OR public.misty_can_read_space_conversation(r.conversation_id,$2))`
+	OR (r.conversation_id IS NULL AND $4) OR permit_sees($2,'channel',r.conversation_id))`
 
 func reportAdminArgsTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) ([]any, error) {
 	if err := requireSpaceModeratorTx(ctx, tx, spaceID, userID); err != nil {
@@ -90,7 +90,7 @@ func reportAdminArgsTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) 
 	if err != nil {
 		return nil, err
 	}
-	return []any{spaceID, userID, access.owner || access.base.Has(PermissionAdministrator), access.base.Has(PermissionMessagesRead)}, nil
+	return []any{spaceID, userID, access.base.Has(PermissionAdministrator), access.base.Has(PermissionMessagesRead)}, nil
 }
 
 func (db *Database) SpaceReports(ctx context.Context, userID, spaceID string, query ReportQuery) ([]SpaceReport, error) {

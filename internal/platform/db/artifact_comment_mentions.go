@@ -66,7 +66,7 @@ func (db *Database) QueueArtifactCommentMentionPush(ctx context.Context, mention
 				WHERE t.user_id = ANY($7)
 				  AND t.user_id <> $8
 				  AND t.kind = ANY($5)
-				  AND misty_sees_artifact($11, t.user_id)
+				  AND permit_sees(t.user_id,'page',$11)
 				  AND s.expires_at > now()
 				  AND s.last_used_at > now() - make_interval(secs => $10)
 				  AND COALESCE(f.spaces, 'mentions') <> 'off'
@@ -102,7 +102,7 @@ func (db *Database) CommentMentionPushDigest(ctx context.Context, targetID, spac
 			  AND cm.space_id = $2
 			  AND cm.read_at IS NULL
 			  AND cm.created_at > now() - make_interval(secs => $3)
-			  AND misty_sees_artifact(cm.artifact_id, $1)
+			  AND permit_sees($1,'page',cm.artifact_id)
 			ORDER BY cm.created_at DESC
 			LIMIT $4`, userID, spaceID, pushDigestAge.Seconds(), MaxPushDigestMessages)
 		if err != nil {

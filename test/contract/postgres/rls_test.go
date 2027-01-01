@@ -65,7 +65,7 @@ func TestTablesHaveRowLevelSecurityEnabled(t *testing.T) {
 		"memory_refresh",
 		"memory_refresh_reads",
 		"memory_offers",
-		"permissions",
+		"permit_rules",
 		"owner_runs",
 		"owner_run_passes",
 		"owner_run_documents",

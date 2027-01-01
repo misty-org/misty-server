@@ -58,17 +58,6 @@ func defaultChannelCategoryTx(ctx context.Context, tx *sql.Tx, spaceID string) (
 	return id, err
 }
 
-func requireChannelsManageTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
-	access, err := memberAccessTx(ctx, tx, spaceID, userID)
-	if err != nil {
-		return err
-	}
-	if !access.base.Has(PermissionChannelsManage) {
-		return ErrSpaceForbidden
-	}
-	return nil
-}
-
 func lockChannelLayoutTx(ctx context.Context, tx *sql.Tx, spaceID string) error {
 	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "spaces:channel-layout:"+spaceID)
 	return err
@@ -141,7 +130,7 @@ func (db *Database) CreateSpaceChannelCategory(ctx context.Context, userID, spac
 	}
 	out := &SpaceChannelCategory{ID: "space_category_" + uuid.NewString(), SpaceID: spaceID, Name: name}
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireChannelsManageTx(ctx, tx, spaceID, userID); err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionChannelsManage); err != nil {
 			return err
 		}
 		if err := lockChannelLayoutTx(ctx, tx, spaceID); err != nil {
@@ -174,7 +163,7 @@ func (db *Database) UpdateSpaceChannelCategory(ctx context.Context, userID, spac
 	}
 	var out *SpaceChannelCategory
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireChannelsManageTx(ctx, tx, spaceID, userID); err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionChannelsManage); err != nil {
 			return err
 		}
 		if err := lockChannelLayoutTx(ctx, tx, spaceID); err != nil {
@@ -221,7 +210,7 @@ func (db *Database) UpdateSpaceChannelCategory(ctx context.Context, userID, spac
 
 func (db *Database) DeleteSpaceChannelCategory(ctx context.Context, userID, spaceID, categoryID string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireChannelsManageTx(ctx, tx, spaceID, userID); err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionChannelsManage); err != nil {
 			return err
 		}
 		if err := lockChannelLayoutTx(ctx, tx, spaceID); err != nil {
@@ -235,6 +224,10 @@ func (db *Database) DeleteSpaceChannelCategory(ctx context.Context, userID, spac
 			return ErrSpaceForbidden
 		}
 		home, err := defaultChannelCategoryTx(ctx, tx, spaceID)
+		if err != nil {
+			return err
+		}
+		readers, err := channelReadersTx(ctx, tx, spaceID)
 		if err != nil {
 			return err
 		}
@@ -259,7 +252,10 @@ func (db *Database) DeleteSpaceChannelCategory(ctx context.Context, userID, spac
 		if _, err := tx.ExecContext(ctx, `DELETE FROM space_channel_categories WHERE id=$1 AND space_id=$2`, categoryID, spaceID); err != nil {
 			return err
 		}
-		return recordChannelCategoryEventTx(ctx, tx, spaceID, userID, "channel_category.deleted", categoryID)
+		if err := recordChannelCategoryEventTx(ctx, tx, spaceID, userID, "channel_category.deleted", categoryID); err != nil {
+			return err
+		}
+		return announceChannelAccessTx(ctx, tx, spaceID, userID, readers, "")
 	})
 }
 
@@ -322,13 +318,16 @@ func (db *Database) PlaceSpaceChannel(ctx context.Context, userID, spaceID, conv
 			map[string]any{"conversation_id": conversationID, "placed": true}); err != nil {
 			return err
 		}
+		if err := announceChannelAccessTx(ctx, tx, spaceID, userID, access.space.readers(), ""); err != nil {
+			return err
+		}
+		if access, err = memberAccessTx(ctx, tx, spaceID, userID); err != nil {
+			return err
+		}
 		if out, err = loadSpaceConversationTx(ctx, tx, spaceID, conversationID); err != nil {
 			return err
 		}
-		if err := fillConversationAccessTx(ctx, tx, access, out); err != nil {
-			return err
-		}
-		return nil
+		return fillConversationAccessTx(ctx, tx, access, out)
 	})
 	return out, err
 }

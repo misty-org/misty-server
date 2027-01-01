@@ -161,7 +161,7 @@ func requireTaskProjectTx(ctx context.Context, tx *sql.Tx, teamID, actorID strin
 	}
 	var fits bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_project_teams WHERE project_id=$1 AND team_id=$2)
-		AND ($1=$4 OR misty_sees_project($1,$3)) AND ($5='' OR EXISTS(SELECT 1 FROM space_project_milestones WHERE id=$5 AND project_id=$1))`,
+		AND ($1=$4 OR permit_sees($3,'project',$1)) AND ($5='' OR EXISTS(SELECT 1 FROM space_project_milestones WHERE id=$5 AND project_id=$1))`,
 		after.project, teamID, actorID, before.project, after.milestone).Scan(&fits); err != nil {
 		return err
 	}

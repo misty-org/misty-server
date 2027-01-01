@@ -39,10 +39,14 @@ func shownOverwrites(values []spaces.Overwrite) []SpaceConversationOverwrite {
 	return out
 }
 
-func insertConversationOverwritesTx(ctx context.Context, tx *sql.Tx, conversationID string, overwrites []spaces.Overwrite) error {
+// setPlaceRulesTx replaces the rules of a channel ("conversation_id") or a category ("category_id").
+func setPlaceRulesTx(ctx context.Context, tx *sql.Tx, column, placeID string, overwrites []spaces.Overwrite) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM permit_rules WHERE `+column+`=$1`, placeID); err != nil {
+		return err
+	}
 	for _, overwrite := range overwrites {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO permissions(conversation_id,role_id,user_id,allow,deny)
-			VALUES($1,NULLIF($2,'')::uuid,NULLIF($3,''),$4,$5)`, conversationID, overwrite.RoleID, overwrite.UserID,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO permit_rules(`+column+`,role_id,user_id,allow,deny)
+			VALUES($1,NULLIF($2,'')::uuid,NULLIF($3,''),$4,$5)`, placeID, overwrite.RoleID, overwrite.UserID,
 			pq.Array(overwrite.Allow), pq.Array(overwrite.Deny)); err != nil {
 			return err
 		}
@@ -69,17 +73,11 @@ func requireSpaceRoleIDsTx(ctx context.Context, tx *sql.Tx, spaceID string, over
 
 func fillConversationAccessTx(ctx context.Context, tx *sql.Tx, access *memberAccess, conversation *SpaceConversation) error {
 	channel := access.space.channels[conversation.ID]
-	conversation.Overwrites = []SpaceConversationOverwrite{}
-	if !rolesApply(conversation.Audience) {
-		permissions, err := privatePermissionsTx(ctx, tx, access, channel)
-		if err != nil {
-			return err
-		}
-		conversation.Permissions = permissions.List()
-		return nil
+	held, err := channelPermitsTx(ctx, tx, access, channel)
+	if err != nil {
+		return err
 	}
-	conversation.Overwrites = shownOverwrites(channel.overwrites)
-	conversation.Permissions = access.channelFor(channel).List()
+	conversation.Permissions, conversation.Overwrites = held.List(), shownOverwrites(channel.overwrites)
 	return nil
 }
 
@@ -162,14 +160,11 @@ func (db *Database) SetSpaceConversationOverwrites(ctx context.Context, userID, 
 		if err := requireSpaceRoleIDsTx(ctx, tx, spaceID, normalized); err != nil {
 			return err
 		}
-		if !access.owner && !spaces.OverwriteChangesHeld(permissions, access.space.channels[conversationID].overwrites, normalized) {
+		if !permissions.HasAll(spaces.OverwritesChanged(access.space.channels[conversationID].overwrites, normalized)) {
 			return ErrSpaceForbidden
 		}
 		readers := access.space.readers()
-		if _, err := tx.ExecContext(ctx, `DELETE FROM permissions WHERE conversation_id=$1`, conversationID); err != nil {
-			return err
-		}
-		if err := insertConversationOverwritesTx(ctx, tx, conversationID, normalized); err != nil {
+		if err := setPlaceRulesTx(ctx, tx, "conversation_id", conversationID, normalized); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE space_conversations SET updated_at=NOW() WHERE id=$1`, conversationID); err != nil {

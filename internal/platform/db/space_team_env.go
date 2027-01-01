@@ -189,9 +189,7 @@ type SpaceTeamEnvironment struct {
 }
 
 func canManageTeamEnv(access *memberAccess) bool {
-	return access.owner ||
-		access.base.Has(PermissionAdministrator) ||
-		access.base.Has(PermissionAgentRulesManage)
+	return access.base.Has(PermissionAgentRulesManage)
 }
 
 func containsSecretMaterial(text string) bool {

@@ -217,7 +217,7 @@ func keptPrivateTx(ctx context.Context, tx *sql.Tx, tool agentrules.Tool, req Ru
 		return tool.Rule == "create", nil
 	}
 	var kept bool
-	err := tx.QueryRowContext(ctx, `SELECT bool_and(a.id IS NOT NULL AND NOT misty_open_place('page',asked.id))
+	err := tx.QueryRowContext(ctx, `SELECT bool_and(a.id IS NOT NULL AND NOT permit_open('page',asked.id))
 		FROM unnest($2::text[]) AS asked(id) LEFT JOIN space_artifacts a ON a.id=asked.id AND a.space_id=$1`,
 		req.SpaceID, pq.Array(req.Places["page"])).Scan(&kept)
 	return kept, err
@@ -325,7 +325,7 @@ func (d *decidedRun) noteTx(ctx context.Context, tx *sql.Tx, run *OwnerRun) erro
 			places = []string{""}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO owner_run_sources(root_run_id,space_id,page,place,private)
-			SELECT $1,$2,$3,p.key,$5 OR (p.key<>'' AND NOT misty_open_place(split_part(p.key,':',1),substr(p.key,strpos(p.key,':')+1)))
+			SELECT $1,$2,$3,p.key,$5 OR (p.key<>'' AND NOT permit_open(split_part(p.key,':',1),substr(p.key,strpos(p.key,':')+1)))
 			FROM unnest($4::text[]) AS p(key) ORDER BY p.key`+noteSourceSQL, run.RootRunID, d.docSpaceID, d.Page, pq.Array(places), d.tool.Private); err != nil {
 			return err
 		}

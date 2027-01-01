@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/misty-org/misty-server/internal/spaces"
 	"github.com/misty-org/misty-server/internal/wordfilter"
 )
 
@@ -14,7 +15,7 @@ func (db *Database) TransferSpaceOwnership(ctx context.Context, ownerID, spaceID
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "spaces:owner:"+memberID); err != nil {
 			return err
 		}
-		if err := requireSpaceOwnerTx(ctx, tx, spaceID, ownerID); err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, ownerID, spaces.PermissionSpaceTransfer); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `SELECT 1 FROM spaces WHERE id=$1 FOR UPDATE`, spaceID); err != nil {

@@ -115,7 +115,7 @@ func requireSharedWorkspaceAccessTx(ctx context.Context, tx *sql.Tx, spaceID, wo
 	var allowed bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM space_shared_workspaces w
-		WHERE w.id=$1 AND w.space_id=$2 AND misty_sees_shared_workspace(w.id,$3)
+		WHERE w.id=$1 AND w.space_id=$2 AND permit_sees($3,'workspace',w.id)
 	)`, workspaceID, spaceID, userID).Scan(&allowed)
 	if err != nil {
 		return err
@@ -149,15 +149,16 @@ func canManageSharedWorkspaceTx(ctx context.Context, tx *sql.Tx, w *sharedHeld, 
 }
 
 // pruneSharedWorkspaceOutsidersTx removes active participation and skips queued turns for users who lost access.
+// A workspace that is only kept from someone's agent is still theirs.
 func pruneSharedWorkspaceOutsidersTx(ctx context.Context, tx *sql.Tx, workspaceID string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM space_shared_members m
-		WHERE m.workspace_id=$1 AND NOT misty_sees_shared_workspace($1,m.user_id)`, workspaceID); err != nil {
+		WHERE m.workspace_id=$1 AND NOT permit_sees(m.user_id,'workspace',$1) AND NOT misty_run_hides('workspace',$1,m.user_id)`, workspaceID); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE space_shared_turns t
 		SET state='skipped',reason='left',claimed_until=NULL,finished_at=now()
 		WHERE t.workspace_id=$1 AND t.state='queued' AND t.user_id IS NOT NULL
-		  AND NOT misty_sees_shared_workspace($1,t.user_id)`, workspaceID)
+		  AND NOT permit_sees(t.user_id,'workspace',$1) AND NOT misty_run_hides('workspace',$1,t.user_id)`, workspaceID)
 	return err
 }
 
@@ -259,7 +260,7 @@ func sharedWorkspaceAccessTx(ctx context.Context, tx *sql.Tx, w *sharedHeld, use
 		COALESCE(wt.added_by,''),wt.created_at
 		FROM space_shared_workspace_teams wt
 		JOIN space_teams t ON t.id=wt.team_id
-		WHERE wt.workspace_id=$1 AND (misty_sees_team(t.id,$2) OR $3)
+		WHERE wt.workspace_id=$1 AND (permit_sees($2,'team',t.id) OR $3)
 		ORDER BY wt.created_at,t.name,t.id`, w.ID, userID, canManage); err != nil {
 		return nil, err
 	}

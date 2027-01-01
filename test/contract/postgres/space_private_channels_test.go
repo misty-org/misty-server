@@ -25,7 +25,7 @@ func listedChannel(t *testing.T, f rolesFixture, userID, conversationID string) 
 
 func sqlReads(t *testing.T, f rolesFixture, conversationID, userID string) bool {
 	t.Helper()
-	return count(t, f.database, `SELECT count(*) FROM space_conversations WHERE id=$1 AND misty_can_read_space_conversation($1,$2)`,
+	return count(t, f.database, `SELECT count(*) FROM space_conversations WHERE id=$1 AND permit_sees($2,'channel',$1)`,
 		conversationID, userID) == 1
 }
 

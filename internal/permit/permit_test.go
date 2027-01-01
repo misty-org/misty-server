@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math/rand/v2"
 	"os"
-	"slices"
 	"testing"
 
 	"github.com/misty-org/misty-server/internal/permit"
@@ -84,51 +82,6 @@ func TestBothSidesKnowTheSameRights(t *testing.T) {
 	for _, name := range spaces.AllPermissions() {
 		if known[name] == "" {
 			t.Errorf("%s is missing", name)
-		}
-	}
-}
-
-// What people may do in a channel stays as it is today, whatever the channel's rules are.
-func TestPeopleKeepTheirChannelRights(t *testing.T) {
-	rights := slices.DeleteFunc(spaces.AllPermissions(), func(right string) bool { return !spaces.IsChannelPermission(right) })
-	random := rand.New(rand.NewPCG(1, 2))
-	some := func() []string {
-		return slices.DeleteFunc(slices.Clone(rights), func(string) bool { return random.IntN(3) > 0 })
-	}
-	answers := func(allow, deny []string) permit.Rules {
-		out := permit.Rules{Rights: map[string]permit.Answer{}}
-		for _, right := range deny {
-			out.Rights[right] = permit.No
-		}
-		for _, right := range allow {
-			out.Rights[right] = permit.Yes
-		}
-		return out
-	}
-	holders := []struct{ role, user, name string }{{"all", "", "everyone"}, {"a", "", "role:a"}, {"b", "", "role:b"}, {"", "ana", "person:ana"}}
-	chain := []string{"space:s1", "category:k1", "channel:c1"}
-	for range 2000 {
-		base := some()
-		now := spaces.PermissionSet{}
-		for _, right := range base {
-			now[right] = true
-		}
-		rules := []permit.Rule{{Layer: permit.Place, Place: chain[0], For: "everyone", Rules: answers(base, nil)}}
-		for _, place := range chain[1:] {
-			var overwrites []spaces.Overwrite
-			for _, holder := range holders {
-				allow, deny := some(), some()
-				overwrites = append(overwrites, spaces.Overwrite{RoleID: holder.role, UserID: holder.user, Allow: allow, Deny: deny})
-				rules = append(rules, permit.Rule{Layer: permit.Place, Place: place, For: holder.name, Rules: answers(allow, deny)})
-			}
-			now = spaces.ChannelPermissions(now, "all", []string{"a", "b"}, "ana", overwrites)
-		}
-		facts := &permit.Facts{Confirmed: true, Member: true, Roles: []string{"a", "b"}}
-		for _, right := range rights {
-			got := permit.Decide(permit.Permit{Person: "ana"}, facts, rules, permit.Call{Right: right, Chain: chain})
-			if (got.Answer == permit.Yes) != now[right] {
-				t.Fatalf("%s: got %+v, today %v\n%+v", right, got, now[right], rules)
-			}
 		}
 	}
 }

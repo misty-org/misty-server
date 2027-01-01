@@ -139,7 +139,7 @@ func checkedSourcesTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, n
 }
 
 func sharedSourceTx(ctx context.Context, tx *sql.Tx, userID, spaceID string, source MemorySource) (at time.Time, err error) {
-	open, err := countedTx(ctx, tx, `SELECT count(*) FROM misty_memory_places(ARRAY[$1]::text[]) WHERE remember AND kind=$2 AND place_id=$3`, spaceID, source.Kind, source.PlaceID)
+	open, err := countedTx(ctx, tx, `SELECT count(*) FROM permit_open_places(ARRAY[$1]::text[]) WHERE remember AND kind=$2 AND place_id=$3`, spaceID, source.Kind, source.PlaceID)
 	if err != nil {
 		return at, err
 	}

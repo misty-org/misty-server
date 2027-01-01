@@ -53,8 +53,8 @@ const maxViewConfigBytes = 32 << 10
 const taskViewColumns = `v.id,v.space_id,COALESCE(v.team_id,''),COALESCE(v.project_id,''),v.owner_user_id,v.shared,v.kind,v.name,v.description,
 	v.icon,v.tone,v.config,v.position,v.revision,v.created_at,v.updated_at`
 
-const taskViewVisible = `(v.shared OR v.owner_user_id=$2) AND (v.team_id IS NULL OR misty_sees_team(v.team_id,$2))
-	AND (v.project_id IS NULL OR misty_sees_project(v.project_id,$2))`
+const taskViewVisible = `(v.shared OR v.owner_user_id=$2) AND (v.team_id IS NULL OR permit_sees($2,'team',v.team_id))
+	AND (v.project_id IS NULL OR permit_sees($2,'project',v.project_id))`
 
 func scanTaskView(row interface{ Scan(...any) error }, access *memberAccess, userID string) (*SpaceTaskView, error) {
 	out := &SpaceTaskView{}

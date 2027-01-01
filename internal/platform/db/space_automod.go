@@ -46,12 +46,8 @@ type SpaceAutoModRuleInput struct {
 }
 
 func requireAutoModManagerTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
-	access, err := memberAccessTx(ctx, tx, spaceID, userID)
-	if err != nil {
+	if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionMessagesManage); err != nil {
 		return err
-	}
-	if !access.owner && !access.base.Has(PermissionAdministrator) && !access.base.Has(PermissionMessagesManage) {
-		return ErrSpaceForbidden
 	}
 	return nil
 }

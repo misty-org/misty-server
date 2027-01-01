@@ -92,8 +92,8 @@ func (db *Database) ClaimDuePushes(ctx context.Context, limit int) ([]DuePush, e
 			OR NOT EXISTS (SELECT 1 FROM session_push_targets t JOIN sessions s ON s.token_hash=t.session_hash
 				WHERE t.id=o.target_id AND s.user_id=t.user_id AND s.expires_at>now()
 					AND s.last_used_at>now()-make_interval(secs => $2)
-					AND (COALESCE(o.body->>'channel','') IN ('','everyone')
-						OR misty_can_read_space_conversation(o.body->>'channel', t.user_id))
+					AND (COALESCE(o.body->>'channel','')='' OR CASE WHEN o.body->>'channel'='everyone' THEN permit_sees(t.user_id,'space',o.body->>'space')
+						ELSE permit_sees(t.user_id,'channel',o.body->>'channel') END)
 					AND (o.code<>'agents' OR NOT EXISTS (
 						SELECT FROM notification_settings f WHERE f.session_hash=t.session_hash AND f.agents='off'))
 					AND (o.code<>'chat' OR NOT EXISTS (

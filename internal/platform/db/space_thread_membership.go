@@ -243,7 +243,7 @@ func (db *Database) ChannelThreads(ctx context.Context, userID, spaceID, convers
 			LEFT JOIN space_thread_members tm ON tm.root_message_id=st.root_message_id AND tm.user_id=$1
 			WHERE st.space_id=$2 AND COALESCE(st.conversation_id,'')=$3
 			  AND ($4 OR st.state='open')
-			  AND (NOT st.is_private OR tm.user_id IS NOT NULL)
+			  AND (NOT st.is_private OR permit_sees($1,'thread',st.root_message_id))
 			ORDER BY st.last_reply_at DESC LIMIT $5`, userID, spaceID, conversationID, includeClosed, limit)
 		if err != nil {
 			return err

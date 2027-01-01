@@ -211,7 +211,7 @@ func approvalPolicyTx(ctx context.Context, tx *sql.Tx, spaceID string, canEdit b
 	var updatedByName string
 	var updatedAt time.Time
 	err := tx.QueryRowContext(ctx, `SELECT p.revision, p.rules, p.summary, p.updated_by, COALESCE(u.username,''), p.updated_at
-		FROM permissions p LEFT JOIN users u ON u.id=p.updated_by
+		FROM permit_rules p LEFT JOIN users u ON u.id=p.updated_by
 		WHERE p.space_id=$1 AND p.page='plain_policy'`, spaceID).Scan(&out.Revision, &raw, &out.Summary, &updatedBy, &updatedByName, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
@@ -285,11 +285,11 @@ func (db *Database) SaveSpaceTeamApprovalPolicy(
 		if !canManageTeamEnv(access) {
 			return ErrSpaceForbidden
 		}
-		query := `UPDATE permissions
+		query := `UPDATE permit_rules
 			SET revision=revision+1, rules=$3, summary=$4, updated_by=$5, updated_at=now()
 			WHERE space_id=$1 AND page='plain_policy' AND revision=$2`
 		if expectedRevision == 0 {
-			query = `INSERT INTO permissions(space_id, page, revision, rules, summary, updated_by)
+			query = `INSERT INTO permit_rules(space_id, page, revision, rules, summary, updated_by)
 				VALUES($1, 'plain_policy', $2::bigint+1, $3, $4, $5) ON CONFLICT DO NOTHING`
 		}
 		res, err := tx.ExecContext(ctx, query, spaceID, expectedRevision, string(canonicalPolicy), cleanSum, userID)

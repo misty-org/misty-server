@@ -92,7 +92,7 @@ func evaluateAutoModMessageTx(ctx context.Context, tx *sql.Tx, spaceID, conversa
 	if err != nil {
 		return nil, nil
 	}
-	if access.owner || access.base.Has(PermissionAdministrator) {
+	if access.base.Has(PermissionAdministrator) {
 		return nil, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,space_id,name,enabled,trigger_kind,keywords,
@@ -187,9 +187,7 @@ func applyAutoModConsequencesTx(ctx context.Context, tx *sql.Tx, spaceID, conver
 			WHERE space_id=$1 AND user_id=$2 AND role<>'owner'`, spaceID, userID, until); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET access_version=nextval('space_access_versions') WHERE id=$1`, spaceID); err != nil {
-			return err
-		}
+		return notifyCollabAccessTx(ctx, tx, spaceID)
 	}
 	return nil
 }
@@ -209,7 +207,7 @@ func checkAutoModProfileNameTx(ctx context.Context, tx *sql.Tx, spaceID, userID,
 	if err != nil {
 		return nil
 	}
-	if access.owner || access.base.Has(PermissionAdministrator) {
+	if access.base.Has(PermissionAdministrator) {
 		return nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT keywords FROM space_automod_rules

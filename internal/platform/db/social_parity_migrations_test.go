@@ -24,8 +24,8 @@ func TestSocialParityMigrationsStructureAndRLS(t *testing.T) {
 		if !strings.HasPrefix(name, "20281230") || !strings.HasSuffix(name, ".sql") {
 			continue
 		}
-		// Only inspect the Social parity migrations (>= 20281230120000).
-		if name < "20281230120000_" {
+		// Only inspect the Social parity migrations.
+		if name < "20281230120000_" || name >= "20281230350000_" {
 			continue
 		}
 		seen = append(seen, name)

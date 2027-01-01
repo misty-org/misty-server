@@ -241,7 +241,7 @@ func (db *Database) SharedChatTyping(ctx context.Context, userID, spaceID, works
 		if err := tx.QueryRowContext(ctx, `SELECT nextval('space_events_id_seq'),now()`).Scan(&event.ID, &event.CreatedAt); err != nil {
 			return err
 		}
-		recipients, err := idsTx(ctx, tx, `SELECT user_id FROM space_members WHERE space_id=$1 AND user_id<>$2 AND misty_sees_shared_workspace($3, user_id)`, spaceID, userID, workspaceID)
+		recipients, err := idsTx(ctx, tx, `SELECT user_id FROM space_members WHERE space_id=$1 AND user_id<>$2 AND permit_sees(user_id,'workspace',$3)`, spaceID, userID, workspaceID)
 		if err != nil {
 			return err
 		}

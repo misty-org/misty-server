@@ -238,7 +238,7 @@ func (db *Database) ListSharedWorkspaceTransfers(
 			err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 				SELECT 1 FROM space_shared_workspaces w
 				WHERE w.id=$1 AND w.space_id=$2 AND (
-					misty_sees_shared_workspace(w.id,$3)
+					permit_sees($3,'workspace',w.id)
 					OR EXISTS(SELECT 1 FROM space_shared_workspace_transfers tr
 						WHERE tr.workspace_id=w.id AND (
 							tr.from_user_id=$3

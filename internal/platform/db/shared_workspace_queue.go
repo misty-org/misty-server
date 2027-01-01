@@ -271,7 +271,7 @@ func (w *sharedHeld) tendTx(ctx context.Context, tx *sql.Tx) (string, error) {
 		var first string
 		var joined, sameDevice, ready, online bool
 		var waited, away sql.NullFloat64
-		err := tx.QueryRowContext(ctx, `SELECT t.id,(m.user_id IS NOT NULL AND misty_sees_shared_workspace(w.id,m.user_id)),COALESCE(m.device_id=t.device_id AND d.revoked_at IS NULL AND d.device_id IS NOT NULL,false),
+		err := tx.QueryRowContext(ctx, `SELECT t.id,(m.user_id IS NOT NULL AND permit_sees(m.user_id,'workspace',w.id)),COALESCE(m.device_id=t.device_id AND d.revoked_at IS NULL AND d.device_id IS NOT NULL,false),
 			COALESCE(`+sharedReadySQL+`,false),COALESCE(`+sharedOnlineSQL+`,false),
 			EXTRACT(epoch FROM now()-t.first_since),EXTRACT(epoch FROM now()-t.away_since)
 			FROM space_shared_turns t JOIN space_shared_workspaces w ON w.id=t.workspace_id

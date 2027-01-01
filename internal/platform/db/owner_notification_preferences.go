@@ -299,7 +299,7 @@ func (db *Database) NotifySharedWorkspaceWaiting(
 				FROM space_members sm
 				WHERE sm.space_id=$1
 				  AND sm.user_id=ANY($3)
-				  AND misty_sees_shared_workspace($2, sm.user_id)
+				  AND permit_sees(sm.user_id,'workspace',$2)
 				ORDER BY sm.user_id`, spaceID, workspaceID, pq.Array(cleanTargets))
 			if err != nil {
 				return err
@@ -321,7 +321,7 @@ func (db *Database) NotifySharedWorkspaceWaiting(
 			rows, err := tx.QueryContext(ctx, `SELECT sm.user_id
 				FROM space_members sm
 				WHERE sm.space_id=$1
-				  AND misty_sees_shared_workspace($2, sm.user_id)
+				  AND permit_sees(sm.user_id,'workspace',$2)
 				  AND ($4 OR sm.user_id<>$3)
 				  AND (
 				      ($5<>'' AND sm.user_id=$5)
@@ -346,7 +346,7 @@ func (db *Database) NotifySharedWorkspaceWaiting(
 			}
 		}
 
-		// Broadcast realtime Space event (filtered per-member via misty_sees_shared_workspace)
+		// Broadcast realtime Space event (filtered per-member via permit_sees)
 		// so eligible teammates' desktops record it in their Notification Centre.
 		payloadTargets := recipientIDs
 		if payloadTargets == nil {

@@ -137,8 +137,7 @@ func (db *Database) QueueChatPush(ctx context.Context, chat ChatPush, message Pu
 				WHERE t.user_id<>$8 AND t.kind=ANY($5)
 					AND NOT (t.user_id=ANY($20))
 					AND ($7='' OR EXISTS (SELECT 1 FROM space_conversation_members cm WHERE cm.conversation_id=$7 AND cm.user_id=t.user_id))
-					AND ($9='' OR NOT EXISTS (SELECT 1 FROM space_threads st WHERE st.root_message_id=$9 AND st.is_private)
-						OR EXISTS (SELECT 1 FROM space_thread_members tm WHERE tm.root_message_id=$9 AND tm.user_id=t.user_id))
+					AND permit_sees(t.user_id,CASE WHEN $9<>'' THEN 'thread' WHEN $7<>'' THEN 'channel' ELSE 'space' END,COALESCE(NULLIF($9,''),NULLIF($7,''),$6))
 					AND ($9='' OR NOT EXISTS (SELECT 1 FROM space_thread_members tm WHERE tm.root_message_id=$9 AND tm.user_id=t.user_id AND tm.muted))
 					AND s.expires_at>now() AND s.last_used_at>now()-make_interval(secs => $12)
 					AND NOT (
@@ -237,6 +236,7 @@ func (db *Database) ChatPushDigest(ctx context.Context, targetID, collapse, spac
 				LEFT JOIN read_positions reads ON reads.place_id=m.conversation_id AND reads.user_id=$1
 				LEFT JOIN read_positions followed ON followed.place_id=m.thread_root_id AND followed.user_id=$1
 				WHERE m.space_id=$2 AND COALESCE(m.conversation_id,'')=$3 AND m.sender_user_id<>$1 AND NOT m.silent
+					AND `+threadSeenSQL("m", "$1")+`
 					AND m.created_at>GREATEST(me.joined_at,now()-make_interval(secs => $5))
 					AND m.seq>CASE WHEN m.thread_root_id IS NOT NULL THEN COALESCE(followed.read_message_seq,0)
 						WHEN $3='' THEN me.read_message_seq ELSE COALESCE(reads.read_message_seq,0) END

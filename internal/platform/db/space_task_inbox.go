@@ -93,7 +93,7 @@ func tellTaskInboxTx(ctx context.Context, tx *sql.Tx, spaceID, taskID, actorID, 
 	}
 	told, err := idsTx(ctx, tx, `INSERT INTO space_task_inbox(id,user_id,space_id,task_id,kind,actor_user_id,data)
 		SELECT 'task_inbox_'||gen_random_uuid(),u,$1,$2,$3,NULLIF($4,''),$5 FROM (SELECT DISTINCT unnest($6::text[]) AS u) people
-		WHERE u<>$4 AND misty_sees_team((SELECT team_id FROM space_tasks WHERE id=$2),u)
+		WHERE u<>$4 AND permit_sees(u,'team',(SELECT team_id FROM space_tasks WHERE id=$2))
 		ON CONFLICT(user_id,task_id) WHERE task_id IS NOT NULL `+inboxNewest, spaceID, taskID, kind, actorID, inboxData(data), pq.Array(users))
 	if err != nil {
 		return err
@@ -107,7 +107,7 @@ func tellProjectInboxTx(ctx context.Context, tx *sql.Tx, spaceID, projectID, act
 	}
 	told, err := idsTx(ctx, tx, `INSERT INTO space_task_inbox(id,user_id,space_id,project_id,kind,actor_user_id,data)
 		SELECT 'task_inbox_'||gen_random_uuid(),u,$1,$2,$3,NULLIF($4,''),$5 FROM (SELECT DISTINCT unnest($6::text[]) AS u) people
-		WHERE u<>$4 AND misty_sees_project($2,u)
+		WHERE u<>$4 AND permit_sees(u,'project',$2)
 		ON CONFLICT(user_id,project_id) WHERE project_id IS NOT NULL `+inboxNewest, spaceID, projectID, kind, actorID, inboxData(data), pq.Array(users))
 	if err != nil {
 		return err
@@ -122,7 +122,7 @@ func tellMentionedTx(ctx context.Context, tx *sql.Tx, spaceID, taskID, actorID, 
 		return nil, nil
 	}
 	named, err := idsTx(ctx, tx, `SELECT u.id FROM space_members m JOIN users u ON u.id=m.user_id
-		WHERE m.space_id=$1 AND lower(u.username)=ANY($2) AND u.id<>$3 AND misty_sees_team((SELECT team_id FROM space_tasks WHERE id=$4),u.id)`,
+		WHERE m.space_id=$1 AND lower(u.username)=ANY($2) AND u.id<>$3 AND permit_sees(u.id,'team',(SELECT team_id FROM space_tasks WHERE id=$4))`,
 		spaceID, pq.Array(names), actorID, taskID)
 	if err != nil || len(named) == 0 {
 		return nil, err
@@ -173,7 +173,7 @@ func (db *Database) SpaceTaskInbox(ctx context.Context, userID, spaceID string) 
 		rows, err := tx.QueryContext(ctx, `SELECT i.id,i.space_id,i.kind,COALESCE(i.project_id,''),COALESCE(i.actor_user_id,''),i.data,i.news,i.at,i.read_at,i.snoozed_until,
 				COALESCE(t.id,''),COALESCE(team.key||'-'||t.number,''),COALESCE(t.title,''),COALESCE(t.status,''),COALESCE(t.priority,''),COALESCE(t.assignee_user_id,'')
 			FROM space_task_inbox i LEFT JOIN space_tasks t ON t.id=i.task_id LEFT JOIN space_teams team ON team.id=t.team_id
-			WHERE i.user_id=$1 AND i.space_id=$2 AND i.deleted_at IS NULL AND (i.task_id IS NULL OR misty_sees_team(t.team_id,$1)) AND (i.project_id IS NULL OR misty_sees_project(i.project_id,$1))
+			WHERE i.user_id=$1 AND i.space_id=$2 AND i.deleted_at IS NULL AND (i.task_id IS NULL OR permit_sees($1,'team',t.team_id)) AND (i.project_id IS NULL OR permit_sees($1,'project',i.project_id))
 			ORDER BY i.at DESC,i.id LIMIT $3`, userID, spaceID, maxInboxItems)
 		if err != nil {
 			return err

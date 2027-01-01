@@ -245,7 +245,7 @@ func (db *Database) SpaceThreads(ctx context.Context, userID, spaceID string, li
 			JOIN LATERAL (SELECT count(*) AS n,max(r.created_at) AS last,
 				count(*) FILTER (WHERE r.seq>f.read_message_seq AND r.sender_user_id<>$1) AS unread
 				FROM space_messages r WHERE r.thread_root_id=m.id) t ON (t.n>0 OR st.root_message_id IS NOT NULL)
-			WHERE f.user_id=$1 AND COALESCE(st.state,'open')='open' AND (NOT COALESCE(st.is_private,false) OR tm.user_id IS NOT NULL)
+			WHERE f.user_id=$1 AND COALESCE(st.state,'open')='open' AND (st.is_private IS NOT TRUE OR permit_sees($1,'thread',m.id))
 			ORDER BY COALESCE(t.last,st.last_reply_at,m.created_at) DESC LIMIT $3`, userID, spaceID, limit)
 		if err != nil {
 			return err

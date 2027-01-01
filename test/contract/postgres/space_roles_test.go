@@ -87,15 +87,16 @@ func TestNewSpaceStartsWithTheEveryoneRoleAndMembersKeepTodaysPermissions(t *tes
 		t.Fatalf("everyone role = %#v, want the default grant at position 0", everyone)
 	}
 	owned, err := f.database.SpaceByID(f.ctx, f.owner.ID, f.space.ID)
-	if err != nil || !reflect.DeepEqual(owned.Permissions, spaces.OwnerPermissions().List()) {
+	if err != nil || !reflect.DeepEqual(owned.Permissions, spaces.OwnerPermissions()) {
 		t.Fatalf("owner's Space permissions = %v, %v", owned.Permissions, err)
 	}
 	joined, err := f.database.SpaceByID(f.ctx, f.rest.ID, f.space.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := spaces.BasePermissions([]spaces.Role{{IsDefault: true, Permissions: spaces.DefaultEveryonePermissions()}}).List()
-	if !reflect.DeepEqual(joined.Permissions, want) {
+	want := append(spaces.DefaultEveryonePermissions(), spaces.PermissionSpaceLeave)
+	slices.Sort(want)
+	if !reflect.DeepEqual(slices.Sorted(slices.Values(joined.Permissions)), want) {
 		t.Fatalf("member's Space permissions = %v, want today's fixed list and leave", joined.Permissions)
 	}
 	other := "Everybody"

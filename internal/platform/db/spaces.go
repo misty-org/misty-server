@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/misty-org/misty-server/internal/spaces"
 )
 
 func requireSpaceOwnerTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) error {
@@ -213,7 +215,7 @@ func (db *Database) RenameGeneralChannel(ctx context.Context, userID, spaceID, n
 		return nil, err
 	}
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireChannelsManageTx(ctx, tx, spaceID, userID); err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionChannelsManage); err != nil {
 			return err
 		}
 		var prev string
@@ -239,7 +241,7 @@ func (db *Database) SetGeneralChannelTopic(ctx context.Context, userID, spaceID,
 		return nil, err
 	}
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireChannelsManageTx(ctx, tx, spaceID, userID); err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, PermissionChannelsManage); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE spaces SET general_channel_topic=$1,updated_at=NOW() WHERE id=$2`, topic, spaceID); err != nil {
@@ -278,7 +280,7 @@ func (db *Database) SetSpaceTrashRetention(ctx context.Context, userID, spaceID 
 
 func (db *Database) DeleteSpace(ctx context.Context, userID, spaceID, confirmation string) error {
 	return db.SpaceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireSpaceOwnerTx(ctx, tx, spaceID, userID); err != nil {
+		if err := requireSpaceAuthorityTx(ctx, tx, spaceID, userID, spaces.PermissionSpaceDelete); err != nil {
 			return err
 		}
 		var name string

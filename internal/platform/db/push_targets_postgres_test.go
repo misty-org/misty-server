@@ -18,7 +18,7 @@ import (
 
 type pushFixture struct {
 	database                 *db.Database
-	user                     string
+	user, space              string
 	iphone, android, desktop string
 }
 
@@ -44,8 +44,12 @@ func newPushFixture(t *testing.T) pushFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	space, err := database.TestingCreateSpace(context.Background(), user.ID, "Pushes")
+	if err != nil {
+		t.Fatal(err)
+	}
 	return pushFixture{
-		database: database, user: user.ID,
+		database: database, user: user.ID, space: space.ID,
 		iphone:  pushSession(t, database, user.ID, db.SessionClientPhone, "ios"),
 		android: pushSession(t, database, user.ID, db.SessionClientPhone, "android"),
 		desktop: pushSession(t, database, user.ID, db.SessionClientDesktop, "macos"),
@@ -81,9 +85,9 @@ func (f pushFixture) count(t *testing.T, query string, args ...any) int {
 	return n
 }
 
-func notice(t *testing.T, code push.Code) push.Notice {
+func (f pushFixture) notice(t *testing.T, code push.Code) push.Notice {
 	t.Helper()
-	fields := push.Fields{Space: "spc_1", Channel: "everyone", Who: "Ana"}
+	fields := push.Fields{Space: f.space, Channel: "everyone", Who: "Ana"}
 	switch code {
 	case push.NewSignIn, push.SessionRevoked, push.SecondFactorChanged:
 		fields = push.Fields{Who: "Pixel 10"}
@@ -143,14 +147,14 @@ func TestNoticesQueueForEachTargetAndTheLatestWins(t *testing.T) {
 	ctx := context.Background()
 	f.register(t)
 	for range 2 {
-		if n, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Chat)); err != nil || n != 2 {
+		if n, err := f.database.EnqueuePush(ctx, f.user, "", f.notice(t, push.Chat)); err != nil || n != 2 {
 			t.Fatalf("a mention queued %d: %v", n, err)
 		}
 	}
 	if n := f.count(t, `SELECT count(*) FROM push_outbox WHERE code='chat'`); n != 2 {
 		t.Fatalf("a newer mention did not replace the unsent one: %d", n)
 	}
-	security := notice(t, push.NewSignIn)
+	security := f.notice(t, push.NewSignIn)
 	if n, err := f.database.EnqueuePush(ctx, f.user, f.iphone, security); err != nil || n != 1 {
 		t.Fatalf("a security alert reached the session it is about: %d %v", n, err)
 	}
@@ -210,7 +214,7 @@ func TestAnEndedSessionTakesItsTargetsFilterAndPushesWithIt(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Chat)); err != nil {
+	if _, err := f.database.EnqueuePush(ctx, f.user, "", f.notice(t, push.Chat)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.database.DeleteSession(f.iphone); err != nil {
@@ -246,7 +250,7 @@ func TestPushesExpireAndSkipChannelsThePersonCannotRead(t *testing.T) {
 	if n, err := f.database.EnqueuePush(ctx, f.user, "", mention); err != nil || n != 2 {
 		t.Fatalf("mention queued %d: %v", n, err)
 	}
-	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Sync)); err != nil {
+	if _, err := f.database.EnqueuePush(ctx, f.user, "", f.notice(t, push.Sync)); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.database.SpaceTx(ctx, func(tx *sql.Tx) error {
@@ -277,7 +281,7 @@ func TestThePushQueueWakesItsWorker(t *testing.T) {
 	if _, pending, err := f.database.NextWorkerDelay(ctx, "push"); err != nil || pending {
 		t.Fatalf("an empty outbox is pending: %v", err)
 	}
-	if _, err := f.database.EnqueuePush(ctx, f.user, "", notice(t, push.Chat)); err != nil {
+	if _, err := f.database.EnqueuePush(ctx, f.user, "", f.notice(t, push.Chat)); err != nil {
 		t.Fatal(err)
 	}
 	workerWake(t, wake)

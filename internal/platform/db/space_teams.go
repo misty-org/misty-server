@@ -72,11 +72,11 @@ func scanSpaceTeam(row interface{ Scan(...any) error }, out *SpaceTeam, creator 
 }
 
 func canCreateTeams(access *memberAccess) bool {
-	return access.owner || access.base.Has(PermissionTeamsCreate)
+	return access.base.Has(PermissionTeamsCreate)
 }
 
 func canManageTaskContent(access *memberAccess, creatorID, userID string) bool {
-	return (creatorID != "" && creatorID == userID) || access.owner || access.base.Has(PermissionTasksManage)
+	return (creatorID != "" && creatorID == userID) || access.base.Has(PermissionTasksManage)
 }
 
 // teamRoleTx answers with no role for an open team someone sees but isn't in.

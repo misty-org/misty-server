@@ -201,7 +201,7 @@ func (db *Database) CreateSpaceInviteLink(ctx context.Context, actorID, spaceID 
 			return ErrSpaceForbidden
 		}
 		if in.RoleID != "" {
-			if !access.owner && !access.base.Has(PermissionRolesManage) && !access.base.Has(PermissionAdministrator) {
+			if !access.base.Has(PermissionRolesManage) {
 				return ErrSpaceForbidden
 			}
 			role, err := spaceRoleForUpdateTx(ctx, tx, spaceID, in.RoleID)
@@ -364,9 +364,6 @@ func (db *Database) RedeemSpaceInviteLink(ctx context.Context, userID, code stri
 		if roleID != "" {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO space_member_roles(space_id,user_id,role_id)
 				VALUES($1,$2,$3::uuid) ON CONFLICT DO NOTHING`, spaceID, userID, roleID); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE spaces SET access_version=nextval('space_access_versions') WHERE id=$1`, spaceID); err != nil {
 				return err
 			}
 		}

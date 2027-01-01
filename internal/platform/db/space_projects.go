@@ -95,7 +95,7 @@ func scanProject(row interface{ Scan(...any) error }, access *memberAccess, user
 
 func requireProjectVisibleTx(ctx context.Context, tx *sql.Tx, userID, spaceID, projectID string) error {
 	var sees bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_projects WHERE space_id=$1 AND id=$2) AND misty_sees_project($2,$3)`,
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_projects WHERE space_id=$1 AND id=$2) AND permit_sees($3,'project',$2)`,
 		spaceID, projectID, userID).Scan(&sees); err != nil {
 		return err
 	}
@@ -143,7 +143,7 @@ func (db *Database) SpaceProjects(ctx context.Context, userID, spaceID string) (
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT `+projectColumns+projectJoins+` WHERE p.space_id=$1 AND misty_sees_project(p.id,$2)
+		rows, err := tx.QueryContext(ctx, `SELECT `+projectColumns+projectJoins+` WHERE p.space_id=$1 AND permit_sees($2,'project',p.id)
 			ORDER BY p.archived_at IS NOT NULL,p.position,p.created_at DESC,p.id LIMIT $3`, spaceID, userID, maxProjects)
 		if err != nil {
 			return err

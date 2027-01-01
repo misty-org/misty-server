@@ -152,7 +152,7 @@ func TestASpaceThatRequiresASecondFactorHidesItsChannelsFromMembersWithout(t *te
 		t.Helper()
 		var reader bool
 		err := f.database.WithRLSContext(f.ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
-			return tx.QueryRow(`SELECT misty_can_read_space_conversation($1,$2)`, channel.ID, f.rest.ID).Scan(&reader)
+			return tx.QueryRow(`SELECT permit_sees($2,'channel',$1)`, channel.ID, f.rest.ID).Scan(&reader)
 		})
 		if err != nil {
 			t.Fatal(err)

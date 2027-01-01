@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
 
 	"github.com/misty-org/misty-server/internal/spaces"
 )
@@ -49,13 +48,8 @@ type memberAccess struct {
 	everyoneRoleID string
 	roleIDs        []string
 	highest        int
-	timedOutUntil  *time.Time
-	base           spaces.PermissionSet
+	base           permits
 	space          *spaceAccess
-}
-
-func (a *memberAccess) isTimedOut() bool {
-	return a != nil && !a.owner && a.timedOutUntil != nil && a.timedOutUntil.After(time.Now().UTC())
 }
 
 func memberAccessTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (*memberAccess, error) {
@@ -83,6 +77,33 @@ func memberAccessTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) (*m
 	return member, nil
 }
 
+// memberAccessesTx is memberAccessTx for every Space someone is in, without those they can't open now.
+func memberAccessesTx(ctx context.Context, tx *sql.Tx, userID string) ([]*memberAccess, error) {
+	versions := map[string]int64{}
+	if err := eachRowTx(ctx, tx, func(rows *sql.Rows) error {
+		var id string
+		var version int64
+		err := rows.Scan(&id, &version)
+		versions[id] = version
+		return err
+	}, `SELECT s.id,s.access_version FROM space_members m JOIN spaces s ON s.id=m.space_id WHERE m.user_id=$1 AND s.lifecycle_state='active'
+		AND (NOT s.require_second_factor OR EXISTS(SELECT 1 FROM account_second_factors f WHERE f.user_id=$1 AND f.confirmed_at IS NOT NULL))`,
+		userID); err != nil {
+		return nil, err
+	}
+	out := []*memberAccess{}
+	for id, version := range versions {
+		access, err := spaceAccessAtTx(ctx, tx, id, version)
+		if err != nil {
+			return nil, err
+		}
+		if member, ok := access.member(userID); ok {
+			out = append(out, member)
+		}
+	}
+	return out, nil
+}
+
 func requireSpaceAuthorityTx(ctx context.Context, tx *sql.Tx, spaceID, userID, permission string) error {
 	access, err := memberAccessTx(ctx, tx, spaceID, userID)
 	if err != nil {
@@ -94,7 +115,7 @@ func requireSpaceAuthorityTx(ctx context.Context, tx *sql.Tx, spaceID, userID, p
 	return nil
 }
 
-func ownerPermissionList() []string { return spaces.OwnerPermissions().List() }
+func ownerPermissionList() []string { return spaces.OwnerPermissions() }
 
 func spacePermissionListTx(ctx context.Context, tx *sql.Tx, spaceID, userID string) ([]string, error) {
 	access, err := memberAccessTx(ctx, tx, spaceID, userID)
@@ -104,43 +125,41 @@ func spacePermissionListTx(ctx context.Context, tx *sql.Tx, spaceID, userID stri
 	return access.base.List(), nil
 }
 
-func channelPermissionsForTx(ctx context.Context, tx *sql.Tx, access *memberAccess, conversationID string) (spaces.PermissionSet, string, error) {
+func channelPermissionsForTx(ctx context.Context, tx *sql.Tx, access *memberAccess, conversationID string) (permits, string, error) {
 	channel, ok := access.space.channels[conversationID]
 	switch {
 	case !ok:
-		return nil, "", ErrSpaceForbidden
-	case runHides(ctx, access.userID, "channel", conversationID):
-		return nil, "", ErrSpaceNotFound
-	case rolesApply(channel.audience):
-		return access.channelFor(channel), channel.kind, nil
-	case !channel.people[access.userID]:
-		return nil, "", ErrSpaceNotFound
+		return permits{}, "", ErrSpaceForbidden
+	case runHides(ctx, access.userID, "channel", conversationID), !rolesApply(channel.audience) && !channel.people[access.userID]:
+		return permits{}, "", ErrSpaceNotFound
 	}
-	permissions, err := privatePermissionsTx(ctx, tx, access, channel)
-	return permissions, channel.kind, err
+	held, err := channelPermitsTx(ctx, tx, access, channel)
+	return held, channel.kind, err
 }
 
-func privatePermissionsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, channel channelAccess) (spaces.PermissionSet, error) {
-	readOnly := channel.left
-	if channel.audience == ChannelAudienceDirect && !channel.left {
-		for peerID := range channel.people {
-			if peerID == access.userID {
-				continue
-			}
-			blocked, err := blockedEitherWayTx(ctx, tx, access.userID, peerID)
-			if err != nil {
-				return nil, err
-			}
-			readOnly = readOnly || blocked
+// channelPermitsTx adds what isn't kept in memory: between two people who blocked each other there is only looking.
+func channelPermitsTx(ctx context.Context, tx *sql.Tx, access *memberAccess, channel channelAccess) (permits, error) {
+	held := access.in(channel)
+	if channel.audience != ChannelAudienceDirect || channel.left {
+		return held, nil
+	}
+	for peerID := range channel.people {
+		if peerID == access.userID {
+			continue
 		}
+		blocked, err := blockedEitherWayTx(ctx, tx, access.userID, peerID)
+		if err != nil {
+			return permits{}, err
+		}
+		held.facts.OnlyLook = held.facts.OnlyLook || blocked
 	}
-	return spaces.PrivatePermissions(access.base, readOnly || access.isTimedOut()), nil
+	return held, nil
 }
 
-func channelPermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (spaces.PermissionSet, string, error) {
+func channelPermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (permits, string, error) {
 	access, err := memberAccessTx(ctx, tx, spaceID, userID)
 	if err != nil {
-		return nil, "", err
+		return permits{}, "", err
 	}
 	return channelPermissionsForTx(ctx, tx, access, conversationID)
 }
@@ -183,24 +202,20 @@ func requireSpaceChannelReactTx(ctx context.Context, tx *sql.Tx, userID, spaceID
 	return requireSpaceChannelPermissionTx(ctx, tx, userID, spaceID, conversationID, PermissionMessagesReact)
 }
 
-func messagePermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (spaces.PermissionSet, error) {
+func messagePermissionsTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID string) (permits, error) {
 	if conversationID == "" {
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
-			return nil, err
+			return permits{}, err
 		}
 		return access.base, nil
 	}
 	permissions, _, err := channelPermissionsTx(ctx, tx, userID, spaceID, conversationID)
 	if err != nil {
-		return nil, err
+		return permits{}, err
 	}
 	if !permissions.Has(PermissionMessagesRead) {
-		return nil, ErrSpaceNotFound
+		return permits{}, ErrSpaceNotFound
 	}
 	return permissions, nil
-}
-
-func conversationReadableSQL(conversation, user string) string {
-	return "public.misty_can_read_space_conversation(" + conversation + "," + user + ")"
 }

@@ -18,8 +18,9 @@ func ensureEveryoneRoleTx(ctx context.Context, tx *sql.Tx, spaceID string) error
 	if err := lockSpaceRolesTx(ctx, tx, spaceID); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO space_roles(space_id,name,position,permissions,is_default)
-		SELECT $1::text,$2::text,0,$3::text[],TRUE WHERE NOT EXISTS(SELECT 1 FROM space_roles WHERE space_id=$1 AND is_default)`,
+	_, err := tx.ExecContext(ctx, `WITH everyone AS (INSERT INTO space_roles(space_id,name,position,is_default)
+			SELECT $1::text,$2::text,0,TRUE WHERE NOT EXISTS(SELECT 1 FROM space_roles WHERE space_id=$1 AND is_default) RETURNING space_id,id)
+		INSERT INTO permit_rules(space_id,role_id,allow) SELECT space_id,id,$3::text[] FROM everyone`,
 		spaceID, spaces.DefaultRoleName, pq.Array(spaces.DefaultEveryonePermissions()))
 	return err
 }

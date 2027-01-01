@@ -244,7 +244,7 @@ func (db *Database) DeleteSpaceTaskComment(ctx context.Context, userID, spaceID,
 		if err != nil {
 			return err
 		}
-		if comment.AuthorUserID != userID && !access.owner && !access.base.Has(PermissionTasksManage) {
+		if comment.AuthorUserID != userID && !access.base.Has(PermissionTasksManage) {
 			return ErrSpaceForbidden
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM comments WHERE id=$1`, commentID); err != nil {

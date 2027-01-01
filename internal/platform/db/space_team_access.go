@@ -12,7 +12,7 @@ import (
 )
 
 func hiddenTeamsTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) (map[string]bool, error) {
-	ids, err := idsTx(ctx, tx, `SELECT team.id FROM space_teams team WHERE team.space_id=$1 AND NOT misty_sees_team(team.id,$2)`, spaceID, userID)
+	ids, err := idsTx(ctx, tx, `SELECT team.id FROM space_teams team WHERE team.space_id=$1 AND NOT permit_sees($2,'team',team.id)`, spaceID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -25,7 +25,7 @@ func hiddenTeamsTx(ctx context.Context, tx *sql.Tx, userID, spaceID string) (map
 
 // userSeesTeamTx holds for an open team of someone's Space, and for a private one they are in.
 func userSeesTeamTx(ctx context.Context, tx *sql.Tx, userID, teamID string) (bool, error) {
-	return seesTx(ctx, tx, "misty_sees_team", teamID, userID)
+	return seesTx(ctx, tx, "team", teamID, userID)
 }
 
 func requireTeamVisibleTx(ctx context.Context, tx *sql.Tx, userID, teamID string) error {

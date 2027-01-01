@@ -22,7 +22,7 @@ func (db *Database) SpaceTeamCycleDays(ctx context.Context, userID, spaceID, cyc
 		if _, err := memberAccessTx(ctx, tx, spaceID, userID); err != nil {
 			return err
 		}
-		found, err := teamCyclesTx(ctx, tx, `c.space_id=$1 AND c.id=$2 AND misty_sees_team(c.team_id,$3)`, spaceID, cycleID, userID)
+		found, err := teamCyclesTx(ctx, tx, `c.space_id=$1 AND c.id=$2 AND permit_sees($3,'team',c.team_id)`, spaceID, cycleID, userID)
 		if err != nil {
 			return err
 		}

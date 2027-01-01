@@ -136,7 +136,7 @@ func (db *Database) RestoreSpacePermissionHistory(
 				return err
 			}
 			var nextRev int64
-			err = tx.QueryRowContext(ctx, `INSERT INTO permissions(space_id, page, rules, summary, updated_by)
+			err = tx.QueryRowContext(ctx, `INSERT INTO permit_rules(space_id, page, rules, summary, updated_by)
 				VALUES($1, 'plain_policy', $2, $3, $4)
 				ON CONFLICT(space_id, page) DO UPDATE SET
 					revision = permissions.revision + 1,
@@ -183,7 +183,7 @@ func (db *Database) RestoreSpacePermissionHistory(
 			return err
 		}
 		var nextRev int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO permissions(space_id, page, rules, updated_by)
+		err = tx.QueryRowContext(ctx, `INSERT INTO permit_rules(space_id, page, rules, updated_by)
 			VALUES($1, $2, $3, $4)
 			ON CONFLICT(space_id, page) DO UPDATE SET
 				revision = permissions.revision + 1,

@@ -327,7 +327,7 @@ func spaceMemoryBatchTx(ctx context.Context, tx *sql.Tx, userID, spaceID, name s
 		err := rows.Scan(&item.Kind, &item.PlaceID, &item.ItemID, &item.Place, &item.Text, &item.Version, &item.HappenedAt, &item.key)
 		items = append(items, item)
 		return err
-	}, `WITH places AS MATERIALIZED (SELECT * FROM misty_memory_places(ARRAY[$1]::text[]) WHERE remember AND NOT is_group)
+	}, `WITH places AS MATERIALIZED (SELECT * FROM permit_open_places(ARRAY[$1]::text[]) WHERE remember AND NOT is_group)
 		SELECT * FROM (
 			SELECT 'channel' AS kind,p.place_id,m.id AS item_id,'#'||p.name AS place,
 				(SELECT COALESCE(string_agg(COALESCE(part->>'text',part->>'label',''),'' ORDER BY n),'') FROM jsonb_array_elements(m.content) WITH ORDINALITY AS parts(part,n)) AS body,

@@ -44,7 +44,7 @@ func TestStopAllBots(t *testing.T) {
 			}
 			w.until("the job is stopped", func() bool { return w.jobState(job) == "stopped" })
 			close(chatDone)
-			if how := c.ends(run); how != "completed" {
+			if how := c.ends(run); how != "done" {
 				t.Fatalf("the ordinary chat was stopped too: %s", how)
 			}
 
@@ -65,6 +65,8 @@ func TestStopAllBots(t *testing.T) {
 				t.Fatalf("held Bots started %d jobs", n)
 			}
 			w.door.allow(` 403 `)
+			// The program ends a job that its Bot wasn't allowed to begin, so the server never had it.
+			w.door.allow(`/jobs/queued_\w+/complete 404 |^PATCH /v1/me/runs/queued_\w+ 404 `)
 		})
 	}
 }

@@ -3,8 +3,10 @@ package realhost
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -154,6 +156,11 @@ func (b *brain) serve(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if strings.Contains(t.Folder, "/memory_refresh/") {
+			// Misty itself asks whether a Bot's answer is backed by facts. That is no agent at work.
+			_ = json.NewEncoder(w).Encode(map[string]any{"do": "end", "text": `{"not_proven":[]}`})
+			return
+		}
 		b.mu.Lock()
 		t.ID = fmt.Sprintf("t%d", len(b.order)+1)
 		b.turns[t.ID] = t
@@ -228,6 +235,8 @@ type called struct {
 	Data  map[string]any
 	Text  string
 	Error string
+	// Picture is set when the answer holds one.
+	Picture bool
 }
 
 func (c called) String() string { return fmt.Sprintf("ok=%v error=%q %s", c.OK, c.Error, c.Text) }
@@ -249,6 +258,19 @@ func (c called) at(path ...string) any {
 	return at
 }
 
+// id is the ID of what a tool made, wherever its answer keeps it.
+func (c called) id() string {
+	if id := c.str("id"); id != "" {
+		return id
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Data)) {
+		if id := c.str(name, "id"); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
 // tool calls one of Misty's tools the way an agent does.
 func (t *turn) tool(name string, args map[string]any) called { return t.toolFor(0, name, args) }
 
@@ -263,6 +285,7 @@ func readCall(result stepResult) called {
 		IsError    bool           `json:"isError"`
 		Structured map[string]any `json:"structuredContent"`
 		Content    []struct {
+			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
 	}
@@ -272,6 +295,7 @@ func readCall(result stepResult) called {
 	texts := make([]string, 0, len(answer.Content))
 	for _, part := range answer.Content {
 		texts = append(texts, part.Text)
+		out.Picture = out.Picture || part.Type == "image"
 	}
 	out.OK, out.Data, out.Text = !answer.IsError, answer.Structured, strings.Join(texts, "\n")
 	return out
@@ -300,6 +324,13 @@ func (t *turn) may(command string) bool {
 	var said string
 	_ = json.Unmarshal(t.step(map[string]any{"do": "may", "text": command}).Result, &said)
 	return said == "allow"
+}
+
+// steered waits for what the person adds while the agent works.
+func (t *turn) steered() string {
+	var said string
+	_ = json.Unmarshal(t.step(map[string]any{"do": "steered"}).Result, &said)
+	return said
 }
 
 // crash ends the agent's program in the middle of its turn.

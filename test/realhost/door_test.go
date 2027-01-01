@@ -3,6 +3,7 @@ package realhost
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -60,6 +61,11 @@ func (d *door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = fmt.Sprintf("198.19.%d.%d:4000", d.clicks/20/250%250, d.clicks/20%250+1)
 	}
 	d.mu.Unlock()
+	if device := deviceOf(r); !own && device != "" {
+		// Every computer of a test lives on this one, and each has an address of its own, as at home.
+		sum := sha256.Sum256([]byte(device))
+		r.RemoteAddr = fmt.Sprintf("198.18.%d.%d:4000", sum[0], sum[1]%250+1)
+	}
 	if down {
 		cut(w)
 		return
@@ -105,15 +111,25 @@ func (d *door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // expired says whether the sign-in a request came with is too old.
 func expired(r *http.Request) bool {
-	parts := strings.Split(r.Header.Get("Authorization"), ".")
-	if len(parts) != 3 {
-		return false
+	until, _ := claims(r)["exp"].(float64)
+	return until > 0 && float64(time.Now().Unix()) >= until
+}
+
+// deviceOf is the key of the device that a request was signed in with.
+func deviceOf(r *http.Request) string {
+	key, _ := claims(r)["cnf"].(map[string]any)
+	id, _ := key["jkt"].(string)
+	return id
+}
+
+// claims are what the sign-in of a request says.
+func claims(r *http.Request) map[string]any {
+	var said map[string]any
+	if parts := strings.Split(r.Header.Get("Authorization"), "."); len(parts) == 3 {
+		raw, _ := base64.RawURLEncoding.DecodeString(parts[1])
+		_ = json.Unmarshal(raw, &said)
 	}
-	var claims struct {
-		Expires int64 `json:"exp"`
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(parts[1])
-	return err == nil && json.Unmarshal(raw, &claims) == nil && claims.Expires > 0 && time.Now().Unix() >= claims.Expires
+	return said
 }
 
 // setDown takes the network away, with the connections that are open, or gives it back.
@@ -184,6 +200,8 @@ func (d *door) allow(pattern string) int {
 }
 
 func (d *door) check(t *testing.T) {
+	// A message may be finished a second time, after a restart for one. The server says that it is over already.
+	d.allow(`^POST /v1/me/queued-messages/\S+/finish 404 `)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, r := range d.refused {

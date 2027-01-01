@@ -96,17 +96,26 @@ func (w *world) tellWithRoom(b *bot, text string) string {
 	return ""
 }
 
-// Nothing on the computer or the server holds agents back from working at the same moment: each of them stays until all
-// the others are there too, and then uses its tools.
+// The background program works on eight of the person's chats at once, and keeps six programs open that have nothing to do
+// (WORKERS in host/threads/mod.rs, MOST_IDLE in host/threads/runner.rs).
+const (
+	chatsAtOnce = 8
+	staysOpen   = 6
+)
+
+// Nothing else holds agents back from working at the same moment: each of them stays until all the others are there too, and
+// then uses its tools. A Bot needs one of the eight places to begin, so one is left free for them.
 func TestEveryoneWorksAtTheSameMoment(t *testing.T) {
 	w := newWorld(t)
 	w.openAll(w.space)
 	w.team()
-	total := *manyBots + *manyChats
+	working := min(*manyChats, chatsAtOnce-1)
+	total := *manyBots + working
 	var here sync.WaitGroup
 	here.Add(total)
-	var done atomic.Int64
+	var came, done atomic.Int64
 	w.brain.plays(func(turn *turn) string {
+		came.Add(1)
 		here.Done()
 		here.Wait()
 		turn.reads(w.space, "tasks")
@@ -120,15 +129,16 @@ func TestEveryoneWorksAtTheSameMoment(t *testing.T) {
 	for n := range *manyBots {
 		w.tellWithRoom(w.newBot(fmt.Sprint("Bot ", n), nil), "Go")
 	}
-	runs, chats := make([]string, *manyChats), make([]*chat, *manyChats)
+	runs, chats := make([]string, working), make([]*chat, working)
 	for n := range chats {
 		chats[n] = w.ownChat(map[string]any{"space_ids": []string{w.space}})
 		runs[n] = chats[n].begin("Go")
 	}
 	most := 0
-	w.untilWithin(2*time.Minute, "everyone is done", func() bool { most = max(most, w.weighs().agents); return done.Load() == int64(total) })
+	w.Cleanup(func() { t.Logf("%d of %d agents came", came.Load(), total) })
+	w.untilWithin(time.Minute, "everyone is done", func() bool { most = max(most, w.weighs().agents); return done.Load() == int64(total) })
 	for n, c := range chats {
-		if how := c.ends(runs[n]); how != "completed" {
+		if how := c.ends(runs[n]); how != "done" {
 			t.Errorf("a chat %s", how)
 		}
 	}
@@ -200,7 +210,7 @@ func TestManyAtOnce(t *testing.T) {
 			runs[n] = chats[n].begin(fmt.Sprintf("Please [make c%d.%d]", n, step))
 		}
 		for n, c := range chats {
-			if how := c.ends(runs[n]); how != "completed" {
+			if how := c.ends(runs[n]); how != "done" {
 				t.Errorf("a chat %s", how)
 			}
 		}
@@ -231,8 +241,9 @@ func TestManyAtOnce(t *testing.T) {
 	if n := w.count(`SELECT count(*) FROM comments c JOIN space_tasks s ON s.id=c.task_id WHERE s.space_id=$1`, w.space); n != total {
 		t.Errorf("%d comments, not %d", n, total)
 	}
-	if n := w.count(`SELECT count(*) FROM owner_bot_questions WHERE owner_user_id=$1 AND state='allowed_once'`, w.person.ID); n != total {
-		t.Errorf("the owner was asked %d times, not %d", n, total)
+	// A chat that begins with something private from memory is also asked before its other changes, so only these count.
+	if n := w.count(`SELECT count(*) FROM owner_bot_questions WHERE owner_user_id=$1 AND state='allowed_once' AND action='teams.task_comment_add'`, w.person.ID); n != total {
+		t.Errorf("the owner was asked about %d comments, not %d", n, total)
 	}
 	// A Bot does its messages one after the other.
 	if n := w.count(`SELECT count(*) FROM (SELECT split_part(title,'.',2)::int AS step, lag(split_part(title,'.',2)::int)
@@ -240,14 +251,15 @@ func TestManyAtOnce(t *testing.T) {
 		WHERE before IS NOT NULL AND step<>before+1`, w.space); n != 0 {
 		t.Errorf("%d messages were done out of order", n)
 	}
-	w.until("every agent is gone", func() bool { return w.weighs().agents == 0 })
+	// A few programs stay open for the next message.
+	w.until("most agents are gone", func() bool { return w.weighs().agents <= staysOpen })
 	if n := w.count(`SELECT count(*) FROM owner_runs WHERE owner_user_id=$1 AND state='running'`, w.person.ID); n != 0 {
 		t.Errorf("%d runs never ended", n)
 	}
 	time.Sleep(2 * time.Second)
 	after := w.weighs()
 	// A connection nobody uses is kept for a minute and a half, for whoever comes next.
-	if after.threads > before.threads+10 || after.files > before.files+5 || after.connections > before.connections+60 {
+	if after.threads > before.threads+10 || after.files > before.files+5+8*staysOpen || after.connections > before.connections+60 {
 		t.Errorf("the background program keeps too much: %s before, %s after", before, after)
 	}
 	fifth := len(tools.took) / 5

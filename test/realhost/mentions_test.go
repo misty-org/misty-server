@@ -18,7 +18,7 @@ func (w *world) names(b *bot, channel, message, text string) (string, string) {
 	var made struct{ Mention mention }
 	w.ask(w.phone, http.MethodPost, "/spaces/"+w.space+"/messages/"+message+"/bot-mentions",
 		map[string]any{"bot_id": b.id, "conversation_id": channel}, &made)
-	chat := w.newChat(b)
+	chat := b.chat
 	return made.Mention.ID, w.tellIn(w.mac, b, chat, strings.Join([]string{"Space mention in #kitchen (Space " + w.space + ").",
 		"Space message ID: " + message, "Prepare a concise private draft reply for the owner to review and post as themselves.",
 		"Never post directly to the Space.", "", text}, "\n"), nil)

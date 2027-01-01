@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -36,6 +37,8 @@ type agent struct {
 	print   sync.Mutex
 	cancel  context.CancelFunc
 	turn    sync.Mutex
+	// more holds what was said while a turn went on, for the agent to take along.
+	more chan string
 	// asked holds what the program asked Misty for permission to do, until it is answered.
 	asked sync.Map
 }
@@ -56,7 +59,7 @@ func main() {
 	check(err)
 	address, err := os.ReadFile(filepath.Join(filepath.Dir(program), "brain.url"))
 	check(err)
-	a := &agent{brain: strings.TrimSpace(string(address)), session: flag("--resume")}
+	a := &agent{brain: strings.TrimSpace(string(address)), session: flag("--resume"), more: make(chan string, 8)}
 	if a.session == "" {
 		a.session = fmt.Sprintf("sess-%d-%d", os.Getpid(), time.Now().UnixNano())
 	}
@@ -145,6 +148,13 @@ func (a *agent) heard(line []byte, running *sync.WaitGroup) {
 			waits.(chan string) <- message.Answer.Response.Behavior
 		}
 	case "user":
+		a.turn.Lock()
+		busy := a.cancel != nil
+		a.turn.Unlock()
+		if busy {
+			a.more <- said(message.Message.Content)
+			return
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		a.turn.Lock()
 		a.cancel = cancel
@@ -202,6 +212,10 @@ func (a *agent) work(ctx context.Context, prompt string) {
 }
 
 func (a *agent) end(text string, failed bool) {
+	// The next message begins a turn of its own, and it may come as soon as this one's end is told.
+	a.turn.Lock()
+	a.cancel = nil
+	a.turn.Unlock()
 	if !failed {
 		a.say(map[string]any{"type": "assistant", "session_id": a.session, "message": map[string]any{"id": fmt.Sprintf("m%d", time.Now().UnixNano()),
 			"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}})
@@ -233,10 +247,21 @@ func (a *agent) do(ctx context.Context, next order) map[string]any {
 		called, err := a.tools.call(limit, next.Name, next.Args)
 		return answer(called, err)
 	case "shell":
-		out, err := exec.CommandContext(ctx, "/bin/sh", "-c", next.Text).CombinedOutput()
+		command := exec.CommandContext(ctx, "/bin/sh", "-c", next.Text)
+		// What the command started ends with it.
+		command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
+		out, err := command.CombinedOutput()
 		return answer(string(out), err)
 	case "may":
 		return a.may(ctx, next.Text)
+	case "steered":
+		select {
+		case more := <-a.more:
+			return answer(more, nil)
+		case <-ctx.Done():
+			return answer(nil, ctx.Err())
+		}
 	case "crash":
 		os.Exit(9)
 	}

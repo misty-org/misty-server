@@ -25,8 +25,6 @@ type appLink struct {
 	ready  chan struct{}
 	answer func(ask map[string]any) (any, error)
 	asked  []map[string]any
-	// ended says how the last turn of each engine's session went.
-	ended map[string]string
 	// tickets says how each message in a thread stands.
 	tickets map[string]ticket
 	// steps is what an agent did in a thread, by the message it was for. Each is its newest state.
@@ -57,7 +55,7 @@ func startLink(t *testing.T, program string, env []string) *appLink {
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	l := &appLink{t: t, in: in, waits: map[int]chan linkLine{}, ready: make(chan struct{}), ended: map[string]string{},
+	l := &appLink{t: t, in: in, waits: map[int]chan linkLine{}, ready: make(chan struct{}),
 		tickets: map[string]ticket{}, steps: map[string][]step{},
 		answer: func(map[string]any) (any, error) { return nil, fmt.Errorf("the test didn't expect this") }}
 	go l.listen(out)
@@ -108,27 +106,12 @@ func (l *appLink) heard(raw json.RawMessage) {
 			ID  string `json:"id"`
 			Ask string `json:"ask"`
 		}
-		EngineOutput *struct {
-			Session string `json:"session"`
-			Output  string `json:"output"`
-		}
 		Thread *struct {
 			Event string `json:"event"`
 		}
 	}
 	if json.Unmarshal(raw, &event) != nil {
 		return
-	}
-	if event.EngineOutput != nil {
-		var output struct {
-			Data struct {
-				Outcome string `json:"outcome"`
-			} `json:"data"`
-		}
-		_ = json.Unmarshal([]byte(event.EngineOutput.Output), &output)
-		l.mu.Lock()
-		l.ended[event.EngineOutput.Session] = output.Data.Outcome
-		l.mu.Unlock()
 	}
 	if event.Thread != nil {
 		l.heardThread([]byte(event.Thread.Event))
@@ -155,10 +138,15 @@ func (l *appLink) heard(raw json.RawMessage) {
 	}()
 }
 
+// toolCalls finds the tools of Misty's in a step: named in a call of its tool server, or as a command of its program.
+var toolCalls = regexp.MustCompile(`"name":"([a-z]+_[a-z_]+)"|\bmisty ([a-z-]+) ([a-z-]+)`)
+
 // step is one thing an agent did, as its thread shows it.
 type step struct {
 	ID   string
 	text string
+	// calls are the tools of Misty's that it used.
+	calls []string
 }
 
 func (s *step) UnmarshalJSON(raw []byte) error {
@@ -167,6 +155,14 @@ func (s *step) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	s.ID = str(item["id"])
+	s.calls = nil
+	for _, call := range toolCalls.FindAllStringSubmatch(str(item["name"])+" "+str(item["input"])+" "+str(item["command"]), -1) {
+		name := call[1]
+		if name == "" {
+			name = strings.ReplaceAll(call[2]+"_"+call[3], "-", "_")
+		}
+		s.calls = append(s.calls, name)
+	}
 	s.text = fmt.Sprint(item["type"], " ", item["status"])
 	for _, key := range []string{"name", "command", "path", "text", "input", "output", "error", "message", "prompt", "reason", "action"} {
 		if said := item[key]; said != nil && said != "" {
@@ -260,6 +256,19 @@ func (l *appLink) ticket(id string) ticket {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.tickets[id]
+}
+
+// turns are the messages of one thread, by their name.
+func (l *appLink) turns(thread string) map[string]ticket {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := map[string]ticket{}
+	for id, now := range l.tickets {
+		if now.Thread == thread {
+			out[id] = now
+		}
+	}
+	return out
 }
 
 func (l *appLink) order(order map[string]any) linkLine {

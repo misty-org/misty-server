@@ -1,6 +1,8 @@
 package realhost
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/misty-org/misty-server/internal/agentrules"
+	"github.com/misty-org/misty-server/internal/platform/config"
 )
 
 // shared is a workspace that people of a Space work in together. Each has it on their own computer.
@@ -23,24 +26,30 @@ type shared struct {
 	ownerDir, dir string
 }
 
-// joins gets the project on a person's computer, approves its setup and says that it is ready, as the app does.
+const sharedURL = "git@git.example.com:shop.git"
+
+// joins gets the project on a person's computer and says that it is ready, as the app does. The project has no setup
+// steps, which the app would show its person first.
 func (s *shared) joins(w *world) string {
 	w.Helper()
 	w.write(filepath.Join(w.dir, "agents", "ssh"), "#!/bin/sh\nfor last; do :; done\ncd '"+filepath.Dir(s.remote)+"' && exec sh -c \"$last\"\n", 0o700)
 	w.write(filepath.Join(w.dir, ".gitconfig"), "[user]\n\tname = "+w.person.Username+"\n\temail = person@example.com\n", 0o600)
-	var about map[string]any
-	w.ask(w.mac, http.MethodGet, s.at, nil, &about)
-	line := w.app.order(map[string]any{"do": "project", "session": filepath.Dir(w.socket), "workspace": about, "approve": true})
-	var here struct {
-		Folder string
-		Ready  bool
+	name := sha256.Sum256([]byte(s.id))
+	place := filepath.Join(filepath.Dir(w.socket), "shared_workspaces", hex.EncodeToString(name[:])[:24])
+	folder := filepath.Join(place, "shop")
+	if err := os.MkdirAll(place, 0o700); err != nil {
+		w.Fatal(err)
 	}
-	if err := json.Unmarshal(line.Reply, &here); err != nil || line.Error != "" || !here.Ready {
-		w.Fatalf("getting the project: %s %s", line.Error, line.Reply)
+	w.git(place, "clone", "-q", s.remote, folder)
+	w.git(folder, "remote", "set-url", "origin", sharedURL)
+	w.git(folder, "checkout", "-q", "-B", s.branch, "origin/main")
+	if w.git(s.remote, "branch", "--list", s.branch) == "" {
+		w.git(s.remote, "branch", s.branch, "main")
 	}
+	w.write(filepath.Join(place, "about.json"), str(map[string]any{"id": s.id, "space_id": w.space, "folder": "shop"}), 0o600)
 	w.ask(w.mac, http.MethodPut, s.at+"/me", map[string]any{"device_id": w.mac.id, "project_ready": true,
-		"setup_version": about["setup_version"], "agent_ready": true}, nil)
-	return here.Folder
+		"setup_version": number(w.one(`SELECT setup_version FROM space_shared_workspaces WHERE id=$1`, s.id)), "agent_ready": true}, nil)
+	return folder
 }
 
 func newShared(t *testing.T, rules func(*agentrules.Rules)) *shared {
@@ -62,14 +71,11 @@ func newShared(t *testing.T, rules func(*agentrules.Rules)) *shared {
 	owner.git(s.remote, "init", "-q", "--bare", "-b", "main")
 	owner.git(start, "init", "-q", "-b", "main")
 	owner.write(filepath.Join(start, "README.md"), "# Shop\n", 0o600)
-	owner.write(filepath.Join(start, "setup.sh"), "#!/bin/sh\necho ready > .ready\n", 0o700)
-	owner.write(filepath.Join(start, ".gitignore"), ".ready\n", 0o600)
 	owner.git(start, "add", "-A")
 	owner.git(start, "commit", "-q", "-m", "Start")
 	owner.git(start, "push", "-q", s.remote, "main")
 	owner.ask(owner.mac, http.MethodPost, "/spaces/"+owner.space+"/shared-workspaces", map[string]any{"id": s.id, "name": "Kitchen",
-		"repo_url": "git@git.example.com:shop.git", "base_branch": "main", "branch": s.branch, "engine_id": "claude",
-		"setup": []any{map[string]any{"argv": []string{"./setup.sh"}}}}, nil)
+		"repo_url": sharedURL, "base_branch": "main", "branch": s.branch, "engine_id": "claude"}, nil)
 	s.ownerDir, s.dir = s.joins(owner), s.joins(mate)
 	owner.ask(owner.mac, http.MethodPost, s.at+"/chats", map[string]any{"id": s.chat, "title": "The kitchen"}, nil)
 	return s
@@ -274,5 +280,30 @@ func TestASharedWorkspaceFollowsTheRules(t *testing.T) {
 	}
 	if len(owner.brain.heard()) != asked {
 		t.Error("an agent ran though the Space says no")
+	}
+}
+
+// One message in a shared workspace, by the real Claude when MISTY_REAL_CLI says so. That is one real run.
+func TestASharedWorkspaceByARealAgent(t *testing.T) {
+	if by := config.Getenv("MISTY_REAL_CLI"); by != "" && by != "claude" {
+		t.Skip("the workspace runs Claude")
+	}
+	s := newShared(t, open)
+	owner := s.owner
+	main := owner.git(s.remote, "rev-parse", "main")
+	if _, real := owner.realCLI(); !real {
+		owner.brain.plays(func(turn *turn) string { turn.shell("echo sink > sink.txt"); return "There is a sink now" })
+	}
+	s.ends(s.says(owner, "Make the file sink.txt with only the word sink in it. Don't commit, Misty does that. Then answer: There is a sink now"), "done")
+	if got := strings.TrimSpace(s.file("sink.txt")); got != "sink" {
+		t.Errorf("the shared branch has %q", got)
+	}
+	if owner.git(s.remote, "rev-parse", "main") != main {
+		t.Error("the main branch changed")
+	}
+	var seen json.RawMessage
+	s.mate.ask(s.mate.phone, http.MethodGet, s.at+"/chats/"+s.chat+"/turns?limit=20", nil, &seen)
+	if !strings.Contains(string(seen), "There is a sink now") {
+		t.Errorf("the other person can't read the answer: %.400s", seen)
 	}
 }

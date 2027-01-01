@@ -78,14 +78,6 @@ func (w *world) tellIn(from *device, b *bot, chat, text string, more map[string]
 	return id
 }
 
-// newChat opens another conversation with a Bot.
-func (w *world) newChat(b *bot) string {
-	w.Helper()
-	id := fresh("bconv")
-	w.ask(w.mac, http.MethodPost, "/me/bot-conversations", map[string]any{"id": id, "bot_id": b.id, "title": "More"}, nil)
-	return id
-}
-
 func (w *world) queue(from *device, op string, args map[string]any) (string, int, []byte) {
 	w.Helper()
 	return w.queueAs(from, from.Key.HostProof, fresh("msg"), op, args)

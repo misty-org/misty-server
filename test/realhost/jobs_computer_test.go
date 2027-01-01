@@ -32,7 +32,7 @@ func computerJobs() []job {
 		wrong: func(a *act) { helpers(a, 1) },
 		grade: func(a *act) {
 			a.want("the agents", "2|2", `SELECT count(*),count(*) FILTER (WHERE state='done') FROM owner_runs r
-				WHERE r.parent_run_id=(SELECT id FROM owner_runs WHERE bot_id=$1 AND parent_run_id='')`, a.bot.id)
+				WHERE r.parent_run_id IN (SELECT id FROM owner_runs WHERE bot_id=$1 AND parent_run_id='')`, a.bot.id)
 		},
 	}, {
 		name:  "save a price from a website",

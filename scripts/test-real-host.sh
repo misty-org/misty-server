@@ -7,6 +7,8 @@
 #
 # Set MISTY_REAL_HOST to use a program that is built already. When it is older than the checkout, set MISTY_MESSAGES to a
 # folder with the messages.rs and wire.rs it was built from.
+# MISTY_ACTIONS is the list of every tool, actions_generated.json. TestEveryTool fails when one that needs no window of
+# Misty's isn't in its tables.
 #
 # Set MISTY_REAL_CLI to claude, codex or agy to have the real program do the jobs of TestProof. Each is a run on your own
 # allowance, with the cheapest model unless MISTY_REAL_CLI_MODEL names another. Nothing else uses it:
@@ -39,9 +41,11 @@ PY
 )"
 fi
 : "${MISTY_MESSAGES:=$native/crates/misty-core/src/protocol}"
-export MISTY_REAL_HOST MISTY_MESSAGES
+: "${MISTY_ACTIONS:=$native/../../sdk/misty-agent-kit/src/tools/actions_generated.json}"
+export MISTY_REAL_HOST MISTY_MESSAGES MISTY_ACTIONS
 test -x "$MISTY_REAL_HOST"
 test -f "$MISTY_MESSAGES/messages.rs"
+test -f "$MISTY_ACTIONS"
 
 if [ -z "${TEST_DB_HOST:-}" ]; then
   export TEST_DB_HOST=127.0.0.1 TEST_DB_USER=misty TEST_DB_NAME=misty_real_test TEST_DB_SSLMODE=disable

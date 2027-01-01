@@ -28,16 +28,19 @@ type cli struct {
 	// env points it at the owner's own sign-in, and at the test's folder for everything else it reads and writes. The
 	// owner's settings and sessions aren't touched, and no sign-in is copied. HOME is the test's, OWNER the owner's.
 	env string
+	// flags come before Misty's own. What the owner connected to their account with the agent's maker stays out of it: an
+	// agent once made a reminder there.
+	flags string
 }
 
 var clis = map[string]cli{
 	// Its sign-in is in the owner's keychain, under a name made from its usual folder. An empty name is that folder.
 	"claude": {"claude", "bypassPermissions", "haiku", "",
-		`export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" CLAUDE_SECURESTORAGE_CONFIG_DIR= HOME="$OWNER"`},
+		`export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" CLAUDE_SECURESTORAGE_CONFIG_DIR= ENABLE_CLAUDEAI_MCP_SERVERS=false ANTHROPIC_MODEL="${ANTHROPIC_MODEL:-haiku}" HOME="$OWNER"`, ""},
 	"codex": {"codex", "full-access", "gpt-6-luna", "low",
-		`export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"; link "$OWNER/.codex/auth.json" "$CODEX_HOME"`},
+		`export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"; link "$OWNER/.codex/auth.json" "$CODEX_HOME"`, "-c features.apps=false -c features.plugins=false"},
 	"agy": {"agy", "auto", "gemini-4-hydrogen-low", "",
-		`link "$OWNER/.gemini/antigravity-cli/antigravity-oauth-token" "$HOME/.gemini/antigravity-cli"`},
+		`link "$OWNER/.gemini/antigravity-cli/antigravity-oauth-token" "$HOME/.gemini/antigravity-cli"`, ""},
 }
 
 // wrapper starts the real program. link lets it find the owner's sign-in, which stays where it is.
@@ -46,7 +49,7 @@ export USER='%s'
 OWNER='%s'
 link() { mkdir -p "$2" && { [ -e "$2/${1##*/}" ] || ln -s "$1" "$2/"; }; }
 %s
-exec '%s' "$@"
+exec '%s' %s "$@"
 `
 
 // standIn plays the jobs when no real program was asked for. Claude with Full access uses Misty through its shell, and
@@ -75,14 +78,16 @@ func (w *world) realCLI() (cli, bool) {
 	if err != nil {
 		w.Fatal(err)
 	}
-	w.write(filepath.Join(w.dir, "agents", name), fmt.Sprintf(wrapper, owner.Username, owner.HomeDir, c.env, program), 0o700)
+	w.write(filepath.Join(w.dir, "agents", name), fmt.Sprintf(wrapper, owner.Username, owner.HomeDir, c.env, program, c.flags), 0o700)
 	return c, true
 }
 
 // ticket is how one message in a thread stands, as the background program tells the app.
 type ticket struct {
-	State string `json:"state"`
-	Why   string `json:"why"`
+	Thread    string `json:"thread"`
+	State     string `json:"state"`
+	Why       string `json:"why"`
+	StartedBy string `json:"startedBy"`
 }
 
 func (t ticket) over() bool {
@@ -97,19 +102,6 @@ func (t ticket) over() bool {
 func (w *world) threads(ask map[string]any, into any) {
 	w.Helper()
 	w.app.json(map[string]any{"Threads": map[string]any{"ask": str(ask)}}, into)
-}
-
-// submit sends a message in a new thread of the person's own, in a folder.
-func (w *world) submit(c cli, folder, text string) string {
-	w.Helper()
-	id, thread := fresh("run"), fresh("chat")
-	var sent ticket
-	w.threads(map[string]any{"ask": "submit", "id": id, "account": w.person.ID, "thread": thread, "engine": c.engine, "folder": folder,
-		"shown": text, "text": text, "request": map[string]any{
-			"account": w.person.ID, "conversation_id": thread, "prompt": text, "space_id": w.space, "engine_mode": c.full,
-			"engine": map[string]any{"id": c.engine, "model": c.cheapest, "effort": c.effort, "space": w.space},
-		}}, &sent)
-	return id
 }
 
 // proof is a real job for an agent. What it left behind says how it went, never the agent's own words.
@@ -271,7 +263,8 @@ func prove(t *testing.T, job proof) {
 		w.brain.when(job.ask, func(turn *turn) string { job.played(w, turn); return "Finished." })
 	}
 	began := time.Now()
-	id := w.submit(c, project.folder, job.ask)
+	thread := &chat{world: w, id: fresh("chat"), folder: project.folder, cli: c, with: map[string]any{"space_id": w.space}}
+	id := thread.begin(job.ask)
 	w.untilWithin(5*time.Minute, "the job ends", func() bool {
 		select {
 		case <-w.ended:

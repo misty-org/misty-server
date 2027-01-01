@@ -2,6 +2,8 @@ package realhost
 
 import (
 	"net/http"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -39,12 +41,12 @@ func TestAChatUsesBots(t *testing.T) {
 		}
 		return "The Clerk counts."
 	})
-	if how := c.say("Use the Clerk"); how != "completed" {
+	if how := c.say("Use the Clerk"); how != "done" {
 		t.Fatalf("the chat's turn %s", how)
 	}
 
 	// Misty's window shows the chat, so the answer goes on there.
-	if how := c.ends(c.follows()); how != "completed" {
+	if how := c.ends(c.follows()); how != "done" {
 		t.Fatalf("the chat's next turn %s", how)
 	}
 	if n := w.brain.got("[WAKE EVENTS"); n != 1 {
@@ -56,10 +58,12 @@ func TestAChatUsesBots(t *testing.T) {
 	w.app.close()
 	w.until("the background program takes the turn", func() bool { return w.brain.got("[WAKE EVENTS") == 2 })
 	w.app.connect(w.socket)
-	w.until("the turn is there to show", func() bool {
-		var own []map[string]any
-		w.chatTurns(map[string]any{"ask": "own"}, &own)
-		return len(own) == 1 && own[0]["session_id"] == c.id && own[0]["state"] == "done"
+	// The window wasn't told about that turn, and reads it from what the computer kept.
+	database := filepath.Join(w.dir, ".misty", "dev", "default", "data", "misty.db")
+	w.until("the turn without a window is over", func() bool {
+		out, _ := exec.Command("sqlite3", "-readonly", "-cmd", ".timeout 2000", database,
+			"SELECT count(*) FROM tickets WHERE thread='"+c.id+"' AND started_by<>'person' AND state='done'").CombinedOutput()
+		return strings.TrimSpace(string(out)) == "2"
 	})
 }
 

@@ -16,7 +16,7 @@ func (w *world) work(b *bot, play func(*turn)) {
 		play(turn)
 		return "Done."
 	})
-	message := w.tellIn(w.mac, b, w.newChat(b), text, nil)
+	message := w.tellIn(w.mac, b, b.chat, text, nil)
 	w.untilWithin(stepLimit, "the job ends", func() bool { return w.jobState(message) == "completed" })
 }
 

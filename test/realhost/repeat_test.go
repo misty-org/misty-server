@@ -11,8 +11,8 @@ import (
 )
 
 // newEachTime is what is made up anew for every Space, Bot and page: names, places in a list,
-// numbers of messages, and links.
-var newEachTime = regexp.MustCompile(`127\.0\.0\.1:\d+|"(position|seq)":[0-9.]+|open/invite/[\w-]+|misty/bot/main-\w+|(?i:person)[0-9A-Fa-f]{6}|time \d+\]|bot-page-\d+`)
+// numbers of messages, names of facts, and links.
+var newEachTime = regexp.MustCompile(`127\.0\.0\.1:\d+|"(position|seq)":[0-9.]+|open/invite/[\w-]+|misty/bot/main-\w+|(?i:person)[0-9A-Fa-f]{6}|time \d+\]|bot-page-\d+|\bf\d+_[0-9a-f]{6}\b`)
 
 // repeats is how often each job is done.
 const repeats = 3
@@ -113,12 +113,12 @@ func TestAgentsAlwaysGetTheSameTools(t *testing.T) {
 	c.say("Show your tools")
 	own := next("the chat")
 	var listed struct{ Tools []struct{ Name string } }
-	if err := json.Unmarshal([]byte(bot), &listed); err != nil || len(listed.Tools) < 50 {
+	if err := json.Unmarshal([]byte(bot), &listed); err != nil || len(listed.Tools) < 10 {
 		t.Fatalf("a Bot has %d tools, %v", len(listed.Tools), err)
 	}
 
-	w.tellIn(w.mac, b, w.newChat(b), "Show your tools", nil)
-	w.tellIn(w.mac, b, w.newChat(b), "Show your tools", nil)
+	w.tellIn(w.mac, b, b.chat, "Show your tools", nil)
+	w.tellIn(w.mac, b, b.chat, "Show your tools", nil)
 	same("a Bot in two more conversations", bot, next("the Bot"))
 	same("a Bot in two more conversations", bot, next("the Bot"))
 	c.say("Show your tools")

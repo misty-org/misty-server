@@ -177,9 +177,11 @@ func (w *world) landedIn(space string, content []byte) string {
 }
 
 // content is a Library file as the person downloads it.
-func (a *act) content(id string) string {
-	a.Helper()
-	status, text := a.send(a.mac, http.MethodGet, "/spaces/"+a.space+"/artifacts/"+id+"/content", nil)
+func (a *act) content(id string) string { return a.contentIn(a.space, id) }
+
+func (w *world) contentIn(space, id string) string {
+	w.Helper()
+	status, text := w.send(w.mac, http.MethodGet, "/spaces/"+space+"/artifacts/"+id+"/content", nil)
 	if status != http.StatusOK {
 		return fmt.Sprintf("(%d)", status)
 	}
@@ -191,9 +193,10 @@ func (a *act) named(name string) string {
 	return a.one(`SELECT id FROM space_artifacts WHERE space_id=$1 AND name=$2 AND trashed_at IS NULL ORDER BY created_at LIMIT 1`, a.space, name)
 }
 
-// inside is the text of every part of an Office file whose name starts with a prefix.
-func (a *act) inside(id, prefix string) string {
-	raw := a.content(id)
+func (a *act) inside(id, prefix string) string { return partsOf(a.content(id), prefix) }
+
+// partsOf is the text of every part of an Office file whose name starts with a prefix.
+func partsOf(raw, prefix string) string {
 	files, err := zip.NewReader(strings.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return ""

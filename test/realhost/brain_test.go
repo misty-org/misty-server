@@ -319,6 +319,16 @@ func (t *turn) shell(command string) stepResult {
 	return t.step(map[string]any{"do": "shell", "text": command})
 }
 
+// says shows something in the middle of the turn.
+func (t *turn) says(text string) { t.step(map[string]any{"do": "say", "text": text}) }
+
+// question asks the person to choose Red or Blue, and waits for what they say.
+func (t *turn) question(text string) string {
+	var said map[string]any
+	_ = json.Unmarshal(t.step(map[string]any{"do": "question", "text": text}).Result, &said)
+	return fmt.Sprint(said[text])
+}
+
 // may asks for permission to run a command, as an agent's own program does.
 func (t *turn) may(command string) bool {
 	var said string

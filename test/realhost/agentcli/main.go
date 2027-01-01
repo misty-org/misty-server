@@ -126,6 +126,9 @@ func (a *agent) heard(line []byte, running *sync.WaitGroup) {
 			ID       string `json:"request_id"`
 			Response struct {
 				Behavior string `json:"behavior"`
+				Input    struct {
+					Answers map[string]any `json:"answers"`
+				} `json:"updatedInput"`
 			} `json:"response"`
 		} `json:"response"`
 		Message struct {
@@ -145,7 +148,12 @@ func (a *agent) heard(line []byte, running *sync.WaitGroup) {
 		a.say(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": message.ID, "response": map[string]any{}}})
 	case "control_response":
 		if waits, ok := a.asked.LoadAndDelete(message.Answer.ID); ok {
-			waits.(chan string) <- message.Answer.Response.Behavior
+			said := message.Answer.Response
+			if waits, ok := waits.(chan map[string]any); ok {
+				waits <- said.Input.Answers
+				break
+			}
+			waits.(chan string) <- said.Behavior
 		}
 	case "user":
 		a.turn.Lock()
@@ -217,8 +225,7 @@ func (a *agent) end(text string, failed bool) {
 	a.cancel = nil
 	a.turn.Unlock()
 	if !failed {
-		a.say(map[string]any{"type": "assistant", "session_id": a.session, "message": map[string]any{"id": fmt.Sprintf("m%d", time.Now().UnixNano()),
-			"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}})
+		a.tells(text)
 	}
 	subtype := "success"
 	if failed {
@@ -226,6 +233,12 @@ func (a *agent) end(text string, failed bool) {
 	}
 	a.say(map[string]any{"type": "result", "subtype": subtype, "is_error": failed, "result": text, "session_id": a.session,
 		"total_cost_usd": 0, "usage": map[string]any{"input_tokens": 1, "output_tokens": 1}})
+}
+
+// tells shows a text to whoever reads along, and the turn may go on after it.
+func (a *agent) tells(text string) {
+	a.say(map[string]any{"type": "assistant", "session_id": a.session, "message": map[string]any{"id": fmt.Sprintf("m%d", time.Now().UnixNano()),
+		"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}})
 }
 
 func (a *agent) do(ctx context.Context, next order) map[string]any {
@@ -253,8 +266,13 @@ func (a *agent) do(ctx context.Context, next order) map[string]any {
 		command.Cancel = func() error { return syscall.Kill(-command.Process.Pid, syscall.SIGKILL) }
 		out, err := command.CombinedOutput()
 		return answer(string(out), err)
+	case "say":
+		a.tells(next.Text)
+		return answer("", nil)
 	case "may":
 		return a.may(ctx, next.Text)
+	case "question":
+		return a.question(ctx, next.Text)
 	case "steered":
 		select {
 		case more := <-a.more:
@@ -275,6 +293,23 @@ func (a *agent) may(ctx context.Context, command string) map[string]any {
 	a.say(map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{
 		"subtype": "can_use_tool", "tool_name": "Bash", "display_name": "Bash", "tool_use_id": "tool-" + id,
 		"input": map[string]any{"command": command, "description": command}, "description": command,
+	}})
+	select {
+	case said := <-waits:
+		return answer(said, nil)
+	case <-ctx.Done():
+		return answer(nil, ctx.Err())
+	}
+}
+
+// question asks the person something, as Claude Code does, and gives their answers.
+func (a *agent) question(ctx context.Context, text string) map[string]any {
+	id, waits := fmt.Sprintf("ask-%d", time.Now().UnixNano()), make(chan map[string]any, 1)
+	a.asked.Store(id, waits)
+	a.say(map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{
+		"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "tool_use_id": "tool-" + id,
+		"input": map[string]any{"questions": []any{map[string]any{"question": text, "header": "Choice", "multiSelect": false,
+			"options": []any{map[string]any{"label": "Red", "description": "A red one"}, map[string]any{"label": "Blue", "description": "A blue one"}}}}},
 	}})
 	select {
 	case said := <-waits:

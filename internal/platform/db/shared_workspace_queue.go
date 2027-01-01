@@ -245,14 +245,25 @@ func (w *sharedHeld) stopTx(ctx context.Context, tx *sql.Tx, turnID, reason stri
 	return err
 }
 
-// tendTx moves the queue on: a turn whose computer went silent has failed, and one that can't run is skipped. It gives
-// back the turn that is next, or an empty id while one runs or nothing can.
+// sharedLeftSQL holds for a turn t of someone who may not be in the workspace anymore.
+const sharedLeftSQL = `(t.user_id IS NULL OR NOT permit_sees(t.user_id,'workspace',t.workspace_id) AND NOT misty_run_hides('workspace',t.workspace_id,t.user_id))`
+
+// tendTx moves the queue on: a turn whose computer went silent or whose sender was taken out has failed, and one that
+// can't run is skipped. It gives back the turn that is next, or an empty id while one runs or nothing can.
 func (w *sharedHeld) tendTx(ctx context.Context, tx *sql.Tx) (string, error) {
 	var running string
-	var lost bool
-	err := tx.QueryRowContext(ctx, `SELECT id,claimed_until<now() FROM space_shared_turns WHERE workspace_id=$1 AND state='running'`, w.ID).Scan(&running, &lost)
+	var lost, left bool
+	err := tx.QueryRowContext(ctx, `SELECT t.id,t.claimed_until<now(),`+sharedLeftSQL+` FROM space_shared_turns t
+		WHERE t.workspace_id=$1 AND t.state='running'`, w.ID).Scan(&running, &lost, &left)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
+	}
+	if left {
+		// The others go on without it: nobody else can get at what it did on that computer.
+		if err := w.endTurnTx(ctx, tx, running, "failed", "left"); err != nil {
+			return "", err
+		}
+		running = ""
 	}
 	if running != "" {
 		if !lost {

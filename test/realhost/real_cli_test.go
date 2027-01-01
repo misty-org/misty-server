@@ -29,7 +29,7 @@ type cli struct {
 	// owner's settings and sessions aren't touched, and no sign-in is copied. HOME is the test's, OWNER the owner's.
 	env string
 	// flags come before Misty's own. What the owner connected to their account with the agent's maker stays out of it: an
-	// agent once made a reminder there.
+	// agent once made a reminder there. A turn that names no model gets the cheapest too.
 	flags string
 }
 
@@ -38,7 +38,7 @@ var clis = map[string]cli{
 	"claude": {"claude", "bypassPermissions", "haiku", "",
 		`export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}" CLAUDE_SECURESTORAGE_CONFIG_DIR= ENABLE_CLAUDEAI_MCP_SERVERS=false ANTHROPIC_MODEL="${ANTHROPIC_MODEL:-haiku}" HOME="$OWNER"`, ""},
 	"codex": {"codex", "full-access", "gpt-6-luna", "low",
-		`export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"; link "$OWNER/.codex/auth.json" "$CODEX_HOME"`, "-c features.apps=false -c features.plugins=false"},
+		`export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"; link "$OWNER/.codex/auth.json" "$CODEX_HOME"`, `-c features.apps=false -c features.plugins=false -c 'model="gpt-6-luna"' -c 'model_reasoning_effort="low"'`},
 	"agy": {"agy", "auto", "gemini-4-hydrogen-low", "",
 		`link "$OWNER/.gemini/antigravity-cli/antigravity-oauth-token" "$HOME/.gemini/antigravity-cli"`, ""},
 }
@@ -63,6 +63,26 @@ func (w *world) realCLI() (cli, bool) {
 	if name == "" {
 		return standIn, false
 	}
+	return w.installs(name), true
+}
+
+// mixed gives each computer of a test the agent it is meant to have, when MISTY_REAL_CLI is mixed. Without it, all of
+// them are stand-ins.
+func (w *world) mixed(name string) (cli, bool) {
+	w.Helper()
+	switch by := config.Getenv("MISTY_REAL_CLI"); by {
+	case "":
+		return standIn, false
+	case "mixed":
+		return w.installs(name), true
+	default:
+		w.Skip("needs MISTY_REAL_CLI=mixed, not " + by)
+		return cli{}, false
+	}
+}
+
+func (w *world) installs(name string) cli {
+	w.Helper()
 	c, ok := clis[name]
 	if !ok {
 		w.Fatalf("MISTY_REAL_CLI is %q, and has to be claude, codex or agy", name)
@@ -79,7 +99,7 @@ func (w *world) realCLI() (cli, bool) {
 		w.Fatal(err)
 	}
 	w.write(filepath.Join(w.dir, "agents", name), fmt.Sprintf(wrapper, owner.Username, owner.HomeDir, c.env, program, c.flags), 0o700)
-	return c, true
+	return c
 }
 
 // ticket is how one message in a thread stands, as the background program tells the app.

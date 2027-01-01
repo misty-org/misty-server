@@ -14,7 +14,7 @@ import (
 // document that changed, a question that was answered or closed, a shared chat whose people changed or in which someone
 // did something, and a device that was confirmed or removed, since what a device signs counts from the one and until
 // the other.
-var hostTopics = []string{db.AccountTopicRuns, db.AccountTopicPermissions, db.AccountTopicBotQuestion,
+var hostTopics = []string{db.AccountTopicRuns, db.AccountTopicPermissions, db.AccountTopicBotQuestion, db.AccountTopicAgentMessages,
 	db.AccountTopicSharedBuildChat, db.AccountTopicSharedBuildChatWork, db.AccountTopicDeviceConfirmed, db.AccountTopicDeviceRevoked, db.AccountTopicRecoveryCompleted}
 
 // followAccount passes that news on until the computer hangs up. An event without an entity_id means some may have been

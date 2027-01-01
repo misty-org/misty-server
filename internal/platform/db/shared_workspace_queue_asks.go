@@ -21,7 +21,7 @@ func (db *Database) TendSharedWorkspaces(ctx context.Context) error {
 			waiting = append(waiting, one)
 			return err
 		}, `SELECT DISTINCT w.space_id,w.id FROM space_shared_workspaces w JOIN space_shared_turns t ON t.workspace_id=w.id
-			WHERE (t.state='running' AND t.claimed_until<now()) OR (t.state='queued' AND w.state='active' AND w.archived_at IS NULL)`)
+			WHERE (t.state='running' AND (t.claimed_until<now() OR `+sharedLeftSQL+`)) OR (t.state='queued' AND w.state='active' AND w.archived_at IS NULL)`)
 	}); err != nil {
 		return err
 	}

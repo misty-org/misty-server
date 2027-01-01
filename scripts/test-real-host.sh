@@ -13,13 +13,17 @@
 # Set MISTY_REAL_CLI to claude, codex or agy to have the real program do the jobs of TestProof. Each is a run on your own
 # allowance, with the cheapest model unless MISTY_REAL_CLI_MODEL names another. Nothing else uses it:
 #   MISTY_REAL_CLI=claude scripts/test-real-host.sh -v -run TestProof/file
+# Set it to mixed for what several agents do together, each a different one. At most 13 runs:
+#   MISTY_REAL_CLI=mixed scripts/test-real-host.sh -v -run 'Real(Agents|AgentsCoordinate)$'
+# TestLive* runs the app's own code for open Notes and boards, and needs Node and the checkout's node_modules.
 #
 # Set TEST_DB_HOST, TEST_DB_PORT, TEST_DB_USER, TEST_DB_PASSWORD and TEST_DB_NAME to use a database that has every
 # migration already. Without them the script starts one in Docker and removes it at the end.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${MISTY_CHECKOUT:=../misty}"
-native="$(cd "$MISTY_CHECKOUT/desktop/src-tauri" && pwd)"
+MISTY_CHECKOUT="$(cd "$MISTY_CHECKOUT" && pwd)"
+native="$MISTY_CHECKOUT/desktop/src-tauri"
 tmp="$(mktemp -d)"
 cleanup() {
   if [ -s "$tmp/postgres.cid" ]; then docker stop "$(cat "$tmp/postgres.cid")" >/dev/null 2>&1 || true; fi
@@ -42,7 +46,7 @@ PY
 fi
 : "${MISTY_MESSAGES:=$native/crates/misty-core/src/protocol}"
 : "${MISTY_ACTIONS:=$native/../../sdk/misty-agent-kit/src/tools/actions_generated.json}"
-export MISTY_REAL_HOST MISTY_MESSAGES MISTY_ACTIONS
+export MISTY_REAL_HOST MISTY_MESSAGES MISTY_ACTIONS MISTY_CHECKOUT
 test -x "$MISTY_REAL_HOST"
 test -f "$MISTY_MESSAGES/messages.rs"
 test -f "$MISTY_ACTIONS"

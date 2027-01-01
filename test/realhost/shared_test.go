@@ -47,9 +47,15 @@ func (s *shared) joins(w *world) string {
 		w.git(s.remote, "branch", s.branch, "main")
 	}
 	w.write(filepath.Join(place, "about.json"), str(map[string]any{"id": s.id, "space_id": w.space, "folder": "shop"}), 0o600)
+	s.ready(w)
+	return folder
+}
+
+// ready says that a person's computer has all it needs to take part.
+func (s *shared) ready(w *world) {
+	w.Helper()
 	w.ask(w.mac, http.MethodPut, s.at+"/me", map[string]any{"device_id": w.mac.id, "project_ready": true,
 		"setup_version": number(w.one(`SELECT setup_version FROM space_shared_workspaces WHERE id=$1`, s.id)), "agent_ready": true}, nil)
-	return folder
 }
 
 func newShared(t *testing.T, rules func(*agentrules.Rules)) *shared {

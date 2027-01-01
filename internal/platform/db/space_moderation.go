@@ -392,7 +392,9 @@ func (db *Database) BulkDeleteSpaceMessages(ctx context.Context, actorID, spaceI
 			if err := canViewThreadTx(ctx, tx, actorID, spaceID, conversationID, rootCheck); err != nil {
 				return err
 			}
-			_ = tx.QueryRowContext(ctx, `SELECT is_private FROM space_threads WHERE root_message_id=$1`, rootCheck).Scan(&row.isPrivate)
+			if row.isPrivate, err = threadIsPrivateTx(ctx, tx, rootCheck); err != nil {
+				return err
+			}
 			if row.isPrivate {
 				anyPrivateThread = true
 				row.privateMembers, _ = idsTx(ctx, tx, `SELECT user_id FROM space_thread_members WHERE root_message_id=$1`, rootCheck)

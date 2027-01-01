@@ -32,9 +32,11 @@ func (db *Database) deleteSpaceMessage(ctx context.Context, userID, spaceID, con
 		if err := canViewThreadTx(ctx, tx, userID, spaceID, conversationID, rootCheck); err != nil {
 			return err
 		}
-		var isPrivateThread bool
+		isPrivateThread, err := threadIsPrivateTx(ctx, tx, rootCheck)
+		if err != nil {
+			return err
+		}
 		var privateMembers []string
-		_ = tx.QueryRowContext(ctx, `SELECT is_private FROM space_threads WHERE root_message_id=$1`, rootCheck).Scan(&isPrivateThread)
 		if isPrivateThread {
 			privateMembers, _ = idsTx(ctx, tx, `SELECT user_id FROM space_thread_members WHERE root_message_id=$1`, rootCheck)
 		}

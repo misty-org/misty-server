@@ -321,9 +321,9 @@ func (db *Database) setSpaceMessageReaction(ctx context.Context, userID, spaceID
 }
 
 func recordThreadAwareEventTx(ctx context.Context, tx *sql.Tx, spaceID, actorID, rootID, eventType, targetID string, payload map[string]any) error {
-	var isPrivate bool
-	if rootID != "" {
-		_ = tx.QueryRowContext(ctx, `SELECT is_private FROM space_threads WHERE root_message_id=$1`, rootID).Scan(&isPrivate)
+	isPrivate, err := threadIsPrivateTx(ctx, tx, rootID)
+	if err != nil {
+		return err
 	}
 	if !isPrivate {
 		_, err := recordSpaceEventTx(ctx, tx, spaceID, actorID, eventType, targetID, payload)

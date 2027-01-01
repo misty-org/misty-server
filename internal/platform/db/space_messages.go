@@ -189,9 +189,9 @@ func (db *Database) createSpaceMessageWithReferences(ctx context.Context, userID
 			}
 		}
 		// Never leak private thread messages in public Space events; scope event to thread members.
-		var isPrivateThread bool
-		if threadRootID != "" {
-			_ = tx.QueryRowContext(ctx, `SELECT is_private FROM space_threads WHERE root_message_id=$1`, threadRootID).Scan(&isPrivateThread)
+		isPrivateThread, err := threadIsPrivateTx(ctx, tx, threadRootID)
+		if err != nil {
+			return err
 		}
 		for _, attachmentID := range attachmentIDs {
 			if _, err := tx.ExecContext(ctx, `UPDATE space_message_attachments SET message_id=$1 WHERE id=$2`, out.ID, attachmentID); err != nil {

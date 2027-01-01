@@ -71,7 +71,7 @@ func ensureThreadRecordTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conv
 		return err
 	}
 	if isPrivate {
-		if err := requirePrivateThreadMemberTx(ctx, tx, userID, spaceID, rootID); err != nil {
+		if err := requirePrivateThreadMemberTx(ctx, tx, userID, rootID); err != nil {
 			return err
 		}
 	}
@@ -86,37 +86,38 @@ func ensureThreadRecordTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conv
 	return err
 }
 
-func requirePrivateThreadMemberTx(ctx context.Context, tx *sql.Tx, userID, spaceID, rootID string) error {
+// threadIsPrivateTx holds for a private thread. A message nobody made a thread of is as open as its channel.
+func threadIsPrivateTx(ctx context.Context, tx *sql.Tx, rootID string) (bool, error) {
+	var private bool
+	err := tx.QueryRowContext(ctx, `SELECT is_private FROM space_threads WHERE root_message_id=$1`, rootID).Scan(&private)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return private, err
+}
+
+// requirePrivateThreadMemberTx lets in only the people in the thread, like a direct message. Owning the Space opens
+// neither. Search says the same in privateThreadVisibleSQL.
+func requirePrivateThreadMemberTx(ctx context.Context, tx *sql.Tx, userID, rootID string) error {
 	var isMember bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_thread_members WHERE root_message_id=$1 AND user_id=$2)`, rootID, userID).Scan(&isMember); err != nil {
 		return err
 	}
-	if isMember {
-		return nil
-	}
-	access, err := memberAccessTx(ctx, tx, spaceID, userID)
-	if err != nil {
+	if !isMember {
 		return ErrSpaceNotFound
 	}
-	if access.owner || access.base.Has(PermissionAdministrator) {
-		return nil
-	}
-	return ErrSpaceNotFound
+	return nil
 }
 
 func canViewThreadTx(ctx context.Context, tx *sql.Tx, userID, spaceID, conversationID, rootID string) error {
 	if err := threadAccessTx(ctx, tx, userID, spaceID, conversationID); err != nil {
 		return err
 	}
-	var isPrivate bool
-	err := tx.QueryRowContext(ctx, `SELECT is_private FROM space_threads WHERE root_message_id=$1`, rootID).Scan(&isPrivate)
-	if errors.Is(err, sql.ErrNoRows) || !isPrivate {
-		return nil
-	}
-	if err != nil {
+	private, err := threadIsPrivateTx(ctx, tx, rootID)
+	if err != nil || !private {
 		return err
 	}
-	return requirePrivateThreadMemberTx(ctx, tx, userID, spaceID, rootID)
+	return requirePrivateThreadMemberTx(ctx, tx, userID, rootID)
 }
 
 type ThreadUpdateInput struct {
@@ -183,6 +184,9 @@ func (db *Database) StartNamedThread(ctx context.Context, userID, spaceID, conve
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_messages WHERE id=$1 AND space_id=$2 AND COALESCE(conversation_id,'')=$3 AND thread_root_id IS NULL)`,
 				rootID, spaceID, conversationID).Scan(&exists); err != nil || !exists {
 				return ErrSpaceNotFound
+			}
+			if err := canViewThreadTx(ctx, tx, userID, spaceID, conversationID, rootID); err != nil {
+				return err
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO space_threads(root_message_id,space_id,conversation_id,name,state,is_private,created_by_user_id,last_reply_at)

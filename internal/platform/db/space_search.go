@@ -33,7 +33,6 @@ func privateThreadVisibleSQL(alias, user string) string {
 		WHERE st.root_message_id = COALESCE(` + alias + `.thread_root_id, ` + alias + `.id)
 		  AND st.is_private
 		  AND NOT EXISTS (SELECT 1 FROM space_thread_members stm WHERE stm.root_message_id = st.root_message_id AND stm.user_id = ` + user + `)
-		  AND NOT EXISTS (SELECT 1 FROM spaces sp WHERE sp.id = st.space_id AND sp.owner_user_id = ` + user + `)
 	)`
 }
 

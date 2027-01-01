@@ -104,19 +104,18 @@ func (db *Database) ForwardSpaceMessage(ctx context.Context, userID, spaceID, so
 	}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		// 1. Verify read access on source message in this Space.
-		var srcConvID, srcThreadRoot, srcSenderName, srcChannelName, srcAudience string
+		var srcConvID, srcThreadRoot, srcSenderName, srcChannelName string
 		var srcRaw []byte
 		var srcCreated time.Time
 		err := tx.QueryRowContext(ctx, `SELECT COALESCE(m.conversation_id,''),COALESCE(m.thread_root_id,''),
 			COALESCE(u.username,'Someone'),m.content,m.created_at,
-			COALESCE(NULLIF(c.title,''),NULLIF(s.general_channel_name,''),'general'),
-			COALESCE(c.audience,'space')
+			COALESCE(NULLIF(c.title,''),NULLIF(s.general_channel_name,''),'general')
 			FROM space_messages m
 			JOIN spaces s ON s.id=m.space_id
 			LEFT JOIN space_conversations c ON c.id=m.conversation_id
 			LEFT JOIN users u ON u.id=m.sender_user_id
 			WHERE m.id=$1 AND m.space_id=$2`, sourceMessageID, spaceID).
-			Scan(&srcConvID, &srcThreadRoot, &srcSenderName, &srcRaw, &srcCreated, &srcChannelName, &srcAudience)
+			Scan(&srcConvID, &srcThreadRoot, &srcSenderName, &srcRaw, &srcCreated, &srcChannelName)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrSpaceNotFound
 		}
@@ -178,14 +177,15 @@ func (db *Database) ForwardSpaceMessage(ctx context.Context, userID, spaceID, so
 			return err
 		}
 		out.Sender = SpaceMessageSender{Kind: "person", UserID: userID, DisplayName: out.SenderName, AvatarVersion: out.SenderAvatarVersion, AvatarDecoration: out.SenderAvatarDecoration}
-		// Check whether source is restricted (private channel, DM/group, or private thread) before broadcasting source link in public event.
-		var isPrivateThread bool
-		_ = tx.QueryRowContext(ctx, `SELECT is_private FROM space_threads WHERE root_message_id=$1`, rootCheck).Scan(&isPrivateThread)
-		sourceRestricted := isPrivateThread || srcAudience != ChannelAudienceSpace
+		// Everyone in the target hears this event, so it names the source only when the whole Space can open it.
+		sourceRestricted, err := threadIsPrivateTx(ctx, tx, rootCheck)
+		if err != nil {
+			return err
+		}
 		if !sourceRestricted && srcConvID != "" {
-			var hasDeny bool
-			_ = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM space_channel_permissions WHERE conversation_id=$1 AND 'messages.read'=ANY(deny))`, srcConvID).Scan(&hasDeny)
-			sourceRestricted = hasDeny
+			if err := tx.QueryRowContext(ctx, `SELECT NOT misty_open_place('channel',$1)`, srcConvID).Scan(&sourceRestricted); err != nil {
+				return err
+			}
 		}
 		broadcastFwd := &ForwardedMessage{
 			SenderName:       srcSenderName,

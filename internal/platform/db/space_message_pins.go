@@ -41,8 +41,10 @@ func (db *Database) SetSpaceMessagePinned(ctx context.Context, userID, spaceID, 
 		if err := canViewThreadTx(ctx, tx, userID, spaceID, conversationID, rootCheck); err != nil {
 			return err
 		}
-		var isPrivateThread bool
-		_ = tx.QueryRowContext(ctx, `SELECT is_private FROM space_threads WHERE root_message_id=$1`, rootCheck).Scan(&isPrivateThread)
+		isPrivateThread, err := threadIsPrivateTx(ctx, tx, rootCheck)
+		if err != nil {
+			return err
+		}
 		if pinned {
 			var count int
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM space_messages

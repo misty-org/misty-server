@@ -349,11 +349,6 @@ func (db *Database) ForumPosts(ctx context.Context, userID, spaceID, conversatio
 		if err := threadAccessTx(ctx, tx, userID, spaceID, conversationID); err != nil {
 			return err
 		}
-		access, err := memberAccessTx(ctx, tx, spaceID, userID)
-		if err != nil {
-			return err
-		}
-		isAdmin := access.owner || access.base.Has(PermissionAdministrator)
 		q := strings.TrimSpace(query)
 		rows, err := tx.QueryContext(ctx, `SELECT `+spaceMessageColumns+`,
 			st.name,st.state,st.is_private,st.auto_close_hours,COALESCE(st.closed_by_user_id,''),st.closed_at,
@@ -369,10 +364,10 @@ func (db *Database) ForumPosts(ctx context.Context, userID, spaceID, conversatio
 			LEFT JOIN space_thread_members tm ON tm.root_message_id=st.root_message_id AND tm.user_id=$1
 			WHERE st.space_id=$2 AND st.conversation_id=$3
 			  AND ($4 OR st.state='open')
-			  AND (NOT st.is_private OR $5 OR tm.user_id IS NOT NULL)
-			  AND ($6='' OR EXISTS (SELECT 1 FROM space_thread_tags tt WHERE tt.root_message_id=st.root_message_id AND tt.tag_id=$6))
-			  AND ($7='' OR st.name ILIKE '%'||$7||'%' OR m.content::text ILIKE '%'||$7||'%')
-			ORDER BY `+orderClause+` LIMIT $8`, userID, spaceID, conversationID, includeClosed, isAdmin, strings.TrimSpace(tagID), q, limit)
+			  AND (NOT st.is_private OR tm.user_id IS NOT NULL)
+			  AND ($5='' OR EXISTS (SELECT 1 FROM space_thread_tags tt WHERE tt.root_message_id=st.root_message_id AND tt.tag_id=$5))
+			  AND ($6='' OR st.name ILIKE '%'||$6||'%' OR m.content::text ILIKE '%'||$6||'%')
+			ORDER BY `+orderClause+` LIMIT $7`, userID, spaceID, conversationID, includeClosed, strings.TrimSpace(tagID), q, limit)
 		if err != nil {
 			return err
 		}

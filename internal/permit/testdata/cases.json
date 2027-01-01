@@ -1,0 +1,589 @@
+{
+  "rights": {
+    "named": ["administrator"],
+    "manage": ["agent_rules.manage", "artifacts.manage", "channels.archive", "channels.manage", "emoji.manage", "members.ban", "members.remove", "members.timeout", "messages.manage", "polls.manage", "roles.manage", "space.leave", "space.transfer", "tasks.manage", "threads.manage", "voice.deafen", "voice.move", "voice.mute", "git.push_main", "own_rules.change"],
+    "see": ["analytics.view", "audit_log.view", "messages.read", "storage.view_own_usage", "artifacts.read", "tasks.read", "files.read"],
+    "change": ["artifacts.write", "messages.pin", "space.rename", "files.write"],
+    "make": ["attachments.upload", "direct.start", "messages.react", "messages.write", "teams.create", "threads.create", "threads.private", "voice.connect", "voice.screen", "voice.speak", "voice.video"],
+    "share": ["messages.mention_everyone", "space.invite", "git.push"],
+    "delete": ["space.delete", "files.delete"],
+    "run": ["agents.start", "commands.run"]
+  },
+  "cases": [
+    {
+      "n": 1,
+      "name": "A new agent in Full access edits a file in its folder",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.write", "chain": ["computer:mac"], "uses": [{"kind": "folder_write", "id": "/w/src/a.go"}]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 1,
+      "name": "In the mode that asks, it asks",
+      "permit": {"person": "ana", "runs": [{"mode": "ask", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.write", "chain": ["computer:mac"], "uses": [{"kind": "folder_write", "id": "/w/src/a.go"}]},
+      "want": {"answer": "ask", "by": "mode"}
+    },
+    {
+      "n": 1,
+      "name": "A plan changes nothing",
+      "permit": {"person": "ana", "runs": [{"mode": "plan", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.write", "chain": ["computer:mac"], "uses": [{"kind": "folder_write", "id": "/w/src/a.go"}]},
+      "want": {"answer": "no", "by": "mode"}
+    },
+    {
+      "n": 2,
+      "name": "It posts where its person may write, and no rule says otherwise",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 3,
+      "name": "It posts where its person may only read",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "channel:general", "for": "everyone", "rules": {"rights": {"messages.write": "no"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "no", "by": "place"}
+    },
+    {
+      "n": 4,
+      "name": "A member without the role opens a channel closed by its category",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "category:team", "for": "everyone", "rules": {"rights": {"messages.read": "no"}}}],
+      "call": {"right": "messages.read", "chain": ["space:s1", "category:team", "channel:plans"]},
+      "want": {"answer": "no", "by": "place", "not_found": true}
+    },
+    {
+      "n": 5,
+      "name": "The category is closed, the channel is open for a role, and the person has it",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "roles": ["design"]},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "category:team", "for": "everyone", "rules": {"rights": {"messages.read": "no"}}}, {"layer": "place", "place": "channel:plans", "for": "role:design", "rules": {"rights": {"messages.read": "yes"}}}],
+      "call": {"right": "messages.read", "chain": ["space:s1", "category:team", "channel:plans"]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 6,
+      "name": "The Space's owner opens a direct message of two others",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "owner": true, "private": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.read", "chain": ["space:s1", "channel:dm1"]},
+      "want": {"answer": "no", "by": "place", "not_found": true}
+    },
+    {
+      "n": 7,
+      "name": "An administrator opens a private thread they are not in",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "private": true, "roles": ["admin"]},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "space:s1", "for": "role:admin", "rules": {"rights": {"administrator": "yes"}}}],
+      "call": {"right": "messages.read", "chain": ["space:s1", "channel:general", "thread:t1"]},
+      "want": {"answer": "no", "by": "place", "not_found": true}
+    },
+    {
+      "n": 8,
+      "name": "The Space's owner opens a private team they are not in",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "owner": true, "private": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "tasks.read", "chain": ["space:s1", "team:hiring"]},
+      "want": {"answer": "no", "by": "place", "not_found": true}
+    },
+    {
+      "n": 9,
+      "name": "The Space says agents ask before they post, and the person's own rules say yes",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place_agents", "place": "space:s1", "for": "agents", "rules": {"groups": {"make": "ask"}}}, {"layer": "own", "place": "", "for": "agents", "rules": {"groups": {"make": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "ask", "by": "place_agents"}
+    },
+    {
+      "n": 10,
+      "name": "The Space says yes, and the person's own rules say no",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place_agents", "place": "space:s1", "for": "agents", "rules": {"groups": {"make": "yes"}}}, {"layer": "own", "place": "", "for": "agents", "rules": {"groups": {"make": "no"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "no", "by": "own"}
+    },
+    {
+      "n": 11,
+      "name": "The Space says no for agents, and the channel says yes",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place_agents", "place": "space:s1", "for": "agents", "rules": {"groups": {"make": "no"}}}, {"layer": "place_agents", "place": "channel:general", "for": "agents", "rules": {"groups": {"make": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 12,
+      "name": "The same channel, but the run was started without making things",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "rules": {"groups": {"make": "no"}}, "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place_agents", "place": "space:s1", "for": "agents", "rules": {"groups": {"make": "no"}}}, {"layer": "place_agents", "place": "channel:general", "for": "agents", "rules": {"groups": {"make": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "no", "by": "run"}
+    },
+    {
+      "n": 13,
+      "name": "A helper writes in a folder its parent doesn't have",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w", "/other"]}}}, {"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.write", "chain": ["computer:mac"], "uses": [{"kind": "folder_write", "id": "/other/a.txt"}]},
+      "want": {"answer": "no", "by": "reach"}
+    },
+    {
+      "n": 13,
+      "name": "A person's own chat asks for the folder instead",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.write", "chain": ["computer:mac"], "uses": [{"kind": "folder_write", "id": "/other/a.txt"}]},
+      "want": {"answer": "ask", "by": "reach"}
+    },
+    {
+      "n": 13,
+      "name": "A path that climbs out of the folder is outside it",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.write", "chain": ["computer:mac"], "uses": [{"kind": "folder_write", "id": "/w/../other/a.txt"}]},
+      "want": {"answer": "ask", "by": "reach"}
+    },
+    {
+      "n": 14,
+      "name": "A Bot's helper pushes to the main branch, which the card doesn't list",
+      "permit": {"person": "ana", "bot": "scout", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}, {"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [{"layer": "card", "place": "", "for": "bot:scout", "rules": {"groups": {"see": "yes", "change": "yes"}, "rights": {"git.push": "yes"}}}],
+      "call": {"right": "git.push_main", "chain": ["computer:mac"]},
+      "want": {"answer": "no", "by": "card"}
+    },
+    {
+      "n": 15,
+      "name": "A parent was withdrawn while its helper's helper works",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}, {"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}, {"mode": "full", "over": true, "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.write", "chain": ["computer:mac"], "uses": [{"kind": "folder_write", "id": "/w/a.txt"}]},
+      "want": {"answer": "no", "by": "run", "over": true}
+    },
+    {
+      "n": 16,
+      "name": "A run's list of Spaces lost its last one",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "ask", "by": "reach"}
+    },
+    {
+      "n": 16,
+      "name": "The same for a helper",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}, {"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "no", "by": "reach"}
+    },
+    {
+      "n": 17,
+      "name": "An agent makes its person's own rules looser",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [{"layer": "own", "place": "", "for": "agents", "rules": {"groups": {"make": "ask"}}}],
+      "call": {"right": "own_rules.change", "chain": ["account:ana"], "change": {"rule": {"layer": "own", "place": "", "for": "agents", "rules": {"groups": {"make": "yes"}}}}},
+      "want": {"answer": "no", "by": "person"}
+    },
+    {
+      "n": 17,
+      "name": "An agent makes them tighter",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [{"layer": "own", "place": "", "for": "agents", "rules": {"groups": {"make": "ask"}}}],
+      "call": {"right": "own_rules.change", "chain": ["account:ana"], "change": {"rule": {"layer": "own", "place": "", "for": "agents", "rules": {"groups": {"make": "no"}}}}},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 17,
+      "name": "A looser rule close by, over a strict one further out",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true, "roles": ["mod"]},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "space:s1", "for": "role:mod", "rules": {"groups": {"manage": "yes"}}}, {"layer": "place_agents", "place": "space:s1", "for": "agents", "rules": {"groups": {"make": "no"}}}],
+      "call": {"right": "agent_rules.manage", "chain": ["space:s1", "channel:general"], "change": {"rule": {"layer": "place_agents", "place": "channel:general", "for": "agents", "rules": {"groups": {"make": "yes"}}}, "chain": ["space:s1", "channel:general"]}},
+      "want": {"answer": "no", "by": "person"}
+    },
+    {
+      "n": 18,
+      "name": "A moderator gives a role a right they don't hold",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "roles": ["mod"]},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "space:s1", "for": "role:mod", "rules": {"rights": {"roles.manage": "yes"}}}],
+      "call": {"right": "roles.manage", "chain": ["space:s1"], "gives": ["members.ban"]},
+      "want": {"answer": "no", "by": "place"}
+    },
+    {
+      "n": 18,
+      "name": "Their agent does it",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true, "roles": ["mod"]},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "space:s1", "for": "role:mod", "rules": {"rights": {"roles.manage": "yes"}}}],
+      "call": {"right": "roles.manage", "chain": ["space:s1"], "gives": ["members.ban"]},
+      "want": {"answer": "no", "by": "place"}
+    },
+    {
+      "n": 18,
+      "name": "They give one they do hold",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "roles": ["mod"]},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "space:s1", "for": "role:mod", "rules": {"rights": {"roles.manage": "yes"}}}],
+      "call": {"right": "roles.manage", "chain": ["space:s1"], "gives": ["messages.write"]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 19,
+      "name": "The run read its person's direct messages with Sam and posts in a channel",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true, "read": [{"place": "channel:dm-sam", "closed": true, "others": true}]},
+      "want": {"answer": "ask", "by": "read"}
+    },
+    {
+      "n": 19,
+      "name": "It answers Sam there",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true, "private": true, "listed": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:dm-sam"], "tells": true, "read": [{"place": "channel:dm-sam", "closed": true, "others": true}]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 20,
+      "name": "The run read its person's own notes and posts there",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true, "read": [{"place": "page:notes", "closed": true}]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 21,
+      "name": "The run read a channel everyone can open and posts in the same Space",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true, "read": [{"place": "channel:news", "others": true}]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 22,
+      "name": "A device that isn't confirmed starts an agent",
+      "permit": {"person": "ana"},
+      "facts": {"mine": true},
+      "rules": [],
+      "call": {"right": "agents.start", "chain": ["computer:mac"]},
+      "want": {"answer": "no", "by": "device"}
+    },
+    {
+      "n": 23,
+      "name": "Someone in a timeout has their agent post",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true, "only_look": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "no", "by": "place"}
+    },
+    {
+      "n": 24,
+      "name": "The server is out of reach, and the agent edits a file here",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.write", "chain": ["computer:mac"], "uses": [{"kind": "folder_write", "id": "/w/a.txt"}]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 24,
+      "name": "Then it writes to a Space",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": null,
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "no", "by": "offline"}
+    },
+    {
+      "n": 25,
+      "name": "The server sends a looser own rule without a valid signature",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "own", "place": "", "for": "agents", "rules": {"groups": {"make": "no"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "arrives": {"change": {"rule": {"layer": "own", "place": "", "for": "agents", "rules": {"groups": {"make": "yes"}}}}, "signed": false},
+      "want": {"answer": "no", "by": "own"}
+    },
+    {
+      "n": 25,
+      "name": "The same rule, signed",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "own", "place": "", "for": "agents", "rules": {"groups": {"make": "no"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "arrives": {"change": {"rule": {"layer": "own", "place": "", "for": "agents", "rules": {"groups": {"make": "yes"}}}}, "signed": true},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 26,
+      "name": "The person said yes to this message",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place_agents", "place": "space:s1", "for": "agents", "rules": {"groups": {"make": "ask"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true, "hash": "hello", "yes": {"hash": "hello", "by": "person"}},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 26,
+      "name": "The words change before it is sent",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place_agents", "place": "space:s1", "for": "agents", "rules": {"groups": {"make": "ask"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true, "hash": "hello all", "yes": {"hash": "hello", "by": "person"}},
+      "want": {"answer": "ask", "by": "place_agents"}
+    },
+    {
+      "n": 27,
+      "name": "Full access, with unsaved changes",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "commands.run", "chain": ["computer:mac"]},
+      "guard": {"command": "git reset --hard", "want": "ask"},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 28,
+      "name": "A forced push to a branch the run made",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "commands.run", "chain": ["computer:mac"]},
+      "guard": {"command": "git push --force origin run-branch", "want": "ask"},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 28,
+      "name": "A forced push that checks first",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "commands.run", "chain": ["computer:mac"]},
+      "guard": {"command": "git push --force-with-lease origin run-branch", "want": "go on"},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 29,
+      "name": "Deleting in the work folder",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "commands.run", "chain": ["computer:mac"]},
+      "guard": {"command": "rm -rf target/", "want": "go on"},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 29,
+      "name": "Deleting outside it",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "commands.run", "chain": ["computer:mac"]},
+      "guard": {"command": "rm -rf ~/Documents", "want": "ask"},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 30,
+      "name": "Only the words",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "commands.run", "chain": ["computer:mac"]},
+      "guard": {"command": "echo \"rm -rf /\"", "want": "go on"},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 31,
+      "name": "An agent answers its own question, or the background key signs the answer",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place_agents", "place": "space:s1", "for": "agents", "rules": {"groups": {"make": "ask"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true, "hash": "hello", "yes": {"hash": "hello", "by": "background"}},
+      "want": {"answer": "ask", "by": "place_agents"}
+    },
+    {
+      "n": 32,
+      "name": "Ana's agent opens Ben's private page",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true, "private": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "artifacts.read", "chain": ["space:s1", "page:bens"]},
+      "want": {"answer": "no", "by": "place", "not_found": true}
+    },
+    {
+      "n": 32,
+      "name": "Ana's agent asks Ben's to open it",
+      "permit": {"person": "ben", "runs": [{"mode": "full", "asked_by": "ana", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true, "mine": true, "private": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "artifacts.read", "chain": ["space:s1", "page:bens"]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 32,
+      "name": "Ben's agent tells Ana's what it says",
+      "permit": {"person": "ben", "runs": [{"mode": "full", "asked_by": "ana", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true, "read": [{"place": "page:bens", "closed": true}]},
+      "want": {"answer": "ask", "by": "read"}
+    },
+    {
+      "n": 33,
+      "name": "A right nobody knows",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.shred", "chain": ["computer:mac"]},
+      "want": {"answer": "no", "by": "unknown"}
+    },
+    {
+      "n": 33,
+      "name": "A call without a place",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.write", "chain": []},
+      "want": {"answer": "no", "by": "unknown"}
+    },
+    {
+      "n": 33,
+      "name": "A Bot with no card",
+      "permit": {"person": "ana", "bot": "scout", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "files.write", "chain": ["computer:mac"], "uses": [{"kind": "folder_write", "id": "/w/a.txt"}]},
+      "want": {"answer": "no", "by": "card"}
+    },
+    {
+      "n": 33,
+      "name": "Someone who left the Space opens the page they made there",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "artifacts.read", "chain": ["space:s1", "page:bens"]},
+      "want": {"answer": "no", "by": "place", "not_found": true}
+    },
+    {
+      "n": 33,
+      "name": "An hour's limit is used up",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "own", "place": "", "for": "agents", "rules": {"changes_per_hour": 5}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true, "changes": 5},
+      "want": {"answer": "no", "by": "limit"}
+    },
+    {
+      "n": 33,
+      "name": "The channel opens for reading in a closed category, and the person writes there",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "roles": ["design"]},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "category:team", "for": "everyone", "rules": {"rights": {"messages.read": "no"}}}, {"layer": "place", "place": "channel:plans", "for": "role:design", "rules": {"rights": {"messages.read": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "category:team", "channel:plans"]},
+      "want": {"answer": "no", "by": "place"}
+    },
+    {
+      "n": 33,
+      "name": "The Space's owner writes in a private thread they are in, where nobody may write",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "owner": true, "private": true, "listed": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "thread:t1", "for": "everyone", "rules": {"rights": {"messages.write": "no"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general", "thread:t1"]},
+      "want": {"answer": "no", "by": "place"}
+    },
+    {
+      "n": 33,
+      "name": "Someone writes in an archived channel",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "frozen": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"]},
+      "want": {"answer": "no", "by": "place"}
+    },
+    {
+      "n": 33,
+      "name": "They still read it",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "frozen": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.read", "chain": ["space:s1", "channel:general"]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 33,
+      "name": "Someone removes a member who stands above them",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "roles": ["mod"], "outranked": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "space:s1", "for": "role:mod", "rules": {"groups": {"manage": "yes"}}}],
+      "call": {"right": "members.remove", "chain": ["space:s1"]},
+      "want": {"answer": "no", "by": "place"}
+    },
+    {
+      "n": 33,
+      "name": "An administrator deletes the Space",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "roles": ["admin"]},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "role:admin", "rules": {"rights": {"administrator": "yes"}}}],
+      "call": {"right": "space.delete", "chain": ["space:s1"]},
+      "want": {"answer": "no", "by": "place"}
+    },
+    {
+      "n": 33,
+      "name": "The run read a closed place, and only its person sees the answer",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "member": true},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}],
+      "call": {"right": "messages.read", "chain": ["space:s1", "channel:general"], "read": [{"place": "channel:dm-sam", "closed": true, "others": true}]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 33,
+      "name": "A changed rule doesn't say where it is",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}, "folder_write": {"these": ["/w"]}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "own_rules.change", "chain": ["account:ana"], "change": {"rule": {"layer": "own", "place": "channel:general", "for": "agents", "rules": {"groups": {"make": "no"}}}}},
+      "want": {"answer": "no", "by": "person"}
+    },
+    {
+      "n": 33,
+      "name": "Managing is not being administrator",
+      "permit": {"person": "ana"},
+      "facts": {"confirmed": true, "member": true, "roles": ["mod"]},
+      "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "space:s1", "for": "role:mod", "rules": {"groups": {"manage": "yes"}}}],
+      "call": {"right": "administrator", "chain": ["space:s1"]},
+      "want": {"answer": "no", "by": "place"}
+    }
+  ]
+}

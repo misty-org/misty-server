@@ -79,7 +79,7 @@ func ReadBotConversation(database *db.Database) http.HandlerFunc {
 
 func ListWaiting(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
+		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
 		if !ok {
 			return
 		}
@@ -87,6 +87,12 @@ func ListWaiting(database *db.Database) http.HandlerFunc {
 		if err != nil {
 			writeBotError(w, err, nil)
 			return
+		}
+		if rp != nil {
+			// What is asked may be for the owner's eyes only. An agent learns that something waits, and for what.
+			for i := range items {
+				items[i].Question = nil
+			}
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]any{"items": items})

@@ -293,6 +293,13 @@ func (db *Database) SpaceThreads(ctx context.Context, userID, spaceID string, li
 			}
 		}
 		out = kept
+		channelIDs := []string{}
+		for _, item := range out {
+			channelIDs = append(channelIDs, item.Root.ConversationID)
+		}
+		if err := noteRunPlacesTx(ctx, tx, spaceID, "channel", channelIDs); err != nil {
+			return err
+		}
 		roots := make([]*SpaceMessage, len(out))
 		for index := range out {
 			roots[index] = &out[index].Root

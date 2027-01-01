@@ -67,6 +67,17 @@ func (s *SocialService) Block() http.HandlerFunc {
 	}
 }
 
+// fieldsAsked are the parts of the body a request wants changed, from `?fields=a,b`. None means the whole of it.
+func fieldsAsked(r *http.Request) []string {
+	var fields []string
+	for _, field := range strings.Split(r.URL.Query().Get("fields"), ",") {
+		if field = strings.TrimSpace(field); field != "" {
+			fields = append(fields, field)
+		}
+	}
+	return fields
+}
+
 func (s *SocialService) Status() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := authenticatedUser(w, r, s.database)
@@ -86,13 +97,7 @@ func (s *SocialService) Status() http.HandlerFunc {
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
-		var fields []string
-		for _, field := range strings.Split(r.URL.Query().Get("fields"), ",") {
-			if field = strings.TrimSpace(field); field != "" {
-				fields = append(fields, field)
-			}
-		}
-		saved, err := s.database.SetChosenStatusFields(r.Context(), userID, body, fields)
+		saved, err := s.database.SetChosenStatusFields(r.Context(), userID, body, fieldsAsked(r))
 		if err != nil {
 			writeSpaceError(w, err)
 			return

@@ -7,7 +7,7 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
-const reportsCommand = "misty server reports --ssh your-server"
+const reportsCommand = "misty dev server reports --ssh your-server"
 
 func newReportsEmail(detail db.EmailDetail) (subject, text, htmlBody string) {
 	subject = "New reports on your Misty server"

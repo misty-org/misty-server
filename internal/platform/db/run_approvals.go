@@ -13,7 +13,8 @@ import (
 )
 
 // coveredTx holds when the owner said yes to this with their own key: the same page, rule, Space and place, for a run
-// of the same family, knowing about everything it would carry elsewhere.
+// of the same family, knowing about everything it would carry elsewhere. For agents other than Bots a yes can also be
+// for the whole chat or for always. The computer that asked keeps those, and stops naming one the owner took back.
 func (d *decidedRun) coveredTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, questionID string) (bool, error) {
 	return d.coversTx(ctx, tx, run, questionID, false)
 }
@@ -30,8 +31,9 @@ func (d *decidedRun) coversTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, qu
 	var named pq.StringArray
 	err := tx.QueryRowContext(ctx, `SELECT action,place,sources,ARRAY(SELECT value FROM jsonb_each_text(details_json)) FROM owner_bot_questions WHERE id=$1 AND owner_user_id=$2 AND kind='approval'
 		AND page=$3 AND rule=$4 AND space_id=$5 AND used_at IS NULL AND answer_signature<>'' AND state IN ('allowed_once','allowed_run','allowed_always')
-		AND run_id IN (SELECT id FROM owner_runs WHERE root_run_id=$6) FOR UPDATE`,
-		strings.TrimSpace(questionID), run.OwnerUserID, d.Page, d.Rule, d.SpaceID, run.RootRunID).Scan(&action, &place, &raw, &named)
+		AND (run_id IN (SELECT id FROM owner_runs WHERE root_run_id=$6)
+			OR bot_id='' AND $7 AND (state='allowed_always' OR state='allowed_run' AND session_id<>'' AND session_id=$8)) FOR UPDATE`,
+		strings.TrimSpace(questionID), run.OwnerUserID, d.Page, d.Rule, d.SpaceID, run.RootRunID, run.BotID == "", run.SessionID).Scan(&action, &place, &raw, &named)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

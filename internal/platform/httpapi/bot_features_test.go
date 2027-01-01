@@ -23,8 +23,6 @@ func TestHandlersForPeopleRefuseARunsPass(t *testing.T) {
 		"AnswerBotQuestion":         AnswerBotQuestion(&db.Database{}),
 		"AcceptCalendarSuggestion":  AcceptCalendarSuggestion(&db.Database{}),
 		"DeclineCalendarSuggestion": DeclineCalendarSuggestion(&db.Database{}),
-		"StopBotJob":                StopBotJob(&db.Database{}),
-		"CreateBotGroup":            CreateBotGroup(&db.Database{}),
 		"StartRun":                  StartRun(&db.Database{}),
 		"RenewRunPass":              RenewRunPass(&db.Database{}),
 		"StopRun":                   StopRun(&db.Database{}),

@@ -32,7 +32,7 @@ var addresses atomic.Int64
 func Start(t *testing.T) *Server {
 	t.Helper()
 	if envconfig.Getenv("TEST_DB_HOST") == "" {
-		t.Skip("requires the disposable PostgreSQL from misty server test --isolated")
+		t.Skip("requires the disposable PostgreSQL from misty dev server test --isolated")
 	}
 	testkit.ApplyDatabaseEnvironment(t)
 	blobs := NewBlobStore(envconfig.Getenv("MISTY_PUBLIC_API_URL"))

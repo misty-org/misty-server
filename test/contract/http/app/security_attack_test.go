@@ -18,7 +18,7 @@ import (
 func attackServer(t *testing.T) *Server {
 	t.Helper()
 	if os.Getenv("TEST_DB_HOST") == "" {
-		t.Skip("requires the disposable PostgreSQL from misty server test --isolated")
+		t.Skip("requires the disposable PostgreSQL from misty dev server test --isolated")
 	}
 	testkit.ApplyDatabaseEnvironment(t)
 	server := newServer(t)

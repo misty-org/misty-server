@@ -183,6 +183,7 @@ func (db *Database) ListSavedMessages(ctx context.Context, userID string) ([]Sav
 			return err
 		}
 		rows.Close()
+		chats := newRunChats()
 		for _, c := range cands {
 			if err := threadAccessTx(ctx, tx, userID, c.item.SpaceID, c.item.ConversationID); err != nil {
 				continue
@@ -194,9 +195,15 @@ func (db *Database) ListSavedMessages(ctx context.Context, userID string) ([]Sav
 			if err := canViewThreadTx(ctx, tx, userID, c.item.SpaceID, c.item.ConversationID, rootCheck); err != nil {
 				continue
 			}
+			if shows, err := chats.mayShowTx(ctx, tx, c.item.SpaceID); err != nil {
+				return err
+			} else if !shows {
+				continue
+			}
+			chats.show(c.item.SpaceID, c.item.ConversationID)
 			items = append(items, c.item)
 		}
-		return nil
+		return chats.noteTx(ctx, tx)
 	})
 	return items, err
 }
@@ -241,7 +248,13 @@ func (db *Database) UnreadChannelsCatchUp(ctx context.Context, userID string) ([
 			return err
 		}
 		rows.Close()
+		chats := newRunChats()
 		for _, sp := range spaceRows {
+			if reads, err := chats.mayShowTx(ctx, tx, sp.id); err != nil {
+				return err
+			} else if !reads {
+				continue
+			}
 			convs, everyoneUnread, everyoneMentions, err := db.SpaceConversationsWithCounts(ctx, userID, sp.id)
 			if err != nil {
 				continue
@@ -260,6 +273,7 @@ func (db *Database) UnreadChannelsCatchUp(ctx context.Context, userID string) ([
 					item.LatestPreview = spaceSearchMessageText(raw)
 					item.LatestAt = &at
 				}
+				chats.show(sp.id, "")
 				out = append(out, item)
 			}
 			for _, conv := range convs {
@@ -295,10 +309,11 @@ func (db *Database) UnreadChannelsCatchUp(ctx context.Context, userID string) ([
 					item.LatestPreview = spaceSearchMessageText(raw)
 					item.LatestAt = &at
 				}
+				chats.show(sp.id, conv.ID)
 				out = append(out, item)
 			}
 		}
-		return nil
+		return chats.noteTx(ctx, tx)
 	})
 	return out, err
 }

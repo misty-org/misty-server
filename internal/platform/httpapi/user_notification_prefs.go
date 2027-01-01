@@ -25,7 +25,13 @@ func (s *SpacesService) NotificationPrefs() http.HandlerFunc {
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
-		saved, err := s.database.SaveUserNotificationPrefs(r.Context(), userID, body)
+		var saved db.UserNotificationPrefs
+		var err error
+		if fields := fieldsAsked(r); len(fields) > 0 {
+			saved, err = s.database.SaveUserNotificationFields(r.Context(), userID, body, fields)
+		} else {
+			saved, err = s.database.SaveUserNotificationPrefs(r.Context(), userID, body)
+		}
 		if err != nil {
 			writeSpaceError(w, err)
 			return

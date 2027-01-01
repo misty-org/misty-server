@@ -18,7 +18,7 @@ import (
 func startedServer(t *testing.T) *Server {
 	t.Helper()
 	if os.Getenv("TEST_DB_HOST") == "" {
-		t.Skip("requires the disposable PostgreSQL from misty server test --isolated")
+		t.Skip("requires the disposable PostgreSQL from misty dev server test --isolated")
 	}
 	t.Setenv("MISTY_METRICS_TOKEN", "worker-metrics-token")
 	testkit.ApplyDatabaseEnvironment(t)

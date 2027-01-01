@@ -82,7 +82,7 @@ func testDatabaseSSLMode(host string) string {
 
 func missingDatabaseEnvironment(field, names string) string {
 	return fmt.Sprintf(
-		"missing integration DB %s; set %s, or run misty server test to bootstrap the test database",
+		"missing integration DB %s; set %s, or run misty dev server test to bootstrap the test database",
 		field, names,
 	)
 }

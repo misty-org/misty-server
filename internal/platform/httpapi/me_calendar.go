@@ -29,7 +29,7 @@ func GetCalendarSettings(database *db.Database) http.HandlerFunc {
 
 func PutCalendarSettings(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}

@@ -197,7 +197,7 @@ func CompleteBotJob(database *db.Database) http.HandlerFunc {
 
 func StopBotJob(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
+		userID, ok := authenticatedUser(w, r, database)
 		if !ok {
 			return
 		}

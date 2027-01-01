@@ -41,7 +41,7 @@ func OpenDatabase(t testing.TB) *db.Database {
 	if err := connection.Ping(); err != nil {
 		_ = connection.Close()
 		t.Fatalf(
-			"database ping failed for %s@%s:%s/%s: %v\nrun misty server test to bootstrap the test database",
+			"database ping failed for %s@%s:%s/%s: %v\nrun misty dev server test to bootstrap the test database",
 			config.user, config.host, config.port, config.name, err,
 		)
 	}

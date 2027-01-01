@@ -396,8 +396,14 @@ func (db *Database) SearchSpaces(ctx context.Context, userID, text, spaceID stri
 		if err != nil {
 			return err
 		}
+		chats := newRunChats()
 		mine, open, channels := []string{}, []string{}, []string{}
 		for _, access := range in {
+			if reads, err := chats.mayShowTx(ctx, tx, access.space.id); err != nil {
+				return err
+			} else if !reads {
+				continue
+			}
 			mine = append(mine, access.space.id)
 			if access.base.Has(PermissionMessagesRead) {
 				open = append(open, access.space.id)
@@ -408,7 +414,7 @@ func (db *Database) SearchSpaces(ctx context.Context, userID, text, spaceID stri
 			return nil
 		}
 		rows, err := tx.QueryContext(ctx, `
-			SELECT 'message',m.id,CASE WHEN m.conversation_id IS NULL THEN 'Space chat' ELSE COALESCE(NULLIF(c.title,''),'Conversation') END,m.content::text,m.space_id,s.name
+			SELECT 'message',m.id,CASE WHEN m.conversation_id IS NULL THEN 'Space chat' ELSE COALESCE(NULLIF(c.title,''),'Conversation') END,m.content::text,m.space_id,s.name,COALESCE(m.conversation_id,'')
 			FROM space_messages m JOIN spaces s ON s.id=m.space_id LEFT JOIN space_conversations c ON c.id=m.conversation_id
 			CROSS JOIN to_tsquery('simple',$2) q
 			WHERE m.search_tsv @@ q AND m.space_id=ANY($6) AND CASE WHEN m.conversation_id IS NULL THEN m.space_id=ANY($3) ELSE m.conversation_id=ANY($5) END
@@ -421,13 +427,19 @@ func (db *Database) SearchSpaces(ctx context.Context, userID, text, spaceID stri
 		defer rows.Close()
 		for rows.Next() {
 			var hit SpaceSearchHit
-			if err := rows.Scan(&hit.Kind, &hit.ID, &hit.Title, &hit.Text, &hit.SpaceID, &hit.SpaceName); err != nil {
+			var channelID string
+			if err := rows.Scan(&hit.Kind, &hit.ID, &hit.Title, &hit.Text, &hit.SpaceID, &hit.SpaceName, &channelID); err != nil {
 				return err
 			}
 			hit.Text = spaceSearchMessageText(hit.Text)
 			hits = append(hits, hit)
+			chats.show(hit.SpaceID, channelID)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		return chats.noteTx(ctx, tx)
 	})
 	return hits, err
 }

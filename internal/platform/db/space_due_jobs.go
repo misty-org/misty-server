@@ -119,9 +119,40 @@ func (db *Database) ListScheduledMessages(ctx context.Context, userID, spaceID s
 			_ = json.Unmarshal(raw, &item.Content)
 			items = append(items, item)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil || runAccessFrom(ctx) == nil {
+			return err
+		}
+		rows.Close()
+		// An agent is shown only what goes to a channel it may read.
+		chats, kept := newRunChats(), []ScheduledMessage{}
+		for _, item := range items {
+			if threadAccessTx(ctx, tx, userID, item.SpaceID, item.ConversationID) != nil {
+				continue
+			}
+			if shows, err := chats.mayShowTx(ctx, tx, item.SpaceID); err != nil {
+				return err
+			} else if shows {
+				kept = append(kept, item)
+				chats.show(item.SpaceID, item.ConversationID)
+			}
+		}
+		items = kept
+		return chats.noteTx(ctx, tx)
 	})
 	return items, err
+}
+
+// ScheduledMessagePlace is the Space and the channel a message goes to that isn't sent yet. The general chat has no ID.
+func (db *Database) ScheduledMessagePlace(ctx context.Context, userID, id string) (spaceID, conversationID string, err error) {
+	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT space_id,COALESCE(conversation_id,'') FROM space_scheduled_messages WHERE id=$1 AND user_id=$2`, id, userID).
+			Scan(&spaceID, &conversationID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrSpaceNotFound
+		}
+		return err
+	})
+	return spaceID, conversationID, err
 }
 
 func (db *Database) UpdateScheduledMessage(ctx context.Context, userID, id string, content []MessageSpan, sendAt *time.Time) (*ScheduledMessage, error) {
@@ -379,6 +410,7 @@ func (db *Database) ListMessageReminders(ctx context.Context, userID string) ([]
 			return err
 		}
 		rows.Close()
+		chats := newRunChats()
 		for _, c := range cands {
 			if err := threadAccessTx(ctx, tx, userID, c.item.SpaceID, c.item.ConversationID); err != nil {
 				continue
@@ -390,9 +422,15 @@ func (db *Database) ListMessageReminders(ctx context.Context, userID string) ([]
 			if err := canViewThreadTx(ctx, tx, userID, c.item.SpaceID, c.item.ConversationID, rootCheck); err != nil {
 				continue
 			}
+			if shows, err := chats.mayShowTx(ctx, tx, c.item.SpaceID); err != nil {
+				return err
+			} else if !shows {
+				continue
+			}
+			chats.show(c.item.SpaceID, c.item.ConversationID)
 			items = append(items, c.item)
 		}
-		return nil
+		return chats.noteTx(ctx, tx)
 	})
 	return items, err
 }
@@ -410,63 +448,4 @@ func (db *Database) DeleteMessageReminder(ctx context.Context, userID, id string
 		_, _ = recordSpaceEventTx(ctx, tx, spaceID, userID, "read.reminder_updated", id, map[string]any{"reminder_id": id})
 		return nil
 	})
-}
-
-func (db *Database) FireDueMessageReminders(ctx context.Context) (int, error) {
-	fired := 0
-	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT r.id,r.space_id,COALESCE(r.conversation_id,''),r.message_id,r.user_id,r.note,
-			COALESCE(u.username,''),m.content::text,COALESCE(m.thread_root_id,'')
-			FROM space_message_reminders r
-			JOIN space_messages m ON m.id=r.message_id
-			LEFT JOIN users u ON u.id=m.sender_user_id
-			WHERE r.fired_at IS NULL AND r.remind_at<=NOW()
-			ORDER BY r.remind_at ASC LIMIT 50`)
-		if err != nil {
-			return err
-		}
-		type dueRem struct {
-			id, spaceID, convID, msgID, userID, note, senderName, preview, rootID string
-		}
-		list := []dueRem{}
-		for rows.Next() {
-			var d dueRem
-			var raw string
-			if err := rows.Scan(&d.id, &d.spaceID, &d.convID, &d.msgID, &d.userID, &d.note, &d.senderName, &raw, &d.rootID); err != nil {
-				rows.Close()
-				return err
-			}
-			d.preview = spaceSearchMessageText(raw)
-			list = append(list, d)
-		}
-		rows.Close()
-		for _, d := range list {
-			if _, err := tx.ExecContext(ctx, `UPDATE space_message_reminders SET fired_at=NOW() WHERE id=$1`, d.id); err != nil {
-				return err
-			}
-			// Verify user still has read access before notifying!
-			if err := threadAccessTx(ctx, tx, d.userID, d.spaceID, d.convID); err != nil {
-				continue
-			}
-			rootCheck := d.rootID
-			if rootCheck == "" {
-				rootCheck = d.msgID
-			}
-			if err := canViewThreadTx(ctx, tx, d.userID, d.spaceID, d.convID, rootCheck); err != nil {
-				continue
-			}
-			_, _ = recordSpaceEventTx(ctx, tx, d.spaceID, d.userID, "read.reminder_fired", d.id, map[string]any{
-				"reminder_id":     d.id,
-				"space_id":        d.spaceID,
-				"conversation_id": d.convID,
-				"message_id":      d.msgID,
-				"sender_name":     d.senderName,
-				"preview":         d.preview,
-				"note":            d.note,
-			})
-			fired++
-		}
-		return nil
-	})
-	return fired, err
 }

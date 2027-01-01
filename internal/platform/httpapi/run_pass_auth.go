@@ -147,6 +147,18 @@ func serveRun(w http.ResponseWriter, r *http.Request, database *db.Database, rp 
 		_ = rejectInvalidJSON(w)
 		return
 	}
+	// The path of a scheduled message names neither its Space nor its channel, and both have a say.
+	if id := found.URLParam("scheduledID"); id != "" {
+		spaceID, conversationID, err := database.ScheduledMessagePlace(r.Context(), rp.Run.OwnerUserID, id)
+		if err != nil {
+			writeRunDecisionError(w, err)
+			return
+		}
+		request.SpaceID = spaceID
+		if conversationID != "" {
+			request.Places["channel"] = append(request.Places["channel"], conversationID)
+		}
+	}
 	// What was answered before is about a Space too, and another run of the family may not work in it.
 	if !RunPassAllowsSpace(rp, request.SpaceID) {
 		writeRunDecisionError(w, db.ErrSpaceForbidden)

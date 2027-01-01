@@ -90,14 +90,20 @@ func (db *Database) SpaceTaskViews(ctx context.Context, userID, spaceID string) 
 			return err
 		}
 		defer rows.Close()
+		teamIDs, projectIDs := []string{}, []string{}
 		for rows.Next() {
 			item, err := scanTaskView(rows, access, userID)
 			if err != nil {
 				return err
 			}
 			items = append(items, *item)
+			teamIDs, projectIDs = append(teamIDs, item.TeamID), append(projectIDs, item.ProjectID)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		return noteRunTaskPlacesTx(ctx, tx, spaceID, teamIDs, nil, projectIDs)
 	})
 	return items, err
 }

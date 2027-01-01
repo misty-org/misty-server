@@ -56,7 +56,14 @@ func (db *Database) SpaceTaskResources(ctx context.Context, userID, spaceID stri
 		var err error
 		items, err = taskResourcesTx(ctx, tx, `r.space_id=$1 AND (r.team_id IS NULL OR permit_sees($2,'team',r.team_id))
 			AND (r.project_id IS NULL OR permit_sees($2,'project',r.project_id))`, spaceID, userID)
-		return err
+		if err != nil {
+			return err
+		}
+		teamIDs, projectIDs := []string{}, []string{}
+		for _, item := range items {
+			teamIDs, projectIDs = append(teamIDs, item.TeamID), append(projectIDs, item.ProjectID)
+		}
+		return noteRunTaskPlacesTx(ctx, tx, spaceID, teamIDs, nil, projectIDs)
 	})
 	return items, err
 }

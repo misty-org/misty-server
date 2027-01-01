@@ -169,6 +169,17 @@ func noteRunProjectsTx(ctx context.Context, tx *sql.Tx, spaceID string, projectI
 	return noteRunTeamsTx(ctx, tx, spaceID, `SELECT DISTINCT team_id FROM space_project_teams WHERE space_id=$1 AND project_id=ANY($2)`, projectIDs)
 }
 
+// noteRunTaskPlacesTx remembers the teams behind a list that is about teams, tasks and projects at once.
+func noteRunTaskPlacesTx(ctx context.Context, tx *sql.Tx, spaceID string, teamIDs, taskIDs, projectIDs []string) error {
+	if err := noteRunPlacesTx(ctx, tx, spaceID, "team", teamIDs); err != nil {
+		return err
+	}
+	if err := noteRunTasksTx(ctx, tx, spaceID, taskIDs); err != nil {
+		return err
+	}
+	return noteRunProjectsTx(ctx, tx, spaceID, projectIDs)
+}
+
 func noteRunTeamsTx(ctx context.Context, tx *sql.Tx, spaceID, teamsOf string, ids []string) error {
 	if runAccessFrom(ctx) == nil || len(ids) == 0 {
 		return nil
@@ -203,6 +214,54 @@ func runReadsPageTx(ctx context.Context, tx *sql.Tx, spaceID, pageID string) (bo
 		choice = agentrules.Strictest(choice, rules.For(agentrules.Read, nil))
 	}
 	return choice == agentrules.Yes && access.run.says(agentrules.RightOf(pageID, agentrules.Read), pageID, spaceID, false).Answer == permit.Yes, nil
+}
+
+// runChats says which channels a request that goes over several Spaces may show. People see all of theirs. A run sees
+// only those of Spaces whose chat it may read without asking, and noteTx remembers what it was shown.
+type runChats struct {
+	reads map[string]bool
+	shown map[string][]string
+}
+
+func newRunChats() *runChats {
+	return &runChats{reads: map[string]bool{}, shown: map[string][]string{}}
+}
+
+// mayShowTx holds when the chat of a Space may be shown.
+func (c *runChats) mayShowTx(ctx context.Context, tx *sql.Tx, spaceID string) (bool, error) {
+	if runAccessFrom(ctx) == nil {
+		return true, nil
+	}
+	reads, asked := c.reads[spaceID]
+	if !asked {
+		var err error
+		if reads, err = runReadsPageTx(ctx, tx, spaceID, agentrules.Social); err != nil {
+			return false, err
+		}
+		c.reads[spaceID] = reads
+	}
+	return reads, nil
+}
+
+// show adds a channel that is shown. The Space's general chat has no ID.
+func (c *runChats) show(spaceID, conversationID string) {
+	c.shown[spaceID] = append(c.shown[spaceID], conversationID)
+}
+
+func (c *runChats) noteTx(ctx context.Context, tx *sql.Tx) error {
+	access := runAccessFrom(ctx)
+	if access == nil {
+		return nil
+	}
+	for _, spaceID := range slices.Sorted(maps.Keys(c.shown)) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO owner_run_sources(root_run_id,space_id,page,place,private)
+			SELECT DISTINCT $1,$2,$3,CASE WHEN p.id='' THEN '' ELSE 'channel:'||p.id END,p.id<>'' AND NOT permit_open('channel',p.id)
+			FROM unnest($4::text[]) AS p(id) ORDER BY 4`+noteSourceSQL,
+			access.run.RootRunID, spaceID, agentrules.Social, pq.Array(c.shown[spaceID])); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // runAssignedTasksTx leaves a run only the tasks of Spaces whose Tasks it may read.

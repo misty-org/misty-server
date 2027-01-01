@@ -235,6 +235,7 @@ func (db *Database) ListSpaceCalendarEvents(ctx context.Context, userID, spaceID
 		if err := populateEventRSVPCountsTx(ctx, tx, userID, events, order); err != nil {
 			return err
 		}
+		channelIDs := []string{}
 		for _, id := range order {
 			ev := events[id]
 			// Filter strictly by channel readability so private channel events never leak.
@@ -242,8 +243,9 @@ func (db *Database) ListSpaceCalendarEvents(ctx context.Context, userID, spaceID
 				continue
 			}
 			out = append(out, *ev)
+			channelIDs = append(channelIDs, ev.ConversationID)
 		}
-		return nil
+		return noteRunPlacesTx(ctx, tx, spaceID, "channel", channelIDs)
 	})
 	return out, err
 }

@@ -23,7 +23,7 @@ func TestNewReportsEmailSaysHowManyAndWhereToReadThem(t *testing.T) {
 		if !ok || message.To != "owner@example.com" || message.Subject != "New reports on your Misty server" {
 			t.Fatalf("message = %+v %v", message, ok)
 		}
-		for _, want := range append(test.want, "misty server reports --ssh your-server") {
+		for _, want := range append(test.want, "misty dev server reports --ssh your-server") {
 			if !strings.Contains(message.Text, want) || !strings.Contains(message.HTML, want) {
 				t.Errorf("%d open, %d private: no %q in %q", test.open, test.private, want, message.Text)
 			}

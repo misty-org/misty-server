@@ -29,7 +29,7 @@ func ListBotGroups(database *db.Database) http.HandlerFunc {
 
 func CreateBotGroup(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
+		userID, rp, ok := authenticatedUserOrRunPass(w, r, database)
 		if !ok {
 			return
 		}
@@ -39,6 +39,10 @@ func CreateBotGroup(database *db.Database) http.HandlerFunc {
 			BotIDs []string `json:"bot_ids"`
 		}
 		if decodeJSON(w, r, &body) != nil {
+			return
+		}
+		if !rp.allowsGroup(&db.OwnerBotGroup{BotIDs: body.BotIDs}) {
+			writeBotError(w, db.ErrOwnerSyncInvalid, nil)
 			return
 		}
 		group, err := database.CreateBotGroup(r.Context(), userID, db.CreateBotGroupInput{
@@ -86,7 +90,7 @@ func GetBotGroup(database *db.Database) http.HandlerFunc {
 
 func UpdateBotGroup(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
+		current, ok := botGroupFor(w, r, database)
 		if !ok {
 			return
 		}
@@ -99,7 +103,7 @@ func UpdateBotGroup(database *db.Database) http.HandlerFunc {
 		if decodeJSON(w, r, &body) != nil {
 			return
 		}
-		group, err := database.UpdateBotGroup(r.Context(), userID, chi.URLParam(r, "groupID"), db.UpdateBotGroupInput{
+		group, err := database.UpdateBotGroup(r.Context(), current.OwnerUserID, current.ID, db.UpdateBotGroupInput{
 			Name: body.Name, BotIDs: body.BotIDs, Archived: body.Archived, ExpectedRevision: body.ExpectedRevision,
 		})
 		if err != nil {
@@ -112,7 +116,7 @@ func UpdateBotGroup(database *db.Database) http.HandlerFunc {
 
 func ArchiveBotGroup(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, database)
+		current, ok := botGroupFor(w, r, database)
 		if !ok {
 			return
 		}
@@ -127,7 +131,7 @@ func ArchiveBotGroup(database *db.Database) http.HandlerFunc {
 		if body.Archived != nil {
 			archived = *body.Archived
 		}
-		group, err := database.UpdateBotGroup(r.Context(), userID, chi.URLParam(r, "groupID"), db.UpdateBotGroupInput{
+		group, err := database.UpdateBotGroup(r.Context(), current.OwnerUserID, current.ID, db.UpdateBotGroupInput{
 			Archived: &archived, ExpectedRevision: body.ExpectedRevision,
 		})
 		if err != nil {

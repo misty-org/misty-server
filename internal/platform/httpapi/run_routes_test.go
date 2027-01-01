@@ -14,6 +14,10 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
+// spaceSaidElsewhere are the tools whose Space is in the body, or is looked up from the ID of a scheduled message.
+var spaceSaidElsewhere = []string{"pages.add_to_library", "me.saved_add", "me.reminder_add",
+	"me.scheduled_create", "me.scheduled_update", "me.scheduled_delete", "me.scheduled_send_now"}
+
 func TestEveryOpenRouteNamesARealTool(t *testing.T) {
 	for pattern, route := range runRoutes {
 		if route.tool == "" {
@@ -31,7 +35,7 @@ func TestEveryOpenRouteNamesARealTool(t *testing.T) {
 			t.Errorf("%s needs %q, which %s doesn't have", pattern, route.rule, tool.Page)
 		}
 		method, path, _ := strings.Cut(pattern, " ")
-		if hasPage && page.Space && !strings.HasPrefix(path, "/spaces/{spaceID}") && route.tool != "pages.add_to_library" {
+		if hasPage && page.Space && !strings.HasPrefix(path, "/spaces/{spaceID}") && !slices.Contains(spaceSaidElsewhere, route.tool) {
 			t.Errorf("%s is on a Space's page but its path names no Space", pattern)
 		}
 		// Only what reads may be a GET, so nothing changes without counting as a change.
@@ -158,6 +162,49 @@ func TestWhatAnAgentMayNotSend(t *testing.T) {
 	request, _, err := askRunRoute(t, "/v1/me/pages/{pageID}/add-to-library", http.MethodPost, "/v1/me/pages/page_1/add-to-library", `{"space_id":"spc_1"}`)
 	if err != nil || request.SpaceID != "spc_1" {
 		t.Fatalf("request = %+v, %v", request, err)
+	}
+}
+
+func TestWhatComesWithAnInviteOrAThreadIsForPeople(t *testing.T) {
+	for _, test := range []struct{ path, body string }{
+		{"/v1/spaces/{spaceID}/invite-links", `{"max_uses":1,"role_id":"rol_1"}`},
+		{"/v1/spaces/{spaceID}/invite-links", `{"channel_ids":["con_1"]}`},
+		{"/v1/spaces/{spaceID}/threads", `{"name":"x","is_private":true}`},
+		{"/v1/spaces/{spaceID}/threads", `{"name":"x","Member_User_IDs":["u"]}`},
+		{"/v1/spaces/{spaceID}/threads", `{"name":"x","attachment_ids":["att_1"]}`},
+		{"/v1/me/scheduled-messages", `{"space_id":"spc_1","artifact_ids":["art_1"]}`},
+		{"/v1/me/scheduled-messages", `{"space_id":"spc_1","attachment_ids":["att_1"]}`},
+	} {
+		target := strings.ReplaceAll(test.path, "{spaceID}", "spc_1")
+		if _, known, err := askRunRoute(t, test.path, http.MethodPost, target, test.body); !known || !errors.Is(err, errRunFieldRefused) {
+			t.Errorf("%s %s = %v, want it refused", test.path, test.body, err)
+		}
+	}
+}
+
+func TestEveryWayToNameAChannelOrAMessageCounts(t *testing.T) {
+	for _, test := range []struct{ method, path, target, body, tool, kind, id string }{
+		{http.MethodPost, "/v1/spaces/{spaceID}/messages/{messageID}/forward", "/v1/spaces/spc_1/messages/msg_1/forward",
+			`{"target_conversation_id":"con_2"}`, "spaces.message_forward", "channel", "con_2"},
+		{http.MethodPost, "/v1/spaces/{spaceID}/read-all", "/v1/spaces/spc_1/read-all",
+			`{"conversation_ids":["con_2"]}`, "spaces.read_all", "channel", "con_2"},
+		{http.MethodPost, "/v1/spaces/{spaceID}/automod-rules", "/v1/spaces/spc_1/automod-rules",
+			`{"action_alert_conversation_id":"con_2"}`, "spaces.automod_save", "channel", "con_2"},
+		{http.MethodPost, "/v1/spaces/{spaceID}/threads", "/v1/spaces/spc_1/threads",
+			`{"root_message_id":"msg_2"}`, "spaces.thread_create", "message", "msg_2"},
+		{http.MethodGet, "/v1/spaces/{spaceID}/shared-media", "/v1/spaces/spc_1/shared-media?conversation_id=con_2",
+			"", "spaces.shared_media", "channel", "con_2"},
+		{http.MethodPut, "/v1/me/saved-messages", "/v1/me/saved-messages",
+			`{"space_id":"spc_1","message_id":"msg_2"}`, "me.saved_add", "message", "msg_2"},
+		{http.MethodPost, "/v1/me/reminders", "/v1/me/reminders",
+			`{"space_id":"spc_1","message_id":"msg_2"}`, "me.reminder_add", "message", "msg_2"},
+		{http.MethodPost, "/v1/me/scheduled-messages", "/v1/me/scheduled-messages",
+			`{"space_id":"spc_1","conversation_id":"con_2"}`, "me.scheduled_create", "channel", "con_2"},
+	} {
+		request, known, err := askRunRoute(t, test.path, test.method, test.target, test.body)
+		if err != nil || !known || request.Tool != test.tool || request.SpaceID != "spc_1" || !slices.Contains(request.Places[test.kind], test.id) {
+			t.Errorf("%s = %+v, %v", test.path, request, err)
+		}
 	}
 }
 

@@ -137,6 +137,34 @@ func (db *Database) GetUserNotificationPrefs(ctx context.Context, userID string)
 	return out, err
 }
 
+// SaveUserNotificationFields changes only the named fields and leaves the rest as it is. Of the overrides it changes the
+// ones that are given, and one that says nothing goes away.
+func (db *Database) SaveUserNotificationFields(ctx context.Context, userID string, in UserNotificationPrefs, fields []string) (UserNotificationPrefs, error) {
+	current, err := db.GetUserNotificationPrefs(ctx, userID)
+	if err != nil {
+		return current, err
+	}
+	for _, field := range fields {
+		switch field {
+		case "default_level":
+			current.DefaultLevel = in.DefaultLevel
+		case "overrides":
+			for key, override := range in.Overrides {
+				current.Overrides[key] = override
+			}
+		case "quiet_hours_enabled":
+			current.QuietHoursEnabled = in.QuietHoursEnabled
+		case "quiet_hours_start":
+			current.QuietHoursStart = in.QuietHoursStart
+		case "quiet_hours_end":
+			current.QuietHoursEnd = in.QuietHoursEnd
+		case "quiet_hours_tz":
+			current.QuietHoursTZ = in.QuietHoursTZ
+		}
+	}
+	return db.SaveUserNotificationPrefs(ctx, userID, current)
+}
+
 func (db *Database) SaveUserNotificationPrefs(ctx context.Context, userID string, in UserNotificationPrefs) (UserNotificationPrefs, error) {
 	clean, err := normalizeUserNotificationPrefs(in)
 	if err != nil {

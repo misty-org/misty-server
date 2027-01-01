@@ -290,3 +290,46 @@ func TestAQuestionNamesTheComputerThatAsks(t *testing.T) {
 		}
 	}
 }
+
+func TestAYesForAChatOrForAlwaysOutlivesItsRun(t *testing.T) {
+	f := newRolesFixture(t, "ask-lasting")
+	device := f.signingDevice(t, f.crew, memoryDevice)
+	f.setRules(t, f.space.ID, agentrules.Tasks, asksAll)
+	start := func(id, chat string) *OwnerRun {
+		t.Helper()
+		started, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: id, Kind: "agent", DeviceID: memoryDevice, SessionID: chat, Given: permit.Open()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.readRules(t, started.Run, f.space.ID, agentrules.Tasks)
+		return started.Run
+	}
+	first := start("run_first", "chat_1")
+	said := func(answer string) string {
+		t.Helper()
+		question, err := f.database.CreateBotQuestion(f.ctx, f.crew.ID, CreateBotQuestionInput{RunID: first.ID, Action: "teams.task_create", Summary: "May I?", SpaceID: f.space.ID, TTL: time.Hour})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.answer(t, f.crew, device, question.ID, answer)
+		return question.ID
+	}
+	once, chat, always := said("allowed_once"), said("allowed_run"), said("allowed_always")
+	sameChat, otherChat, noChat := start("run_same", "chat_1"), start("run_other", "chat_2"), start("run_none", "")
+	for _, want := range []struct {
+		name, question string
+		run            *OwnerRun
+		decision       string
+	}{
+		{"once, in the same chat", once, sameChat, string(agentrules.DecidedAsk)},
+		{"for the chat, in the same chat", chat, sameChat, string(agentrules.DecidedYes)},
+		{"for the chat, in another chat", chat, otherChat, string(agentrules.DecidedAsk)},
+		{"for the chat, outside any chat", chat, noChat, string(agentrules.DecidedAsk)},
+		{"always, in another chat", always, otherChat, string(agentrules.DecidedYes)},
+	} {
+		got := f.decided(t, want.run, RunRequest{Tool: "teams.task_create", SpaceID: f.space.ID, Approval: want.question})
+		if string(got.Decision) != want.decision {
+			t.Errorf("a yes %s = %q, want %q (%s)", want.name, got.Decision, want.decision, got.Reason)
+		}
+	}
+}

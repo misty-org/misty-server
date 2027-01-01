@@ -99,6 +99,82 @@ var runRoutes = func() map[string]runRoute {
 		"PUT /spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/reactions/{emoji}",
 		"DELETE /spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/reactions/{emoji}")
 	add(runRoute{tool: "spaces.invite_create"}, "POST /spaces/{spaceID}/invitations")
+	add(runRoute{tool: "spaces.create"}, "POST /spaces")
+	add(runRoute{tool: "spaces.leave"}, "POST /spaces/{spaceID}/leave")
+	add(runRoute{tool: "spaces.bans_list"}, "GET /spaces/{spaceID}/bans")
+	add(runRoute{tool: "spaces.invites_list"}, "GET /spaces/{spaceID}/invitations")
+	add(runRoute{tool: "spaces.invite_resend"}, "POST /spaces/{spaceID}/invitations/{inviteID}/resend")
+	add(runRoute{tool: "spaces.invite_links_list"}, "GET /spaces/{spaceID}/invite-links")
+	// A link an agent makes opens the Space and nothing more: which role and private channels come with one is for people.
+	add(runRoute{tool: "spaces.invite_link_create", not: "role_id channel_ids"}, "POST /spaces/{spaceID}/invite-links")
+	add(runRoute{tool: "spaces.invite_link_delete"}, "DELETE /spaces/{spaceID}/invite-links/{linkID}")
+	add(runRoute{tool: "spaces.join_requests_list"}, "GET /spaces/{spaceID}/join-requests")
+	add(runRoute{tool: "spaces.join_request_answer"}, "POST /spaces/{spaceID}/join-requests/{userID}")
+	add(runRoute{tool: "spaces.pins_list"}, "GET /spaces/{spaceID}/pins", "GET /spaces/{spaceID}/conversations/{conversationID}/pins")
+	add(runRoute{tool: "spaces.threads_list"}, "GET /spaces/{spaceID}/threads")
+	// Who is let into a private thread is for people.
+	add(runRoute{tool: "spaces.thread_create", not: "is_private member_user_ids attachment_ids"}, "POST /spaces/{spaceID}/threads")
+	add(runRoute{tool: "spaces.thread_update"}, "PATCH /spaces/{spaceID}/messages/{messageID}/thread")
+	add(runRoute{tool: "spaces.thread_follow", audience: agentrules.Owner},
+		"PUT /spaces/{spaceID}/messages/{messageID}/thread/mute",
+		"DELETE /spaces/{spaceID}/messages/{messageID}/thread/mute",
+		"DELETE /spaces/{spaceID}/messages/{messageID}/thread/follow",
+		"PUT /spaces/{spaceID}/messages/{messageID}/thread/follow")
+	add(runRoute{tool: "spaces.posts_list"}, "GET /spaces/{spaceID}/conversations/{conversationID}/posts")
+	add(runRoute{tool: "spaces.message_forward"}, "POST /spaces/{spaceID}/messages/{messageID}/forward")
+	add(runRoute{tool: "spaces.message_unread", audience: agentrules.Owner}, "POST /spaces/{spaceID}/messages/{messageID}/unread")
+	add(runRoute{tool: "spaces.messages_around"}, "GET /spaces/{spaceID}/messages/{messageID}/around")
+	add(runRoute{tool: "spaces.read_all", audience: agentrules.Owner}, "POST /spaces/{spaceID}/read-all")
+	add(runRoute{tool: "spaces.poll_create"}, "POST /spaces/{spaceID}/polls")
+	add(runRoute{tool: "spaces.poll_vote"}, "PUT /spaces/{spaceID}/polls/{pollID}/vote")
+	add(runRoute{tool: "spaces.poll_close"}, "POST /spaces/{spaceID}/polls/{pollID}/close")
+	add(runRoute{tool: "spaces.poll_delete"}, "DELETE /spaces/{spaceID}/polls/{pollID}")
+	add(runRoute{tool: "spaces.events_list"}, "GET /spaces/{spaceID}/events")
+	add(runRoute{tool: "spaces.event_create"}, "POST /spaces/{spaceID}/events")
+	add(runRoute{tool: "spaces.event_rsvp"}, "PUT /spaces/{spaceID}/events/{eventID}/rsvp")
+	add(runRoute{tool: "spaces.event_delete"}, "DELETE /spaces/{spaceID}/events/{eventID}")
+	add(runRoute{tool: "spaces.emoji_list"}, "GET /spaces/{spaceID}/emoji")
+	add(runRoute{tool: "spaces.emoji_delete"}, "DELETE /spaces/{spaceID}/emoji/{emojiID}")
+	add(runRoute{tool: "spaces.stickers_list"}, "GET /spaces/{spaceID}/stickers")
+	add(runRoute{tool: "spaces.audit_log"}, "GET /spaces/{spaceID}/audit-log")
+	add(runRoute{tool: "spaces.analytics"}, "GET /spaces/{spaceID}/analytics")
+	add(runRoute{tool: "spaces.automod_list"}, "GET /spaces/{spaceID}/automod-rules")
+	add(runRoute{tool: "spaces.automod_save"}, "PATCH /spaces/{spaceID}/automod-rules/{ruleID}", "POST /spaces/{spaceID}/automod-rules")
+	add(runRoute{tool: "spaces.automod_delete"}, "DELETE /spaces/{spaceID}/automod-rules/{ruleID}")
+	add(runRoute{tool: "spaces.welcome_get"}, "GET /spaces/{spaceID}/welcome")
+	add(runRoute{tool: "spaces.welcome_set"}, "PUT /spaces/{spaceID}/welcome")
+	add(runRoute{tool: "spaces.onboarding_get"}, "GET /spaces/{spaceID}/onboarding")
+	add(runRoute{tool: "spaces.onboarding_set"}, "PUT /spaces/{spaceID}/onboarding")
+	add(runRoute{tool: "spaces.role_duplicate"}, "POST /spaces/{spaceID}/roles/{roleID}/duplicate")
+	add(runRoute{tool: "spaces.role_order"}, "PUT /spaces/{spaceID}/roles/order")
+	add(runRoute{tool: "spaces.channel_duplicate"}, "POST /spaces/{spaceID}/conversations/{conversationID}/duplicate")
+	add(runRoute{tool: "spaces.channel_place"}, "PUT /spaces/{spaceID}/conversations/{conversationID}/place")
+	add(runRoute{tool: "spaces.channel_join"}, "POST /spaces/{spaceID}/conversations/{conversationID}/join")
+	add(runRoute{tool: "spaces.channel_links_list"}, "GET /spaces/{spaceID}/channel-links")
+	add(runRoute{tool: "spaces.channel_link_add"}, "POST /spaces/{spaceID}/channel-links")
+	add(runRoute{tool: "spaces.channel_link_delete"}, "DELETE /spaces/{spaceID}/channel-links/{linkID}")
+	add(runRoute{tool: "spaces.shared_media"}, "GET /spaces/{spaceID}/shared-media")
+	add(runRoute{tool: "spaces.voice_status"}, "PUT /spaces/{spaceID}/conversations/{conversationID}/voice-status")
+
+	// The owner's own things. A scheduled message counts as its Space's and channel's, which serveRun looks up.
+	add(runRoute{tool: "me.status_get"}, "GET /me/status")
+	add(runRoute{tool: "me.status_set"}, "PUT /me/status")
+	add(runRoute{tool: "me.saved_list"}, "GET /me/saved-messages")
+	add(runRoute{tool: "me.saved_add", audience: agentrules.Owner}, "PUT /me/saved-messages")
+	add(runRoute{tool: "me.saved_remove"}, "DELETE /me/saved-messages/{messageID}")
+	add(runRoute{tool: "me.scheduled_list"}, "GET /me/scheduled-messages")
+	add(runRoute{tool: "me.scheduled_create", not: "artifact_ids attachment_ids"}, "POST /me/scheduled-messages")
+	add(runRoute{tool: "me.scheduled_update"}, "PATCH /me/scheduled-messages/{scheduledID}")
+	add(runRoute{tool: "me.scheduled_delete", audience: agentrules.Owner}, "DELETE /me/scheduled-messages/{scheduledID}")
+	add(runRoute{tool: "me.scheduled_send_now"}, "POST /me/scheduled-messages/{scheduledID}/send-now")
+	add(runRoute{tool: "me.reminders_list"}, "GET /me/reminders")
+	add(runRoute{tool: "me.reminder_add", audience: agentrules.Owner}, "POST /me/reminders")
+	add(runRoute{tool: "me.reminder_delete"}, "DELETE /me/reminders/{reminderID}")
+	add(runRoute{tool: "me.unread_list"}, "GET /me/unread-channels")
+	add(runRoute{tool: "me.waiting_list"}, "GET /me/waiting")
+	add(runRoute{tool: "me.notifications_get"}, "GET /me/notification-prefs")
+	add(runRoute{tool: "me.notifications_set"}, "PUT /me/notification-prefs")
+	add(runRoute{tool: "me.search"}, "GET /search")
 
 	add(runRoute{tool: "teams.list"}, "GET /spaces/{spaceID}/teams")
 	add(runRoute{tool: "teams.get"}, "GET /spaces/{spaceID}/teams/{teamID}/members")
@@ -134,6 +210,34 @@ var runRoutes = func() map[string]runRoute {
 		"POST /spaces/{spaceID}/library/uploads/{uploadID}/abort")
 	add(runRoute{tool: "teams.task_attach", not: "conversation_id", staging: true}, "POST /spaces/{spaceID}/library/uploads")
 	add(runRoute{tool: "teams.project_update_add"}, "POST /spaces/{spaceID}/projects/{projectID}/updates")
+	add(runRoute{tool: "teams.member_add"}, "POST /spaces/{spaceID}/teams/{teamID}/members")
+	add(runRoute{tool: "teams.member_set"}, "PATCH /spaces/{spaceID}/teams/{teamID}/members/{userID}")
+	add(runRoute{tool: "teams.member_remove"}, "DELETE /spaces/{spaceID}/teams/{teamID}/members/{userID}")
+	add(runRoute{tool: "teams.cycle_update"}, "PATCH /spaces/{spaceID}/team-cycles/{cycleID}")
+	add(runRoute{tool: "teams.cycle_days"}, "GET /spaces/{spaceID}/team-cycles/{cycleID}/days")
+	add(runRoute{tool: "teams.project_update_edit"}, "PATCH /spaces/{spaceID}/project-updates/{updateID}")
+	add(runRoute{tool: "teams.project_update_delete"}, "DELETE /spaces/{spaceID}/project-updates/{updateID}")
+	add(runRoute{tool: "teams.comment_react"}, "PUT /spaces/{spaceID}/task-comments/{commentID}/reactions")
+	add(runRoute{tool: "teams.favorites_list"}, "GET /spaces/{spaceID}/task-favorites")
+	add(runRoute{tool: "teams.favorites_set", audience: agentrules.Owner}, "PUT /spaces/{spaceID}/task-favorites")
+	add(runRoute{tool: "teams.inbox_list"}, "GET /spaces/{spaceID}/task-inbox")
+	add(runRoute{tool: "teams.inbox_read", audience: agentrules.Owner},
+		"PATCH /spaces/{spaceID}/task-inbox/{itemID}",
+		"POST /spaces/{spaceID}/task-inbox/read")
+	add(runRoute{tool: "teams.inbox_archive", audience: agentrules.Owner},
+		"DELETE /spaces/{spaceID}/task-inbox",
+		"DELETE /spaces/{spaceID}/task-inbox/{itemID}")
+	add(runRoute{tool: "teams.inbox_restore", audience: agentrules.Owner}, "POST /spaces/{spaceID}/task-inbox/restore")
+	add(runRoute{tool: "teams.label_merge"}, "POST /spaces/{spaceID}/task-labels/{labelID}/merge")
+	add(runRoute{tool: "teams.resources_list"}, "GET /spaces/{spaceID}/task-resources")
+	add(runRoute{tool: "teams.resource_add"}, "POST /spaces/{spaceID}/task-resources")
+	add(runRoute{tool: "teams.resource_delete"}, "DELETE /spaces/{spaceID}/task-resources/{resourceID}")
+	add(runRoute{tool: "teams.views_list"}, "GET /spaces/{spaceID}/task-views")
+	add(runRoute{tool: "teams.view_save"}, "PATCH /spaces/{spaceID}/task-views/{viewID}", "POST /spaces/{spaceID}/task-views")
+	add(runRoute{tool: "teams.view_delete"}, "DELETE /spaces/{spaceID}/task-views/{viewID}")
+	add(runRoute{tool: "teams.task_subscribe"}, "PUT /spaces/{spaceID}/tasks/{taskID}/subscription")
+	add(runRoute{tool: "teams.task_remind", audience: agentrules.Owner}, "PUT /spaces/{spaceID}/tasks/{taskID}/reminder")
+	add(runRoute{tool: "teams.task_history"}, "GET /spaces/{spaceID}/tasks/{taskID}/descriptions")
 
 	add(runRoute{tool: "library.list"}, "GET /spaces/{spaceID}/artifacts")
 	add(runRoute{tool: "library.get"}, "GET /spaces/{spaceID}/artifacts/{artifactID}")
@@ -149,6 +253,7 @@ var runRoutes = func() map[string]runRoute {
 		"POST /spaces/{spaceID}/comments/{threadID}/resolve",
 		"POST /spaces/{spaceID}/comments/{threadID}/reopen")
 	add(runRoute{tool: "library.comments_delete"}, "DELETE /spaces/{spaceID}/comments/{threadID}")
+	add(runRoute{tool: "library.comments_add"}, "POST /spaces/{spaceID}/artifacts/{artifactID}/comments")
 	add(runRoute{tool: "library.version_restore"}, "POST /spaces/{spaceID}/artifacts/{artifactID}/versions/{version}/restore")
 	// Sharing a private page is for people.
 	add(runRoute{tool: "library.rename", trashes: "library.delete", not: "shared"}, "PATCH /spaces/{spaceID}/artifacts/{artifactID}")
@@ -161,19 +266,26 @@ var runRoutes = func() map[string]runRoute {
 		"POST /me/memory-files/{fileID}/request-public")
 	add(runRoute{tool: "memory.forget"}, "DELETE /me/memory-facts/{factID}", "POST /me/memory-files/{fileID}/trash")
 
-	add(runRoute{tool: "calendar.read"}, "GET /me/calendar/range", "GET /me/calendar/changes", "GET /me/calendar/settings")
+	add(runRoute{tool: "calendar.read"}, "GET /me/calendar/range", "GET /me/calendar/changes")
 	add(runRoute{tool: "calendar.availability"}, "GET /me/calendar/availability")
 	add(runRoute{tool: "calendar.change"}, "POST /me/calendar/changes", "POST /me/calendar/events", "PATCH /me/calendar/events/{eventID}",
 		"POST /me/calendar/events/{eventID}/trash", "POST /me/calendar/events/{eventID}/restore")
 	add(runRoute{tool: "calendar.undo"}, "POST /me/calendar/changes/{changeID}/undo")
+	add(runRoute{tool: "calendar.settings_get"}, "GET /me/calendar/settings")
+	add(runRoute{tool: "calendar.settings_update"}, "PUT /me/calendar/settings")
 
 	add(runRoute{tool: "bots.list"}, "GET /me/bots")
 	add(runRoute{tool: "bots.get"}, "GET /me/bots/{botID}", "GET /me/bots/{botID}/usage")
 	add(runRoute{tool: "bots.job_history"}, "GET /me/bots/{botID}/jobs", "GET /me/bots/{botID}/jobs/{jobID}",
 		"GET /me/bots/exchanges", "GET /me/bots/exchanges/{exchangeID}",
-		"GET /me/bot-groups", "GET /me/bot-groups/{groupID}", "GET /me/bot-groups/{groupID}/messages")
+		"GET /me/bot-groups/{groupID}/messages")
 	add(runRoute{tool: "bots.ask"}, "POST /me/bots/exchanges/ask")
 	add(runRoute{tool: "bots.delegate"}, "POST /me/bots/exchanges/delegate")
+	add(runRoute{tool: "bots.job_stop"}, "POST /me/bots/{botID}/jobs/{jobID}/stop")
+	add(runRoute{tool: "bots.groups_list"}, "GET /me/bot-groups", "GET /me/bot-groups/{groupID}")
+	add(runRoute{tool: "bots.group_create"}, "POST /me/bot-groups")
+	add(runRoute{tool: "bots.group_update"}, "PATCH /me/bot-groups/{groupID}")
+	add(runRoute{tool: "bots.group_archive"}, "POST /me/bot-groups/{groupID}/archive")
 	add(runRoute{tool: "pages.list"}, "GET /me/pages")
 	add(runRoute{tool: "pages.get"}, "GET /me/pages/{pageID}")
 	add(runRoute{tool: "pages.create"}, "POST /me/pages")
@@ -224,8 +336,10 @@ var runPlaceParams = map[string]string{"conversationID": "channel", "messageID":
 	"commentID": "comment", "projectID": "project", "artifactID": "page", "threadID": "artifact_comment", "workspaceID": "workspace"}
 
 // runPlaceFields are the parts of a body or a query that do.
-var runPlaceFields = map[string]string{"conversation_id": "channel", "reply_to_message_id": "message", "thread_root_id": "message",
-	"team": "team", "team_id": "team", "team_ids": "team", "task_id": "task", "parent_task_id": "task",
+var runPlaceFields = map[string]string{"conversation_id": "channel", "target_conversation_id": "channel", "conversation_ids": "channel",
+	"action_alert_conversation_id": "channel", "reply_to_message_id": "message", "thread_root_id": "message", "root_message_id": "message",
+	"message_id": "message",
+	"team":       "team", "team_id": "team", "team_ids": "team", "task_id": "task", "parent_task_id": "task",
 	"project": "project", "project_id": "project", "notebook_id": "page", "page_id": "page", "artifact_id": "page"}
 
 // runRequestOf says what a request is about: its Space and every place it names, in its path, its query and its body.

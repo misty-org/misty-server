@@ -14,7 +14,7 @@ run: ## Run the API server
 	go run ./cmd/misty-server
 
 test: ## Full suite — bootstraps Docker Postgres on :5435
-	misty server test
+	misty dev server test
 
 test-unit: ## Every Go test without the Docker bootstrap (DB tests need Postgres already up)
 	go test -p 1 ./... -count=1
@@ -56,9 +56,9 @@ vet: ## go vet
 	go vet ./...
 
 sizes: ## Enforce the 500-line file cap
-	misty check go-sizes
+	misty dev check go-sizes
 
 migrate: ## Apply database migrations
-	misty server goose up
+	misty dev server goose up
 
 check: fmt-check vet sizes lint test ## Every check to run before pushing (there is no CI)

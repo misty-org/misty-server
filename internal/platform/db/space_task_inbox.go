@@ -179,6 +179,7 @@ func (db *Database) SpaceTaskInbox(ctx context.Context, userID, spaceID string) 
 			return err
 		}
 		defer rows.Close()
+		taskIDs, projectIDs := []string{}, []string{}
 		for rows.Next() {
 			var item SpaceTaskInboxItem
 			var task SpaceTaskSummary
@@ -190,10 +191,16 @@ func (db *Database) SpaceTaskInbox(ctx context.Context, userID, spaceID string) 
 			item.Data = json.RawMessage(data)
 			if task.ID != "" {
 				item.Task = &task
+				taskIDs = append(taskIDs, task.ID)
 			}
+			projectIDs = append(projectIDs, item.ProjectID)
 			items = append(items, item)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		return noteRunTaskPlacesTx(ctx, tx, spaceID, nil, taskIDs, projectIDs)
 	})
 	return items, err
 }

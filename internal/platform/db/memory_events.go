@@ -113,6 +113,9 @@ func readSavedTurn(document, sources []byte, outside bool) savedTurn {
 					Kind   string `json:"kind"`
 					Name   string `json:"name"`
 					Server string `json:"server"`
+					// Command is a shell step's line, and Input what a tool was given.
+					Command string          `json:"command"`
+					Input   json.RawMessage `json:"input"`
 				} `json:"item"`
 			} `json:"payload"`
 		} `json:"events"`
@@ -131,7 +134,19 @@ func readSavedTurn(document, sources []byte, outside bool) savedTurn {
 		switch {
 		case item.Type == "search" && item.Kind == "web":
 			out.Outside = true
+		case item.Type == "command":
+			out.used(areasInShell(item.Command))
 		case item.Type != "tool":
+		case item.Name == "mcp__misty__misty" || item.Server == "misty" && item.Name == "misty":
+			var given struct {
+				Run *string `json:"run"`
+			}
+			if json.Unmarshal(item.Input, &given) != nil || given.Run == nil {
+				// Without its command nobody can say what it read.
+				out.used([]string{unknownArea})
+			} else {
+				out.used(areasTyped(*given.Run))
+			}
 		case item.Server == "misty" || strings.HasPrefix(item.Name, "mcp__misty__"):
 			out.reached(item.Name)
 		default:

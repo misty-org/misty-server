@@ -65,8 +65,9 @@ func TestStopAllBots(t *testing.T) {
 				t.Fatalf("held Bots started %d jobs", n)
 			}
 			w.door.allow(` 403 `)
-			// The program ends a job that its Bot wasn't allowed to begin, so the server never had it.
-			w.door.allow(`/jobs/queued_\w+/complete 404 |^PATCH /v1/me/runs/queued_\w+ 404 `)
+			// The program ends the two jobs that their Bots weren't allowed to begin, so the server never had them.
+			ended := 0
+			w.until("the held jobs are ended", func() bool { ended += w.door.allow(`/jobs/queued_\w+/complete 404 `); return ended == 2 })
 		})
 	}
 }

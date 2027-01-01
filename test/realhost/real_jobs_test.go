@@ -241,7 +241,7 @@ func TestRealJobs(t *testing.T) {
 				t.Parallel()
 				own := *server
 				own.T = t
-				s := job.group.scene(joinWorld(t, &own, base, door, fresh("owner")), job.asBot)
+				s := job.group.scene(joinWorld(t, &own, base, door, fresh("owner")), map[bool]string{true: "Bot", false: "chat"}[job.asBot])
 				var real bool
 				if s.chat.cli, real = s.realCLI(); !real {
 					s.brain.plays(func(*turn) string { return "Finished." })

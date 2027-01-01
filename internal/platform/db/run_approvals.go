@@ -15,6 +15,16 @@ import (
 // coveredTx holds when the owner said yes to this with their own key: the same page, rule, Space and place, for a run
 // of the same family, knowing about everything it would carry elsewhere.
 func (d *decidedRun) coveredTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, questionID string) (bool, error) {
+	return d.coversTx(ctx, tx, run, questionID, false)
+}
+
+// stagedTx is coveredTx for bytes on their way. They are in no place yet, so the yes may name one: the request that
+// makes something of them is held to it.
+func (d *decidedRun) stagedTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, questionID string) (bool, error) {
+	return d.coversTx(ctx, tx, run, questionID, len(d.places) == 0)
+}
+
+func (d *decidedRun) coversTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, questionID string, nowhere bool) (bool, error) {
 	var action, place string
 	var raw []byte
 	var named pq.StringArray
@@ -32,7 +42,7 @@ func (d *decidedRun) coveredTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, q
 	if err := json.Unmarshal(raw, &known); err != nil {
 		return false, err
 	}
-	if !agentrules.Covers(known, d.From) || !d.placeApproved(place) || (d.tool.Speaks || d.tool.Loses) && action != d.Tool {
+	if !agentrules.Covers(known, d.From) || !nowhere && !d.placeApproved(place) || (d.tool.Speaks || d.tool.Loses) && action != d.Tool {
 		return false, nil
 	}
 	if d.tool.Loses && slices.ContainsFunc(d.target, func(id string) bool { return !slices.Contains(named, id) }) {

@@ -115,9 +115,10 @@ func (db *Database) HeartbeatQueuedMessage(ctx context.Context, userID, entryID,
 	})
 }
 
-// FinishQueuedMessage deletes a completed entry (releasing the Bot queue lock) or records a refusal.
+// FinishQueuedMessage deletes a completed entry (releasing the Bot queue lock) or records a refusal. A computer that
+// restarted may say a second time that one is done.
 func (db *Database) FinishQueuedMessage(ctx context.Context, userID, deviceID, id, refusal string) error {
-	return db.changeQueued(ctx, userID, id, func(tx *sql.Tx, message QueuedMessage) error {
+	err := db.changeQueued(ctx, userID, id, func(tx *sql.Tx, message QueuedMessage) error {
 		if message.TargetDeviceID != deviceID {
 			return ErrOwnerSyncForbidden
 		}
@@ -129,6 +130,10 @@ func (db *Database) FinishQueuedMessage(ctx context.Context, userID, deviceID, i
 		_, err := tx.ExecContext(ctx, `DELETE FROM owner_queued_messages WHERE owner_user_id=$1 AND id=$2`, userID, id)
 		return err
 	})
+	if refusal == "" && errors.Is(err, ErrOwnerSyncNotFound) {
+		return nil
+	}
+	return err
 }
 
 // StopWaitingQueuedMessage frees an ordinary chat's message at once. A Bot's work is stopped by its run.

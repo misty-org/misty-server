@@ -200,8 +200,6 @@ func (d *door) allow(pattern string) int {
 }
 
 func (d *door) check(t *testing.T) {
-	// A message may be finished a second time, after a restart for one. The server says that it is over already.
-	d.allow(`^POST /v1/me/queued-messages/\S+/finish 404 `)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, r := range d.refused {

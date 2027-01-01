@@ -43,7 +43,6 @@ func (db *Database) ListArtifactComments(ctx context.Context, userID, spaceID, a
 			return err
 		}
 		defer rows.Close()
-		isAgent := runAccessFrom(ctx) != nil
 		threadIDs := []string{}
 		for rows.Next() {
 			var item ArtifactCommentThread
@@ -62,7 +61,7 @@ func (db *Database) ListArtifactComments(ctx context.Context, userID, spaceID, a
 			if item.Mentions == nil {
 				item.Mentions = []string{}
 			}
-			item.CanDelete = canDeleteArtifactComment(item.AuthorUserID, userID, access, isAgent)
+			item.CanDelete = canDeleteArtifactComment(item.AuthorUserID, userID, access)
 			item.Replies = []ArtifactCommentReply{}
 			threadIDs = append(threadIDs, item.ID)
 			threads = append(threads, item)
@@ -70,7 +69,7 @@ func (db *Database) ListArtifactComments(ctx context.Context, userID, spaceID, a
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		repliesByThread, err := loadRepliesForThreadsTx(ctx, tx, threadIDs, userID, access, isAgent)
+		repliesByThread, err := loadRepliesForThreadsTx(ctx, tx, threadIDs, userID, access)
 		if err != nil {
 			return err
 		}
@@ -122,7 +121,6 @@ func (db *Database) ListSpaceArtifactComments(ctx context.Context, userID, space
 			return err
 		}
 		defer rows.Close()
-		isAgent := runAccessFrom(ctx) != nil
 		threadIDs := []string{}
 		artifactIDs := []string{}
 		seenArtifacts := map[string]bool{}
@@ -142,7 +140,7 @@ func (db *Database) ListSpaceArtifactComments(ctx context.Context, userID, space
 			if item.Mentions == nil {
 				item.Mentions = []string{}
 			}
-			item.CanDelete = canDeleteArtifactComment(item.AuthorUserID, userID, access, isAgent)
+			item.CanDelete = canDeleteArtifactComment(item.AuthorUserID, userID, access)
 			item.Replies = []ArtifactCommentReply{}
 			threadIDs = append(threadIDs, item.ID)
 			if !seenArtifacts[item.ArtifactID] {
@@ -157,7 +155,7 @@ func (db *Database) ListSpaceArtifactComments(ctx context.Context, userID, space
 		if err := noteRunPlacesTx(ctx, tx, spaceID, "page", artifactIDs); err != nil {
 			return err
 		}
-		repliesByThread, err := loadRepliesForThreadsTx(ctx, tx, threadIDs, userID, access, isAgent)
+		repliesByThread, err := loadRepliesForThreadsTx(ctx, tx, threadIDs, userID, access)
 		if err != nil {
 			return err
 		}

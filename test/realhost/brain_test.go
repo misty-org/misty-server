@@ -276,7 +276,23 @@ func (t *turn) tool(name string, args map[string]any) called { return t.toolFor(
 
 // toolFor gives up on the call after a time, like an agent program with a limit of its own.
 func (t *turn) toolFor(limit time.Duration, name string, args map[string]any) called {
+	if !t.Tools {
+		return t.types(name, args)
+	}
 	return readCall(t.step(map[string]any{"do": "tool", "name": name, "args": args, "millis": limit.Milliseconds()}))
+}
+
+// types calls a tool with `misty` in the agent's shell, which is how Claude Code does it with Full access.
+func (t *turn) types(name string, args map[string]any) called {
+	raw, _ := json.Marshal(args)
+	domain, action, _ := strings.Cut(name, "_")
+	command := "misty " + domain + " " + strings.ReplaceAll(action, "_", "-") + " --args - --json <<'GIVEN'\n" + string(raw) + "\nGIVEN"
+	result := t.shell(command)
+	out := called{OK: result.Error == ""}
+	_ = json.Unmarshal(result.Result, &out.Text)
+	_ = json.Unmarshal([]byte(out.Text), &out.Data)
+	out.Picture = strings.Contains(out.Text, "\npicture: ")
+	return out
 }
 
 func readCall(result stepResult) called {

@@ -72,7 +72,7 @@ func (db *Database) CreateArtifactComment(ctx context.Context, userID, spaceID, 
 		if out.Mentions == nil {
 			out.Mentions = []string{}
 		}
-		out.CanDelete = canDeleteArtifactComment(out.AuthorUserID, userID, access, runAccessFrom(ctx) != nil)
+		out.CanDelete = canDeleteArtifactComment(out.AuthorUserID, userID, access)
 		thread = out
 		if _, err := recordSpaceEventTx(ctx, tx, spaceID, userID, "artifact.comment.created", artifact.ID, map[string]any{
 			"artifact_id": artifact.ID,
@@ -145,7 +145,7 @@ func (db *Database) ReplyArtifactComment(ctx context.Context, userID, spaceID, t
 		if out.Mentions == nil {
 			out.Mentions = []string{}
 		}
-		out.CanDelete = canDeleteArtifactComment(out.AuthorUserID, userID, access, runAccessFrom(ctx) != nil)
+		out.CanDelete = canDeleteArtifactComment(out.AuthorUserID, userID, access)
 		if _, err := tx.ExecContext(ctx, `UPDATE comments SET updated_at=now() WHERE id=$1`, threadID); err != nil {
 			return err
 		}
@@ -219,14 +219,13 @@ func (db *Database) SetArtifactCommentStatus(ctx context.Context, userID, spaceI
 		); err != nil {
 			return err
 		}
-		isAgent := runAccessFrom(ctx) != nil
 		out.ArtifactName = artifact.Name
 		out.Anchor = json.RawMessage(anchorBytes)
 		if out.Mentions == nil {
 			out.Mentions = []string{}
 		}
-		out.CanDelete = canDeleteArtifactComment(out.AuthorUserID, userID, access, isAgent)
-		repliesByThread, err := loadRepliesForThreadsTx(ctx, tx, []string{out.ID}, userID, access, isAgent)
+		out.CanDelete = canDeleteArtifactComment(out.AuthorUserID, userID, access)
+		repliesByThread, err := loadRepliesForThreadsTx(ctx, tx, []string{out.ID}, userID, access)
 		if err != nil {
 			return err
 		}
@@ -267,7 +266,7 @@ func (db *Database) DeleteArtifactComment(ctx context.Context, userID, spaceID, 
 		if _, err := artifactTx(ctx, tx, userID, spaceID, artifactID, false); err != nil {
 			return err
 		}
-		if !canDeleteArtifactComment(authorID, userID, access, runAccessFrom(ctx) != nil) {
+		if !canDeleteArtifactComment(authorID, userID, access) {
 			return ErrSpaceForbidden
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE comments SET deleted_at=now(), updated_at=now() WHERE id=$1`, threadID); err != nil {

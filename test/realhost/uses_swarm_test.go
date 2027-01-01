@@ -54,7 +54,7 @@ var swarmGroup = group{name: "a swarm", project: true, story: func(s *scene) {
 					args{"id": "sink", "title": "The sink", "work": "Build the sink", "files": []string{"sink.txt"}},
 					args{"id": "taps", "title": "The taps", "work": "Build the taps", "files": []string{"taps.txt"}},
 					args{"id": "wall", "title": "The wall", "work": "Paint the wall", "files": []string{"wall.txt"}},
-				}}, lands: []check{onMac("sink,taps,wall", `SELECT group_concat(id) FROM (SELECT id FROM build_swarm_parts ORDER BY id)`)}},
+				}}, manages: true, lands: []check{onMac("sink,taps,wall", `SELECT group_concat(id) FROM (SELECT id FROM build_swarm_parts ORDER BY id)`)}},
 			})
 			return "They begin."
 		}

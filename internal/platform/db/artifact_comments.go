@@ -200,14 +200,11 @@ func normalizeArtifactCommentAnchor(raw json.RawMessage) (json.RawMessage, error
 	return json.RawMessage(encoded), nil
 }
 
-func canDeleteArtifactComment(authorID, userID string, access *memberAccess, isAgent bool) bool {
-	if isAgent || userID == "" {
-		return false
-	}
-	if authorID != "" && authorID == userID {
+func canDeleteArtifactComment(authorID, userID string, access *memberAccess) bool {
+	if userID != "" && authorID == userID {
 		return true
 	}
-	return access != nil && access.base.Has(PermissionArtifactsManage)
+	return userID != "" && access != nil && access.base.Has(PermissionArtifactsManage)
 }
 
 func resolveCommentMentionsTx(ctx context.Context, tx *sql.Tx, spaceID, artifactID, actorID, body string, explicit []string) ([]string, error) {
@@ -321,7 +318,6 @@ func loadRepliesForThreadsTx(
 	threadIDs []string,
 	userID string,
 	access *memberAccess,
-	isAgent bool,
 ) (map[string][]ArtifactCommentReply, error) {
 	out := make(map[string][]ArtifactCommentReply, len(threadIDs))
 	if len(threadIDs) == 0 {
@@ -352,7 +348,7 @@ func loadRepliesForThreadsTx(
 		if reply.Mentions == nil {
 			reply.Mentions = []string{}
 		}
-		reply.CanDelete = canDeleteArtifactComment(reply.AuthorUserID, userID, access, isAgent)
+		reply.CanDelete = canDeleteArtifactComment(reply.AuthorUserID, userID, access)
 		out[reply.ThreadID] = append(out[reply.ThreadID], reply)
 	}
 	return out, rows.Err()

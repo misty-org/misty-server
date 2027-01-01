@@ -80,6 +80,8 @@ var buildGroups = []group{{
 			return ""
 		}}},
 		{tool: "files_extract", args: args{"path": "docs.zip", "to": "again"}, asks: true, lands: []check{fileHas("again/docs/list.txt", "one sink\nthree taps\n")}},
+		// Full access would ask as well, but this test works in a temporary folder, where anything may be deleted.
+		{tool: "files_delete", args: args{"path": "again"}, asks: true, lands: []check{gone("again")}},
 		// The person's Trash is theirs, so this test puts nothing in it.
 		{tool: "files_trash", args: args{"path": "no-such-file.txt"}, asks: true, no: "no-such-file"},
 		{tool: "files_read", args: args{"path": "{home}/host.log"}, no: "*"},
@@ -107,12 +109,12 @@ var buildGroups = []group{{
 	},
 	uses: append([]use{
 		{tool: "forge_branch_push", args: args{"projectId": "{project}", "branch": "misty/sink"}, asks: true, lands: []check{gitSays("with a sink", "remote:", "show", "misty/sink:README.md")}},
-		{tool: "forge_branch_push", args: args{"projectId": "{project}", "branch": "main"}, asks: true, no: "*", lands: []check{gitSays("", "remote:", "log", "--oneline", "main", "--grep", "sink")}},
+		{tool: "forge_branch_push", args: args{"projectId": "{project}", "branch": "main"}, asks: true, lands: []check{says("main")}},
 		{tool: "forge_pr_create_draft", args: args{"projectId": "{project}", "branch": "misty/sink", "title": "Add a sink", "body": "It has one now"}, asks: true, lands: []check{forgeGot("pr create"), forgeGot("--draft"), forgeGot("Add a sink")}},
 		{tool: "forge_pr_create", args: args{"projectId": "{project}", "title": "A sink for real", "body": "Ready"}, asks: true, lands: []check{forgeGot("pr create --title A sink for real --body Ready")}},
 		{tool: "forge_pr_review", args: args{"projectId": "{project}", "number": 7, "event": "comment", "body": "Looks good"}, asks: true, lands: []check{forgeGot("pr review 7 --comment --body Looks good")}},
 		{tool: "forge_pr_merge", args: args{"projectId": "{project}", "number": 7, "method": "squash"}, asks: true, lands: []check{forgeGot("pr merge 7 --squash")}},
-		{tool: "worktree_create", args: args{"projectId": "{project}", "branch": "misty/try"}, asks: true, lands: []check{there(".worktrees/misty-try/README.md"), gitSays("misty/try", "branch", "--list", "misty/try"), gitSays("", "status", "--porcelain", "--", ".worktrees")}},
+		{tool: "worktree_create", args: args{"projectId": "{project}", "branch": "misty/try"}, always: true, lands: []check{there(".worktrees/misty-try/README.md"), gitSays("misty/try", "branch", "--list", "misty/try"), gitSays("", "status", "--porcelain", "--", ".worktrees")}},
 		{tool: "worktree_list", args: args{"projectId": "{project}"}, lands: []check{says("misty-try")}},
 		{tool: "worktree_status", args: args{"path": ".worktrees/misty-try"}, lands: []check{says("misty/try")}},
 		// The repository's own script runs only after the person has seen it, and from then on at once.
@@ -150,10 +152,10 @@ var buildGroups = []group{{
 		{tool: "files_write", args: args{"path": "README.md", "content": "# Site\n\nIt has a kitchen page with a sink.\n"}, lands: []check{fileHas("README.md", "# Site\n\nIt has a kitchen page with a sink.\n")}},
 		{tool: "command_diff", lands: []check{says("with a sink")}},
 		{tool: "command_test", args: args{"argv": []string{"./check.sh"}}, lands: []check{says(`"exit_code":0`, `"passed":true`)}},
-		{tool: "command_install", args: args{"argv": []string{"./npm", "install"}}, asks: true, lands: []check{says("installed install")}},
+		{tool: "command_install", args: args{"argv": []string{"./npm", "install"}}, lands: []check{says("installed install")}},
 		{tool: "forge_branch_push", args: args{"projectId": "{project}", "branch": "misty/sink"}, asks: true, lands: []check{gitSays("with a sink", "remote:", "show", "misty/sink:README.md")}},
 		{tool: "forge_pr_create_draft", args: args{"projectId": "{project}", "branch": "misty/sink", "title": "Add a sink", "body": "It has one now"}, asks: true, lands: []check{forgeGot("pr create"), forgeGot("--draft")}},
-		{tool: "forge_pr_merge", args: args{"projectId": "{project}", "number": 7}, no: "*"},
+		{tool: "forge_pr_merge", args: args{"projectId": "{project}", "number": 7}, asks: true, lands: []check{forgeGot("pr merge 7")}},
 		{tool: "worktree_create", args: args{"projectId": "{project}", "branch": "misty/try"}, lands: []check{there(".worktrees/misty-try/README.md")}},
 		{tool: "worktree_list", args: args{"projectId": "{project}"}, lands: []check{says("misty/try")}},
 		{tool: "worktree_status", args: args{"path": ".worktrees/misty-try"}, lands: []check{says("misty/try")}},
@@ -266,7 +268,7 @@ var buildGroups = []group{{
 			}
 			return ""
 		})}},
-		{tool: "agents_stop", args: args{"taskId": "{sleeper}"}, asks: true, lands: []check{says(`"stopped":true`), soon(func(s *scene, _ called) string {
+		{tool: "agents_stop", args: args{"taskId": "{sleeper}"}, asks: true, lands: []check{says(`"stopped":true`, `"state":"stopped"`), soon(func(s *scene, _ called) string {
 			if now := s.app.ticket(s.ids["sleeper"]); now.State != "stopped" {
 				return "the agent is " + now.State
 			}
@@ -330,7 +332,7 @@ func TestAWorktreeWaitsForAYes(t *testing.T) {
 	project := w.newProject("site")
 	w.openMisty(project)
 	c := w.ownChatIn(project)
-	c.cli.full = "bypassPermissions"
+	c.cli.full = full
 	at := func(name string) string { return filepath.Join(project.folder, ".worktrees", name) }
 	w.brain.when("Make two worktrees", func(turn *turn) string {
 		for _, name := range []string{"one", "two"} {

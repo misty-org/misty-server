@@ -12,7 +12,7 @@ import (
 
 // newEachTime is what is made up anew for every Space, Bot and page: names, places in a list,
 // numbers of messages, names of facts, and links.
-var newEachTime = regexp.MustCompile(`127\.0\.0\.1:\d+|"(position|seq)":[0-9.]+|open/invite/[\w-]+|misty/bot/main-\w+|(?i:person)[0-9A-Fa-f]{6}|time \d+\]|bot-page-\d+|\bf\d+_[0-9a-f]{6}\b`)
+var newEachTime = regexp.MustCompile(`127\.0\.0\.1:\d+|"(position|seq)":[0-9.]+|open/invite/[\w-]+|misty/bot/main-\w+|(?i:person)[0-9A-Za-z]{6}|time \d+\]|bot-page-\d+|\bf\d+_[0-9a-f]{6}\b`)
 
 // repeats is how often each job is done.
 const repeats = 3

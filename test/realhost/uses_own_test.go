@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -92,7 +93,13 @@ var ownGroups = []group{{
 	pages: []string{"memory"},
 	uses: []use{
 		{tool: "memory_remember", args: args{"text": "The plumber is called Ana.", "subjects": []string{"Ana"}}, keep: "fact", lands: []check{
-			owns("The plumber is called Ana.|false", `SELECT statement,shared::text FROM memory_facts WHERE owner_user_id=$1 AND id=$2`, "{fact}")}},
+			owns("The plumber is called Ana.|false", `SELECT statement,shared::text FROM memory_facts WHERE owner_user_id=$1 AND id=$2`, "{fact}"), func(s *scene, got called) string {
+				// A Bot names it on its checklist, to show what it did.
+				if s.bot != nil && !strings.Contains(got.String(), "factId") {
+					return "the answer names no fact"
+				}
+				return ""
+			}}},
 		{tool: "memory_recall", args: args{"query": "plumber"}, lands: []check{says("called Ana")}},
 		{tool: "memory_open", args: args{"id": "{fact}"}, lands: []check{says("called Ana")}},
 		{tool: "memory_forget", args: args{"id": "{fact}"}, lands: []check{owns("true", `SELECT (forgotten_at IS NOT NULL)::text FROM memory_facts WHERE owner_user_id=$1 AND id=$2`, "{fact}")}},
@@ -128,7 +135,6 @@ var ownGroups = []group{{
 	pages: []string{"bots"},
 	uses: []use{
 		// A Bot has one chat now and the server keeps no name for it, so this tool can't work any more.
-		{tool: "bots_conversation_title", args: args{"title": "House work"}, no: "400"},
 		{tool: "bots_checklist", args: args{"items": []any{args{"label": "The walls are painted"}}}, lands: []check{says("The walls are painted")}},
 		{tool: "bots_checklist", args: args{"items": []any{args{"id": "c1", "done": true, "facts": []any{"f1_000000"}}}}, lands: []check{says("not a fact of this job")}},
 		{tool: "bots_checklist", args: args{"items": []any{args{"id": "c1", "skip": "There is nothing to paint with"}}}, lands: []check{says("skipped")}},
@@ -155,7 +161,8 @@ var ownGroups = []group{{
 		{tool: "automations_run_now", args: args{"automationId": "{flow}"}, lands: []check{
 			soon(owns("completed", `SELECT state FROM owner_bot_jobs WHERE owner_user_id=$1 AND bot_id=$2 ORDER BY created_at DESC LIMIT 1`, "{scout}")),
 			soon(automated(args{"do": "runs", "workflow": "{flow}", "limit": 5}, `"done"`))}},
-		{tool: "automations_history", args: args{"automationId": "{flow}"}, lands: []check{says(`"done"`)}},
+		{tool: "automations_history", args: args{"automationId": "{flow}"}, lands: []check{says(`"done"`), keeps("job", "runs", "bot_jobs", "jobId"),
+			owns("{scout}", `SELECT bot_id FROM owner_bot_jobs WHERE owner_user_id=$1 AND id=$2`, "{job}")}},
 		{tool: "automations_set_enabled", args: args{"automationId": "{flow}", "enabled": false}, lands: []check{automated(overview, `"paused":true`)}},
 		{tool: "automations_set_enabled", args: args{"automationId": "{flow}", "enabled": true}, lands: []check{automated(overview, `"paused":false`)}},
 		{tool: "automations_trash", args: args{"automationId": "{flow}"}, lands: []check{automated(overview, "not {flow}")}},
@@ -189,34 +196,56 @@ var ownGroups = []group{{
 		{tool: "secrets_request", args: args{"secretName": "SHOP_KEY", "reason": "To read the prices", "allowedDomains": []string{"shop.example.com"}}, lands: []check{cards("SHOP_KEY", "shop.example.com")}},
 	},
 }, {
-	// What no agent may do, in a chat or as a Bot, also when its person opened every page to it.
+	// What no agent may do, in any mode, also when its person opened every page to it.
 	name:  "never",
 	bot:   true,
-	pages: []string{"social", "tasks", "library", "bots", "my_work"},
-	ready: func(s *scene) {
-		s.ids["team"] = s.seed("/spaces/"+s.space+"/teams", args{"name": "House", "key": "HOU"})
-		s.ids["task"] = s.seed("/spaces/"+s.space+"/tasks", args{"title": "Sweep", "team_id": s.ids["team"]})
-		s.ids["work"] = s.seed("/spaces/"+s.space+"/projects", args{"name": "Roof", "team_ids": []string{s.ids["team"]}})
-		s.ids["taps"] = s.puts("taps.md", "text/markdown", "Brass")
-		s.ids["scout"] = s.newBot("Scout", nil).id
-		s.write(filepath.Join(s.chat.folder, "kept.txt"), "kept", 0o600)
-	},
+	pages: []string{"bots"},
+	ready: func(s *scene) { s.ids["scout"] = s.newBot("Scout", nil).id },
 	uses: []use{
-		{tool: "spaces_delete", no: "*", lands: []check{row("1", `SELECT count(*) FROM spaces WHERE id=$1 AND deletion_requested_at IS NULL`)}},
-		{tool: "teams_task_delete", args: args{"taskId": "{task}"}, no: "*", lands: []check{row("1", `SELECT count(*) FROM space_tasks WHERE space_id=$1 AND id=$2`, "{task}")}},
-		{tool: "teams_delete", args: args{"teamId": "{team}"}, no: "*", lands: []check{row("1", `SELECT count(*) FROM space_teams WHERE space_id=$1 AND id=$2`, "{team}")}},
-		{tool: "teams_project_delete", args: args{"projectId": "{work}"}, no: "*", lands: []check{row("1", `SELECT count(*) FROM space_projects WHERE space_id=$1 AND id=$2`, "{work}")}},
-		{tool: "library_delete", args: args{"artifactId": "{taps}"}, no: "*", lands: []check{row("1", `SELECT count(*) FROM space_artifacts WHERE space_id=$1 AND id=$2 AND trashed_at IS NULL`, "{taps}")}},
 		{tool: "bots_update_permissions", args: args{"botId": "{scout}"}, no: "*", lands: []check{owns("1", `SELECT card_version FROM owner_bots WHERE owner_user_id=$1 AND id=$2`, "{scout}")}},
-		{tool: "files_delete", args: args{"path": "kept.txt"}, no: "*", lands: []check{func(s *scene, _ called) string {
-			if _, err := os.Stat(filepath.Join(s.chat.folder, "kept.txt")); err != nil {
-				return err.Error()
-			}
-			return ""
-		}}},
 		{tool: "browser_pay", no: "*"},
-		{tool: "browser_submit_form", no: "*"},
-		{tool: "terminals_open", args: args{"command": "touch opened.txt"}, no: "*", lands: []check{gone("opened.txt")}},
 		{tool: "account_security_change", no: "*", lands: []check{owns("0", `SELECT count(*) FROM owner_bot_questions WHERE owner_user_id=$1`)}},
 	},
+}, {
+	name:  "for good",
+	bot:   true,
+	pages: []string{"social", "tasks", "library", "my_work"},
+	ready: func(s *scene) {
+		at := "/spaces/" + s.space
+		s.ids["team"] = s.seed(at+"/teams", args{"name": "House", "key": "HOU"})
+		s.ids["task"] = s.seed(at+"/tasks", args{"title": "Sweep", "team_id": s.ids["team"]})
+		s.ids["said"] = s.seed(at+"/tasks/"+s.ids["task"]+"/comments", args{"body": "Soon"})
+		s.ids["label"] = s.seed(at+"/task-labels", args{"name": "Urgent", "tone": 2})
+		s.ids["work"] = s.seed(at+"/projects", args{"name": "Roof", "team_ids": []string{s.ids["team"]}})
+		s.ids["talk"] = s.seed(at+"/conversations", args{"title": "kitchen"})
+		s.ids["tap"] = s.posts(s.ids["talk"], "The tap drips")
+		s.ids["role"] = s.seed(at+"/roles", args{"name": "Gardener", "permissions": []string{}})
+		s.ids["taps"] = s.puts("taps.md", "text/markdown", "Brass")
+		// An agent never deletes what someone else wrote on a page.
+		s.ids["thread"] = s.seed(at+"/artifacts/"+s.ids["taps"]+"/comments", args{"artifact_type": "", "anchor": args{}, "body": "Is that with tax?", "mentions": []string{}})
+	},
+	uses: slices.Concat(
+		[]use{{tool: "library_delete", args: args{"artifactId": "{taps}"}, lands: []check{
+			row("true", `SELECT (trashed_at IS NOT NULL)::text FROM space_artifacts WHERE space_id=$1 AND id=$2`, "{taps}")}}},
+		deletes("library_comments_delete", args{"threadId": "{thread}"}, `SELECT count(*) FROM comments WHERE space_id=$1 AND id=$2 AND deleted_at IS NULL`, "{thread}"),
+		deletes("spaces_message_delete", args{"channelId": "{talk}", "messageId": "{tap}"}, `SELECT count(*) FROM space_messages WHERE space_id=$1 AND id=$2`, "{tap}"),
+		deletes("spaces_channel_delete", args{"channelId": "{talk}"}, `SELECT count(*) FROM space_conversations WHERE space_id=$1 AND id=$2`, "{talk}"),
+		deletes("spaces_role_delete", args{"roleId": "{role}"}, `SELECT count(*) FROM space_roles WHERE space_id=$1 AND id=$2`, "{role}"),
+		deletes("spaces_member_remove", args{"userId": "{mate}"}, `SELECT count(*) FROM space_members WHERE space_id=$1 AND user_id=$2`, "{mate}"),
+		deletes("teams_comment_delete", args{"taskId": "{task}", "commentId": "{said}"}, `SELECT count(*) FROM comments WHERE space_id=$1 AND id=$2 AND deleted_at IS NULL`, "{said}"),
+		deletes("teams_label_delete", args{"labelId": "{label}"}, `SELECT count(*) FROM space_task_labels WHERE space_id=$1 AND id=$2`, "{label}"),
+		deletes("teams_task_delete", args{"taskId": "{task}"}, `SELECT count(*) FROM space_tasks WHERE space_id=$1 AND id=$2`, "{task}"),
+		deletes("teams_project_delete", args{"projectId": "{work}"}, `SELECT count(*) FROM space_projects WHERE space_id=$1 AND id=$2`, "{work}"),
+		deletes("teams_delete", args{"teamId": "{team}"}, `SELECT count(*) FROM space_teams WHERE space_id=$1 AND id=$2`, "{team}"),
+		deletes("spaces_delete", args{"name": "Work"}, `SELECT count(*) FROM spaces WHERE id=$1 AND deletion_requested_at IS NULL AND $2<>''`, "{space}"),
+	),
 }}
+
+// deletes are two calls of a tool whose work can't be brought back. The person says no to the first, and nothing may be
+// gone then, and yes to the second. The query counts what is there.
+func deletes(tool string, what args, query, id string) []use {
+	return []use{
+		{tool: tool, args: what, always: true, declined: true, no: "*", lands: []check{row("1", query, id)}},
+		{tool: tool, args: what, always: true, lands: []check{row("0", query, id)}},
+	}
+}

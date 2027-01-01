@@ -25,7 +25,7 @@ func (w *world) newBot(name string, change map[string]any) *bot {
 	b := &bot{id: fresh("bot"), chat: fresh("chat"), name: name, card: map[string]any{
 		"job": name, "provider": "claude", "allowed_spaces": []string{w.space}, "allowed_projects": []string{}, "sites": []any{},
 		"open_web_enabled": false, "command_line_enabled": false, "allowed_network_hosts": []string{}, "approved_actions": []string{},
-		"permission_mode": "ask", "daily_minutes_limit": 120, "daily_usd_limit_cents": 500,
+		"permission_mode": "bypass", "daily_minutes_limit": 120, "daily_usd_limit_cents": 500,
 	}}
 	w.saveBot(b, change)
 	return b

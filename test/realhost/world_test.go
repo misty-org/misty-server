@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -423,5 +424,6 @@ func (w *world) untilWithin(limit time.Duration, what string, done func() bool) 
 var names atomic.Int64
 
 func fresh(prefix string) string {
-	return fmt.Sprintf("%s_%s%d", prefix, strings.ReplaceAll(uuid.NewString(), "-", "")[:12], names.Add(1))
+	// A person's name has room for 30 letters.
+	return fmt.Sprintf("%s_%s%s", prefix, strings.ReplaceAll(uuid.NewString(), "-", "")[:12], strconv.FormatInt(names.Add(1), 36))
 }

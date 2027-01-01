@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,9 +31,32 @@ type use struct {
 	keep string
 	// no says why the tool has to refuse. A star stands for any reason.
 	no string
-	// asks is set when the person has to be asked first.
-	asks  bool
-	lands []check
+	// asks is set when the person has to be asked first: about a Bot's work, and in a chat that may only edit by itself.
+	// With Full access nobody is asked, in a chat.
+	asks bool
+	// manages is for what runs a Space, which a chat that may only edit asks about and nobody else does.
+	manages bool
+	// always is for what can't be brought back, and for what shows others something private. Its person is asked in every mode.
+	always bool
+	// declined has the person say no, and then nothing may have changed.
+	declined bool
+	lands    []check
+}
+
+// full is how a chat with Full access is named in the tables.
+const full = "bypassPermissions"
+
+// isAsked says whether the person has to be asked about a use, in the agent's mode.
+func (s *scene) isAsked(one use) bool {
+	switch {
+	case one.always:
+		return true
+	case s.bot != nil:
+		return one.asks
+	case s.chat.cli.full == full:
+		return false
+	}
+	return one.asks || one.manages
 }
 
 // check says what is wrong after a call, or nothing.
@@ -63,6 +87,8 @@ type scene struct {
 	chat    *chat
 	turn    *turn
 	ids     map[string]string
+	// refuses is set while the person says no to what they are asked.
+	refuses *atomic.Bool
 }
 
 // groupOver ends a group that can't go on.
@@ -169,6 +195,7 @@ func (s *scene) uses(all []use) {
 		}
 		before := s.count(`SELECT count(*) FROM owner_bot_questions WHERE owner_user_id=$1`, s.person.ID)
 		began := time.Now()
+		s.refuses.Store(one.declined)
 		got := s.turn.tool(one.tool, in)
 		if took := time.Since(began); took > 5*time.Second {
 			s.Logf("%s took %.0f s", one.tool, took.Seconds())
@@ -182,8 +209,11 @@ func (s *scene) uses(all []use) {
 			wrong = "it should say " + one.no
 		case one.no == "" && !got.OK:
 			wrong = "it was refused"
-		case asked != one.asks:
-			wrong = map[bool]string{true: "it asked the person, and didn't have to", false: "it didn't ask the person"}[asked]
+		case asked != s.isAsked(one):
+			if wrong = "it didn't ask the person"; asked {
+				all := s.questions("")
+				wrong = "it asked the person, and didn't have to: " + all[len(all)-1].Summary
+			}
 		case len(one.lands) == 0 && one.no == "":
 			wrong = "nothing in the table checks what it did"
 		}
@@ -258,21 +288,16 @@ func TestEveryTool(t *testing.T) {
 	t.Cleanup(func() { door.allow(` (400|403|404|409|422) `) })
 	t.Run("group", func(t *testing.T) {
 		for _, g := range slices.Concat(spaceGroups, libraryGroups, ownGroups, buildGroups, []group{swarmGroup}) {
-			for _, asBot := range []bool{false, true} {
-				if asBot && !g.bot || !asBot && g.alone {
+			for _, as := range []string{"chat", "full", "Bot"} {
+				asBot := as == "Bot"
+				if asBot && !g.bot || !asBot && g.alone || as == "full" && g.story != nil {
 					continue
 				}
-				name := strings.ReplaceAll(g.name, " ", "_")
-				if asBot {
-					name += "/Bot"
-				} else {
-					name += "/chat"
-				}
-				t.Run(name, func(t *testing.T) {
+				t.Run(strings.ReplaceAll(g.name, " ", "_")+"/"+as, func(t *testing.T) {
 					t.Parallel()
 					own := *server
 					own.T = t
-					s := g.scene(joinWorld(t, &own, base, door, fresh("owner")), asBot)
+					s := g.scene(joinWorld(t, &own, base, door, fresh("owner")), as)
 					if g.story != nil {
 						g.story(s)
 						return
@@ -309,13 +334,18 @@ func TestEveryTool(t *testing.T) {
 	t.Logf("%d of %d tools that don't need Misty's window did what they should", worked, all)
 }
 
-func (g group) scene(w *world, asBot bool) *scene {
+func (g group) scene(w *world, as string) *scene {
 	w.Helper()
-	s := &scene{world: w, mate: w.server.Person(fresh("mate")), ids: map[string]string{}}
+	s := &scene{world: w, mate: w.server.Person(fresh("mate")), ids: map[string]string{}, refuses: new(atomic.Bool)}
 	w.person.Invite(w.space, s.mate)
 	maps.Copy(s.ids, map[string]string{"space": w.space, "person": w.person.ID, "mate": s.mate.ID, "mac": w.mac.id, "home": w.dir})
 	w.openAll(w.space)
-	w.whoeverAsks(w.mac, "allowed_once")
+	w.answers(w.mac, func(question) string {
+		if s.refuses.Load() {
+			return "refused"
+		}
+		return "allowed_once"
+	})
 	w.app.answers(w.browserStandIn())
 	s.chat = w.ownChat(map[string]any{"space_id": w.space})
 	if g.project {
@@ -325,7 +355,10 @@ func (g group) scene(w *world, asBot bool) *scene {
 		s.ids["project"], s.ids["workspace"] = s.project.folder, s.project.workspace
 	}
 	s.ids["chat"] = s.chat.id
-	if asBot {
+	if as == "full" {
+		s.chat.cli.full = full
+	}
+	if as == "Bot" {
 		card := map[string]any{"open_web_enabled": true, "command_line_enabled": true, "permission_mode": "bypass"}
 		if g.project {
 			card["allowed_projects"] = []string{s.project.folder}

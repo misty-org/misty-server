@@ -286,12 +286,12 @@ func TestAnAgentOfSomeoneWhoLeft(t *testing.T) {
 	owner.door.allow(` 40[349] `)
 }
 
-// The same work with real agents when MISTY_REAL_CLI is mixed: Codex for the owner and Claude for the mate.
+// The same work with real agents when MISTY_REAL_CLI is mixed: Codex for the owner and Antigravity for the mate.
 func TestAgentsOfTwoPeopleByRealAgents(t *testing.T) {
 	p := newPair(t)
 	task := p.task("Order the tap")
 	first, real := p.owner.mixed("codex")
-	second, _ := p.mate.mixed("claude")
+	second, _ := p.mate.mixed("agy")
 	p.mine.cli, p.theirs.cli = first, second
 	for _, w := range []*world{p.owner, p.mate} {
 		w.whoeverAsks(w.mac, "allowed_once")

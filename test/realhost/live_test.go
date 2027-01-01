@@ -176,7 +176,7 @@ func TestLiveBoard(t *testing.T) {
 }
 
 // A real agent of the mate writes in the Note and draws on the board that both people have open, when MISTY_REAL_CLI is
-// mixed: Antigravity in the Note and Claude on the board.
+// mixed. It is one real run of Antigravity.
 func TestLiveFilesByRealAgents(t *testing.T) {
 	p := newPair(t)
 	p.owner.withRooms()
@@ -194,46 +194,44 @@ func TestLiveFilesByRealAgents(t *testing.T) {
 	p.owner.ask(p.owner.mac, "PATCH", "/spaces/"+p.space+"/artifacts/"+note, map[string]any{"shared": true}, nil)
 	board := p.owner.board("Kitchen")
 	writer, real := p.mate.mixed("agy")
-	drawer, _ := p.mate.mixed("claude")
 	if !real {
 		p.mate.brain.when("Brass lasts", func(turn *turn) string {
 			turn.reads(p.space, "library")
 			turn.tool("notebook_write", map[string]any{"spaceId": p.space, "artifactId": note, "markdown": "Brass lasts longest."})
-			return "Written"
-		})
-		p.mate.brain.when("shelf", func(turn *turn) string {
-			turn.reads(p.space, "library")
 			turn.tool("canvas_draw", map[string]any{"spaceId": p.space, "artifactId": board,
 				"elements": []any{map[string]any{"type": "rectangle", "id": "shelf", "x": 400, "y": 0}}})
-			return "Drawn"
+			return "Done"
 		})
 	}
-	for _, job := range []struct {
-		cli              cli
-		file, kind       string
-		order, mine, its string
-		ask              string
-	}{
-		{writer, note, "note", "type", " Owner types.", "Brass lasts longest.", `add this line at the end of the Note "Taps" (ID ` + note + `) with notebook_write: Brass lasts longest.`},
-		{drawer, board, "whiteboard", "draw", "sink", "shelf", `draw one rectangle with the id "shelf" at x 400, y 0 on the whiteboard "Kitchen" (ID ` + board + `) with canvas_draw.`},
-	} {
-		one, two := p.owner.has(job.file, job.kind), p.mate.has(job.file, job.kind)
-		one.opens()
-		two.opens()
-		c := p.mate.ownChat(map[string]any{"space_id": p.space})
-		c.cli = job.cli
-		turn := c.begin(`Use Misty's tools. In the Space "Work" (ID ` + p.space + `), ` + job.ask + " Do nothing else.")
-		one.does(job.order, job.mine, 1)
-		c.untilWithin(4*time.Minute, "the agent is done", func() bool { return c.outcome(turn) != "" })
-		if how := c.outcome(turn); how != "done" {
-			t.Errorf("%s ends %q", job.cli.engine, how)
+	files := []struct{ file, kind, order, mine, its string }{
+		{note, "note", "type", " Owner types.", "Brass lasts longest."},
+		{board, "whiteboard", "draw", "sink", "shelf"},
+	}
+	open := map[string][]*window{}
+	for _, one := range files {
+		open[one.file] = []*window{p.owner.has(one.file, one.kind), p.mate.has(one.file, one.kind)}
+		for _, w := range open[one.file] {
+			w.opens()
 		}
-		for _, w := range []*window{one, two} {
-			if w.misses(job.its) || w.misses(job.mine) {
-				t.Errorf("%s sees %q after %s", w.person.Username, w.sees().Text, job.cli.engine)
+	}
+	c := p.mate.ownChat(map[string]any{"space_id": p.space})
+	c.cli = writer
+	turn := c.begin(`Use Misty's tools in the Space "Work" (ID ` + p.space + `). First add this line at the end of the Note "Taps" (ID ` + note + `) with notebook_write: Brass lasts longest. ` +
+		`Then draw one rectangle with the id "shelf" at x 400, y 0 on the whiteboard "Kitchen" (ID ` + board + `) with canvas_draw. Do nothing else.`)
+	for _, one := range files {
+		open[one.file][0].does(one.order, one.mine, 1)
+	}
+	c.untilWithin(4*time.Minute, "the agent is done", func() bool { return c.outcome(turn) != "" })
+	if how := c.outcome(turn); how != "done" {
+		t.Errorf("%s ends %q", writer.engine, how)
+	}
+	for _, one := range files {
+		for _, w := range open[one.file] {
+			if w.misses(one.its) || w.misses(one.mine) {
+				t.Errorf("%s sees %q after %s", w.person.Username, w.sees().Text, writer.engine)
 			}
 		}
-		t.Logf("%s: %q", job.cli.engine, p.owner.rows(`SELECT saved_by_user_id=$2,actor_kind,actor_agent_label FROM space_artifact_versions WHERE artifact_id=$1 ORDER BY version`, job.file, p.mate.person.ID))
+		t.Logf("%s: %q", writer.engine, p.owner.rows(`SELECT saved_by_user_id=$2,actor_kind,actor_agent_label FROM space_artifact_versions WHERE artifact_id=$1 ORDER BY version`, one.file, p.mate.person.ID))
 	}
 	p.owner.door.allow(` 40[349] `)
 }

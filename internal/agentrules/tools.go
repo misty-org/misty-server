@@ -29,7 +29,7 @@ type Tool struct {
 }
 
 var tools = func() map[string]Tool {
-	all := make(map[string]Tool, 302)
+	all := make(map[string]Tool, 301)
 	all["account.security_change"] = Tool{Never: true}
 	all["agents.list"] = Tool{Right: "chats.read", Local: true}
 	all["agents.message"] = Tool{Right: "agents.start", Local: true}
@@ -51,7 +51,6 @@ var tools = func() map[string]Tool {
 	all["automations.trash"] = Tool{Page: Bots, Rule: "schedules", Local: true}
 	all["bots.ask"] = Tool{Page: Bots, Rule: "ask_bots"}
 	all["bots.checklist"] = Tool{Right: "bots.change", Local: true}
-	all["bots.conversation_title"] = Tool{Right: "bots.change", Local: true}
 	all["bots.delegate"] = Tool{Page: Bots, Rule: "ask_bots", Right: "agents.start", StartsMore: true}
 	all["bots.get"] = Tool{Page: Bots, Rule: Read}
 	all["bots.job_history"] = Tool{Page: Bots, Rule: Read, Private: true}

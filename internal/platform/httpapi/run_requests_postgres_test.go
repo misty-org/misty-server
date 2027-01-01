@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -148,8 +149,8 @@ func (f *keyedFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type keyedAsk struct {
-	pass, key, approval, mode, title, path string
-	ctx                                    context.Context
+	pass, key, approval, mode, title, path, method string
+	ctx                                            context.Context
 }
 
 func (f *keyedFixture) do(ask keyedAsk) (answer *httptest.ResponseRecorder) {
@@ -158,7 +159,7 @@ func (f *keyedFixture) do(ask keyedAsk) (answer *httptest.ResponseRecorder) {
 	if path == "" {
 		path = "/v1/spaces/" + f.space.ID + "/tasks"
 	}
-	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(string(raw)))
+	request := httptest.NewRequest(cmp.Or(ask.method, http.MethodPost), path, strings.NewReader(string(raw)))
 	if ask.ctx != nil {
 		request = request.WithContext(ask.ctx)
 	}

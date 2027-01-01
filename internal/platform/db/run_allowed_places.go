@@ -32,7 +32,7 @@ func (db *Database) AllowRun(ctx context.Context, run *OwnerRun, req RunRequest)
 		if out.Decision == agentrules.DecidedAsk && req.Approval != "" {
 			approve := decided.approvedTx
 			if req.Staging {
-				approve = decided.coveredTx
+				approve = decided.stagedTx
 			}
 			approved, err := approve(ctx, tx, run, req.Approval)
 			if err != nil {

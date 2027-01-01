@@ -203,10 +203,10 @@ func reaches(tool agentrules.Tool, page agentrules.Page) string {
 	}
 }
 
-// keptPrivateTx holds for writing in the Library where nobody but the owner can open it: their private pages, and a new
-// file or page, which starts private outside a shared notebook.
+// keptPrivateTx holds for what changes in the Library where nobody but the owner can open it: their private pages and
+// notebooks, and a new file or page, which starts private outside a shared notebook.
 func keptPrivateTx(ctx context.Context, tx *sql.Tx, tool agentrules.Tool, req RunRequest) (bool, error) {
-	if tool.Page != agentrules.Library || tool.Speaks || req.Shares || (tool.Rule != "edit" && tool.Rule != "create") {
+	if tool.Page != agentrules.Library || tool.Speaks || req.Shares || tool.Rule == agentrules.Read {
 		return false, nil
 	}
 	pages := 0

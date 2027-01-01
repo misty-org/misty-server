@@ -11,7 +11,7 @@ func writeOwnerSyncError(w http.ResponseWriter, err error, current any) {
 	switch {
 	case errors.Is(err, db.ErrOwnerSyncInvalid):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_request"})
-	case errors.Is(err, db.ErrOwnerSyncForbidden):
+	case errors.Is(err, db.ErrOwnerSyncForbidden), errors.Is(err, db.ErrSpaceForbidden):
 		writeJSON(w, http.StatusForbidden, map[string]string{"code": "forbidden"})
 	case errors.Is(err, db.ErrOwnerSyncNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "not_found"})

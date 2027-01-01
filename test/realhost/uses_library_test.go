@@ -51,14 +51,14 @@ var libraryGroups = []group{{
 		{tool: "library_save", args: args{"artifactId": "{file}", "name": "list.md", "content": "- paint\n- brushes\n", "baseVersion": 1}, lands: []check{
 			holds("{file}", "- brushes"), row("2", `SELECT current_version FROM space_artifacts WHERE space_id=$1 AND id=$2`, "{file}")}},
 		{tool: "library_versions_list", args: args{"artifactId": "{file}"}, lands: []check{says(`"version":1`, `"version":2`)}},
-		{tool: "library_version_restore", args: args{"artifactId": "{file}", "version": 1}, asks: true, lands: []check{
+		{tool: "library_version_restore", args: args{"artifactId": "{file}", "version": 1}, lands: []check{
 			func(s *scene, _ called) string {
 				if text := s.contentIn(s.space, s.ids["file"]); text != "- paint\n" {
 					return "the file holds " + text
 				}
 				return ""
 			}}},
-		{tool: "library_rename", args: args{"artifactId": "{file}", "name": "shopping.md"}, asks: true, lands: []check{
+		{tool: "library_rename", args: args{"artifactId": "{file}", "name": "shopping.md"}, lands: []check{
 			row("shopping.md", `SELECT name FROM space_artifacts WHERE space_id=$1 AND id=$2`, "{file}")}},
 		{tool: "library_save", args: args{"name": "raw.bin", "contentBase64": "ZXhhY3QAYnl0ZXM="}, keep: "raw", lands: []check{holds("{raw}", "exact\x00bytes")}},
 	},
@@ -74,9 +74,12 @@ var libraryGroups = []group{{
 		{tool: "notebook_write", args: args{"artifactId": "{page}", "markdown": "Green for the door."}, lands: []check{note("{page}", "Blue for the hall.", "Green for the door.")}},
 		{tool: "notebook_write", args: args{"artifactId": "{page}", "find": "Blue", "markdown": "White"}, lands: []check{note("{page}", "Whit", "Green for the door.")}},
 		{tool: "notebook_read", args: args{"artifactId": "{page}"}, lands: []check{says("White for the hall.", "Green for the door.")}},
-		{tool: "notebook_move", args: args{"artifactId": "{page}", "notebookId": "{book}"}, asks: true, lands: []check{
+		{tool: "notebook_write", args: args{"artifactId": "{page}", "markdown": "| Room | Color |\n|---|---|\n| Hall | white |\n| Bath | green |"}, lands: []check{note("{page}", "Hall", "green", "table")}},
+		{tool: "notebook_write", args: args{"artifactId": "{page}", "find": "| Bath | green |", "markdown": "| Bath | yellow |\n| Attic | red |"}, lands: []check{note("{page}", "yellow", "Attic")}},
+		{tool: "notebook_read", args: args{"artifactId": "{page}"}, lands: []check{says("| Hall | white |", "| Bath | yellow |", "| Attic | red |"), silent("| green |")}},
+		{tool: "notebook_move", args: args{"artifactId": "{page}", "notebookId": "{book}"}, lands: []check{
 			row("{book}", `SELECT notebook_id FROM space_artifacts WHERE space_id=$1 AND id=$2`, "{page}"), mateCant(inLibrary + "/{page}")}},
-		{tool: "notebook_create", args: args{"title": "Opening hours", "markdown": "We open at nine.", "notebookId": "{shelf}"}, keep: "shown", asks: true, lands: []check{
+		{tool: "notebook_create", args: args{"title": "Opening hours", "markdown": "We open at nine.", "notebookId": "{shelf}"}, keep: "shown", always: true, lands: []check{
 			mateSees(inLibrary, "Opening hours"), note("{shown}", "We open at nine."), mateSees(inLibrary+"/{shown}", "Opening hours")}},
 	},
 }, {
@@ -127,7 +130,7 @@ var libraryGroups = []group{{
 		{tool: "docs_export", args: args{"artifactId": "{doc}", "format": "html"}, lands: []check{says("45 euros", "<p")}},
 		{tool: "docs_export", args: args{"artifactId": "{doc}", "format": "pdf", "saveName": "offer.pdf"}, lands: []check{isPDF("offer.pdf")}},
 		// What is made of a private file stays private, also when the file lies in a notebook that everyone sees.
-		{tool: "notebook_move", args: args{"artifactId": "{doc}", "notebookId": "{shelf}"}, asks: true, lands: []check{row("{shelf}", `SELECT notebook_id FROM space_artifacts WHERE space_id=$1 AND id=$2`, "{doc}")}},
+		{tool: "notebook_move", args: args{"artifactId": "{doc}", "notebookId": "{shelf}"}, always: true, lands: []check{row("{shelf}", `SELECT notebook_id FROM space_artifacts WHERE space_id=$1 AND id=$2`, "{doc}")}},
 		{tool: "docs_export", args: args{"artifactId": "{doc}", "saveName": "Offer v1.2"}, lands: []check{
 			row("Offer v1.2.md|false|", `SELECT name,shared::text,COALESCE(notebook_id,'') FROM space_artifacts WHERE space_id=$1 AND name LIKE 'Offer v1.2%'`), mateCant(inLibrary, "Offer v1.2")}},
 		{tool: "library_save", args: args{"name": "costs.xlsx", "content": "Item,Euros\nTap,45\nPaint,30\n"}, keep: "sheet", lands: []check{parts("{sheet}", "xl/", "Paint")}},

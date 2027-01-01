@@ -30,6 +30,8 @@ type appLink struct {
 	// steps is what an agent did in a thread, by the message it was for. Each is its newest state.
 	steps map[string][]step
 	open  bool
+	// yes has the app allow every step of an agent's own, as it does in a chat with Full access.
+	yes bool
 }
 
 type linkLine struct {
@@ -147,6 +149,8 @@ type step struct {
 	text string
 	// calls are the tools of Misty's that it used.
 	calls []string
+	// asks is the name of a question to its person that is still open.
+	asks string
 }
 
 func (s *step) UnmarshalJSON(raw []byte) error {
@@ -155,7 +159,10 @@ func (s *step) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	s.ID = str(item["id"])
-	s.calls = nil
+	s.calls, s.asks = nil, ""
+	if item["type"] == "approval_request" && item["status"] != "completed" {
+		s.asks, _ = item["requestId"].(string)
+	}
 	for _, call := range toolCalls.FindAllStringSubmatch(str(item["name"])+" "+str(item["input"])+" "+str(item["command"]), -1) {
 		name := call[1]
 		if name == "" {
@@ -240,6 +247,9 @@ func (l *appLink) decide(ticket string, number uint64, raw string) {
 		verdict = "allow"
 	}
 	l.mu.Lock()
+	if l.yes {
+		verdict = "allow"
+	}
 	l.steps[ticket] = append(l.steps[ticket], step{text: fmt.Sprintf("the app said %q about %s: %s", verdict, gate.Tool, tail(raw, 500))})
 	l.mu.Unlock()
 	ask := map[string]any{"ask": "verdict", "id": ticket, "number": number, "verdict": map[string]any{"verdict": verdict}}
@@ -250,6 +260,23 @@ func (l *appLink) did(id string) []step {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return slices.Clone(l.steps[id])
+}
+
+// request is what the agent asks its person about one of its own steps now, or nothing.
+func (l *appLink) request(ticket string) string {
+	for _, step := range l.did(ticket) {
+		if step.asks != "" {
+			return step.asks
+		}
+	}
+	return ""
+}
+
+// says answers that as the person does in the app.
+func (l *appLink) says(ticket, request, decision string) {
+	l.t.Helper()
+	l.must(map[string]any{"Threads": map[string]any{"ask": str(map[string]any{"ask": "answer", "id": ticket, "request": request,
+		"answer": map[string]any{"kind": "approval", "answer": map[string]any{"decision": decision}}})}})
 }
 
 func (l *appLink) ticket(id string) ticket {

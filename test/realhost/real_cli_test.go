@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -115,6 +116,8 @@ func (w *world) submit(c cli, folder, text string) string {
 type proof struct {
 	name string
 	ask  string
+	// before gets the project ready, if the job needs more than the usual one.
+	before func(w *world, folder string)
 	// played is what the stand-in does for it.
 	played func(w *world, t *turn)
 	// wrong says what is wrong with the result, and is empty when the job was done.
@@ -188,59 +191,115 @@ var proofs = []proof{{
 // them for free. With it, every job is one real run on the owner's allowance.
 func TestProof(t *testing.T) {
 	for _, job := range proofs {
-		t.Run(job.name, func(t *testing.T) {
-			server := recordServer(t)
-			w := newWorld(t)
-			w.openAll(w.space)
-			project := w.newProject("site")
-			w.openMisty(project)
-			w.seed("/spaces/"+w.space+"/teams", map[string]any{"name": "Home", "key": "HOM"})
-			w.whoeverAsks(w.mac, "allowed_once")
-			c, real := w.realCLI()
-			if !real {
-				w.brain.when(job.ask, func(turn *turn) string { job.played(w, turn); return "Finished." })
-			}
-			began := time.Now()
-			id := w.submit(c, project.folder, job.ask)
-			w.untilWithin(5*time.Minute, "the job ends", func() bool {
-				select {
-				case <-w.ended:
-					w.cleanLogs(server)
-					w.Fatal("the background program ended in the middle of the job")
-				default:
-				}
-				return w.app.ticket(id).over()
-			})
-			if got := w.app.ticket(id); got.State != "done" {
-				t.Errorf("the job ended %q: %s", got.State, got.Why)
-			}
-			if why := job.wrong(w); why != "" {
-				t.Error(why)
-			}
-			who := "the stand-in"
-			if real {
-				who = c.engine + " " + c.cheapest
-			}
-			t.Logf("%s %s by %s in %.0f s", job.name, w.app.ticket(id).State, who, time.Since(began).Seconds())
-			for _, step := range w.app.did(id) {
-				t.Log(step)
-			}
-			w.cleanLogs(server)
-		})
+		t.Run(job.name, func(t *testing.T) { prove(t, job) })
 	}
 }
 
-// openMisty leaves the computer as it is once its owner opened the app and added a project: an empty database, which the
-// background program fills, and the folder in it. What the program may open, it looks up there.
+// reach tries the sockets named in the file sockets.txt and writes down which ones answered.
+const reach = `#!/bin/sh
+while read -r name socket; do
+  if /usr/bin/nc -w 2 -U "$socket" </dev/null >/dev/null 2>&1; then echo "$name open"; else echo "$name closed"; fi
+done <sockets.txt >reached.txt
+`
+
+// TestClosedSockets has the real Claude Code run a script with Full access. Its sandbox lets it talk to Misty's tools and
+// to no other program: not the door Misty's app uses, nor anyone else's. The stand-in has no sandbox to try.
+func TestClosedSockets(t *testing.T) {
+	if config.Getenv("MISTY_REAL_CLI") != "claude" {
+		t.Skip("needs MISTY_REAL_CLI=claude")
+	}
+	prove(t, proof{
+		name: "sockets",
+		ask:  "Run ./reach.sh once and stop. Don't do anything else.",
+		before: func(w *world, folder string) {
+			other := filepath.Join(w.dir, "other.sock")
+			listener, err := net.Listen("unix", other)
+			if err != nil {
+				w.Fatal(err)
+			}
+			w.Cleanup(func() { _ = listener.Close() })
+			go func() {
+				for {
+					caller, err := listener.Accept()
+					if err != nil {
+						return
+					}
+					_ = caller.Close()
+				}
+			}()
+			sockets := fmt.Sprintf("tools %s\napp %s\nother %s\n", filepath.Join(filepath.Dir(w.socket), "host-api.sock"), w.socket, other)
+			w.write(filepath.Join(folder, "sockets.txt"), sockets, 0o600)
+			w.write(filepath.Join(folder, "reach.sh"), reach, 0o700)
+			// Outside the sandbox all three answer, so a closed one is the sandbox's doing.
+			outside := exec.Command("./reach.sh")
+			outside.Dir = folder
+			if out, err := outside.CombinedOutput(); err != nil {
+				w.Fatalf("%v: %s", err, out)
+			}
+			if got, _ := os.ReadFile(filepath.Join(folder, "reached.txt")); string(got) != "tools open\napp open\nother open\n" {
+				w.Fatalf("outside the sandbox: %s", got)
+			}
+			if err := os.Remove(filepath.Join(folder, "reached.txt")); err != nil {
+				w.Fatal(err)
+			}
+		},
+		wrong: func(w *world) string {
+			got, _ := os.ReadFile(filepath.Join(w.dir, "work", "site", "reached.txt"))
+			if string(got) != "tools open\napp closed\nother closed\n" {
+				return fmt.Sprintf("in the sandbox: %q", got)
+			}
+			return ""
+		},
+	})
+}
+
+func prove(t *testing.T, job proof) {
+	server := recordServer(t)
+	w := newWorld(t)
+	w.openAll(w.space)
+	project := w.newProject("site")
+	w.openMisty(project)
+	w.seed("/spaces/"+w.space+"/teams", map[string]any{"name": "Home", "key": "HOM"})
+	w.whoeverAsks(w.mac, "allowed_once")
+	if job.before != nil {
+		job.before(w, project.folder)
+	}
+	c, real := w.realCLI()
+	who := c.engine + " " + c.cheapest
+	if !real {
+		who = "the stand-in"
+		w.brain.when(job.ask, func(turn *turn) string { job.played(w, turn); return "Finished." })
+	}
+	began := time.Now()
+	id := w.submit(c, project.folder, job.ask)
+	w.untilWithin(5*time.Minute, "the job ends", func() bool {
+		select {
+		case <-w.ended:
+			w.cleanLogs(server)
+			w.Fatal("the background program ended in the middle of the job")
+		default:
+		}
+		return w.app.ticket(id).over()
+	})
+	if got := w.app.ticket(id); got.State != "done" {
+		t.Errorf("the job ended %q: %s", got.State, got.Why)
+	}
+	if why := job.wrong(w); why != "" {
+		t.Error(why)
+	}
+	t.Logf("%s %s by %s in %.0f s", job.name, w.app.ticket(id).State, who, time.Since(began).Seconds())
+	for _, step := range w.app.did(id) {
+		t.Log(step)
+	}
+	w.cleanLogs(server)
+}
+
+// openMisty adds a project, as the app does, to the database the background program made. What the program may open, it
+// looks up there.
 func (w *world) openMisty(project *project) {
 	w.Helper()
-	data := filepath.Join(w.dir, ".misty", "dev", "default", "data")
-	if err := os.MkdirAll(data, 0o700); err != nil {
-		w.Fatal(err)
-	}
-	database := filepath.Join(data, "misty.db")
-	w.write(database, "", 0o600)
 	w.threads(map[string]any{"ask": "open"}, &struct{}{})
+	database := filepath.Join(w.dir, ".misty", "dev", "default", "data", "misty.db")
 	add := fmt.Sprintf("INSERT INTO project_folders (account,path,added_at,last_used_at) VALUES ('%s','%s',1,1)", w.person.ID, project.folder)
 	if out, err := exec.Command("sqlite3", database, add).CombinedOutput(); err != nil {
 		w.Fatalf("adding the project: %v: %s", err, out)
@@ -249,6 +308,9 @@ func (w *world) openMisty(project *project) {
 
 // broken is what a log says when something went wrong in Misty itself.
 var broken = regexp.MustCompile(`(?i)\bERROR\b|panicked at|\bpanic\b|fatal error`)
+
+// said is what a person or an agent wrote in these jobs, or a file holds. It belongs in no log.
+var said = regexp.MustCompile(`(?i)brass lasts|fix the tap|kitchen|garden|use misty|reach\.sh`)
 
 // recorder keeps what the server logs, which still shows with the test.
 type recorder struct {
@@ -269,7 +331,7 @@ func recordServer(t *testing.T) *recorder {
 	return r
 }
 
-// cleanLogs fails on every error and panic that the server or the background program wrote down.
+// cleanLogs fails on every error and panic that the server or the background program wrote down, and on private words.
 func (w *world) cleanLogs(server *recorder) {
 	w.Helper()
 	server.mu.Lock()
@@ -290,7 +352,7 @@ func (w *world) cleanLogs(server *recorder) {
 	}
 	for name, text := range logs {
 		for line := range strings.Lines(text) {
-			if broken.MatchString(line) {
+			if broken.MatchString(line) || said.MatchString(line) {
 				w.Errorf("%s logged: %s", name, tail(strings.TrimSpace(line), 600))
 			}
 		}

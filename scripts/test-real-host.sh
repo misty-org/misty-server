@@ -11,7 +11,6 @@
 # Set MISTY_REAL_CLI to claude, codex or agy to have the real program do the jobs of TestProof. Each is a run on your own
 # allowance, with the cheapest model unless MISTY_REAL_CLI_MODEL names another. Nothing else uses it:
 #   MISTY_REAL_CLI=claude scripts/test-real-host.sh -v -run TestProof/file
-# A debug build of the program can run out of stack when an agent makes a Note. RUST_MIN_STACK=16777216 gets past that.
 #
 # Set TEST_DB_HOST, TEST_DB_PORT, TEST_DB_USER, TEST_DB_PASSWORD and TEST_DB_NAME to use a database that has every
 # migration already. Without them the script starts one in Docker and removes it at the end.

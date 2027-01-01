@@ -309,9 +309,8 @@ func (w *world) ask(from *device, method, path string, body, into any) {
 func (w *world) env() []string {
 	return []string{"HOME=" + w.dir, "MISTY_DATA_ROOT=" + w.dir, "SHELL=/bin/sh", "TMPDIR=" + w.dir, "LANG=en_US.UTF-8",
 		"PATH=" + filepath.Join(w.dir, "agents") + ":/usr/bin:/bin:/usr/sbin:/sbin", "MISTY_HOST_DISABLE_NOTICES=1",
-		"MISTY_HOST_DISABLE_SOUND=1", "MISTY_HOST_LOG=misty_agents::host=debug,misty_agents::engine=info",
-		"MISTY_MESSAGES=" + config.Getenv("MISTY_MESSAGES"),
-		"RUST_MIN_STACK=" + config.Getenv("RUST_MIN_STACK")}
+		"MISTY_HOST_DISABLE_SOUND=1",
+		"MISTY_MESSAGES=" + config.Getenv("MISTY_MESSAGES")}
 }
 
 func (w *world) startHost() {

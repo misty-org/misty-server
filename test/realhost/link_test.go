@@ -226,24 +226,21 @@ var mistys = regexp.MustCompile(`^mcp_(_misty__|misty_)\w+$`)
 
 // decide says whether an agent may take a step, as the app does for the person. Misty's own tools may go on, since the
 // background program and the server check each of them. The person is asked about the rest, which no job here needs.
+// The app's own rule, with its look-alikes, is in desktop/src-tauri/src/agents/engines/acp_core.rs.
 func (l *appLink) decide(ticket string, number uint64, raw string) {
 	var gate struct {
 		Tool  string `json:"tool"`
 		Input struct {
+			Name     string         `json:"name"`
 			Title    string         `json:"title"`
 			RawInput map[string]any `json:"rawInput"`
-			Meta     struct {
-				Tool   string `json:"toolName"`
-				Name   string `json:"name"`
-				Server string `json:"serverName"`
-				MCP    string `json:"mcpServer"`
-			} `json:"_meta"`
 		} `json:"input"`
 	}
 	_ = json.Unmarshal([]byte(raw), &gate)
-	in, verdict := gate.Input, "ask"
-	named := slices.ContainsFunc([]string{gate.Tool, in.Title, in.Meta.Tool, in.Meta.Name}, mistys.MatchString)
-	if in.RawInput["command"] == nil && (named || in.Meta.Server == "misty" || in.Meta.MCP == "misty") {
+	in, verdict := gate.Input.RawInput, "ask"
+	named := mistys.MatchString(gate.Tool) || mistys.MatchString(gate.Input.Title)
+	antigravity := gate.Input.Name == "call_mcp_tool" && in["ServerName"] == "misty" && gate.Tool == fmt.Sprint("MCP Tool ", in["ToolName"])
+	if in["command"] == nil && in["CommandLine"] == nil && (named || antigravity) {
 		verdict = "allow"
 	}
 	l.mu.Lock()

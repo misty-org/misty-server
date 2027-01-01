@@ -15,7 +15,13 @@ import (
 // The numbers are those of the table in the design. 33 is for what the table leaves out. The app runs the same file.
 type sharedCases struct {
 	Rights map[permit.Group][]string `json:"rights"`
-	Cases  []struct {
+	Narrow []struct {
+		Name  string       `json:"name"`
+		Above permit.Given `json:"above"`
+		Asked permit.Given `json:"asked"`
+		Want  permit.Given `json:"want"`
+	} `json:"narrow"`
+	Cases []struct {
 		N       int           `json:"n"`
 		Name    string        `json:"name"`
 		Permit  permit.Permit `json:"permit"`
@@ -64,6 +70,21 @@ func TestSharedCases(t *testing.T) {
 	for n := 1; n <= 32; n++ {
 		if !seen[n] {
 			t.Errorf("case %d is missing", n)
+		}
+	}
+}
+
+func TestARunGetsWhatTheOneAboveItHasAtMost(t *testing.T) {
+	plain := func(given permit.Given) string {
+		said, err := json.Marshal(given)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(said)
+	}
+	for _, c := range load(t).Narrow {
+		if got, want := plain(permit.Narrow(c.Above, c.Asked)), plain(c.Want); got != want {
+			t.Errorf("%s:\ngot  %s\nwant %s", c.Name, got, want)
 		}
 	}
 }

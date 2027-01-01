@@ -163,13 +163,13 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 	}, nil)
 	decodeBody(t, jobResp.Code, http.StatusCreated, jobResp.Body.String(), nil)
 
-	issuedPass, err := server.Database.IssueRunPass(t.Context(), ownerMe.ID, db.IssueRunPassInput{
-		BotID: "bot_school", JobID: "job_week1", DeviceID: provingMacID, AllowedSpaceIDs: []string{space.ID},
+	started, err := server.Database.StartRun(t.Context(), ownerMe.ID, db.StartRunInput{
+		ID: "job_week1", Kind: "bot", BotID: "bot_school", DeviceID: provingMacID, Given: testkit.GivenIn([]string{space.ID}),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	runPassAuth := map[string]string{"Authorization": "Bearer " + issuedPass.Token}
+	runPassAuth := map[string]string{"Authorization": "Bearer " + started.Pass.Token}
 
 	// The permissions count without the run reading them first.
 	if early := owner.do(http.MethodGet, "/v1/me/calendar/range", nil, runPassAuth); early.Code == http.StatusPreconditionRequired {

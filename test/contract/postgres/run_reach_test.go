@@ -6,7 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/misty-org/misty-server/internal/permit"
 	. "github.com/misty-org/misty-server/internal/platform/db"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 // inside is what the queries behind a run's request run with, when nothing about the request itself matters.
@@ -56,7 +58,7 @@ func TestARunOfOneSpaceRemembersOnlyThatSpace(t *testing.T) {
 	mine := fact.ID
 
 	limited, free := f.run(t, f.crew, "run_one", "", f.space.ID), f.run(t, f.crew, "run_all", "")
-	none, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_none", Kind: "agent", DeviceID: memoryDevice, SpaceIDs: []string{}})
+	none, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_none", Kind: "agent", DeviceID: memoryDevice, Given: testkit.GivenIn([]string{})})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +103,7 @@ func TestARunOfOneSpaceSeesOnlyChatsAboutIt(t *testing.T) {
 	f.confirmDevice(t, f.crew, memoryDevice)
 	other := f.secondSpace(t, "Elsewhere")
 	for id, spaceID := range map[string]string{"sess_here": f.space.ID, "sess_there": other.ID, "sess_nowhere": ""} {
-		run, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_" + id, Kind: "agent", SessionID: id, DeviceID: memoryDevice})
+		run, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_" + id, Kind: "agent", SessionID: id, DeviceID: memoryDevice, Given: permit.Open()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +165,7 @@ func TestAChatMayMendItsOwnComment(t *testing.T) {
 	task := f.task(t, f.crew, SpaceTaskInput{TeamID: &home.ID, Title: &title})
 	turn := func(id, sessionID, parentID string) *OwnerRun {
 		t.Helper()
-		started, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: id, Kind: "agent", SessionID: sessionID, ParentRunID: parentID, DeviceID: memoryDevice})
+		started, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: id, Kind: "agent", SessionID: sessionID, ParentRunID: parentID, DeviceID: memoryDevice, Given: permit.Open()})
 		if err != nil {
 			t.Fatal(err)
 		}

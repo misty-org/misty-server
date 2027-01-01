@@ -6,28 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
+
+	"github.com/lib/pq"
+	"github.com/misty-org/misty-server/internal/permit"
 )
-
-// cleanSpaceIDs keeps the difference between nil, which is every Space, and an empty list, which is none.
-func cleanSpaceIDs(spaceIDs []string) []string {
-	if spaceIDs == nil {
-		return nil
-	}
-	return cleanStringList(spaceIDs, 128)
-}
-
-// sharedSpaces are the Spaces in both lists, where nil is every Space.
-func sharedSpaces(a, b []string) []string {
-	if a == nil {
-		return b
-	}
-	if b == nil {
-		return a
-	}
-	return slices.DeleteFunc(slices.Clone(a), func(id string) bool { return !slices.Contains(b, id) })
-}
 
 // startRunTx is the one way a run comes to be. Its caller holds the owner's runs lock.
 func startRunTx(ctx context.Context, tx *sql.Tx, userID string, in StartRunInput) (*OwnerRun, error) {
@@ -44,13 +27,13 @@ func startRunTx(ctx context.Context, tx *sql.Tx, userID string, in StartRunInput
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	spaceIDs := cleanSpaceIDs(in.SpaceIDs)
+	given := in.Given
 	if in.Kind == "bot" {
-		allowed, err := botRunSpacesTx(ctx, tx, userID, in)
+		card, err := botRunCardTx(ctx, tx, userID, in)
 		if err != nil {
 			return nil, err
 		}
-		spaceIDs = sharedSpaces(spaceIDs, allowed)
+		given = permit.Narrow(card, given)
 		if err := findAskerTx(ctx, tx, userID, &in); err != nil {
 			return nil, err
 		}
@@ -59,11 +42,28 @@ func startRunTx(ctx context.Context, tx *sql.Tx, userID string, in StartRunInput
 	if err != nil {
 		return nil, err
 	}
+	if place.around != nil {
+		given = permit.Narrow(place.around.Given(), given)
+	}
+	if spaces := given.Reach[permit.Space]; len(spaces.These) > 0 {
+		theirs, err := idsTx(ctx, tx, `SELECT space_id FROM space_members WHERE user_id=$1 AND space_id=ANY($2) ORDER BY space_id`,
+			userID, pq.Array(spaces.These))
+		if err != nil {
+			return nil, err
+		}
+		has := permit.Open()
+		has.Reach[permit.Space] = permit.Only{These: theirs}
+		given = permit.Narrow(has, given)
+	}
+	said, err := json.Marshal(given)
+	if err != nil {
+		return nil, err
+	}
 	run, err := scanOwnerRun(tx.QueryRowContext(ctx, `INSERT INTO owner_runs(id,owner_user_id,device_id,kind,bot_id,job_id,session_id,parent_run_id,
-			root_run_id,first_run_id,depth,title,space_ids,minutes_limit,cents_limit)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+ownerRunColumns,
+			root_run_id,first_run_id,depth,title,given)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING `+ownerRunColumns,
 		in.ID, userID, in.DeviceID, in.Kind, in.BotID, in.JobID, in.SessionID, place.parentID, place.rootID, place.firstID, place.depth,
-		clipText(in.Title, 200), textArray(sharedSpaces(spaceIDs, place.spaceIDs)), place.minutesLimit, place.centsLimit))
+		clipText(in.Title, 200), said))
 	if err != nil {
 		return nil, err
 	}
@@ -75,24 +75,26 @@ func startRunTx(ctx context.Context, tx *sql.Tx, userID string, in StartRunInput
 	return run, nil
 }
 
-// runPlace is where a new run belongs: beside the runs it shares limits, Stop and sources with.
+// runPlace is where a new run belongs: beside the runs it shares limits, Stop and sources with. around is what those may
+// do, and nil for a run that starts a family.
 type runPlace struct {
 	rootID, parentID, firstID string
 	depth                     int
-	spaceIDs                  []string
-	minutesLimit, centsLimit  int
+	around                    *permit.Permit
 }
 
 func runPlaceTx(ctx context.Context, tx *sql.Tx, userID string, in StartRunInput) (runPlace, error) {
 	if in.ContinuesRunID == "" && in.ParentRunID == "" {
-		return runPlace{rootID: in.ID, firstID: in.ID, minutesLimit: in.MinutesLimit, centsLimit: in.CentsLimit}, nil
+		return runPlace{rootID: in.ID, firstID: in.ID}, nil
 	}
 	around, err := ownerRunTx(ctx, tx, userID, cmp.Or(in.ContinuesRunID, in.ParentRunID))
 	if err != nil {
 		return runPlace{}, err
 	}
-	place := runPlace{rootID: around.RootRunID, parentID: around.ID, firstID: in.ID, depth: around.Depth + 1, spaceIDs: around.SpaceIDs,
-		minutesLimit: around.MinutesLimit, centsLimit: around.CentsLimit}
+	if err := around.holdTx(ctx, tx); err != nil {
+		return runPlace{}, err
+	}
+	place := runPlace{rootID: around.RootRunID, parentID: around.ID, firstID: in.ID, depth: around.Depth + 1, around: &around.permit}
 	if in.ContinuesRunID != "" {
 		if around.Kind != in.Kind || around.BotID != in.BotID {
 			return runPlace{}, ErrOwnerSyncForbidden
@@ -114,7 +116,7 @@ func runPlaceTx(ctx context.Context, tx *sql.Tx, userID string, in StartRunInput
 	if place.depth > maxRunDepth {
 		return runPlace{}, ErrRunTooDeep
 	}
-	return place, requireRunRoomTx(ctx, tx, place.rootID)
+	return place, requireRunRoomTx(ctx, tx, around.ID)
 }
 
 // findAskerTx puts a job that came from somewhere else under the run that asked for it. The exchange says who that was,
@@ -163,38 +165,31 @@ func findAskerTx(ctx context.Context, tx *sql.Tx, userID string, in *StartRunInp
 	return nil
 }
 
-// botRunSpacesTx checks that a Bot's job is really going on here, and answers the Spaces on its card. Nil is every one.
-func botRunSpacesTx(ctx context.Context, tx *sql.Tx, userID string, in StartRunInput) ([]string, error) {
+// botRunCardTx checks that a Bot's job is really going on here, and answers what its card gives the job.
+func botRunCardTx(ctx context.Context, tx *sql.Tx, userID string, in StartRunInput) (permit.Given, error) {
+	none := permit.Given{}
 	if _, err := botCanRunTx(ctx, tx, userID, in.BotID, in.DeviceID); err != nil {
-		return nil, err
+		return none, err
 	}
 	var state, botID, deviceID string
 	var card []byte
 	err := tx.QueryRowContext(ctx, `SELECT j.state,j.bot_id,j.device_id,b.card_json FROM owner_bot_jobs j JOIN owner_bots b ON b.id=j.bot_id
 		WHERE j.id=$1 AND j.owner_user_id=$2`, in.JobID, userID).Scan(&state, &botID, &deviceID, &card)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrOwnerSyncNotFound
+		return none, ErrOwnerSyncNotFound
 	}
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	if botID != in.BotID || deviceID != in.DeviceID {
-		return nil, ErrOwnerSyncForbidden
+		return none, ErrOwnerSyncForbidden
 	}
 	if state != "queued" && state != "running" && state != "waiting" {
-		return nil, ErrBotJobNotActive
+		return none, ErrBotJobNotActive
 	}
-	var said struct {
-		AllowedSpaces []string `json:"allowed_spaces"`
-	}
-	if err := json.Unmarshal(card, &said); err != nil {
-		return nil, err
-	}
-	if len(said.AllowedSpaces) == 0 {
-		return nil, nil
-	}
+	given, _ := cardPermit(botID, card)
 	added, err := addedSpacesTx(ctx, tx, userID, cmp.Or(in.ContinuesRunID, in.ID))
-	return append(said.AllowedSpaces, added...), err
+	return withSpaces(given, added), err
 }
 
 // addedSpacesTx are the Spaces the owner let one job work in besides those on its Bot's card, with their fingerprint.

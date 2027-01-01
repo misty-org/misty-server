@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/misty-org/misty-server/internal/permit"
 )
 
 const (
@@ -107,13 +108,13 @@ func scanOwnerBotExchange(scanner interface{ Scan(...any) error }) (*OwnerBotExc
 
 // EffectiveBotExchangeMode chooses the stricter permission mode across two participating Bots.
 func EffectiveBotExchangeMode(fromMode, toMode string) string {
-	if PermissionModeRank(fromMode) <= PermissionModeRank(toMode) && validBotPermissionMode(fromMode) {
+	if !validBotPermissionMode(toMode) {
+		return "ask"
+	}
+	if validBotPermissionMode(fromMode) && !permit.ParseMode(fromMode).Freer(permit.ParseMode(toMode)) {
 		return fromMode
 	}
-	if validBotPermissionMode(toMode) {
-		return toMode
-	}
-	return "ask"
+	return toMode
 }
 
 // ValidateDelegationDepth keeps Bots to the same two levels as every run. depth is how far down the asking job is.

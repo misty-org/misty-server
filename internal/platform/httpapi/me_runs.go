@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/agentrules"
+	"github.com/misty-org/misty-server/internal/permit"
 	"github.com/misty-org/misty-server/internal/platform/db"
 )
 
@@ -26,28 +27,42 @@ func StartRun(database *db.Database) http.HandlerFunc {
 			return
 		}
 		var body struct {
-			ID             string   `json:"id"`
-			Kind           string   `json:"kind"`
-			BotID          string   `json:"bot_id"`
-			JobID          string   `json:"job_id"`
-			SessionID      string   `json:"session_id"`
-			Title          string   `json:"title"`
-			ParentRunID    string   `json:"parent_run_id"`
-			ContinuesRunID string   `json:"continues_run_id"`
-			ExchangeID     string   `json:"exchange_id"`
-			MinutesLimit   int      `json:"minutes_limit"`
-			CentsLimit     int      `json:"cents_limit"`
-			SpaceIDs       []string `json:"space_ids"`
+			ID             string       `json:"id"`
+			Kind           string       `json:"kind"`
+			BotID          string       `json:"bot_id"`
+			JobID          string       `json:"job_id"`
+			SessionID      string       `json:"session_id"`
+			Title          string       `json:"title"`
+			ParentRunID    string       `json:"parent_run_id"`
+			ContinuesRunID string       `json:"continues_run_id"`
+			ExchangeID     string       `json:"exchange_id"`
+			Given          permit.Given `json:"given"`
 		}
-		if decodeJSONUpTo(w, r, &body, 64<<10) != nil {
+		if decodeJSONUpTo(w, r, &body, 2*permit.MaxGiven) != nil {
 			return
 		}
 		started, err := database.StartRun(r.Context(), userID, db.StartRunInput{
 			ID: body.ID, Kind: body.Kind, BotID: body.BotID, JobID: body.JobID, SessionID: body.SessionID, Title: body.Title,
-			ParentRunID: body.ParentRunID, DeviceID: deviceID, MinutesLimit: body.MinutesLimit, CentsLimit: body.CentsLimit, SpaceIDs: body.SpaceIDs,
+			ParentRunID: body.ParentRunID, DeviceID: deviceID, Given: body.Given,
 			ContinuesRunID: body.ContinuesRunID, ExchangeID: body.ExchangeID,
 		})
 		answerRun(w, http.StatusCreated, started, err)
+	}
+}
+
+// NarrowRun takes something back from a run while it works, and from all it started.
+func NarrowRun(database *db.Database) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := requireHumanOwner(w, r, database)
+		if !ok {
+			return
+		}
+		var to permit.Given
+		if decodeJSONUpTo(w, r, &to, permit.MaxGiven) != nil {
+			return
+		}
+		run, err := database.NarrowRun(r.Context(), userID, chi.URLParam(r, "runID"), to)
+		answerRun(w, http.StatusOK, run, err)
 	}
 }
 

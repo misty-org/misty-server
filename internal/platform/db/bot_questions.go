@@ -266,7 +266,10 @@ func questionRunTx(ctx context.Context, tx *sql.Tx, userID string, in *CreateBot
 	}
 	// A Bot also asks for a Space its card doesn't have. It still has to be one of its owner's.
 	asking := *run
-	asking.SpaceIDs = nil
+	if err := asking.holdTx(ctx, tx); err != nil {
+		return nil, err
+	}
+	asking.openSpaces()
 	decided, err := decideRunTx(ctx, tx, &asking, request, false)
 	if err != nil {
 		return nil, err

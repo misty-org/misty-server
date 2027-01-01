@@ -304,7 +304,11 @@ func decideRunTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, req RunRequest,
 	if req.OutsideText || len(req.OutsideSources) > 0 {
 		call.OutsideText = true
 	}
-	decision.Answer = agentrules.Decide(*call)
+	right := tool.Right
+	if right == "" {
+		right = agentrules.RightOf(tool.Page, tool.Rule)
+	}
+	decision.Answer = stricter(agentrules.Decide(*call), run.says(right, tool.Page, decided.docSpaceID))
 	if kept := decided.keptPlaces(); len(kept) == 1 {
 		decision.Place = kept[0]
 	} else if len(decided.places) == 1 {

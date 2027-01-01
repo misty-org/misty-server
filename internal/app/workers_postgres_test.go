@@ -78,7 +78,7 @@ func TestTheMinuteWorkClosesWhatNobodyFinished(t *testing.T) {
 		`INSERT INTO owner_bot_exchanges(id,owner_user_id,kind,from_bot_id,to_bot_id,from_job_id,prompt,state,expires_at)
 			SELECT 'minute_ex',$1,'ask','minute_a','minute_b','minute_a','Do it','queued',now()-interval '1 minute' WHERE $2<>''`,
 		`INSERT INTO owner_bot_questions(id,owner_user_id,bot_id,kind,action,summary,state,expires_at) SELECT 'minute_q',$1,'','approval','x','May I?','pending',now()-interval '1 minute' WHERE $2<>''`,
-		`INSERT INTO owner_runs(id,owner_user_id,device_id,kind,session_id,root_run_id,title,started_at) VALUES('minute_run',$1,$2,'agent','','minute_run','',now()-interval '1 day')`,
+		`INSERT INTO owner_runs(id,owner_user_id,device_id,kind,session_id,root_run_id,given,started_at) VALUES('minute_run',$1,$2,'agent','','minute_run','{}',now()-interval '1 day')`,
 	} {
 		if _, err := server.Database.Conn.Exec(query, user.ID, mac); err != nil {
 			t.Fatalf("%.80s = %v", query, err)

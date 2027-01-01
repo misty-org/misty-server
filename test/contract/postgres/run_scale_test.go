@@ -2,12 +2,14 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/misty-org/misty-server/internal/permit"
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
@@ -24,10 +26,14 @@ func (f rolesFixture) grow(t *testing.T, owners []string) {
 	}
 	const families = `FROM unnest($1::text[]) owner, generate_series(1,250) n`
 	list := pq.Array(owners)
-	f.exec(t, `INSERT INTO owner_runs(id,owner_user_id,device_id,kind,session_id,parent_run_id,root_run_id,first_run_id,depth,state,started_at,finished_at)
-		SELECT id,owner,$2,'agent','',CASE WHEN part>0 THEN root ELSE '' END,root,id,least(part,1),CASE WHEN n<=240 THEN 'done' ELSE 'running' END,
+	given, err := json.Marshal(permit.Open())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `INSERT INTO owner_runs(id,owner_user_id,device_id,kind,session_id,parent_run_id,root_run_id,first_run_id,depth,state,given,started_at,finished_at)
+		SELECT id,owner,$2,'agent','',CASE WHEN part>0 THEN root ELSE '' END,root,id,least(part,1),CASE WHEN n<=240 THEN 'done' ELSE 'running' END,$3,
 			now()-make_interval(hours=>250-n),CASE WHEN n<=240 THEN now()-make_interval(hours=>250-n) END
-		`+families+`, generate_series(0,2) part, LATERAL (SELECT 'r_'||n||'_'||owner root) r, LATERAL (SELECT root||'_'||part id) i`, list, memoryDevice)
+		`+families+`, generate_series(0,2) part, LATERAL (SELECT 'r_'||n||'_'||owner root) r, LATERAL (SELECT root||'_'||part id) i`, list, memoryDevice, given)
 	f.exec(t, `UPDATE owner_runs SET root_run_id=root_run_id||'_0',parent_run_id=CASE WHEN parent_run_id<>'' THEN parent_run_id||'_0' ELSE '' END WHERE id LIKE 'r\_%'`)
 	f.exec(t, `INSERT INTO owner_run_passes(token_hash,owner_user_id,run_id,expires_at) SELECT 'hash_'||id,owner_user_id,id,started_at+interval '1 hour' FROM owner_runs`)
 	f.exec(t, `INSERT INTO owner_run_documents(run_id,space_id,page,version) SELECT id,'',page,'1.0' FROM owner_runs, unnest(ARRAY['tasks','social']) page`)
@@ -109,7 +115,7 @@ func TestManyRunsStayFast(t *testing.T) {
 	defer cancel()
 	crew, now := f.crew.ID, time.Now()
 	helper := "bot_b_" + crew
-	started, err := f.database.StartRun(ctx, crew, StartRunInput{ID: "run_busy", Kind: "agent", DeviceID: memoryDevice})
+	started, err := f.database.StartRun(ctx, crew, StartRunInput{ID: "run_busy", Kind: "agent", DeviceID: memoryDevice, Given: permit.Open()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,18 +127,18 @@ func TestManyRunsStayFast(t *testing.T) {
 		do   func() error
 	}{
 		{"starting a run", func() error {
-			_, err := f.database.StartRun(ctx, crew, StartRunInput{ID: "run_busy_child", Kind: "agent", DeviceID: memoryDevice, ParentRunID: "run_busy"})
+			_, err := f.database.StartRun(ctx, crew, StartRunInput{ID: "run_busy_child", Kind: "agent", DeviceID: memoryDevice, ParentRunID: "run_busy", Given: permit.Open()})
 			return err
 		}},
 		{"going on with a run", func() error {
-			_, err := f.database.StartRun(ctx, crew, StartRunInput{ID: "run_busy_next", Kind: "agent", DeviceID: memoryDevice, ContinuesRunID: "run_busy"})
+			_, err := f.database.StartRun(ctx, crew, StartRunInput{ID: "run_busy_next", Kind: "agent", DeviceID: memoryDevice, ContinuesRunID: "run_busy", Given: permit.Open()})
 			return err
 		}},
 		{"a Bot's job from another Bot", func() error {
 			if _, err := f.database.CreateBotJob(ctx, crew, CreateBotJobInput{ID: "t_250" + crew, BotID: helper, SessionID: "s", DeviceID: memoryDevice, State: "running", Title: "Job"}); err != nil {
 				return err
 			}
-			_, err := f.database.StartRun(ctx, crew, StartRunInput{ID: "t_250" + crew, Kind: "bot", BotID: helper, DeviceID: memoryDevice})
+			_, err := f.database.StartRun(ctx, crew, StartRunInput{ID: "t_250" + crew, Kind: "bot", BotID: helper, DeviceID: memoryDevice, Given: permit.Open()})
 			// The asker's run was never made here, and saying so needs the exchange.
 			if errors.Is(err, ErrOwnerSyncNotFound) {
 				return nil

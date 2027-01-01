@@ -60,7 +60,8 @@ func TestWorkOneBotGivesAnotherStaysInTheFamily(t *testing.T) {
 	other := f.secondSpace(t, "Elsewhere")
 	f.botJob(t, f.crew, asker, "job_ask", nil)
 	parent := f.botRun(t, f.crew, asker, "job_ask", func(in *StartRunInput) {
-		in.SpaceIDs, in.MinutesLimit, in.CentsLimit = []string{f.space.ID}, 30, 200
+		in.Given = testkit.GivenIn([]string{f.space.ID})
+		in.Given.Minutes, in.Given.Cents = 30, 200
 	})
 	helps := func(id, exchangeID string, job func(*CreateBotJobInput), change func(*StartRunInput)) (*OwnerRun, error) {
 		t.Helper()
@@ -79,14 +80,14 @@ func TestWorkOneBotGivesAnotherStaysInTheFamily(t *testing.T) {
 	}
 	under := func(run *OwnerRun, err error) {
 		t.Helper()
-		if err != nil || run.RootRunID != parent.ID || run.ParentRunID != parent.ID || run.Depth != 1 || run.MinutesLimit != 30 || run.CentsLimit != 200 ||
+		if err != nil || run.RootRunID != parent.ID || run.ParentRunID != parent.ID || run.Depth != 1 || run.Given.Minutes != 30 || run.Given.Cents != 200 ||
 			!slices.Equal(run.SpaceIDs, []string{f.space.ID}) {
 			t.Fatalf("the helper's run = %+v, %v", run, err)
 		}
 	}
 
 	f.exchange(t, asker, helper, "ex_named", "job_ask")
-	under(helps("job_named", "ex_named", nil, func(in *StartRunInput) { in.SpaceIDs = []string{f.space.ID, other.ID} }))
+	under(helps("job_named", "ex_named", nil, func(in *StartRunInput) { in.Given = testkit.GivenIn([]string{f.space.ID, other.ID}) }))
 	if f.exchangeState(t, "ex_named") != "running" {
 		t.Fatal("the exchange doesn't say that its Bot works on it")
 	}
@@ -297,8 +298,8 @@ func TestABotOnlyWorksOnItsComputer(t *testing.T) {
 	}
 	f.botJob(t, f.crew, asker, "job_2", nil)
 	f.exec(t, `UPDATE account_devices SET confirmed_at=NULL WHERE user_id=$1 AND device_id=$2`, f.crew.ID, memoryDevice)
-	if _, err := f.database.IssueRunPass(f.ctx, f.crew.ID, IssueRunPassInput{BotID: asker, JobID: "job_2", DeviceID: memoryDevice}); !errors.Is(err, ErrDeviceNotConfirmed) {
-		t.Fatalf("a pass on the older route for a computer nobody confirmed = %v", err)
+	if _, err := f.startBot(f.crew, asker, "job_2", nil); !errors.Is(err, ErrDeviceNotConfirmed) {
+		t.Fatalf("a run on a computer nobody confirmed = %v", err)
 	}
 }
 

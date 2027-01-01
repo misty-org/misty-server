@@ -215,7 +215,7 @@ func keepRunGoingTx(ctx context.Context, tx *sql.Tx, run *OwnerRun) (*OwnerRun, 
 	if run.State != "running" && !run.lost {
 		return nil, ErrBotJobNotActive
 	}
-	if err := requireRunRoomTx(ctx, tx, run.RootRunID); err != nil {
+	if err := requireRunRoomTx(ctx, tx, run.ID); err != nil {
 		return nil, err
 	}
 	if run.BotID != "" {

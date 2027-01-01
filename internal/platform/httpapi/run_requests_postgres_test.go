@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/agentrules"
+	"github.com/misty-org/misty-server/internal/permit"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/test/testkit"
 )
@@ -57,7 +58,7 @@ func newKeyedFixture(t *testing.T) *keyedFixture {
 		t.Fatal(err)
 	}
 	f.rules(`{"change":{"create":"yes","edit":"yes","organize":"yes"}}`)
-	f.run = f.start(db.StartRunInput{ID: "run_keyed"})
+	f.run = f.start(db.StartRunInput{ID: "run_keyed", Given: permit.Open()})
 	return f
 }
 
@@ -255,12 +256,12 @@ func TestAChangeWithAKeyIsMadeOnce(t *testing.T) {
 		t.Fatalf("three changes of one call made %d pages", saved)
 	}
 	// The family shares its keys, and nobody else does.
-	child, other := f.start(db.StartRunInput{ID: "run_child", ParentRunID: "run_keyed"}), f.start(db.StartRunInput{ID: "run_other"})
+	child, other := f.start(db.StartRunInput{ID: "run_child", ParentRunID: "run_keyed", Given: permit.Open()}), f.start(db.StartRunInput{ID: "run_other", Given: permit.Open()})
 	if answer := f.do(keyedAsk{key: "K", title: "Once", pass: child.Pass.Token}); answer.Header().Get(RunRequestReplayedHeader) != "true" {
 		t.Fatalf("a child's request = %d %s", answer.Code, answer.Body.String())
 	}
 	// One that may not work in this Space hears nothing of what was done there.
-	narrow := f.startIn(db.StartRunInput{ID: "run_narrow", ParentRunID: "run_keyed", SpaceIDs: []string{}})
+	narrow := f.startIn(db.StartRunInput{ID: "run_narrow", ParentRunID: "run_keyed", Given: testkit.GivenIn([]string{})})
 	if answer := f.do(keyedAsk{key: "K", title: "Once", pass: narrow.Pass.Token}); answer.Code != http.StatusForbidden || strings.Contains(answer.Body.String(), "Once") {
 		t.Fatalf("a child without this Space = %d %s", answer.Code, answer.Body.String())
 	}

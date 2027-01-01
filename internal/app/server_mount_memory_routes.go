@@ -39,6 +39,7 @@ func (s *Server) mountRunRoutes(prefix string) {
 	s.Router.Post(prefix+"/me/runs/check", api.CheckRun(s.Database))
 	s.Router.Get(prefix+"/me/runs/{runID}", api.GetRun(s.Database))
 	s.Router.Patch(prefix+"/me/runs/{runID}", api.UpdateRun(s.Database))
+	s.Router.Post(prefix+"/me/runs/{runID}/narrow", api.NarrowRun(s.Database))
 	s.Router.Post(prefix+"/me/runs/{runID}/pass", api.RenewRunPass(s.Database))
 	s.Router.Post(prefix+"/me/runs/{runID}/stop", api.StopRun(s.Database))
 }

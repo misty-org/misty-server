@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	. "github.com/misty-org/misty-server/internal/app"
+	"github.com/misty-org/misty-server/internal/permit"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
 	"github.com/misty-org/misty-server/test/testkit"
@@ -32,13 +34,13 @@ type ownRuns struct {
 
 type runAnswer struct {
 	Run struct {
-		ID          string    `json:"id"`
-		State       string    `json:"state"`
-		Stopped     *bool     `json:"stopped"`
-		RootRunID   string    `json:"root_run_id"`
-		ParentRunID string    `json:"parent_run_id"`
-		Depth       int       `json:"depth"`
-		SpaceIDs    *[]string `json:"space_ids"`
+		ID          string       `json:"id"`
+		Given       permit.Given `json:"given"`
+		State       string       `json:"state"`
+		Stopped     *bool        `json:"stopped"`
+		RootRunID   string       `json:"root_run_id"`
+		ParentRunID string       `json:"parent_run_id"`
+		Depth       int          `json:"depth"`
 	} `json:"run"`
 	Pass struct {
 		Token string `json:"token"`
@@ -106,14 +108,17 @@ func (f *ownRuns) ask(from any, method, path string, body any, status int, out a
 	return answer
 }
 
+// newRun is what a computer sends to start an agent that nothing holds back, with more or other fields.
+func newRun(id string, more map[string]any) map[string]any {
+	body := map[string]any{"id": id, "kind": "agent", "given": permit.Open()}
+	maps.Copy(body, more)
+	return body
+}
+
 func (f *ownRuns) start(id string, more map[string]any) *runAnswer {
 	f.Helper()
-	body := map[string]any{"id": id, "kind": "agent"}
-	for key, value := range more {
-		body[key] = value
-	}
 	var started runAnswer
-	f.ask(f.mac, http.MethodPost, "/me/runs", body, http.StatusCreated, &started)
+	f.ask(f.mac, http.MethodPost, "/me/runs", newRun(id, more), http.StatusCreated, &started)
 	return &started
 }
 
@@ -132,11 +137,11 @@ func TestTheAppStartsFollowsAndStopsRuns(t *testing.T) {
 	f, other := newOwnRuns(t, server, "runs"), newOwnRuns(t, server, "others")
 	defer f.exec(`DELETE FROM owner_runs WHERE owner_user_id=ANY(ARRAY[$1,$2])`, f.userID, other.userID)
 
-	every, none := f.start("run_every", nil), f.start("run_none", map[string]any{"space_ids": []string{}})
-	if every.Run.SpaceIDs != nil || every.Run.RootRunID != "run_every" || every.Run.Depth != 0 || every.Pass.Token == "" {
+	every, none := f.start("run_every", nil), f.start("run_none", map[string]any{"given": testkit.GivenIn([]string{})})
+	if !every.Run.Given.Reach[permit.Space].Any || every.Run.RootRunID != "run_every" || every.Run.Depth != 0 || every.Pass.Token == "" {
 		t.Fatalf("a run without Spaces named = %+v", every)
 	}
-	if none.Run.SpaceIDs == nil || len(*none.Run.SpaceIDs) != 0 {
+	if reach := none.Run.Given.Reach[permit.Space]; reach.Any || len(reach.These) != 0 {
 		t.Fatalf("a run of no Space = %+v", none)
 	}
 	var spaces struct {
@@ -147,12 +152,12 @@ func TestTheAppStartsFollowsAndStopsRuns(t *testing.T) {
 	}
 	f.ask(none.Pass.Token, http.MethodGet, "/spaces/"+f.space.ID, nil, http.StatusForbidden, "run_pass_space_forbidden")
 	child := f.start("run_child", map[string]any{"parent_run_id": "run_none"})
-	if child.Run.ParentRunID != "run_none" || child.Run.RootRunID != "run_none" || child.Run.Depth != 1 || child.Run.SpaceIDs == nil || len(*child.Run.SpaceIDs) != 0 {
+	if child.Run.ParentRunID != "run_none" || child.Run.RootRunID != "run_none" || child.Run.Depth != 1 || child.Run.Given.Reach[permit.Space].Any || len(child.Run.Given.Reach[permit.Space].These) != 0 {
 		t.Fatalf("a run it starts = %+v", child)
 	}
 	f.start("run_grandchild", map[string]any{"parent_run_id": "run_child"})
 	f.start("run_beside", map[string]any{"parent_run_id": "run_none"})
-	f.ask(f.mac, http.MethodPost, "/me/runs", map[string]any{"id": "run_deep", "kind": "agent", "parent_run_id": "run_grandchild"}, http.StatusConflict, "too_deep")
+	f.ask(f.mac, http.MethodPost, "/me/runs", newRun("run_deep", map[string]any{"parent_run_id": "run_grandchild"}), http.StatusConflict, "too_deep")
 
 	// Only this branch: what is above and beside it goes on.
 	f.ask(f.phone, http.MethodPost, "/me/runs/run_child/stop", map[string]any{"only_branch": true}, http.StatusNoContent, nil)
@@ -180,13 +185,25 @@ func TestTheAppStartsFollowsAndStopsRuns(t *testing.T) {
 		status int
 		code   string
 	}{"run_none": {http.StatusConflict, "run_stopped"}, "run_nowhere": {http.StatusNotFound, "not_found"}} {
-		f.ask(f.mac, http.MethodPost, "/me/runs", map[string]any{"id": "run_refused", "kind": "agent", "continues_run_id": named}, want.status, want.code)
+		f.ask(f.mac, http.MethodPost, "/me/runs", newRun("run_refused", map[string]any{"continues_run_id": named}), want.status, want.code)
 	}
 
-	// Another person's run isn't there, for looking, stopping or going on with.
+	// A run without what it is given isn't started, and neither is one that says it in the words of an older app.
+	f.ask(f.mac, http.MethodPost, "/me/runs", map[string]any{"id": "run_bare", "kind": "agent"}, http.StatusBadRequest, nil)
+	f.ask(f.mac, http.MethodPost, "/me/runs", newRun("run_old", map[string]any{"space_ids": []string{}}), http.StatusBadRequest, nil)
+
+	// Its person takes something back from their phone. Its own pass can't.
+	next := f.start("run_kept", nil)
+	f.ask(next.Pass.Token, http.MethodPost, "/me/runs/run_kept/narrow", testkit.GivenIn([]string{}), http.StatusForbidden, nil)
+	f.ask(next.Pass.Token, http.MethodGet, "/spaces/"+f.space.ID, nil, http.StatusOK, nil)
+	f.ask(f.phone, http.MethodPost, "/me/runs/run_kept/narrow", testkit.GivenIn([]string{}), http.StatusOK, nil)
+	f.ask(next.Pass.Token, http.MethodGet, "/spaces/"+f.space.ID, nil, http.StatusForbidden, "run_pass_space_forbidden")
+
+	// Another person's run isn't there, for looking, stopping, narrowing or going on with.
 	f.ask(other.mac, http.MethodGet, "/me/runs/run_every", nil, http.StatusNotFound, "not_found")
 	other.ask(other.mac, http.MethodPost, "/me/runs/run_next/stop", nil, http.StatusNotFound, nil)
-	other.ask(other.mac, http.MethodPost, "/me/runs", map[string]any{"id": "run_theirs", "kind": "agent", "continues_run_id": "run_every"}, http.StatusNotFound, nil)
+	other.ask(other.mac, http.MethodPost, "/me/runs/run_next/narrow", testkit.GivenIn([]string{}), http.StatusNotFound, nil)
+	other.ask(other.mac, http.MethodPost, "/me/runs", newRun("run_theirs", map[string]any{"continues_run_id": "run_every"}), http.StatusNotFound, nil)
 	if got := f.state("run_next"); got != "running false" {
 		t.Fatalf("another person's stop = %s", got)
 	}
@@ -260,7 +277,7 @@ func TestABotStartsOnWhatAnotherAskedFor(t *testing.T) {
 	job("job_gives", f.bot, http.StatusCreated, nil)
 	f.start("job_gives", map[string]any{"kind": "bot", "bot_id": f.bot, "job_id": "job_gives"})
 	take := func(id, exchange string) map[string]any {
-		return map[string]any{"id": id, "kind": "bot", "bot_id": helper, "job_id": id, "exchange_id": exchange}
+		return newRun(id, map[string]any{"kind": "bot", "bot_id": helper, "job_id": id, "exchange_id": exchange})
 	}
 
 	// Starting the run is what moves the exchange on.

@@ -11,7 +11,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/misty-org/misty-server/internal/accounts"
@@ -147,9 +146,8 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 	`, user.ID, dev1ID); err != nil {
 		t.Fatal(err)
 	}
-	issued, err := database.IssueRunPass(ctx, user.ID, db.IssueRunPassInput{
-		BotID: "bot_mem_1", JobID: "job_mem_1", DeviceID: dev1ID,
-		AllowedSpaceIDs: []string{space.ID}, TTL: time.Hour,
+	started, err := database.StartRun(ctx, user.ID, db.StartRunInput{
+		ID: "job_mem_1", Kind: "bot", BotID: "bot_mem_1", DeviceID: dev1ID, Given: testkit.GivenIn([]string{space.ID}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +161,7 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 		}
 		req := httptest.NewRequest(method, "http://example.test"+path, bytes.NewReader(bodyBytes))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+issued.Token)
+		req.Header.Set("Authorization", "Bearer "+started.Pass.Token)
 		rr := httptest.NewRecorder()
 		r.ServeHTTP(rr, req)
 		return rr

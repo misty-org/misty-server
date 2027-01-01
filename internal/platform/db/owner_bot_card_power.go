@@ -6,6 +6,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/misty-org/misty-server/internal/permit"
 )
 
 // knownCardParts are the parts of a card the comparison below understands. A part it doesn't know could be a power.
@@ -42,19 +44,6 @@ type botPowers struct {
 		Origin       string `json:"origin"`
 		ClickAllowed bool   `json:"click_allowed"`
 	} `json:"sites"`
-}
-
-func PermissionModeRank(mode string) int {
-	switch mode {
-	case "ask":
-		return 1
-	case "approved_ahead":
-		return 2
-	case "bypass":
-		return 3
-	default:
-		return 0
-	}
 }
 
 // startingBotCard is what every new Bot has: Full access on its one computer, with no folder, command or website on its
@@ -99,7 +88,8 @@ func (s BotCardSnapshot) powers() (botPowers, bool) {
 }
 
 func (p botPowers) adds(before botPowers) bool {
-	if !validBotPermissionMode(p.PermissionMode) || PermissionModeRank(p.PermissionMode) > PermissionModeRank(before.PermissionMode) ||
+	if !validBotPermissionMode(p.PermissionMode) || !validBotPermissionMode(before.PermissionMode) ||
+		permit.ParseMode(p.PermissionMode).Freer(permit.ParseMode(before.PermissionMode)) ||
 		(p.DefaultDeviceID != "" && p.DefaultDeviceID != before.DefaultDeviceID) ||
 		(p.OpenWebEnabled && !before.OpenWebEnabled) || (p.CommandLineEnabled && !before.CommandLineEnabled) ||
 		// On, it gives the Bot a screen and apps. Off, its commands run on the owner's computer again.

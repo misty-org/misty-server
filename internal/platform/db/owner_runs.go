@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
+	"github.com/misty-org/misty-server/internal/permit"
 )
 
 const (
@@ -35,34 +35,39 @@ var (
 )
 
 // OwnerRun is one agent turn or Bot job. Runs that one started share its limits, its Stop and what they have read, by
-// having the same root. SpaceIDs is nil for every Space the owner is in, and empty for none.
+// having the same root.
 type OwnerRun struct {
-	ID           string     `json:"id"`
-	OwnerUserID  string     `json:"-"`
-	DeviceID     string     `json:"device_id"`
-	Kind         string     `json:"kind"`
-	BotID        string     `json:"bot_id,omitempty"`
-	JobID        string     `json:"job_id,omitempty"`
-	SessionID    string     `json:"session_id"`
-	ParentRunID  string     `json:"parent_run_id,omitempty"`
-	RootRunID    string     `json:"root_run_id"`
-	Depth        int        `json:"depth"`
-	Title        string     `json:"title"`
-	State        string     `json:"state"`
-	MinutesLimit int        `json:"minutes_limit"`
-	CentsLimit   int        `json:"cents_limit"`
-	SecondsUsed  int        `json:"seconds_used"`
-	CentsUsed    int        `json:"cents_used"`
-	SpaceIDs     []string   `json:"space_ids"`
-	StartedAt    time.Time  `json:"started_at"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	ID string `json:"id"`
+	// Given is what this run was started with, narrowed to what the run around it has.
+	Given       permit.Given `json:"given"`
+	OwnerUserID string       `json:"-"`
+	DeviceID    string       `json:"device_id"`
+	Kind        string       `json:"kind"`
+	BotID       string       `json:"bot_id,omitempty"`
+	JobID       string       `json:"job_id,omitempty"`
+	SessionID   string       `json:"session_id"`
+	ParentRunID string       `json:"parent_run_id,omitempty"`
+	RootRunID   string       `json:"root_run_id"`
+	Depth       int          `json:"depth"`
+	Title       string       `json:"title"`
+	State       string       `json:"state"`
+	SecondsUsed int          `json:"seconds_used"`
+	CentsUsed   int          `json:"cents_used"`
+	StartedAt   time.Time    `json:"started_at"`
+	FinishedAt  *time.Time   `json:"finished_at,omitempty"`
 	// Stopped holds once someone stopped its family. A run that had already ended keeps its State.
 	Stopped bool `json:"stopped"`
-	// OverLimit is only filled in when a run says what it used: its family has used up the limits of its first run.
+	// OverLimit is only filled in when a run says what it used: it, or a run above it, has used up its limit.
 	OverLimit bool `json:"over_limit,omitempty"`
+
+	// SpaceIDs are the Spaces that the run, those above it and their Bots' cards allow together. Nil is every one the owner
+	// is in, and empty is none.
+	SpaceIDs []string `json:"-"`
 
 	firstRunID string
 	lost       bool
+	permit     permit.Permit
+	cards      []permit.Rule
 }
 
 func (r *OwnerRun) AllowsSpace(spaceID string) bool {
@@ -77,17 +82,28 @@ const (
 )
 
 const ownerRunColumns = `id,owner_user_id,device_id,kind,bot_id,job_id,session_id,parent_run_id,root_run_id,depth,title,state,
-	minutes_limit,cents_limit,seconds_used,cents_used,space_ids,started_at,finished_at,stopped_at IS NOT NULL,` + firstRunSQL + `,lost_at IS NOT NULL`
+	given,seconds_used,cents_used,started_at,finished_at,stopped_at IS NOT NULL,` + firstRunSQL + `,lost_at IS NOT NULL`
 
 func scanOwnerRun(row interface{ Scan(...any) error }) (*OwnerRun, error) {
 	var run OwnerRun
+	var given []byte
 	err := row.Scan(&run.ID, &run.OwnerUserID, &run.DeviceID, &run.Kind, &run.BotID, &run.JobID, &run.SessionID, &run.ParentRunID,
-		&run.RootRunID, &run.Depth, &run.Title, &run.State, &run.MinutesLimit, &run.CentsLimit, &run.SecondsUsed, &run.CentsUsed,
-		(*pq.StringArray)(&run.SpaceIDs), &run.StartedAt, &run.FinishedAt, &run.Stopped, &run.firstRunID, &run.lost)
+		&run.RootRunID, &run.Depth, &run.Title, &run.State, &given, &run.SecondsUsed, &run.CentsUsed,
+		&run.StartedAt, &run.FinishedAt, &run.Stopped, &run.firstRunID, &run.lost)
 	if err != nil {
 		return nil, err
 	}
+	// What can't be read any more allows nothing.
+	run.Given, _ = permit.ReadGiven(given)
+	run.reaches(run.Given.Reach[permit.Space])
 	return &run, nil
+}
+
+func (r *OwnerRun) reaches(spaces permit.Only) {
+	r.SpaceIDs = nil
+	if !spaces.Any {
+		r.SpaceIDs = append([]string{}, spaces.These...)
+	}
 }
 
 func ownerRunTx(ctx context.Context, tx *sql.Tx, userID, runID string) (*OwnerRun, error) {
@@ -99,18 +115,16 @@ func ownerRunTx(ctx context.Context, tx *sql.Tx, userID, runID string) (*OwnerRu
 }
 
 type StartRunInput struct {
-	ID           string
-	Kind         string
-	BotID        string
-	JobID        string
-	SessionID    string
-	Title        string
-	ParentRunID  string
-	DeviceID     string
-	MinutesLimit int
-	CentsLimit   int
-	// SpaceIDs is nil for every Space the owner is in, and empty for none.
-	SpaceIDs []string
+	ID          string
+	Kind        string
+	BotID       string
+	JobID       string
+	SessionID   string
+	Title       string
+	ParentRunID string
+	DeviceID    string
+	// Given is what its computer wants the run to have.
+	Given permit.Given
 	// ContinuesRunID is the earlier run whose job this one goes on with.
 	ContinuesRunID string
 	// ExchangeID is what another Bot asked for, when that is where the job came from.
@@ -133,7 +147,7 @@ func (db *Database) StartRun(ctx context.Context, userID string, in StartRunInpu
 			return nil, ErrOwnerSyncInvalid
 		}
 	}
-	if in.ID == "" || in.DeviceID == "" || in.MinutesLimit < 0 || in.CentsLimit < 0 || in.MinutesLimit > maxRunLimit || in.CentsLimit > maxRunLimit {
+	if in.ID == "" || in.DeviceID == "" || !in.Given.Valid() {
 		return nil, ErrOwnerSyncInvalid
 	}
 	switch in.Kind {
@@ -166,6 +180,9 @@ func (db *Database) StartRun(ctx context.Context, userID string, in StartRunInpu
 		if err != nil {
 			return err
 		}
+		if err := run.holdTx(ctx, tx); err != nil {
+			return err
+		}
 		permit, err := permitTx(ctx, tx, run)
 		out = &StartedRun{Run: run, Pass: pass, Permit: permit}
 		return cmp.Or(err, tellRunTx(ctx, tx, userID, run.ID))
@@ -173,14 +190,20 @@ func (db *Database) StartRun(ctx context.Context, userID string, in StartRunInpu
 	return out, err
 }
 
-// requireRunRoomTx refuses more work once a family of runs has used up the limits of its first one.
-func requireRunRoomTx(ctx context.Context, tx *sql.Tx, rootID string) error {
+// requireRunRoomTx refuses more work once a run, or one above it, has used up its limit. Everything it started counts, and
+// so do the other runs of the same job.
+func requireRunRoomTx(ctx context.Context, tx *sql.Tx, runID string) error {
 	var over bool
-	if err := tx.QueryRowContext(ctx, `SELECT (root.minutes_limit>0 AND used.seconds>=root.minutes_limit*60) OR (root.cents_limit>0 AND used.cents>=root.cents_limit)
-		FROM owner_runs root, LATERAL (SELECT sum(GREATEST(r.seconds_used,COALESCE(j.working_seconds,0))) AS seconds,
+	if err := tx.QueryRowContext(ctx, `WITH held AS (SELECT id,root_run_id,`+firstRunSQL+` AS first,COALESCE((given->>'minutes')::int,0) AS minutes,
+			COALESCE((given->>'cents')::int,0) AS cents FROM owner_runs
+			WHERE id IN (SELECT unnest(ARRAY[id,parent_run_id,root_run_id]) FROM owner_runs WHERE id=$1))
+		SELECT COALESCE(bool_or((held.minutes>0 AND used.seconds>=held.minutes*60) OR (held.cents>0 AND used.cents>=held.cents)),false)
+		FROM held, LATERAL (SELECT sum(GREATEST(r.seconds_used,COALESCE(j.working_seconds,0))) AS seconds,
 				sum(GREATEST(r.cents_used,COALESCE(j.cost_cents,0))) AS cents
-			FROM owner_runs r LEFT JOIN owner_bot_jobs j ON j.id=r.job_id WHERE r.root_run_id=root.id) used
-		WHERE root.id=$1`, rootID).Scan(&over); err != nil {
+			FROM owner_runs r LEFT JOIN owner_bot_jobs j ON j.id=r.job_id WHERE r.root_run_id=held.root_run_id
+				AND (held.first=held.root_run_id OR COALESCE(NULLIF(r.first_run_id,''),r.id)=held.first OR r.parent_run_id IN
+					(SELECT id FROM owner_runs WHERE root_run_id=held.root_run_id AND `+firstRunSQL+`=held.first))) used
+		WHERE held.minutes>0 OR held.cents>0`, runID).Scan(&over); err != nil {
 		return err
 	}
 	if over {
@@ -229,7 +252,7 @@ func (db *Database) UpdateRun(ctx context.Context, userID, runID, deviceID strin
 		if out, err = ownerRunTx(ctx, tx, userID, runID); err != nil {
 			return err
 		}
-		err = requireRunRoomTx(ctx, tx, run.RootRunID)
+		err = requireRunRoomTx(ctx, tx, run.ID)
 		if out.OverLimit = errors.Is(err, ErrRunLimit); out.OverLimit {
 			return nil
 		}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/misty-org/misty-server/internal/permit"
 	. "github.com/misty-org/misty-server/internal/platform/db"
 )
 
@@ -72,7 +73,7 @@ func TestAnAgentsSaveSaysSo(t *testing.T) {
 	f.bot(t, f.crew, "bot_saves")
 	f.botJob(t, f.crew, "bot_saves", "job_saves", nil)
 	job := f.botRun(t, f.crew, "bot_saves", "job_saves", nil)
-	chat, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_saves", Kind: "agent", SessionID: "chat_saves", DeviceID: memoryDevice})
+	chat, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_saves", Kind: "agent", SessionID: "chat_saves", DeviceID: memoryDevice, Given: permit.Open()})
 	if err != nil {
 		t.Fatal(err)
 	}

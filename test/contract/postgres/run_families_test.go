@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/misty-org/misty-server/internal/permit"
 	. "github.com/misty-org/misty-server/internal/platform/db"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 // botJob puts a Bot to work without registering a run for it.
@@ -25,7 +27,7 @@ func (f rolesFixture) botJob(t *testing.T, of *User, botID, id string, change fu
 }
 
 func (f rolesFixture) startBot(of *User, botID, id string, change func(*StartRunInput)) (*OwnerRun, error) {
-	in := StartRunInput{ID: id, Kind: "bot", BotID: botID, SessionID: "talk_" + id, DeviceID: memoryDevice}
+	in := StartRunInput{ID: id, Kind: "bot", BotID: botID, SessionID: "talk_" + id, DeviceID: memoryDevice, Given: permit.Open()}
 	if change != nil {
 		change(&in)
 	}
@@ -76,7 +78,7 @@ func TestNoSpacesIsNotEverySpace(t *testing.T) {
 	other := f.secondSpace(t, "Elsewhere")
 	start := func(id, parentID string, spaceIDs []string) *OwnerRun {
 		t.Helper()
-		started, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: id, Kind: "agent", ParentRunID: parentID, DeviceID: memoryDevice, SpaceIDs: spaceIDs})
+		started, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: id, Kind: "agent", ParentRunID: parentID, DeviceID: memoryDevice, Given: testkit.GivenIn(spaceIDs)})
 		if err != nil {
 			t.Fatalf("StartRun(%s) = %v", id, err)
 		}
@@ -106,21 +108,21 @@ func TestNoSpacesIsNotEverySpace(t *testing.T) {
 	issue := func(jobID string, spaceIDs []string) *OwnerRun {
 		t.Helper()
 		f.botJob(t, f.crew, "bot_spaces", jobID, nil)
-		issued, err := f.database.IssueRunPass(f.ctx, f.crew.ID, IssueRunPassInput{BotID: "bot_spaces", JobID: jobID, DeviceID: memoryDevice, AllowedSpaceIDs: spaceIDs})
+		issued, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: jobID, Kind: "bot", BotID: "bot_spaces", DeviceID: memoryDevice, Given: testkit.GivenIn(spaceIDs)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		run, err := f.database.VerifyRunPass(f.ctx, issued.Token)
+		run, err := f.database.VerifyRunPass(f.ctx, issued.Pass.Token)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return run
 	}
 	if run := issue("job_all", nil); run.SpaceIDs != nil {
-		t.Errorf("the older route without a list = %#v, want every Space", run.SpaceIDs)
+		t.Errorf("a Bot without a list = %#v, want every Space", run.SpaceIDs)
 	}
 	if run := issue("job_none", []string{}); run.SpaceIDs == nil || len(run.SpaceIDs) != 0 {
-		t.Errorf("the older route with an empty list = %#v, want none", run.SpaceIDs)
+		t.Errorf("a Bot with an empty list = %#v, want none", run.SpaceIDs)
 	}
 }
 
@@ -136,33 +138,37 @@ func TestALaterRunGoesOnWithTheJob(t *testing.T) {
 		}
 		return started.Run, nil
 	}
-	if _, err := start(StartRunInput{ID: "run_top", MinutesLimit: 10, CentsLimit: 100}); err != nil {
+	limited := permit.Open()
+	limited.Minutes, limited.Cents = 10, 100
+	if _, err := start(StartRunInput{ID: "run_top", Given: limited}); err != nil {
 		t.Fatal(err)
 	}
-	child, err := start(StartRunInput{ID: "run_child", ParentRunID: "run_top", SpaceIDs: []string{f.space.ID}})
+	child, err := start(StartRunInput{ID: "run_child", ParentRunID: "run_top", Given: testkit.GivenIn([]string{f.space.ID})})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.database.UpdateRun(f.ctx, f.crew.ID, child.ID, memoryDevice, RunPatch{State: "done"}); err != nil {
 		t.Fatal(err)
 	}
-	next, err := start(StartRunInput{ID: "run_child_2", ContinuesRunID: "run_child", MinutesLimit: 999, SpaceIDs: []string{f.space.ID, other.ID}})
+	more := testkit.GivenIn([]string{f.space.ID, other.ID})
+	more.Minutes = 999
+	next, err := start(StartRunInput{ID: "run_child_2", ContinuesRunID: "run_child", Given: more})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.RootRunID != "run_top" || next.ParentRunID != "run_top" || next.Depth != child.Depth || next.MinutesLimit != 10 || next.CentsLimit != 100 ||
+	if next.RootRunID != "run_top" || next.ParentRunID != "run_top" || next.Depth != child.Depth || next.Given.Minutes != 10 || next.Given.Cents != 100 ||
 		!slices.Equal(next.SpaceIDs, []string{f.space.ID}) {
 		t.Fatalf("the later run = %+v", next)
 	}
-	if again, err := start(StartRunInput{ID: "run_child_3", ContinuesRunID: "run_child_2"}); err != nil || !slices.Equal(again.SpaceIDs, []string{f.space.ID}) {
+	if again, err := start(StartRunInput{ID: "run_child_3", ContinuesRunID: "run_child_2", Given: permit.Open()}); err != nil || !slices.Equal(again.SpaceIDs, []string{f.space.ID}) {
 		t.Fatalf("the one after that = %+v, %v", again, err)
 	}
 	// What belongs to another person, another kind of agent or nobody can't be gone on with.
-	if _, err := start(StartRunInput{ID: "run_lost", ContinuesRunID: "run_nowhere"}); !errors.Is(err, ErrOwnerSyncNotFound) {
+	if _, err := start(StartRunInput{ID: "run_lost", ContinuesRunID: "run_nowhere", Given: permit.Open()}); !errors.Is(err, ErrOwnerSyncNotFound) {
 		t.Fatalf("going on with an unknown run = %v", err)
 	}
 	f.confirmDevice(t, f.rest, memoryDevice)
-	if _, err := f.database.StartRun(f.ctx, f.rest.ID, StartRunInput{ID: "run_theirs", Kind: "agent", DeviceID: memoryDevice, ContinuesRunID: "run_child"}); !errors.Is(err, ErrOwnerSyncNotFound) {
+	if _, err := f.database.StartRun(f.ctx, f.rest.ID, StartRunInput{ID: "run_theirs", Kind: "agent", DeviceID: memoryDevice, ContinuesRunID: "run_child", Given: permit.Open()}); !errors.Is(err, ErrOwnerSyncNotFound) {
 		t.Fatalf("going on with another person's run = %v", err)
 	}
 	f.bot(t, f.crew, "bot_goes_on")
@@ -175,7 +181,7 @@ func TestALaterRunGoesOnWithTheJob(t *testing.T) {
 	if _, err := f.database.UpdateRun(f.ctx, f.crew.ID, "run_child_2", memoryDevice, RunPatch{SecondsUsed: &used}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := start(StartRunInput{ID: "run_child_4", ContinuesRunID: "run_child_3"}); !errors.Is(err, ErrRunLimit) {
+	if _, err := start(StartRunInput{ID: "run_child_4", ContinuesRunID: "run_child_3", Given: permit.Open()}); !errors.Is(err, ErrRunLimit) {
 		t.Fatalf("going on after the limit = %v", err)
 	}
 	if _, err := f.database.AllowRun(f.ctx, next, RunRequest{Tool: "teams.task_list", SpaceID: f.space.ID}); !errors.Is(err, ErrRunLimit) {
@@ -184,7 +190,7 @@ func TestALaterRunGoesOnWithTheJob(t *testing.T) {
 	if err := f.database.StopRun(f.ctx, f.crew.ID, "run_top"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := start(StartRunInput{ID: "run_child_5", ContinuesRunID: "run_child"}); !errors.Is(err, ErrRunStopped) {
+	if _, err := start(StartRunInput{ID: "run_child_5", ContinuesRunID: "run_child", Given: permit.Open()}); !errors.Is(err, ErrRunStopped) {
 		t.Fatalf("going on after a Stop = %v", err)
 	}
 	// The first child had ended by itself before. It says so, and that its family was stopped.
@@ -209,7 +215,7 @@ func TestStoppingOnlyABranch(t *testing.T) {
 	f.run(t, f.crew, "run_b", "run_a")
 	f.run(t, f.crew, "run_b_under", "run_b")
 	f.run(t, f.crew, "run_c", "run_a")
-	later, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_b_later", Kind: "agent", DeviceID: memoryDevice, ContinuesRunID: "run_b"})
+	later, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_b_later", Kind: "agent", DeviceID: memoryDevice, ContinuesRunID: "run_b", Given: permit.Open()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +233,7 @@ func TestStoppingOnlyABranch(t *testing.T) {
 	if _, err := f.database.VerifyRunPass(f.ctx, later.Pass.Token); !errors.Is(err, ErrRunPassInvalid) {
 		t.Fatalf("the pass of a stopped run = %v", err)
 	}
-	if _, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_b_child", Kind: "agent", DeviceID: memoryDevice, ParentRunID: "run_b"}); !errors.Is(err, ErrRunStopped) {
+	if _, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_b_child", Kind: "agent", DeviceID: memoryDevice, ParentRunID: "run_b", Given: permit.Open()}); !errors.Is(err, ErrRunStopped) {
 		t.Fatalf("starting under the stopped branch = %v", err)
 	}
 	f.run(t, f.crew, "run_d", "run_a")
@@ -245,7 +251,7 @@ func TestStopAndStartRace(t *testing.T) {
 		for n := range 24 {
 			wait.Go(func() {
 				<-begin
-				in := StartRunInput{ID: fmt.Sprintf("%s_child_%d", root, n), Kind: "agent", DeviceID: memoryDevice, ParentRunID: root}
+				in := StartRunInput{ID: fmt.Sprintf("%s_child_%d", root, n), Kind: "agent", DeviceID: memoryDevice, ParentRunID: root, Given: permit.Open()}
 				if n%2 == 0 {
 					in.ParentRunID, in.ContinuesRunID = "", root
 				}

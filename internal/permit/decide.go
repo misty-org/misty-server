@@ -10,11 +10,8 @@ import (
 //
 // The guard against losing data comes after a yes and knows nothing of permits.
 func Decide(p Permit, facts *Facts, rules []Rule, c Call) Verdict {
-	if _, known := rights[c.Right]; !known || len(c.Chain) == 0 {
-		return no(ByUnknown)
-	}
-	if slices.ContainsFunc(p.Runs, func(run Given) bool { return run.Over }) {
-		return Verdict{Answer: No, By: ByRun, Over: true}
+	if verdict := dead(p, c); verdict.Answer != Yes {
+		return verdict
 	}
 	if facts == nil {
 		return no(ByOffline)
@@ -28,6 +25,28 @@ func Decide(p Permit, facts *Facts, rules []Rule, c Call) Verdict {
 		return Verdict{Answer: Yes}
 	}
 	return verdict
+}
+
+// Agent is the half of Decide about agents, for a caller that asks separately what the person may do.
+func Agent(p Permit, rules []Rule, c Call) Verdict {
+	if len(p.Runs) == 0 {
+		return Verdict{Answer: No, By: ByRun} // nobody works, so this isn't an agent's call
+	}
+	if verdict := dead(p, c); verdict.Answer != Yes {
+		return verdict
+	}
+	return agent(p, rules, c)
+}
+
+// dead refuses what nobody knows, and everything from a run that has ended.
+func dead(p Permit, c Call) Verdict {
+	if _, known := rights[c.Right]; !known || len(c.Chain) == 0 {
+		return no(ByUnknown)
+	}
+	if slices.ContainsFunc(p.Runs, func(run Given) bool { return run.Over }) {
+		return Verdict{Answer: No, By: ByRun, Over: true}
+	}
+	return Verdict{Answer: Yes}
 }
 
 func no(by Cause) Verdict { return Verdict{Answer: No, By: by} }

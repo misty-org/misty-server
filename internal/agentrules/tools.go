@@ -8,6 +8,8 @@ import "slices"
 // Tool says which rule a tool of the app's tool server needs. A tool with no page needs no permit.
 type Tool struct {
 	Page, Rule string
+	// Right is what a permit calls it (internal/permit), where that isn't the right of its page's rule.
+	Right string
 	// Speaks holds for words that reach other people, which always wait for the owner.
 	Speaks bool
 	// Never holds for what no permit and no person can allow an agent.
@@ -26,17 +28,17 @@ type Tool struct {
 var tools = func() map[string]Tool {
 	all := make(map[string]Tool, 289)
 	all["account.security_change"] = Tool{Never: true}
-	all["agents.list"] = Tool{Local: true}
-	all["agents.message"] = Tool{Local: true}
-	all["agents.send_message"] = Tool{Local: true}
+	all["agents.list"] = Tool{Right: "chats.read", Local: true}
+	all["agents.message"] = Tool{Right: "agents.start", Local: true}
+	all["agents.send_message"] = Tool{Right: "agents.start", Local: true}
 	all["agents.start"] = Tool{Page: MyWork, Rule: "start_agents", StartsMore: true, Local: true}
-	all["agents.stop"] = Tool{Local: true}
-	all["agents.wait"] = Tool{Local: true}
-	all["app.navigate"] = Tool{Local: true}
-	all["app.notify"] = Tool{Local: true}
+	all["agents.stop"] = Tool{Right: "agents.start", Local: true}
+	all["agents.wait"] = Tool{Right: "chats.read", Local: true}
+	all["app.navigate"] = Tool{Right: "apps.use", Local: true}
+	all["app.notify"] = Tool{Right: "apps.use", Local: true}
 	all["app.settings_get"] = Tool{Page: Settings, Rule: Read, Local: true}
 	all["app.settings_update"] = Tool{Page: Settings, Rule: "appearance", Local: true}
-	all["app.ui_state"] = Tool{Local: true}
+	all["app.ui_state"] = Tool{Right: "settings.read", Local: true}
 	all["automations.get"] = Tool{Page: Bots, Rule: Read, Local: true}
 	all["automations.history"] = Tool{Page: Bots, Rule: Read, Local: true}
 	all["automations.list"] = Tool{Page: Bots, Rule: Read, Local: true}
@@ -45,84 +47,84 @@ var tools = func() map[string]Tool {
 	all["automations.set_enabled"] = Tool{Page: Bots, Rule: "schedules", StartsMore: true, Local: true}
 	all["automations.trash"] = Tool{Page: Bots, Rule: "schedules", Local: true}
 	all["bots.ask"] = Tool{Page: Bots, Rule: "ask_bots"}
-	all["bots.checklist"] = Tool{Local: true}
-	all["bots.conversation_title"] = Tool{Local: true}
-	all["bots.delegate"] = Tool{Page: Bots, Rule: "ask_bots", StartsMore: true}
+	all["bots.checklist"] = Tool{Right: "bots.change", Local: true}
+	all["bots.conversation_title"] = Tool{Right: "bots.change", Local: true}
+	all["bots.delegate"] = Tool{Page: Bots, Rule: "ask_bots", Right: "agents.start", StartsMore: true}
 	all["bots.get"] = Tool{Page: Bots, Rule: Read}
 	all["bots.job_history"] = Tool{Page: Bots, Rule: Read, Private: true}
 	all["bots.list"] = Tool{Page: Bots, Rule: Read}
-	all["bots.propose"] = Tool{Local: true}
+	all["bots.propose"] = Tool{Right: "bots.change", Local: true}
 	all["bots.update_permissions"] = Tool{Never: true}
-	all["bots.update_self"] = Tool{Local: true}
-	all["browser.click"] = Tool{Local: true}
-	all["browser.close"] = Tool{Local: true}
-	all["browser.downloads_list"] = Tool{Local: true}
-	all["browser.find"] = Tool{Local: true}
-	all["browser.open"] = Tool{Local: true}
+	all["bots.update_self"] = Tool{Right: "bots.change", Local: true}
+	all["browser.click"] = Tool{Right: "sites.use", Local: true}
+	all["browser.close"] = Tool{Right: "sites.use", Local: true}
+	all["browser.downloads_list"] = Tool{Right: "sites.read", Local: true}
+	all["browser.find"] = Tool{Right: "sites.read", Local: true}
+	all["browser.open"] = Tool{Right: "sites.read", Local: true}
 	all["browser.pay"] = Tool{Never: true}
-	all["browser.pdf"] = Tool{Local: true}
-	all["browser.read"] = Tool{Local: true}
-	all["browser.scroll"] = Tool{Local: true}
-	all["browser.search"] = Tool{Local: true}
-	all["browser.sign_in"] = Tool{Local: true}
-	all["browser.snapshot"] = Tool{Local: true}
-	all["browser.submit_form"] = Tool{Local: true}
-	all["browser.type"] = Tool{Local: true}
-	all["browser.visual"] = Tool{Local: true}
-	all["browser.wait"] = Tool{Local: true}
-	all["build.add_folder"] = Tool{Local: true}
-	all["build.create_thread"] = Tool{Local: true}
+	all["browser.pdf"] = Tool{Right: "sites.use", Local: true}
+	all["browser.read"] = Tool{Right: "sites.read", Local: true}
+	all["browser.scroll"] = Tool{Right: "sites.read", Local: true}
+	all["browser.search"] = Tool{Right: "sites.read", Local: true}
+	all["browser.sign_in"] = Tool{Right: "sites.use", Local: true}
+	all["browser.snapshot"] = Tool{Right: "sites.read", Local: true}
+	all["browser.submit_form"] = Tool{Right: "sites.use", Local: true}
+	all["browser.type"] = Tool{Right: "sites.use", Local: true}
+	all["browser.visual"] = Tool{Right: "sites.read", Local: true}
+	all["browser.wait"] = Tool{Right: "sites.read", Local: true}
+	all["build.add_folder"] = Tool{Right: "files.write", Local: true}
+	all["build.create_thread"] = Tool{Right: "files.write", Local: true}
 	all["build.list_folders"] = Tool{Page: MyWork, Rule: Read, Local: true}
-	all["build.list_threads"] = Tool{Page: MyWork, Rule: Read, Local: true}
-	all["build.open_thread"] = Tool{Local: true}
+	all["build.list_threads"] = Tool{Page: MyWork, Rule: Read, Right: "chats.read", Local: true}
+	all["build.open_thread"] = Tool{Right: "files.write", Local: true}
 	all["calendar.availability"] = Tool{Page: Calendar, Rule: Read, Private: true}
 	all["calendar.change"] = Tool{Page: Calendar, Rule: "plan", Private: true}
 	all["calendar.read"] = Tool{Page: Calendar, Rule: Read, Private: true}
 	all["calendar.undo"] = Tool{Page: Calendar, Rule: "plan", Private: true}
 	all["canvas.draw"] = Tool{Page: Library, Rule: "edit", Local: true}
 	all["canvas.read"] = Tool{Page: Library, Rule: Read, Local: true}
-	all["chats.list"] = Tool{Page: MyWork, Rule: Read, Private: true}
-	all["chats.read"] = Tool{Page: MyWork, Rule: Read, Private: true}
-	all["chats.shared_list"] = Tool{Page: Work, Rule: Read}
-	all["chats.shared_read"] = Tool{Page: Work, Rule: Read}
+	all["chats.list"] = Tool{Page: MyWork, Rule: Read, Right: "chats.read", Private: true}
+	all["chats.read"] = Tool{Page: MyWork, Rule: Read, Right: "chats.read", Private: true}
+	all["chats.shared_list"] = Tool{Page: Work, Rule: Read, Right: "chats.read"}
+	all["chats.shared_read"] = Tool{Page: Work, Rule: Read, Right: "chats.read"}
 	all["command.clone_prepare"] = Tool{Page: MyWork, Rule: "commands", Local: true}
 	all["command.diff"] = Tool{Page: MyWork, Rule: Read, Private: true, Local: true}
 	all["command.install"] = Tool{Page: MyWork, Rule: "commands", Local: true}
 	all["command.run"] = Tool{Page: MyWork, Rule: "commands", Local: true}
 	all["command.test"] = Tool{Page: MyWork, Rule: Read, Local: true}
-	all["computer.annotate"] = Tool{Local: true}
-	all["computer.clear_annotations"] = Tool{Local: true}
-	all["computer.dismiss_card"] = Tool{Local: true}
-	all["computer.double_click"] = Tool{Local: true}
-	all["computer.drag"] = Tool{Local: true}
-	all["computer.get_app_state"] = Tool{Local: true}
-	all["computer.left_click"] = Tool{Local: true}
-	all["computer.list_displays"] = Tool{Local: true}
-	all["computer.middle_click"] = Tool{Local: true}
-	all["computer.mouse_move"] = Tool{Local: true}
-	all["computer.open_app"] = Tool{Local: true}
-	all["computer.press_element"] = Tool{Local: true}
-	all["computer.press_key"] = Tool{Local: true}
-	all["computer.right_click"] = Tool{Local: true}
-	all["computer.say"] = Tool{Local: true}
-	all["computer.screenshot"] = Tool{Local: true}
-	all["computer.scroll"] = Tool{Local: true}
-	all["computer.sequence"] = Tool{Local: true}
-	all["computer.set_element_value"] = Tool{Local: true}
-	all["computer.show_3d"] = Tool{Local: true}
-	all["computer.show_diagram"] = Tool{Local: true}
-	all["computer.show_image"] = Tool{Local: true}
-	all["computer.type_text"] = Tool{Local: true}
-	all["computer.wait"] = Tool{Local: true}
+	all["computer.annotate"] = Tool{Right: "apps.see", Local: true}
+	all["computer.clear_annotations"] = Tool{Right: "apps.see", Local: true}
+	all["computer.dismiss_card"] = Tool{Right: "apps.see", Local: true}
+	all["computer.double_click"] = Tool{Right: "apps.use", Local: true}
+	all["computer.drag"] = Tool{Right: "apps.use", Local: true}
+	all["computer.get_app_state"] = Tool{Right: "apps.see", Local: true}
+	all["computer.left_click"] = Tool{Right: "apps.use", Local: true}
+	all["computer.list_displays"] = Tool{Right: "apps.see", Local: true}
+	all["computer.middle_click"] = Tool{Right: "apps.use", Local: true}
+	all["computer.mouse_move"] = Tool{Right: "apps.use", Local: true}
+	all["computer.open_app"] = Tool{Right: "apps.use", Local: true}
+	all["computer.press_element"] = Tool{Right: "apps.use", Local: true}
+	all["computer.press_key"] = Tool{Right: "apps.use", Local: true}
+	all["computer.right_click"] = Tool{Right: "apps.use", Local: true}
+	all["computer.say"] = Tool{Right: "apps.see", Local: true}
+	all["computer.screenshot"] = Tool{Right: "apps.see", Local: true}
+	all["computer.scroll"] = Tool{Right: "apps.use", Local: true}
+	all["computer.sequence"] = Tool{Right: "apps.use", Local: true}
+	all["computer.set_element_value"] = Tool{Right: "apps.use", Local: true}
+	all["computer.show_3d"] = Tool{Right: "apps.see", Local: true}
+	all["computer.show_diagram"] = Tool{Right: "apps.see", Local: true}
+	all["computer.show_image"] = Tool{Right: "apps.see", Local: true}
+	all["computer.type_text"] = Tool{Right: "apps.use", Local: true}
+	all["computer.wait"] = Tool{Right: "apps.see", Local: true}
 	all["computers.list"] = Tool{Page: Hub, Rule: Read}
-	all["device.boot"] = Tool{Local: true}
-	all["device.list"] = Tool{Local: true}
-	all["device.open_url"] = Tool{Local: true}
-	all["device.rotate"] = Tool{Local: true}
-	all["device.screenshot"] = Tool{Local: true}
-	all["device.swipe"] = Tool{Local: true}
-	all["device.tap"] = Tool{Local: true}
-	all["device.type_text"] = Tool{Local: true}
+	all["device.boot"] = Tool{Right: "apps.use", Local: true}
+	all["device.list"] = Tool{Right: "apps.see", Local: true}
+	all["device.open_url"] = Tool{Right: "apps.use", Local: true}
+	all["device.rotate"] = Tool{Right: "apps.use", Local: true}
+	all["device.screenshot"] = Tool{Right: "apps.see", Local: true}
+	all["device.swipe"] = Tool{Right: "apps.use", Local: true}
+	all["device.tap"] = Tool{Right: "apps.use", Local: true}
+	all["device.type_text"] = Tool{Right: "apps.use", Local: true}
 	all["docs.edit"] = Tool{Page: Library, Rule: "edit", Local: true}
 	all["docs.export"] = Tool{Page: Library, Rule: Read, Local: true}
 	all["docs.find"] = Tool{Page: Library, Rule: Read, Local: true}
@@ -152,18 +154,18 @@ var tools = func() map[string]Tool {
 	all["files.write"] = Tool{Page: MyWork, Rule: "edit_files", Local: true}
 	all["files.zip"] = Tool{Page: MyWork, Rule: "edit_files", Local: true}
 	all["forge.branch_push"] = Tool{Page: MyWork, Rule: "push", Local: true}
-	all["forge.issue_comment"] = Tool{Page: MyWork, Rule: Read, Speaks: true, Local: true}
-	all["forge.issue_create"] = Tool{Page: MyWork, Rule: Read, Speaks: true, Local: true}
+	all["forge.issue_comment"] = Tool{Page: MyWork, Rule: Read, Right: "forge.write", Speaks: true, Local: true}
+	all["forge.issue_create"] = Tool{Page: MyWork, Rule: Read, Right: "forge.write", Speaks: true, Local: true}
 	all["forge.issue_get"] = Tool{Page: MyWork, Rule: Read, Local: true}
 	all["forge.issue_list"] = Tool{Page: MyWork, Rule: Read, Local: true}
 	all["forge.pr_create"] = Tool{Page: MyWork, Rule: "push", Local: true}
 	all["forge.pr_create_draft"] = Tool{Page: MyWork, Rule: "push", Local: true}
 	all["forge.pr_get"] = Tool{Page: MyWork, Rule: Read, Local: true}
 	all["forge.pr_list"] = Tool{Page: MyWork, Rule: Read, Local: true}
-	all["forge.pr_merge"] = Tool{Page: MyWork, Rule: "push", Local: true}
-	all["forge.pr_review"] = Tool{Page: MyWork, Rule: Read, Speaks: true, Local: true}
+	all["forge.pr_merge"] = Tool{Page: MyWork, Rule: "push", Right: "git.push_main", Local: true}
+	all["forge.pr_review"] = Tool{Page: MyWork, Rule: Read, Right: "forge.write", Speaks: true, Local: true}
 	all["library.comments_list"] = Tool{Page: Library, Rule: Read}
-	all["library.comments_reply"] = Tool{Page: Library, Rule: "edit", Speaks: true}
+	all["library.comments_reply"] = Tool{Page: Library, Rule: "edit", Right: "comments.write", Speaks: true}
 	all["library.comments_resolve"] = Tool{Page: Library, Rule: "edit"}
 	all["library.delete"] = Tool{Never: true}
 	all["library.get"] = Tool{Page: Library, Rule: Read}
@@ -176,43 +178,43 @@ var tools = func() map[string]Tool {
 	all["memory.forget"] = Tool{Page: Memory, Rule: "forget"}
 	all["memory.open"] = Tool{Page: Memory, Rule: Read, Private: true}
 	all["memory.recall"] = Tool{Page: Memory, Rule: Read, Private: true}
-	all["memory.remember"] = Tool{Page: Memory, Rule: Read}
+	all["memory.remember"] = Tool{Page: Memory, Rule: Read, Right: "memory.write"}
 	all["notebook.create"] = Tool{Page: Library, Rule: "create", Local: true}
 	all["notebook.move"] = Tool{Page: Library, Rule: "organize", Local: true}
 	all["notebook.read"] = Tool{Page: Library, Rule: Read, Local: true}
 	all["notebook.write"] = Tool{Page: Library, Rule: "edit", Local: true}
-	all["orchestration.approve"] = Tool{Local: true}
-	all["orchestration.ask"] = Tool{Local: true}
-	all["orchestration.brief"] = Tool{Local: true}
-	all["orchestration.check"] = Tool{Local: true}
-	all["orchestration.deny"] = Tool{Local: true}
-	all["orchestration.dispatch"] = Tool{Local: true}
-	all["orchestration.dispatch-show"] = Tool{Local: true}
-	all["orchestration.gate-create"] = Tool{Local: true}
-	all["orchestration.gate-list"] = Tool{Local: true}
-	all["orchestration.gate-resolve"] = Tool{Local: true}
-	all["orchestration.inbox"] = Tool{Local: true}
-	all["orchestration.reply"] = Tool{Local: true}
-	all["orchestration.request-show"] = Tool{Local: true}
-	all["orchestration.reset"] = Tool{Local: true}
-	all["orchestration.run-create"] = Tool{Local: true}
-	all["orchestration.run-current"] = Tool{Local: true}
-	all["orchestration.run-list"] = Tool{Local: true}
-	all["orchestration.run-show"] = Tool{Local: true}
-	all["orchestration.run-use"] = Tool{Local: true}
-	all["orchestration.send"] = Tool{Local: true}
-	all["orchestration.task-create"] = Tool{Local: true}
-	all["orchestration.task-list"] = Tool{Local: true}
-	all["orchestration.task-update"] = Tool{Local: true}
-	all["orchestration.worker-abandon"] = Tool{Local: true}
-	all["orchestration.worker-keep-open"] = Tool{Local: true}
-	all["orchestration.worker-list"] = Tool{Local: true}
-	all["orchestration.worker-read"] = Tool{Local: true}
-	all["orchestration.worker-release"] = Tool{Local: true}
-	all["orchestration.worker-retain"] = Tool{Local: true}
-	all["orchestration.worker-show"] = Tool{Local: true}
-	all["orchestration.worker-start"] = Tool{Local: true}
-	all["orchestration.worker-stop"] = Tool{Local: true}
+	all["orchestration.approve"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.ask"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.brief"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.check"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.deny"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.dispatch"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.dispatch-show"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.gate-create"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.gate-list"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.gate-resolve"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.inbox"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.reply"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.request-show"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.reset"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.run-create"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.run-current"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.run-list"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.run-show"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.run-use"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.send"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.task-create"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.task-list"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.task-update"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.worker-abandon"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.worker-keep-open"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.worker-list"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.worker-read"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.worker-release"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.worker-retain"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.worker-show"] = Tool{Right: "chats.read", Local: true}
+	all["orchestration.worker-start"] = Tool{Right: "agents.start", Local: true}
+	all["orchestration.worker-stop"] = Tool{Right: "agents.start", Local: true}
 	all["pages.add_to_library"] = Tool{Page: Library, Rule: "create", Speaks: true}
 	all["pages.create"] = Tool{Page: Bots, Rule: "notes", Private: true}
 	all["pages.get"] = Tool{Page: Bots, Rule: Read, Private: true}
@@ -220,21 +222,21 @@ var tools = func() map[string]Tool {
 	all["pages.restore"] = Tool{Page: Bots, Rule: "notes", Private: true}
 	all["pages.trash"] = Tool{Page: Bots, Rule: "notes", Private: true}
 	all["pages.update"] = Tool{Page: Bots, Rule: "notes", Private: true}
-	all["permissions.read"] = Tool{Local: true}
-	all["ports.close"] = Tool{Local: true}
-	all["ports.forward"] = Tool{Local: true}
-	all["ports.list"] = Tool{Local: true}
-	all["preview.list"] = Tool{Local: true}
-	all["preview.open"] = Tool{Local: true}
+	all["permissions.read"] = Tool{Right: "settings.read", Local: true}
+	all["ports.close"] = Tool{Right: "commands.run", Local: true}
+	all["ports.forward"] = Tool{Right: "commands.run", Local: true}
+	all["ports.list"] = Tool{Right: "files.read", Local: true}
+	all["preview.list"] = Tool{Right: "sites.read", Local: true}
+	all["preview.open"] = Tool{Right: "sites.use", Local: true}
 	all["projects.list"] = Tool{Page: MyWork, Rule: Read, Local: true}
 	all["projects.search"] = Tool{Page: MyWork, Rule: Read, Private: true, Local: true}
-	all["proof.add"] = Tool{Local: true}
-	all["proof.checklist"] = Tool{Local: true}
-	all["proof.read"] = Tool{Local: true}
+	all["proof.add"] = Tool{Right: "files.write", Local: true}
+	all["proof.checklist"] = Tool{Right: "files.write", Local: true}
+	all["proof.read"] = Tool{Right: "files.read", Local: true}
 	all["proof.run"] = Tool{Page: MyWork, Rule: "commands", Local: true}
-	all["proposals.create"] = Tool{Local: true}
-	all["secrets.http"] = Tool{Local: true}
-	all["secrets.request"] = Tool{Local: true}
+	all["proposals.create"] = Tool{Right: "files.write", Local: true}
+	all["secrets.http"] = Tool{Right: "secrets.use", Local: true}
+	all["secrets.request"] = Tool{Right: "secrets.use", Local: true}
 	all["sheets.edit"] = Tool{Page: Library, Rule: "edit", Local: true}
 	all["sheets.read"] = Tool{Page: Library, Rule: Read, Local: true}
 	all["slides.edit"] = Tool{Page: Library, Rule: "edit", Local: true}
@@ -246,31 +248,31 @@ var tools = func() map[string]Tool {
 	all["spaces.channel_update"] = Tool{Page: Social, Rule: "organize"}
 	all["spaces.channels_list"] = Tool{Page: Social, Rule: Read}
 	all["spaces.delete"] = Tool{Never: true}
-	all["spaces.info"] = Tool{}
-	all["spaces.invite_create"] = Tool{Page: Social, Rule: Read, Speaks: true}
-	all["spaces.list"] = Tool{}
-	all["spaces.mark_read"] = Tool{Page: Social, Rule: "organize"}
+	all["spaces.info"] = Tool{Right: "messages.read"}
+	all["spaces.invite_create"] = Tool{Page: Social, Rule: Read, Right: "space.invite", Speaks: true}
+	all["spaces.list"] = Tool{Right: "messages.read"}
+	all["spaces.mark_read"] = Tool{Page: Social, Rule: "organize", Right: "messages.read"}
 	all["spaces.members_list"] = Tool{Page: Social, Rule: Read}
-	all["spaces.message_edit"] = Tool{Page: Social, Rule: Read, Speaks: true}
-	all["spaces.message_send"] = Tool{Page: Social, Rule: Read, Speaks: true}
+	all["spaces.message_edit"] = Tool{Page: Social, Rule: Read, Right: "messages.write", Speaks: true}
+	all["spaces.message_send"] = Tool{Page: Social, Rule: Read, Right: "messages.write", Speaks: true}
 	all["spaces.messages_read"] = Tool{Page: Social, Rule: Read}
 	all["spaces.messages_search"] = Tool{Page: Social, Rule: Read}
-	all["spaces.pin"] = Tool{Page: Social, Rule: "organize"}
-	all["spaces.react"] = Tool{Page: Social, Rule: Read, Speaks: true}
+	all["spaces.pin"] = Tool{Page: Social, Rule: "organize", Right: "messages.pin"}
+	all["spaces.react"] = Tool{Page: Social, Rule: Read, Right: "messages.react", Speaks: true}
 	all["spaces.roles_list"] = Tool{Page: Social, Rule: Read}
 	all["spaces.thread_read"] = Tool{Page: Social, Rule: Read}
-	all["swarm.answer"] = Tool{Local: true}
-	all["swarm.ask"] = Tool{Local: true}
-	all["swarm.finish"] = Tool{Local: true}
+	all["swarm.answer"] = Tool{Right: "agents.start", Local: true}
+	all["swarm.ask"] = Tool{Right: "agents.start", Local: true}
+	all["swarm.finish"] = Tool{Right: "agents.start", Local: true}
 	all["swarm.integrate"] = Tool{Page: MyWork, Rule: "worktrees", Local: true}
-	all["swarm.message"] = Tool{Local: true}
-	all["swarm.note"] = Tool{Local: true}
+	all["swarm.message"] = Tool{Right: "agents.start", Local: true}
+	all["swarm.note"] = Tool{Right: "agents.start", Local: true}
 	all["swarm.plan"] = Tool{Page: MyWork, Rule: "start_agents", StartsMore: true, Local: true}
-	all["swarm.read"] = Tool{Local: true}
-	all["swarm.report"] = Tool{Local: true}
-	all["swarm.stop"] = Tool{Local: true}
-	all["teams.comment_edit"] = Tool{Page: Tasks, Rule: "edit", Speaks: true}
-	all["teams.create"] = Tool{Page: Tasks, Rule: "organize"}
+	all["swarm.read"] = Tool{Right: "chats.read", Local: true}
+	all["swarm.report"] = Tool{Right: "agents.start", Local: true}
+	all["swarm.stop"] = Tool{Right: "agents.start", Local: true}
+	all["teams.comment_edit"] = Tool{Page: Tasks, Rule: "edit", Right: "comments.write", Speaks: true}
+	all["teams.create"] = Tool{Page: Tasks, Rule: "organize", Right: "teams.create"}
 	all["teams.delete"] = Tool{Never: true}
 	all["teams.get"] = Tool{Page: Tasks, Rule: Read}
 	all["teams.label_manage"] = Tool{Page: Tasks, Rule: "organize"}
@@ -280,11 +282,11 @@ var tools = func() map[string]Tool {
 	all["teams.project_get"] = Tool{Page: Tasks, Rule: Read}
 	all["teams.project_list"] = Tool{Page: Tasks, Rule: Read}
 	all["teams.project_update"] = Tool{Page: Tasks, Rule: "edit"}
-	all["teams.project_update_add"] = Tool{Page: Tasks, Rule: Read, Speaks: true}
+	all["teams.project_update_add"] = Tool{Page: Tasks, Rule: Read, Right: "comments.write", Speaks: true}
 	all["teams.setup_get"] = Tool{Page: Tasks, Rule: Read}
 	all["teams.setup_update"] = Tool{Page: Tasks, Rule: "organize"}
 	all["teams.task_attach"] = Tool{Page: Tasks, Rule: "edit"}
-	all["teams.task_comment_add"] = Tool{Page: Tasks, Rule: Read, Speaks: true}
+	all["teams.task_comment_add"] = Tool{Page: Tasks, Rule: Read, Right: "comments.write", Speaks: true}
 	all["teams.task_create"] = Tool{Page: Tasks, Rule: "create"}
 	all["teams.task_delete"] = Tool{Never: true}
 	all["teams.task_duplicate"] = Tool{Page: Tasks, Rule: "create"}
@@ -296,14 +298,14 @@ var tools = func() map[string]Tool {
 	all["teams.task_search"] = Tool{Page: Tasks, Rule: Read}
 	all["teams.task_update"] = Tool{Page: Tasks, Rule: "edit"}
 	all["teams.update"] = Tool{Page: Tasks, Rule: "organize"}
-	all["terminals.open"] = Tool{Local: true}
+	all["terminals.open"] = Tool{Right: "commands.run", Local: true}
 	all["theme.get"] = Tool{Page: Settings, Rule: Read, Local: true}
 	all["theme.set"] = Tool{Page: Settings, Rule: "appearance", Local: true}
-	all["wake.at"] = Tool{Local: true}
-	all["wake.cancel"] = Tool{Local: true}
-	all["wake.chat"] = Tool{Local: true}
+	all["wake.at"] = Tool{Right: "agents.start", Local: true}
+	all["wake.cancel"] = Tool{Right: "agents.start", Local: true}
+	all["wake.chat"] = Tool{Right: "agents.start", Local: true}
 	all["wake.command"] = Tool{Page: MyWork, Rule: "commands", Local: true}
-	all["wake.list"] = Tool{Local: true}
+	all["wake.list"] = Tool{Right: "chats.read", Local: true}
 	all["work.edit"] = Tool{Page: Work, Rule: "edit", PolicyOnly: true}
 	all["work.push"] = Tool{Page: Work, Rule: "push", PolicyOnly: true}
 	all["work.read"] = Tool{Page: Work, Rule: Read, PolicyOnly: true}
@@ -316,6 +318,42 @@ var tools = func() map[string]Tool {
 	all["worktree.status"] = Tool{Page: MyWork, Rule: Read, Local: true}
 	return all
 }()
+
+// ruleRights are the rights behind each page's rules.
+var ruleRights = map[[2]string]string{
+	{Social, Read}:           "messages.read",
+	{Social, "organize"}:     "channels.manage",
+	{Tasks, Read}:            "tasks.read",
+	{Tasks, "create"}:        "tasks.write",
+	{Tasks, "edit"}:          "tasks.write",
+	{Tasks, "organize"}:      "tasks.manage",
+	{Library, Read}:          "artifacts.read",
+	{Library, "create"}:      "artifacts.write",
+	{Library, "edit"}:        "artifacts.write",
+	{Library, "organize"}:    "artifacts.write",
+	{Work, Read}:             "workspaces.read",
+	{Work, "run"}:            "workspaces.run",
+	{Work, "edit"}:           "workspaces.edit",
+	{Work, "push"}:           "workspaces.push",
+	{MyWork, Read}:           "files.read",
+	{MyWork, "start_agents"}: "agents.start",
+	{MyWork, "edit_files"}:   "files.write",
+	{MyWork, "commands"}:     "commands.run",
+	{MyWork, "worktrees"}:    "worktrees.change",
+	{MyWork, "push"}:         "git.push",
+	{Bots, Read}:             "bots.read",
+	{Bots, "ask_bots"}:       "bots.ask",
+	{Bots, "schedules"}:      "automations.change",
+	{Bots, "notes"}:          "bots.write",
+	{Calendar, Read}:         "calendar.read",
+	{Calendar, "plan"}:       "calendar.change",
+	{Memory, Read}:           "memory.read",
+	{Memory, "forget"}:       "memory.forget",
+	{Hub, Read}:              "hub.read",
+	{Hub, "extensions"}:      "hub.change",
+	{Settings, Read}:         "settings.read",
+	{Settings, "appearance"}: "settings.change",
+}
 
 // FindTool answers what a tool needs, by its full name.
 func FindTool(name string) (Tool, bool) {

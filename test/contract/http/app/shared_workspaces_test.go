@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	. "github.com/misty-org/misty-server/internal/app"
+	"github.com/misty-org/misty-server/internal/permit"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
 	"github.com/misty-org/misty-server/test/testkit"
@@ -179,7 +180,7 @@ func TestSharedWorkspacesHTTPLifecycleAndRunPassRefusal(t *testing.T) {
 	// An agent may list and read the chats of a shared workspace (chats.shared_list, chats.shared_read) under that
 	// Space's permissions, and is refused (403 run_pass_forbidden) on every other route.
 	started, err := server.Database.StartRun(ctx, ownerMe.ID, db.StartRunInput{
-		ID: "run_sw_refuse_" + attackRun, Kind: "agent", SessionID: "chat_sw", DeviceID: sharedOwnerMacID,
+		ID: "run_sw_refuse_" + attackRun, Kind: "agent", SessionID: "chat_sw", DeviceID: sharedOwnerMacID, Given: permit.Open(),
 	})
 	if err != nil {
 		t.Fatal(err)

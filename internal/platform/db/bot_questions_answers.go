@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/misty-org/misty-server/internal/permit"
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
@@ -173,9 +174,10 @@ func widenRunTx(ctx context.Context, tx *sql.Tx, question *OwnerBotQuestion) err
 	if err := json.Unmarshal(question.DetailsJSON, &details); err != nil || len(details.Add.Spaces) == 0 {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE owner_runs SET space_ids=space_ids||ARRAY(SELECT m.space_id FROM space_members m
-			WHERE m.user_id=$2 AND m.space_id=ANY($3) AND NOT (m.space_id=ANY(space_ids)))
-		WHERE `+sameJobSQL+` AND stopped_at IS NULL AND space_ids IS NOT NULL`,
-		question.RunID, question.OwnerUserID, pq.Array(details.Add.Spaces))
-	return err
+	theirs, err := idsTx(ctx, tx, `SELECT space_id FROM space_members WHERE user_id=$1 AND space_id=ANY($2)`,
+		question.OwnerUserID, pq.Array(details.Add.Spaces))
+	if err != nil {
+		return err
+	}
+	return changeJobGivenTx(ctx, tx, question.OwnerUserID, question.RunID, func(given permit.Given) permit.Given { return withSpaces(given, theirs) })
 }

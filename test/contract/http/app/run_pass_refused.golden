@@ -309,6 +309,7 @@ POST /v1/me/recovery/{recoveryID}/cancel
 POST /v1/me/recovery/{recoveryID}/complete
 POST /v1/me/reminders
 POST /v1/me/runs
+POST /v1/me/runs/{runID}/narrow
 POST /v1/me/runs/{runID}/pass
 POST /v1/me/runs/{runID}/stop
 POST /v1/me/scheduled-messages

@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	. "github.com/misty-org/misty-server/internal/app"
+	"github.com/misty-org/misty-server/internal/permit"
 	"github.com/misty-org/misty-server/internal/platform/config"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
@@ -79,7 +80,7 @@ func TestARunsPassOpensNothingElse(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedConfirmedDevice(t, server, user.ID, provingMacID)
-	started, err := server.Database.StartRun(t.Context(), user.ID, db.StartRunInput{ID: "run_walk_" + attackRun, Kind: "agent", SessionID: "chat_1", DeviceID: provingMacID})
+	started, err := server.Database.StartRun(t.Context(), user.ID, db.StartRunInput{ID: "run_walk_" + attackRun, Kind: "agent", SessionID: "chat_1", DeviceID: provingMacID, Given: permit.Open()})
 	if err != nil {
 		t.Fatal(err)
 	}

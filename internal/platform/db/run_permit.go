@@ -9,12 +9,15 @@ import (
 
 	"github.com/lib/pq"
 	"github.com/misty-org/misty-server/internal/agentrules"
+	"github.com/misty-org/misty-server/internal/permit"
 )
 
 // Permit is what the owner and their Spaces let agents do, all at once. A run gets it when it starts and carries it
 // along, so a tool looks there instead of asking. It opens nothing on this server: every request a run makes about a
 // Space is still decided when it comes.
 type Permit struct {
+	// Given is what the run, those above it and the Bots' cards allow together.
+	Given permit.Given `json:"given"`
 	// Own are the owner's rules for every page, with the signature their computer checks.
 	Own []PermitRules `json:"own"`
 	// Spaces are the ones the run may work in.
@@ -37,7 +40,7 @@ type PermitSpace struct {
 
 // permitTx puts a run's permit together. A page whose rules were never changed has Misty's own at revision 0.
 func permitTx(ctx context.Context, tx *sql.Tx, run *OwnerRun) (*Permit, error) {
-	permit := &Permit{Own: []PermitRules{}, Spaces: []PermitSpace{}}
+	permit := &Permit{Given: run.permit.Given(), Own: []PermitRules{}, Spaces: []PermitSpace{}}
 	signed, err := idsTx(ctx, tx, `SELECT page FROM permit_rules WHERE owner_user_id=$1 AND signature<>''`, run.OwnerUserID)
 	if err != nil {
 		return nil, err

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/misty-org/misty-server/internal/agentrules"
+	"github.com/misty-org/misty-server/internal/permit"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
@@ -113,7 +114,7 @@ func TestPhase2PermissionSecurityOverHTTP(t *testing.T) {
 
 	// Start a run pass and read documents.
 	started, err := server.Database.StartRun(ctx, ownerMe.ID, db.StartRunInput{
-		ID: "run_sec_http_" + attackRun, Kind: "agent", SessionID: "chat_sec", DeviceID: secHTTPMacID,
+		ID: "run_sec_http_" + attackRun, Kind: "agent", SessionID: "chat_sec", DeviceID: secHTTPMacID, Given: permit.Open(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -175,7 +176,7 @@ func TestPhase2PermissionSecurityOverHTTP(t *testing.T) {
 	}
 	// Clean run without Space sources: agents.start is "yes" before web_sources taint, and "ask" after.
 	webStarted, err := server.Database.StartRun(ctx, ownerMe.ID, db.StartRunInput{
-		ID: "run_web_http_" + attackRun, Kind: "agent", SessionID: "chat_web", DeviceID: secHTTPMacID,
+		ID: "run_web_http_" + attackRun, Kind: "agent", SessionID: "chat_web", DeviceID: secHTTPMacID, Given: permit.Open(),
 	})
 	if err != nil {
 		t.Fatal(err)

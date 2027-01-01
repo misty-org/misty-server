@@ -12,6 +12,7 @@ import (
 	"github.com/misty-org/misty-server/internal/agentrules"
 	. "github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 // signingDevice is a computer the person confirmed, with the key only their fingerprint opens and its ordinary one.
@@ -42,7 +43,7 @@ func (f rolesFixture) signingDevice(t *testing.T, of *User, deviceID string) sig
 
 func (f rolesFixture) run(t *testing.T, of *User, id, parentID string, spaceIDs ...string) *OwnerRun {
 	t.Helper()
-	started, err := f.database.StartRun(f.ctx, of.ID, StartRunInput{ID: id, Kind: "agent", SessionID: "chat_" + id, ParentRunID: parentID, DeviceID: memoryDevice, SpaceIDs: spaceIDs})
+	started, err := f.database.StartRun(f.ctx, of.ID, StartRunInput{ID: id, Kind: "agent", SessionID: "chat_" + id, ParentRunID: parentID, DeviceID: memoryDevice, Given: testkit.GivenIn(spaceIDs)})
 	if err != nil {
 		t.Fatalf("StartRun(%s) = %v", id, err)
 	}

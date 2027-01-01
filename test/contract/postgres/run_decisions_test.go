@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/misty-org/misty-server/internal/agentrules"
+	"github.com/misty-org/misty-server/internal/permit"
 	. "github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
@@ -250,7 +251,7 @@ func TestStoppingOneRunStopsItsFamily(t *testing.T) {
 	f.confirmDevice(t, f.crew, memoryDevice)
 	f.confirmDevice(t, f.crew, otherDevice)
 	start := func(id, parentID, deviceID string) (*StartedRun, error) {
-		return f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: id, Kind: "agent", SessionID: "chat", ParentRunID: parentID, DeviceID: deviceID})
+		return f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: id, Kind: "agent", SessionID: "chat", ParentRunID: parentID, DeviceID: deviceID, Given: permit.Open()})
 	}
 	passes := map[string]string{}
 	for _, run := range []struct{ id, parent string }{{"run_1", ""}, {"run_2", "run_1"}, {"run_3", "run_2"}, {"run_other", ""}} {

@@ -1,14 +1,46 @@
 {
   "rights": {
     "named": ["administrator"],
-    "manage": ["agent_rules.manage", "artifacts.manage", "channels.archive", "channels.manage", "emoji.manage", "members.ban", "members.remove", "members.timeout", "messages.manage", "polls.manage", "roles.manage", "space.leave", "space.transfer", "tasks.manage", "threads.manage", "voice.deafen", "voice.move", "voice.mute", "git.push_main", "own_rules.change"],
-    "see": ["analytics.view", "audit_log.view", "messages.read", "storage.view_own_usage", "artifacts.read", "tasks.read", "files.read"],
-    "change": ["artifacts.write", "messages.pin", "space.rename", "files.write"],
-    "make": ["attachments.upload", "direct.start", "messages.react", "messages.write", "teams.create", "threads.create", "threads.private", "voice.connect", "voice.screen", "voice.speak", "voice.video"],
-    "share": ["messages.mention_everyone", "space.invite", "git.push"],
-    "delete": ["space.delete", "files.delete"],
-    "run": ["agents.start", "commands.run"]
+    "manage": ["agent_rules.manage", "artifacts.manage", "channels.archive", "channels.manage", "emoji.manage", "members.ban", "members.remove", "members.timeout", "messages.manage", "polls.manage", "roles.manage", "space.leave", "space.transfer", "tasks.manage", "threads.manage", "voice.deafen", "voice.move", "voice.mute", "git.push_main", "own_rules.change", "hub.change"],
+    "see": ["analytics.view", "audit_log.view", "messages.read", "storage.view_own_usage", "artifacts.read", "tasks.read", "files.read", "apps.see", "bots.ask", "bots.read", "calendar.read", "chats.read", "hub.read", "memory.read", "settings.read", "sites.read", "workspaces.read"],
+    "change": ["artifacts.write", "messages.pin", "space.rename", "files.write", "apps.use", "automations.change", "bots.change", "calendar.change", "settings.change", "sites.use", "tasks.write", "workspaces.edit", "worktrees.change"],
+    "make": ["attachments.upload", "direct.start", "messages.react", "messages.write", "teams.create", "threads.create", "threads.private", "voice.connect", "voice.screen", "voice.speak", "voice.video", "bots.write", "comments.write", "memory.write"],
+    "share": ["messages.mention_everyone", "space.invite", "git.push", "forge.write", "workspaces.push"],
+    "delete": ["space.delete", "files.delete", "memory.forget"],
+    "run": ["agents.start", "commands.run", "secrets.use", "workspaces.run"]
   },
+  "narrow": [
+    {
+      "name": "A helper asks for more than its parent",
+      "above": {"mode": "edits", "rules": {"groups": {"share": "ask"}, "rights": {"git.push": "no"}}, "reach": {"space": {"these": ["a", "b"]}, "folder_write": {"these": ["/w"]}, "site": {"any": true}}, "minutes": 30},
+      "asked": {"mode": "full", "rules": {"groups": {"share": "yes"}}, "reach": {"space": {"any": true}, "folder_write": {"these": ["/"]}, "site": {"any": true}, "secret": {"any": true}}, "engine": "codex", "model": "m", "started_by": "agent", "cents": 500},
+      "want": {"mode": "edits", "rules": {"groups": {"share": "ask"}, "rights": {"git.push": "no"}}, "reach": {"space": {"these": ["a", "b"]}, "folder_write": {"these": ["/w"]}, "site": {"any": true}}, "engine": "codex", "model": "m", "started_by": "agent", "minutes": 30, "cents": 500}
+    },
+    {
+      "name": "It asks for less",
+      "above": {"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}}, "minutes": 30},
+      "asked": {"mode": "plan", "rules": {"rights": {"messages.write": "no"}}, "reach": {"space": {"these": ["a"]}, "folder_read": {"these": ["/w/src", "/x"]}}, "minutes": 5},
+      "want": {"mode": "plan", "rules": {"rights": {"messages.write": "no"}}, "reach": {"space": {"these": ["a"]}, "folder_read": {"these": ["/w/src"]}}, "minutes": 5}
+    },
+    {
+      "name": "Nothing in common is nothing, not everything",
+      "above": {"mode": "full", "reach": {"space": {"these": ["a"]}, "folder_read": {"these": ["/w"]}}},
+      "asked": {"mode": "full", "reach": {"space": {"these": ["b"]}, "folder_read": {"these": ["/w2", "/w/../etc"]}}},
+      "want": {"mode": "full", "reach": {"space": {}, "folder_read": {}}}
+    },
+    {
+      "name": "A rule for one right never loosens the group above it",
+      "above": {"mode": "full", "rules": {"groups": {"make": "no"}}},
+      "asked": {"mode": "full", "rules": {"rights": {"messages.write": "yes", "messages.read": "ask"}}},
+      "want": {"mode": "full", "rules": {"groups": {"make": "no"}, "rights": {"messages.write": "no", "messages.read": "ask"}}}
+    },
+    {
+      "name": "One that has ended stays over",
+      "above": {"over": true, "mode": "full"},
+      "asked": {"mode": "full"},
+      "want": {"over": true, "mode": "full"}
+    }
+  ],
   "cases": [
     {
       "n": 1,

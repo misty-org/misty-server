@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	. "github.com/misty-org/misty-server/internal/app"
+	"github.com/misty-org/misty-server/internal/permit"
 	"github.com/misty-org/misty-server/internal/platform/db"
 	api "github.com/misty-org/misty-server/internal/platform/httpapi"
 	"github.com/misty-org/misty-server/test/testkit"
@@ -177,7 +178,7 @@ func TestMeOwnerCodeAndServerStatusAccessControl(t *testing.T) {
 		ID:        "run_owner_status_" + alice.ID[:8],
 		Kind:      "agent",
 		SessionID: "chat_owner_status",
-		DeviceID:  deviceID,
+		DeviceID:  deviceID, Given: permit.Open(),
 	})
 	if err != nil {
 		t.Fatal(err)

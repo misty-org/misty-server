@@ -50,13 +50,13 @@ func checkBotPasses(t *testing.T, server *Server, owner *attackClient, mac testk
 
 	pass := func(botID, jobID string, spaceIDs []string) map[string]string {
 		t.Helper()
-		issued, err := server.Database.IssueRunPass(t.Context(), owner.id(), db.IssueRunPassInput{
-			BotID: botID, JobID: jobID, DeviceID: macID, AllowedSpaceIDs: spaceIDs,
+		issued, err := server.Database.StartRun(t.Context(), owner.id(), db.StartRunInput{
+			ID: jobID, Kind: "bot", BotID: botID, DeviceID: macID, Given: testkit.GivenIn(spaceIDs),
 		})
 		if err != nil {
-			t.Fatalf("IssueRunPass(%s) = %v", jobID, err)
+			t.Fatalf("StartRun(%s) = %v", jobID, err)
 		}
-		return map[string]string{"Authorization": "Bearer " + issued.Token}
+		return map[string]string{"Authorization": "Bearer " + issued.Pass.Token}
 	}
 	authA := pass("bot_a", "job_a1", []string{spaceA.ID})
 	authB := pass("bot_b", "job_b1", []string{})

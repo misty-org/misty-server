@@ -130,7 +130,7 @@ const (
 )
 
 // Given is what one run was started with. It may say less than the run above it. Saying more changes nothing, because
-// every run above counts too.
+// every run above counts too. The person, the computer and the runs above are kept beside it, with the run.
 type Given struct {
 	Over  bool          `json:"over,omitempty"` // ended, stopped or withdrawn
 	Mode  Mode          `json:"mode"`
@@ -138,7 +138,26 @@ type Given struct {
 	Reach map[Kind]Only `json:"reach,omitempty"` // a kind that isn't here allows nothing
 	// AskedBy is another person whose agent wanted this run. Empty when its own person did.
 	AskedBy string `json:"asked_by,omitempty"`
+	// Engine is the CLI that works, and Model its model. Both are only told.
+	Engine    string    `json:"engine,omitempty"`
+	Model     string    `json:"model,omitempty"`
+	StartedBy StartedBy `json:"started_by,omitempty"`
+	// Minutes and Cents are for the run and everything it starts. 0 is no limit.
+	Minutes int `json:"minutes,omitempty"`
+	Cents   int `json:"cents,omitempty"`
 }
+
+// StartedBy is what made a run begin.
+type StartedBy string
+
+const (
+	Unsaid       StartedBy = ""           // from a program that doesn't say yet
+	ByItsPerson  StartedBy = "person"     // who wrote to it
+	ByAgent      StartedBy = "agent"      // another one of the same person
+	ByAutomation StartedBy = "automation" // a workflow or a set time
+	ByMention    StartedBy = "mention"    // it was named in a Space
+	ByItself     StartedBy = "itself"     // a goal, or something it waited for
+)
 
 // Permit says who acts. With no runs it is the person. Runs start with the one that acts and end with the first one.
 type Permit struct {

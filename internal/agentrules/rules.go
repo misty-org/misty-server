@@ -124,6 +124,9 @@ func (p Page) HasRule(rule string) bool {
 	return rule == Read || slices.ContainsFunc(p.Groups, func(group Group) bool { return group.ID == rule })
 }
 
+// RightOf is what internal/permit calls a page's rule. It is empty for one that isn't there.
+func RightOf(page, rule string) string { return ruleRights[[2]string{page, rule}] }
+
 // Defaults is what a page says until someone changes it. The owner's own rules for a Space page start out open, because
 // they only make a Space's stricter.
 func (p Page) Defaults(own bool) Rules {

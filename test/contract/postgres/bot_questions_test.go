@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/misty-org/misty-server/internal/agentrules"
+	"github.com/misty-org/misty-server/internal/permit"
 	. "github.com/misty-org/misty-server/internal/platform/db"
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
@@ -57,7 +58,7 @@ func TestAQuestionWaitsForALateAnswer(t *testing.T) {
 	f.answer(t, f.crew, device, always.ID, "allowed_run")
 
 	// The answer counts for the run that goes on with the job, and not for anyone else's.
-	started, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_2", Kind: "agent", DeviceID: memoryDevice, ContinuesRunID: run.ID})
+	started, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: "run_2", Kind: "agent", DeviceID: memoryDevice, ContinuesRunID: run.ID, Given: permit.Open()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +242,7 @@ func TestAQuestionNamesTheComputerThatAsks(t *testing.T) {
 	want := map[string]string{}
 	for _, computer := range []string{memoryDevice, otherDevice} {
 		id := "run_on_" + computer
-		if _, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: id, Kind: "agent", DeviceID: computer}); err != nil {
+		if _, err := f.database.StartRun(f.ctx, f.crew.ID, StartRunInput{ID: id, Kind: "agent", DeviceID: computer, Given: permit.Open()}); err != nil {
 			t.Fatal(err)
 		}
 		want[asks(CreateBotQuestionInput{RunID: id}).ID] = computer

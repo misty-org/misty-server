@@ -15,7 +15,7 @@ import (
 func (db *Database) AllowRun(ctx context.Context, run *OwnerRun, req RunRequest) (*RunDecision, error) {
 	var out *RunDecision
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
-		if err := requireRunRoomTx(ctx, tx, run.RootRunID); err != nil {
+		if err := requireRunRoomTx(ctx, tx, run.ID); err != nil {
 			return err
 		}
 		if req.OutsideText || len(req.OutsideSources) > 0 {

@@ -105,10 +105,14 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 		ShortCode string `json:"short_code"`
 	}
 	decodeBody(t, confResp.Code, http.StatusCreated, confResp.Body.String(), &confCreated)
-	// Unconfirmed session cannot read private Spaces or Bots before confirmation!
-	blocked := unconfClient.do(http.MethodGet, "/v1/spaces", nil, nil)
-	if blocked.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for unconfirmed device on /v1/spaces, got %d %s", blocked.Code, blocked.Body.String())
+	// An unconfirmed session sees its Spaces, and nothing that reaches the owner's Bots or runs.
+	if open := unconfClient.do(http.MethodGet, "/v1/spaces", nil, nil); open.Code != http.StatusOK {
+		t.Fatalf("unconfirmed device on /v1/spaces = %d %s, want 200", open.Code, open.Body.String())
+	}
+	for _, closed := range []string{"/v1/me/bots", "/v1/me/runs"} {
+		if blocked := unconfClient.do(http.MethodGet, closed, nil, nil); blocked.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for unconfirmed device on %s, got %d %s", closed, blocked.Code, blocked.Body.String())
+		}
 	}
 	// Owner approves new device from confirmed Mac using short code + ES256 signed note!
 	confirmPayload := db.DeviceConfirmSignPayload(confCreated.Confirmation.ID, provingPhoneID, newUpJKT, newBgJKT)
@@ -167,8 +171,8 @@ func TestAgentControlProvingJobsEndToEnd(t *testing.T) {
 	}
 	runPassAuth := map[string]string{"Authorization": "Bearer " + issuedPass.Token}
 
-	// Nothing opens before the page's permissions were read.
-	if early := owner.do(http.MethodGet, "/v1/me/calendar/range", nil, runPassAuth); early.Code != http.StatusPreconditionRequired || !strings.Contains(early.Body.String(), "read_document_first") {
+	// The permissions count without the run reading them first.
+	if early := owner.do(http.MethodGet, "/v1/me/calendar/range", nil, runPassAuth); early.Code == http.StatusPreconditionRequired {
 		t.Fatalf("calendar before its document = %d %s", early.Code, early.Body.String())
 	}
 	readAs(t, owner, runPassAuth, "", "bots", "calendar", "memory")

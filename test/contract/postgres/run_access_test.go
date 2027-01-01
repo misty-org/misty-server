@@ -52,23 +52,23 @@ func (f rolesFixture) run(t *testing.T, of *User, id, parentID string, spaceIDs 
 func (f rolesFixture) readRules(t *testing.T, run *OwnerRun, spaceID string, pages ...string) {
 	t.Helper()
 	for _, page := range pages {
-		if _, err := f.database.RunDocument(f.ctx, run, spaceID, page); err != nil {
-			t.Fatalf("RunDocument(%s) = %v", page, err)
+		if _, err := f.database.RunPagePermit(f.ctx, run, spaceID, page); err != nil {
+			t.Fatalf("RunPagePermit(%s) = %v", page, err)
 		}
 	}
 }
 
 // setRules changes a Space's document. Everything the change leaves out keeps its default.
-func (f rolesFixture) setRules(t *testing.T, spaceID, page, rules string) *PermissionDocument {
+func (f rolesFixture) setRules(t *testing.T, spaceID, page, rules string) *PagePermit {
 	t.Helper()
-	docs, err := f.database.PermissionDocuments(f.ctx, f.owner.ID, spaceID)
+	docs, err := f.database.PagePermits(f.ctx, f.owner.ID, spaceID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := slices.IndexFunc(docs, func(doc PermissionDocument) bool { return doc.Page == page })
-	doc, err := f.database.ChangePermissionDocument(f.ctx, f.owner.ID, spaceID, page, docs[at].Revision, json.RawMessage(rules))
+	at := slices.IndexFunc(docs, func(doc PagePermit) bool { return doc.Page == page })
+	doc, err := f.database.ChangePagePermit(f.ctx, f.owner.ID, spaceID, page, docs[at].Revision, json.RawMessage(rules))
 	if err != nil {
-		t.Fatalf("ChangePermissionDocument(%s) = %v", page, err)
+		t.Fatalf("ChangePagePermit(%s) = %v", page, err)
 	}
 	return doc
 }

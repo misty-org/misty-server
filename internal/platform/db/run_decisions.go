@@ -60,7 +60,7 @@ func (e *RunDecisionError) Error() string {
 	return e.Decision.Reason
 }
 
-// Context lets the queries behind an allowed request leave out what the documents hold back.
+// Context lets the queries behind an allowed request leave out what the permits hold back.
 func (d *RunDecision) Context(ctx context.Context) context.Context {
 	return WithRunAccess(ctx, d.access)
 }
@@ -132,7 +132,7 @@ func runPlacesTx(ctx context.Context, tx *sql.Tx, spaceID string, about map[stri
 	return slices.Compact(places), nil
 }
 
-// runSourcesTx is what a run's family has read, with what the documents say now about taking it elsewhere.
+// runSourcesTx is what a run's family has read, with what the permits say now about taking it elsewhere.
 func runSourcesTx(ctx context.Context, tx *sql.Tx, run *OwnerRun) ([]agentrules.Source, bool, error) {
 	type source struct {
 		agentrules.Source
@@ -278,19 +278,16 @@ func decideRunTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, req RunRequest,
 		decision.SpaceID = req.SpaceID
 	}
 	if tool.Page != "" {
-		space, err := documentSpaceTx(ctx, tx, decided.docSpaceID)
+		space, err := permitSpaceTx(ctx, tx, decided.docSpaceID)
 		if err != nil {
 			return nil, err
 		}
-		doc, err := permissionDocumentTx(ctx, tx, run.OwnerUserID, space, page)
+		doc, err := pagePermitTx(ctx, tx, run.OwnerUserID, space, page)
 		if err != nil {
 			return nil, err
 		}
 		decision.SpaceName, decision.Version = space.name, doc.Version
 		call.SpaceName, call.Rules = space.name, doc.rules
-		if call.Read, err = runReadDocumentTx(ctx, tx, run.ID, doc.PermissionDocument); err != nil {
-			return nil, err
-		}
 		if keeps && call.Counts() {
 			if err := lockTx(ctx, tx, "run-changes:"+run.OwnerUserID+":"+decided.docSpaceID+":"+tool.Page); err != nil {
 				return nil, err
@@ -367,13 +364,13 @@ func (db *Database) CheckRun(ctx context.Context, run *OwnerRun, req RunRequest)
 	return out, err
 }
 
-// RunDocument gives a run the document of a page to read, and remembers that it did.
-func (db *Database) RunDocument(ctx context.Context, run *OwnerRun, spaceID, pageID string) (*PermissionDocument, error) {
+// RunPagePermit gives a run the permit of a page to read, and remembers that it did.
+func (db *Database) RunPagePermit(ctx context.Context, run *OwnerRun, spaceID, pageID string) (*PagePermit, error) {
 	page, known := agentrules.FindPage(pageID)
 	if !known || page.Space != (spaceID != "") {
 		return nil, ErrOwnerSyncInvalid
 	}
-	var out *PermissionDocument
+	var out *PagePermit
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if spaceID != "" {
 			if !run.AllowsSpace(spaceID) {
@@ -383,15 +380,15 @@ func (db *Database) RunDocument(ctx context.Context, run *OwnerRun, spaceID, pag
 				return err
 			}
 		}
-		space, err := documentSpaceTx(ctx, tx, spaceID)
+		space, err := permitSpaceTx(ctx, tx, spaceID)
 		if err != nil {
 			return err
 		}
-		doc, err := permissionDocumentTx(ctx, tx, run.OwnerUserID, space, page)
+		doc, err := pagePermitTx(ctx, tx, run.OwnerUserID, space, page)
 		if err != nil {
 			return err
 		}
-		out = &doc.PermissionDocument
+		out = &doc.PagePermit
 		_, err = tx.ExecContext(ctx, `INSERT INTO owner_run_documents(run_id,space_id,page,version) VALUES($1,$2,$3,$4)
 			ON CONFLICT(run_id,space_id,page) DO UPDATE SET version=EXCLUDED.version,read_at=now()`, run.ID, spaceID, page.ID, doc.Version)
 		return err

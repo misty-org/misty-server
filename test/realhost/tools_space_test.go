@@ -8,7 +8,6 @@ import (
 )
 
 func socialChapter(c *chapter) {
-	c.refused("spaces_members_list", c.in(map[string]any{}), "Read the permissions for Social")
 	c.reads("social", "tasks", "library", "my_work", "bots", "calendar", "memory", "hub", "settings")
 	c.has(c.does("spaces_list", nil), c.space)
 	c.does("spaces_info", c.in(map[string]any{}))

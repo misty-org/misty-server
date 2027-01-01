@@ -19,7 +19,7 @@ const (
 
 // SharedWorkspaces are the projects a Space's people work in together. Mutating routes stay
 // human-only; read-only chat/turn inspection may be reached with a RunPass only when explicitly
-// opened in runRoutes and permitted by Space membership + the Space's Work permission document.
+// opened in runRoutes and permitted by Space membership + the Space's Work permit.
 type SharedWorkspaces struct {
 	database *db.Database
 	realtime *RealtimeService
@@ -47,7 +47,7 @@ func (s *SharedWorkspaces) route(handle func(sharedCall)) http.HandlerFunc {
 }
 
 // readRoute permits read-only shared workspace inspection for both human owners and capability-limited
-// run passes that already cleared RunPassMiddleware (Space Work read permission document).
+// run passes that already cleared RunPassMiddleware (Space Work read permit).
 func (s *SharedWorkspaces) readRoute(handle func(sharedCall)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, rp, ok := authenticatedUserOrRunPass(w, r, s.database)

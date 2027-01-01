@@ -15,7 +15,7 @@ import (
 
 func TestWhoChangesASpacesDocuments(t *testing.T) {
 	f := newRolesFixture(t, "documents-space")
-	docs, err := f.database.PermissionDocuments(f.ctx, f.crew.ID, f.space.ID)
+	docs, err := f.database.PagePermits(f.ctx, f.crew.ID, f.space.ID)
 	if err != nil || len(docs) != 4 {
 		t.Fatalf("the documents = %d, %v", len(docs), err)
 	}
@@ -25,21 +25,21 @@ func TestWhoChangesASpacesDocuments(t *testing.T) {
 		}
 	}
 	rules := json.RawMessage(`{"read":"ask"}`)
-	if _, err := f.database.ChangePermissionDocument(f.ctx, f.crew.ID, f.space.ID, agentrules.Tasks, 0, rules); !errors.Is(err, ErrSpaceForbidden) {
+	if _, err := f.database.ChangePagePermit(f.ctx, f.crew.ID, f.space.ID, agentrules.Tasks, 0, rules); !errors.Is(err, ErrSpaceForbidden) {
 		t.Fatalf("a member without the permission changed it: %v", err)
 	}
 	role := f.role(t, "Rule makers", PermissionAgentRulesManage)
 	if _, err := f.database.SetSpaceMemberRoles(f.ctx, f.owner.ID, f.space.ID, f.crew.ID, []string{role.ID}); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := f.database.ChangePermissionDocument(f.ctx, f.crew.ID, f.space.ID, agentrules.Tasks, 0, rules)
+	doc, err := f.database.ChangePagePermit(f.ctx, f.crew.ID, f.space.ID, agentrules.Tasks, 0, rules)
 	if err != nil || doc.Revision != 1 || !doc.CanEdit || !strings.Contains(doc.Text, "Read: Ask first") || doc.Version == docs[1].Version {
 		t.Fatalf("the changed document = %+v, %v", doc, err)
 	}
-	if doc, err = f.database.ChangePermissionDocument(f.ctx, f.owner.ID, f.space.ID, agentrules.Tasks, 0, rules); !errors.Is(err, ErrOwnerSyncConflict) || doc == nil || doc.Revision != 1 {
+	if doc, err = f.database.ChangePagePermit(f.ctx, f.owner.ID, f.space.ID, agentrules.Tasks, 0, rules); !errors.Is(err, ErrOwnerSyncConflict) || doc == nil || doc.Revision != 1 {
 		t.Fatalf("a change to an old one = %+v, %v", doc, err)
 	}
-	if _, err := f.database.ChangePermissionDocument(f.ctx, f.owner.ID, f.space.ID, agentrules.MyWork, 0, rules); !errors.Is(err, ErrOwnerSyncInvalid) {
+	if _, err := f.database.ChangePagePermit(f.ctx, f.owner.ID, f.space.ID, agentrules.MyWork, 0, rules); !errors.Is(err, ErrOwnerSyncInvalid) {
 		t.Fatalf("a Space has a document for the owner's own page: %v", err)
 	}
 	if n := count(t, f.database, `SELECT count(*) FROM space_events WHERE space_id=$1 AND event_type='permissions' AND entity_id='tasks'`, f.space.ID); n != 1 {
@@ -47,18 +47,18 @@ func TestWhoChangesASpacesDocuments(t *testing.T) {
 	}
 }
 
-func TestOwnDocumentsAreSigned(t *testing.T) {
+func TestOwnPermitsAreSigned(t *testing.T) {
 	f := newRolesFixture(t, "documents-own")
 	device := f.signingDevice(t, f.crew, memoryDevice)
 	page, _ := agentrules.FindPage(agentrules.Calendar)
-	change := func(key *ecdsa.PrivateKey, revision int64, edit func(*agentrules.Rules)) (*PermissionDocument, error) {
+	change := func(key *ecdsa.PrivateKey, revision int64, edit func(*agentrules.Rules)) (*PagePermit, error) {
 		rules := page.Defaults(true)
 		edit(&rules)
 		raw, err := json.Marshal(rules)
 		if err != nil {
 			t.Fatal(err)
 		}
-		payload, err := OwnDocumentPayload(page.ID, revision+1, raw)
+		payload, err := OwnPermitPayload(page.ID, revision+1, raw)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,7 +68,7 @@ func TestOwnDocumentsAreSigned(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		return f.database.ChangeOwnDocument(f.ctx, f.crew.ID, page.ID, OwnDocumentChange{Revision: revision, Rules: raw, Signature: signature, SignedByDeviceID: device.id})
+		return f.database.ChangeOwnPermit(f.ctx, f.crew.ID, page.ID, OwnPermitChange{Revision: revision, Rules: raw, Signature: signature, SignedByDeviceID: device.id})
 	}
 	stricter := func(rules *agentrules.Rules) { rules.Change["plan"] = agentrules.No }
 	looser := func(rules *agentrules.Rules) { rules.ShareOutside = agentrules.Yes }
@@ -87,15 +87,15 @@ func TestOwnDocumentsAreSigned(t *testing.T) {
 	if doc, err := change(device.present, 1, looser); err != nil || doc.Revision != 2 {
 		t.Fatalf("a looser document with a fingerprint = %+v, %v", doc, err)
 	}
-	docs, err := f.database.OwnPermissionDocuments(f.ctx, f.crew.ID)
+	docs, err := f.database.OwnPermits(f.ctx, f.crew.ID)
 	if err != nil || len(docs) != 10 {
 		t.Fatalf("own documents = %d, %v", len(docs), err)
 	}
-	if others, err := f.database.OwnPermissionDocuments(f.ctx, f.rest.ID); err != nil || others[6].Revision != 0 {
+	if others, err := f.database.OwnPermits(f.ctx, f.rest.ID); err != nil || others[6].Revision != 0 {
 		t.Fatalf("someone else's calendar document = %+v, %v", others[6], err)
 	}
 	// Rules that leave something out can't be signed, because a new default would change what was agreed to.
-	if _, err := f.database.ChangeOwnDocument(f.ctx, f.crew.ID, page.ID, OwnDocumentChange{Revision: 2, Rules: json.RawMessage(`{"read":"no"}`), Signature: "x", SignedByDeviceID: device.id}); !errors.Is(err, ErrOwnerSyncInvalid) {
+	if _, err := f.database.ChangeOwnPermit(f.ctx, f.crew.ID, page.ID, OwnPermitChange{Revision: 2, Rules: json.RawMessage(`{"read":"no"}`), Signature: "x", SignedByDeviceID: device.id}); !errors.Is(err, ErrOwnerSyncInvalid) {
 		t.Fatalf("a document with parts missing = %v", err)
 	}
 }

@@ -19,7 +19,7 @@ func TestOneYesSavesAFile(t *testing.T) {
 	library := func(rules string) {
 		t.Helper()
 		f.rulesOf(agentrules.Library, rules)
-		if _, err := f.database.RunDocument(t.Context(), f.run.Run, f.space.ID, agentrules.Library); err != nil {
+		if _, err := f.database.RunPagePermit(t.Context(), f.run.Run, f.space.ID, agentrules.Library); err != nil {
 			t.Fatal(err)
 		}
 	}

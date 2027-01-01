@@ -5,12 +5,12 @@ package agentrules
 
 import "slices"
 
-// Tool says which rule a tool of the app's tool server needs. A tool with no page needs no document.
+// Tool says which rule a tool of the app's tool server needs. A tool with no page needs no permit.
 type Tool struct {
 	Page, Rule string
 	// Speaks holds for words that reach other people, which always wait for the owner.
 	Speaks bool
-	// Never holds for what no document and no person can allow an agent.
+	// Never holds for what no permit and no person can allow an agent.
 	Never bool
 	// StartsMore holds for starting something that may be able to do more than the one that starts it.
 	StartsMore bool

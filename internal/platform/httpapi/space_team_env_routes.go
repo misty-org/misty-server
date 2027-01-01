@@ -30,7 +30,7 @@ func GetSpaceTeamEnvironment(database *db.Database) http.HandlerFunc {
 	}
 }
 
-// ── TEAM-09: Space Approval Policy & Permission Document History ────────────
+// ── TEAM-09: Space Approval Policy & Permit History ────────────
 
 func GetSpaceTeamApprovalPolicy(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

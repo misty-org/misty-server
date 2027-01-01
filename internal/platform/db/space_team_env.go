@@ -101,7 +101,7 @@ type SpacePermissionHistoryEntry struct {
 
 type RestorePermissionHistoryResult struct {
 	Page       string                      `json:"page"`
-	Document   *PermissionDocument         `json:"document,omitempty"`
+	Document   *PagePermit                 `json:"document,omitempty"`
 	Policy     *SpaceTeamApprovalPolicy    `json:"policy,omitempty"`
 	HistoryRow SpacePermissionHistoryEntry `json:"history_entry"`
 }

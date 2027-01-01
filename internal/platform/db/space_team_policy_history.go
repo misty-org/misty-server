@@ -152,7 +152,7 @@ func (db *Database) RestoreSpacePermissionHistory(
 			if err != nil {
 				return err
 			}
-			entry, err := recordPermissionDocumentHistoryTx(ctx, tx, spaceID, TeamPlainPolicyPage, nextRev, json.RawMessage(`{}`), &normalized, restoreSummary, userID)
+			entry, err := recordPermitHistoryTx(ctx, tx, spaceID, TeamPlainPolicyPage, nextRev, json.RawMessage(`{}`), &normalized, restoreSummary, userID)
 			if err != nil {
 				return err
 			}
@@ -194,15 +194,15 @@ func (db *Database) RestoreSpacePermissionHistory(
 		if err != nil {
 			return err
 		}
-		space, err := documentSpaceTx(ctx, tx, spaceID)
+		space, err := permitSpaceTx(ctx, tx, spaceID)
 		if err != nil {
 			return err
 		}
-		doc, err := shownDocumentTx(ctx, tx, access, space, page)
+		doc, err := shownPermitTx(ctx, tx, access, space, page)
 		if err != nil {
 			return err
 		}
-		entry, err := recordPermissionDocumentHistoryTx(ctx, tx, spaceID, page.ID, nextRev, canonical, nil, restoreSummary, userID)
+		entry, err := recordPermitHistoryTx(ctx, tx, spaceID, page.ID, nextRev, canonical, nil, restoreSummary, userID)
 		if err != nil {
 			return err
 		}

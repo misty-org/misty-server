@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -14,6 +16,12 @@ import (
 
 // RunApprovalHeader carries the question a run's owner said yes to.
 const RunApprovalHeader = "Misty-Approval"
+
+// RunSpaceNameHeader carries the name of the Space a run's request was about, for what its owner is told later.
+const RunSpaceNameHeader = "Misty-Space-Name"
+
+// RunReadsHeader carries what a run read on its own computer and on the web since it last said so.
+const RunReadsHeader = "Misty-Run-Reads"
 
 // RunPassContext is the run behind a request. BotID and JobID are empty for an ordinary agent.
 type RunPassContext struct {
@@ -77,7 +85,7 @@ func runPassBearerToken(r *http.Request) (string, bool) {
 }
 
 // RunPassMiddleware is the only way in for a run's pass. It finds the request in the one table of what passes open,
-// decides it by the permissions documents, and keeps what it read. Everything else is refused before any handler runs.
+// decides it by the permits, and keeps what it read. Everything else is refused before any handler runs.
 func RunPassMiddleware(database *db.Database) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +115,18 @@ func serveRun(w http.ResponseWriter, r *http.Request, database *db.Database, rp 
 		return
 	}
 	ctx := WithRunPassContext(r.Context(), rp)
+	if said := r.Header.Get(RunReadsHeader); said != "" {
+		var reads db.RunReads
+		plain, err := url.QueryUnescape(said)
+		if err != nil || json.Unmarshal([]byte(plain), &reads) != nil {
+			_ = rejectInvalidJSON(w)
+			return
+		}
+		if err := database.NoteRunReads(r.Context(), rp.Run, reads); err != nil {
+			writeRunDecisionError(w, err)
+			return
+		}
+	}
 	if route.tool == "" {
 		botID, jobID := found.URLParam("botID"), found.URLParam("jobID")
 		if route.job && (rp.BotID == "" || (botID != "" && botID != rp.BotID) || (jobID != "" && jobID != rp.JobID)) {
@@ -146,6 +166,9 @@ func serveRun(w http.ResponseWriter, r *http.Request, database *db.Database, rp 
 		}
 		return
 	}
+	if decision.SpaceName != "" {
+		w.Header().Set(RunSpaceNameHeader, url.QueryEscape(decision.SpaceName))
+	}
 	keyed.serve(w, r.WithContext(decision.Context(ctx)), next, func(ctx context.Context) error { return database.ForgiveRun(ctx, decision) })
 }
 
@@ -165,11 +188,10 @@ func writeRunDecisionError(w http.ResponseWriter, err error) {
 }
 
 func writeRunRefusal(w http.ResponseWriter, decision *db.RunDecision) {
-	answer := map[string]any{"page": decision.Page, "space_id": decision.SpaceID, "reason": decision.Reason}
+	answer := map[string]any{"page": decision.Page, "space_id": decision.SpaceID, "space_name": decision.SpaceName,
+		"reason": decision.Reason}
 	status := http.StatusForbidden
 	switch decision.Decision {
-	case agentrules.DecidedReadFirst:
-		answer["code"], status = "read_document_first", http.StatusPreconditionRequired
 	case agentrules.DecidedLimit:
 		answer["code"], status = "limit_reached", http.StatusTooManyRequests
 	case agentrules.DecidedAsk:

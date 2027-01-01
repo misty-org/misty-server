@@ -68,13 +68,13 @@ func (f *keyedFixture) rules(rules string) {
 
 func (f *keyedFixture) rulesOf(page, rules string) {
 	f.t.Helper()
-	docs, err := f.database.PermissionDocuments(f.t.Context(), f.user.ID, f.space.ID)
+	docs, err := f.database.PagePermits(f.t.Context(), f.user.ID, f.space.ID)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	for _, doc := range docs {
 		if doc.Page == page {
-			if _, err := f.database.ChangePermissionDocument(f.t.Context(), f.user.ID, f.space.ID, doc.Page, doc.Revision, json.RawMessage(rules)); err != nil {
+			if _, err := f.database.ChangePagePermit(f.t.Context(), f.user.ID, f.space.ID, doc.Page, doc.Revision, json.RawMessage(rules)); err != nil {
 				f.t.Fatal(err)
 			}
 		}
@@ -100,7 +100,7 @@ func (f *keyedFixture) startIn(in db.StartRunInput) *db.StartedRun {
 
 func (f *keyedFixture) read(run *db.OwnerRun) {
 	f.t.Helper()
-	if _, err := f.database.RunDocument(f.t.Context(), run, f.space.ID, agentrules.Tasks); err != nil {
+	if _, err := f.database.RunPagePermit(f.t.Context(), run, f.space.ID, agentrules.Tasks); err != nil {
 		f.t.Fatal(err)
 	}
 }

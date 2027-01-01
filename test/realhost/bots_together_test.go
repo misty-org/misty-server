@@ -31,9 +31,6 @@ func TestAChatUsesBots(t *testing.T) {
 				t.Errorf("a chat has no %s", only)
 			}
 		}
-		refusedWith(t, turn.tool("bots_ask", map[string]any{"toBotId": clerk.id, "question": "Unread"}), `Call permissions_read with {"page":"bots"} first`)
-		w.door.allow(` 428 `)
-		turn.reads("", "bots")
 		if said := turn.tool("bots_ask", map[string]any{"toBotId": clerk.id, "question": "What is the answer?"}); !strings.Contains(said.str("answer"), "42") {
 			t.Errorf("the Bot's answer: %s", said)
 		}

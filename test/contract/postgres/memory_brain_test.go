@@ -100,7 +100,7 @@ func TestMemoryFollowsAChannel(t *testing.T) {
 		t.Fatalf("the feed = %#v, want only the person's own message in the open channel", batch)
 	}
 	if !strings.Contains(batch.Document, "Never remembered: Private channels") || strings.Contains(batch.Document, private.Title) {
-		t.Fatalf("the permissions document = %s", batch.Document)
+		t.Fatalf("the permit = %s", batch.Document)
 	}
 
 	source := MemorySource{Kind: "channel", PlaceID: open.ID, ItemID: said.ID}
@@ -412,7 +412,7 @@ func TestMemoryFollowsTeamsAndPages(t *testing.T) {
 	if lines := f.recalls(t, f.rest, "Acme"); len(lines) != 0 {
 		t.Fatalf("a private page and team still teach: %v", lines)
 	}
-	documents, err := f.database.PermissionDocuments(f.ctx, f.rest.ID, f.space.ID)
+	documents, err := f.database.PagePermits(f.ctx, f.rest.ID, f.space.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

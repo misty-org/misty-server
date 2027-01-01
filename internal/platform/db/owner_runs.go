@@ -120,6 +120,8 @@ type StartRunInput struct {
 type StartedRun struct {
 	Run  *OwnerRun `json:"run"`
 	Pass RunPass   `json:"pass"`
+	// Permit comes with a run that starts. A renewed pass leaves it out.
+	Permit *Permit `json:"permit,omitempty"`
 }
 
 // StartRun registers what an agent or Bot is about to do and hands its computer the pass for it. Asking again for a run
@@ -161,7 +163,11 @@ func (db *Database) StartRun(ctx context.Context, userID string, in StartRunInpu
 			return err
 		}
 		pass, err := issueRunPassTx(ctx, tx, run, runPassTTL)
-		out = &StartedRun{Run: run, Pass: pass}
+		if err != nil {
+			return err
+		}
+		permit, err := permitTx(ctx, tx, run)
+		out = &StartedRun{Run: run, Pass: pass, Permit: permit}
 		return cmp.Or(err, tellRunTx(ctx, tx, userID, run.ID))
 	})
 	return out, err

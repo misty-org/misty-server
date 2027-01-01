@@ -191,26 +191,20 @@ func TestSpeakingAlwaysAsks(t *testing.T) {
 	}
 }
 
-func TestADocumentIsReadAgainAfterItChanged(t *testing.T) {
+func TestADocumentCountsWithoutBeingRead(t *testing.T) {
 	f := newRolesFixture(t, "run-version")
 	f.confirmDevice(t, f.crew, memoryDevice)
 	run := f.run(t, f.crew, "run_1", "")
 	list := RunRequest{Tool: "teams.task_list", SpaceID: f.space.ID}
-	if got := f.decided(t, run, list); got.Decision != agentrules.DecidedReadFirst {
-		t.Fatalf("before reading = %q", got.Decision)
-	}
-	f.readRules(t, run, f.space.ID, agentrules.Tasks)
 	f.asRun(t, run, list)
 	f.setRules(t, f.space.ID, agentrules.Tasks, `{"changes_per_hour":2,"change":{"create":"yes"}}`)
-	if got := f.decided(t, run, list); got.Decision != agentrules.DecidedReadFirst {
+	if got := f.decided(t, run, list); got.Decision != agentrules.DecidedYes {
 		t.Fatalf("after a change = %q", got.Decision)
 	}
-	f.readRules(t, run, f.space.ID, agentrules.Tasks)
 	create := RunRequest{Tool: "teams.task_create", SpaceID: f.space.ID}
 	f.asRun(t, run, create)
 	f.asRun(t, run, create)
 	other := f.run(t, f.crew, "run_2", "")
-	f.readRules(t, other, f.space.ID, agentrules.Tasks)
 	if got := f.decided(t, other, create); got.Decision != agentrules.DecidedLimit {
 		t.Fatalf("the third change this hour = %q", got.Decision)
 	}
@@ -236,8 +230,8 @@ func TestARunReachesNoFurtherThanItsOwner(t *testing.T) {
 		"a Space its owner isn't in":        {f.run(t, f.crew, "run_all", ""), closed.ID, ErrSpaceForbidden},
 		"a page that doesn't belong to any": {here, "", ErrOwnerSyncInvalid},
 	} {
-		if _, err := f.database.RunDocument(f.ctx, test.run, test.spaceID, agentrules.Tasks); !errors.Is(err, test.want) {
-			t.Errorf("%s: RunDocument() = %v, want %v", name, err, test.want)
+		if _, err := f.database.RunPagePermit(f.ctx, test.run, test.spaceID, agentrules.Tasks); !errors.Is(err, test.want) {
+			t.Errorf("%s: RunPagePermit() = %v, want %v", name, err, test.want)
 		}
 		if _, err := f.database.AllowRun(f.ctx, test.run, RunRequest{Tool: "teams.task_list", SpaceID: test.spaceID}); !errors.Is(err, test.want) {
 			t.Errorf("%s: AllowRun() = %v, want %v", name, err, test.want)
@@ -246,7 +240,7 @@ func TestARunReachesNoFurtherThanItsOwner(t *testing.T) {
 	if err := f.database.RemoveSpaceMember(f.ctx, f.owner.ID, f.space.ID, f.crew.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.database.RunDocument(f.ctx, here, f.space.ID, agentrules.Tasks); err == nil {
+	if _, err := f.database.RunPagePermit(f.ctx, here, f.space.ID, agentrules.Tasks); err == nil {
 		t.Error("the run of someone who left still reads the Space")
 	}
 }

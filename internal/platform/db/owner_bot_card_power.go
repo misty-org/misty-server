@@ -57,9 +57,10 @@ func PermissionModeRank(mode string) int {
 	}
 }
 
-// startingBotCard is what every new Bot may do: talk on its one computer, and ask for everything else.
+// startingBotCard is what every new Bot has: Full access on its one computer, with no folder, command or website on its
+// card yet. Giving a Bot that already exists a freer mode still raises its power.
 func startingBotCard(deviceID string) BotCardSnapshot {
-	return BotCardSnapshot{DefaultDeviceID: deviceID, PermissionMode: "ask", DailyMinutesLimit: defaultBotDailyMinutes, DailyUSDLimitCents: defaultBotDailyUSDCents}
+	return BotCardSnapshot{DefaultDeviceID: deviceID, PermissionMode: "bypass", DailyMinutesLimit: defaultBotDailyMinutes, DailyUSDLimitCents: defaultBotDailyUSDCents}
 }
 
 // BotCardRaisesPower says whether a card lets a Bot do more than before, which takes the key behind its owner's
@@ -106,7 +107,7 @@ func (p botPowers) adds(before botPowers) bool {
 		allowance(p.DailyMinutesLimit) > allowance(before.DailyMinutesLimit) || allowance(p.DailyUSDLimitCents) > allowance(before.DailyUSDLimitCents) {
 		return true
 	}
-	// A card without Spaces on it reaches every Space the permissions documents allow, and one without teams every team.
+	// A card without Spaces on it reaches every Space the permits allow, and one without teams every team.
 	if len(before.AllowedSpaces) > 0 && (len(p.AllowedSpaces) == 0 || addsTo(p.AllowedSpaces, before.AllowedSpaces)) {
 		return true
 	}

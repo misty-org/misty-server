@@ -19,7 +19,7 @@ const (
 	secRevokeDev3 = "dev_00000000-0000-4000-8000-000000000023"
 )
 
-func signOwnDoc(t *testing.T, f rolesFixture, user *User, dev signingDevice, pageID string, rev int64, edit func(*agentrules.Rules), key *ecdsa.PrivateKey) *PermissionDocument {
+func signOwnDoc(t *testing.T, f rolesFixture, user *User, dev signingDevice, pageID string, rev int64, edit func(*agentrules.Rules), key *ecdsa.PrivateKey) *PagePermit {
 	t.Helper()
 	page, _ := agentrules.FindPage(pageID)
 	rules := page.Defaults(true)
@@ -28,7 +28,7 @@ func signOwnDoc(t *testing.T, f rolesFixture, user *User, dev signingDevice, pag
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := OwnDocumentPayload(page.ID, rev+1, raw)
+	payload, err := OwnPermitPayload(page.ID, rev+1, raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,16 +36,16 @@ func signOwnDoc(t *testing.T, f rolesFixture, user *User, dev signingDevice, pag
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := f.database.ChangeOwnDocument(f.ctx, user.ID, page.ID, OwnDocumentChange{
+	doc, err := f.database.ChangeOwnPermit(f.ctx, user.ID, page.ID, OwnPermitChange{
 		Revision: rev, Rules: raw, Signature: sig, SignedByDeviceID: dev.id,
 	})
 	if err != nil {
-		t.Fatalf("ChangeOwnDocument(%s) = %v", pageID, err)
+		t.Fatalf("ChangeOwnPermit(%s) = %v", pageID, err)
 	}
 	return doc
 }
 
-func TestMemoryRememberReadFirstAndPublicHowToExfiltrationBlock(t *testing.T) {
+func TestMemoryRememberPublicHowToExfiltrationBlock(t *testing.T) {
 	f := newRolesFixture(t, "sec-memory")
 	dev := f.signingDevice(t, f.crew, memoryDevice)
 	spaceB := f.secondSpace(t, "Space B")
@@ -55,10 +55,6 @@ func TestMemoryRememberReadFirstAndPublicHowToExfiltrationBlock(t *testing.T) {
 	f.setRules(t, f.space.ID, agentrules.Tasks, `{"share_outside":"no"}`)
 	run := f.run(t, f.crew, "run_mem_1", "")
 
-	// memory.remember must enforce reading the memory document first.
-	if got := f.decided(t, run, RunRequest{Tool: "memory.remember"}); got.Decision != agentrules.DecidedReadFirst {
-		t.Fatalf("memory.remember before reading document = %q, want read_first", got.Decision)
-	}
 	f.readRules(t, run, "", agentrules.Memory)
 	f.readRules(t, run, f.space.ID, agentrules.Tasks)
 
@@ -192,7 +188,7 @@ func TestPlaceScopedApprovalDoesNotUnlockOtherPlaces(t *testing.T) {
 	}
 }
 
-func TestWorkToolsWorkspacePlacesAndOwnDocumentSpacePlaces(t *testing.T) {
+func TestWorkToolsWorkspacePlacesAndOwnPermitSpacePlaces(t *testing.T) {
 	f := newRolesFixture(t, "sec-work")
 	dev := f.signingDevice(t, f.crew, memoryDevice)
 	outsider := newPeople(t, f.database, "sec_work_out", 1)[0]
@@ -213,11 +209,11 @@ func TestWorkToolsWorkspacePlacesAndOwnDocumentSpacePlaces(t *testing.T) {
 	}
 
 	// Space Work document lists both active shared workspaces with remember=false, can_change=false.
-	spaceDocs, err := f.database.PermissionDocuments(f.ctx, f.owner.ID, f.space.ID)
+	spaceDocs, err := f.database.PagePermits(f.ctx, f.owner.ID, f.space.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	workIdx := slices.IndexFunc(spaceDocs, func(d PermissionDocument) bool { return d.Page == agentrules.Work })
+	workIdx := slices.IndexFunc(spaceDocs, func(d PagePermit) bool { return d.Page == agentrules.Work })
 	if workIdx < 0 || len(spaceDocs[workIdx].Places) != 2 {
 		t.Fatalf("work document places = %+v, want 2 workspaces", spaceDocs[workIdx].Places)
 	}
@@ -230,15 +226,15 @@ func TestWorkToolsWorkspacePlacesAndOwnDocumentSpacePlaces(t *testing.T) {
 		t.Fatalf("SetMemoryPlace on workspace = %v, want ErrSpaceNotFound", err)
 	}
 
-	// OwnPermissionDocumentsForSpace populates Space places for members and refuses outsiders.
-	if _, err := f.database.OwnPermissionDocumentsForSpace(f.ctx, outsider.ID, f.space.ID); err == nil {
-		t.Fatal("outsider got OwnPermissionDocumentsForSpace")
+	// OwnPermitsForSpace populates Space places for members and refuses outsiders.
+	if _, err := f.database.OwnPermitsForSpace(f.ctx, outsider.ID, f.space.ID); err == nil {
+		t.Fatal("outsider got OwnPermitsForSpace")
 	}
-	ownDocs, err := f.database.OwnPermissionDocumentsForSpace(f.ctx, f.crew.ID, f.space.ID)
+	ownDocs, err := f.database.OwnPermitsForSpace(f.ctx, f.crew.ID, f.space.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ownWorkIdx := slices.IndexFunc(ownDocs, func(d PermissionDocument) bool { return d.Page == agentrules.Work })
+	ownWorkIdx := slices.IndexFunc(ownDocs, func(d PagePermit) bool { return d.Page == agentrules.Work })
 	if ownWorkIdx < 0 || ownDocs[ownWorkIdx].SpaceID != "" || len(ownDocs[ownWorkIdx].Places) != 2 {
 		t.Fatalf("own work doc with space_id = %+v", ownDocs[ownWorkIdx])
 	}
@@ -274,7 +270,7 @@ func TestWorkToolsWorkspacePlacesAndOwnDocumentSpacePlaces(t *testing.T) {
 	}
 }
 
-func TestRevokedDeviceInvalidatesOwnerPermissionDocuments(t *testing.T) {
+func TestRevokedDeviceInvalidatesOwnerPermits(t *testing.T) {
 	f := newRolesFixture(t, "sec-revoke")
 	dev1 := f.signingDevice(t, f.crew, secRevokeDev1)
 	dev2 := f.signingDevice(t, f.crew, secRevokeDev2)
@@ -292,13 +288,13 @@ func TestRevokedDeviceInvalidatesOwnerPermissionDocuments(t *testing.T) {
 	if _, err := f.database.Conn.Exec(`UPDATE account_devices SET revoked_at=now() WHERE user_id=$1 AND device_id=$2`, f.crew.ID, dev1.id); err != nil {
 		t.Fatal(err)
 	}
-	own := func(pageID string) (PermissionDocument, agentrules.Rules) {
+	own := func(pageID string) (PagePermit, agentrules.Rules) {
 		t.Helper()
-		docs, err := f.database.OwnPermissionDocuments(f.ctx, f.crew.ID)
+		docs, err := f.database.OwnPermits(f.ctx, f.crew.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		doc := docs[slices.IndexFunc(docs, func(d PermissionDocument) bool { return d.Page == pageID })]
+		doc := docs[slices.IndexFunc(docs, func(d PagePermit) bool { return d.Page == pageID })]
 		page, _ := agentrules.FindPage(pageID)
 		rules, err := page.Parse(doc.Rules, true)
 		if err != nil {
@@ -356,7 +352,7 @@ func TestRevokedDeviceInvalidatesOwnerPermissionDocuments(t *testing.T) {
 	loose := func(dev signingDevice, key *ecdsa.PrivateKey) error {
 		page, _ := agentrules.FindPage(agentrules.Tasks)
 		raw, _ := json.Marshal(page.Defaults(true))
-		payload, err := OwnDocumentPayload(page.ID, 2, raw)
+		payload, err := OwnPermitPayload(page.ID, 2, raw)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -364,7 +360,7 @@ func TestRevokedDeviceInvalidatesOwnerPermissionDocuments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = f.database.ChangeOwnDocument(f.ctx, f.crew.ID, page.ID, OwnDocumentChange{Revision: 1, Rules: raw, Signature: sig, SignedByDeviceID: dev.id})
+		_, err = f.database.ChangeOwnPermit(f.ctx, f.crew.ID, page.ID, OwnPermitChange{Revision: 1, Rules: raw, Signature: sig, SignedByDeviceID: dev.id})
 		return err
 	}
 	if loose(dev2, dev2.present) == nil || loose(dev3, dev3.background) == nil {

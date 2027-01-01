@@ -81,7 +81,7 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 	r.Get("/v1/me/device-confirmations/current", GetCurrentDeviceConfirmation(database))
 	r.Post("/v1/me/device-confirmations/current", GetCurrentDeviceConfirmation(database))
 	r.Get("/v1/me/recovery", ListAccountRecoveries(database))
-	r.Get("/v1/me/runs/document", RunDocument(database))
+	r.Get("/v1/me/runs/document", RunPagePermit(database))
 	r.Put("/v1/me/memory-files", WriteMemoryFile(database))
 	r.Put("/v1/me/memory-files/{fileID}/public", SetMemoryFilePublic(database))
 	r.Post("/v1/me/memory-files/{fileID}/check", CheckMemoryFile(database))
@@ -169,13 +169,6 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 		return rr
 	}
 
-	// Bot must read the memory permission document before writing a memory file.
-	earlyWrite := callAsBot(http.MethodPut, "/v1/me/memory-files", map[string]any{
-		"space_id": space.ID, "path": "bot-notes.md", "content": "Bot summary notes",
-	})
-	if earlyWrite.Code != http.StatusPreconditionRequired {
-		t.Fatalf("bot POST memory file before reading document = %d (%s), want 428", earlyWrite.Code, earlyWrite.Body.String())
-	}
 	if docResp := callAsBot(http.MethodGet, "/v1/me/runs/document?page=memory", nil); docResp.Code != http.StatusOK {
 		t.Fatalf("bot GET memory document = %d (%s), want 200", docResp.Code, docResp.Body.String())
 	}

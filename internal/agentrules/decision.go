@@ -14,11 +14,10 @@ const (
 )
 
 const (
-	DecidedYes       = "yes"
-	DecidedAsk       = "ask"
-	DecidedNo        = "no"
-	DecidedReadFirst = "read_first"
-	DecidedLimit     = "limit_reached"
+	DecidedYes   = "yes"
+	DecidedAsk   = "ask"
+	DecidedNo    = "no"
+	DecidedLimit = "limit_reached"
 )
 
 // Source is something a run and the runs around it have read.
@@ -28,7 +27,7 @@ type Source struct {
 	SpaceName string `json:"name"`
 	Page      string `json:"page"`
 	Private   bool   `json:"private"`
-	// Share is what the documents say about taking it out of its Space.
+	// Share is what the permits say about taking it out of its Space.
 	Share Choice `json:"-"`
 }
 
@@ -38,7 +37,7 @@ type Call struct {
 	SpaceID    string
 	SpaceName  string
 	Audience   string
-	// Never holds for what no document and no person can allow an agent.
+	// Never holds for what no permit and no person can allow an agent.
 	Never bool
 	// Speaks holds for words that reach other people.
 	Speaks bool
@@ -46,9 +45,7 @@ type Call struct {
 	StartsMore bool
 	// Kept holds when only the owner can open where this goes, such as their private page in a Space.
 	Kept bool
-	// Read holds once the run has read the page's document as it is now.
-	Read bool
-	// Rules are the Space's document and the owner's own. Places are where in the page this happens.
+	// Rules are the Space's permit and the owner's own. Places are where in the page this happens.
 	Rules  []Rules
 	Places []string
 	// Sources is what the run's family has read, and OutsideText whether other people wrote any of it.
@@ -76,10 +73,6 @@ func Decide(call Call) Answer {
 		return Answer{Decision: DecidedYes, Reason: "Nothing holds this back.", From: []Source{}}
 	}
 	where := PageIn(call.Page, call.SpaceName)
-	if !call.Read && call.Page != "" {
-		return Answer{Decision: DecidedReadFirst, Reason: fmt.Sprintf("Read the permissions for %s first.", where), From: []Source{}}
-	}
-
 	choice, reason := Yes, fmt.Sprintf("The permissions for %s allow it.", where)
 	if call.Page == "" {
 		reason = "Nothing holds this back."

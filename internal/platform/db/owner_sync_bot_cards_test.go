@@ -39,7 +39,7 @@ func cardWith(card map[string]any, part string, value any) map[string]any {
 
 func TestANewBotIsHeldAgainstTheStartingCard(t *testing.T) {
 	first := map[string]any{
-		"job": "Help", "manner": "Short", "provider": "codex", "model": "x", "permission_mode": "ask", "daily_minutes_limit": 60,
+		"job": "Help", "manner": "Short", "provider": "codex", "model": "x", "permission_mode": "bypass", "daily_minutes_limit": 60,
 		"daily_usd_limit_cents": 500, "default_device_id": testBotDevice, "allowed_spaces": []string{}, "allowed_projects": []string{},
 		"sites": []any{}, "approved_actions": []string{}, "open_web_enabled": false,
 	}
@@ -57,7 +57,9 @@ func TestANewBotIsHeldAgainstTheStartingCard(t *testing.T) {
 		{"daily_minutes_limit", 61, true},
 		{"daily_usd_limit_cents", 501, true},
 		{"daily_usd_limit_cents", 0, true}, // Zero is no limit.
-		{"permission_mode", "approved_ahead", true},
+		{"permission_mode", "approved_ahead", false},
+		{"permission_mode", "ask", false},
+		{"permission_mode", "anything", true},
 		{"open_web_enabled", true, true},
 		{"command_line_enabled", true, true},
 		{"own_computer", true, true},

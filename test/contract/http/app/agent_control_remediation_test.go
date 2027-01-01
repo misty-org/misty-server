@@ -99,8 +99,8 @@ func TestRemediationSecurityTrustAndCanonicalPayloads(t *testing.T) {
 		t.Fatalf("pinned keys altered after rejected HelloAccountDevice: %+v %v", devs, err)
 	}
 
-	// B6 + B2: Unconfirmed device gate on ChangePassword, PushTargets, GET /me, GET /me/devices/confirmations;
-	// allowed on POST /v1/me/devices/confirmations.
+	// B6 + B2: Unconfirmed device gate on ChangePassword, PushTargets, GET /me/devices/confirmations;
+	// allowed on GET /me and POST /v1/me/devices/confirmations.
 	unconf := &attackClient{t: t, server: server, address: "198.51.100.71:4000"}
 	loginRec := unconf.do(http.MethodPost, "/v1/login", map[string]string{
 		"email": attackEmail("rem_sec_owner"), "password": "correct horse battery staple",
@@ -112,8 +112,8 @@ func TestRemediationSecurityTrustAndCanonicalPayloads(t *testing.T) {
 	}, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("unconfirmed PUT /v1/me/password = %d (%s), want 403", rec.Code, rec.Body.String())
 	}
-	if rec := unconf.do(http.MethodGet, "/v1/me", nil, nil); rec.Code != http.StatusForbidden {
-		t.Fatalf("unconfirmed GET /v1/me = %d (%s), want 403", rec.Code, rec.Body.String())
+	if rec := unconf.do(http.MethodGet, "/v1/me", nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("unconfirmed GET /v1/me = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
 	if rec := unconf.do(http.MethodGet, "/v1/me/devices/confirmations", nil, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("unconfirmed GET /v1/me/devices/confirmations = %d (%s), want 403", rec.Code, rec.Body.String())

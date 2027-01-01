@@ -50,7 +50,7 @@ var runRoutes = func() map[string]runRoute {
 			routes[pattern] = route
 		}
 	}
-	add(runRoute{}, "POST /me/runs/check", "GET /me/runs/document",
+	add(runRoute{}, "POST /me/runs/check", "GET /me/runs/document", "GET /me/runs/permit",
 		"POST /me/bots/questions", "GET /me/bots/questions", "GET /me/bots/questions/{questionID}",
 		"POST /me/bots/questions/{questionID}/withdraw",
 		"POST /me/agent-messages", "GET /me/agent-messages", "POST /me/agent-messages/{id}/reply")

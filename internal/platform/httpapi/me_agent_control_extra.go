@@ -159,7 +159,7 @@ func RequestMemoryFilePublic(database *db.Database) http.HandlerFunc {
 				writeRunDecisionError(w, err)
 				return
 			}
-			if decision.Decision == agentrules.DecidedNo || decision.Decision == agentrules.DecidedReadFirst || decision.Decision == agentrules.DecidedLimit {
+			if decision.Decision == agentrules.DecidedNo || decision.Decision == agentrules.DecidedLimit {
 				writeRunRefusal(w, decision)
 				return
 			}

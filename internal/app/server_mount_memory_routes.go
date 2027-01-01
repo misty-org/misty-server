@@ -27,14 +27,15 @@ func (s *Server) mountMemoryRoutes(prefix string) {
 
 // What agents may do on each page, and the runs that are held to it.
 func (s *Server) mountRunRoutes(prefix string) {
-	s.Router.Get(prefix+"/spaces/{spaceID}/permission-documents", api.PermissionDocuments(s.Database))
+	s.Router.Get(prefix+"/spaces/{spaceID}/permission-documents", api.PagePermits(s.Database))
 	s.Router.Put(prefix+"/spaces/{spaceID}/permission-documents", api.SetMemoryPlace(s.Database))
-	s.Router.Patch(prefix+"/spaces/{spaceID}/permission-documents/{page}", api.ChangePermissionDocument(s.Database))
-	s.Router.Get(prefix+"/me/permission-documents", api.OwnPermissionDocuments(s.Database))
-	s.Router.Put(prefix+"/me/permission-documents/{page}", api.ChangeOwnPermissionDocument(s.Database))
+	s.Router.Patch(prefix+"/spaces/{spaceID}/permission-documents/{page}", api.ChangePagePermit(s.Database))
+	s.Router.Get(prefix+"/me/permission-documents", api.OwnPermits(s.Database))
+	s.Router.Put(prefix+"/me/permission-documents/{page}", api.ChangeOwnPermit(s.Database))
 	s.Router.Get(prefix+"/me/runs", api.ListRuns(s.Database))
 	s.Router.Post(prefix+"/me/runs", api.StartRun(s.Database))
-	s.Router.Get(prefix+"/me/runs/document", api.RunDocument(s.Database))
+	s.Router.Get(prefix+"/me/runs/document", api.RunPagePermit(s.Database))
+	s.Router.Get(prefix+"/me/runs/permit", api.RunPermit(s.Database))
 	s.Router.Post(prefix+"/me/runs/check", api.CheckRun(s.Database))
 	s.Router.Get(prefix+"/me/runs/{runID}", api.GetRun(s.Database))
 	s.Router.Patch(prefix+"/me/runs/{runID}", api.UpdateRun(s.Database))

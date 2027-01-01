@@ -14,14 +14,14 @@ import (
 )
 
 // RunAccess is what one request made with a run's pass may see. It travels in the request's context, so that every
-// query leaves out the places the documents hold back, wherever it is written.
+// query leaves out the places the permits hold back, wherever it is written.
 type RunAccess struct {
 	run      *OwnerRun
 	hidden   []string
 	approval string
 }
 
-// NewRunAccess is what a request about the run itself may see, with no page's document behind it.
+// NewRunAccess is what a request about the run itself may see, with no page's permit behind it.
 func NewRunAccess(run *OwnerRun) *RunAccess { return &RunAccess{run: run} }
 
 type runAccessKey struct{}
@@ -65,7 +65,7 @@ func (a *RunAccess) settings(settings map[string]string) (map[string]string, err
 	return settings, nil
 }
 
-// hiddenPlacesTx lists the places the documents of some Spaces, and the owner's own, keep from an agent: whatever it may
+// hiddenPlacesTx lists the places the permits of some Spaces, and the owner's own, keep from an agent: whatever it may
 // not read without asking, and on the request's page whatever its rule holds back. shown are places the owner just
 // said yes to.
 func hiddenPlacesTx(ctx context.Context, tx *sql.Tx, userID string, spaceIDs []string, page, rule string, shown []string) ([]string, error) {
@@ -179,7 +179,7 @@ func noteRunTeamsTx(ctx context.Context, tx *sql.Tx, spaceID, teamsOf string, id
 	return noteRunPlacesTx(ctx, tx, spaceID, "team", teamIDs)
 }
 
-// runReadsPageTx holds for people, and for a run that may read a Space's page without asking and has read its document.
+// runReadsPageTx holds for people, and for a run that may read a Space's page without asking.
 func runReadsPageTx(ctx context.Context, tx *sql.Tx, spaceID, pageID string) (bool, error) {
 	access := runAccessFrom(ctx)
 	if access == nil {
@@ -189,16 +189,12 @@ func runReadsPageTx(ctx context.Context, tx *sql.Tx, spaceID, pageID string) (bo
 		return false, nil
 	}
 	page, _ := agentrules.FindPage(pageID)
-	space, err := documentSpaceTx(ctx, tx, spaceID)
+	space, err := permitSpaceTx(ctx, tx, spaceID)
 	if err != nil {
 		return false, err
 	}
-	doc, err := permissionDocumentTx(ctx, tx, access.run.OwnerUserID, space, page)
+	doc, err := pagePermitTx(ctx, tx, access.run.OwnerUserID, space, page)
 	if err != nil {
-		return false, err
-	}
-	read, err := runReadDocumentTx(ctx, tx, access.run.ID, doc.PermissionDocument)
-	if err != nil || !read {
 		return false, err
 	}
 	choice := agentrules.Yes
@@ -206,13 +202,6 @@ func runReadsPageTx(ctx context.Context, tx *sql.Tx, spaceID, pageID string) (bo
 		choice = agentrules.Strictest(choice, rules.For(agentrules.Read, nil))
 	}
 	return choice == agentrules.Yes, nil
-}
-
-func runReadDocumentTx(ctx context.Context, tx *sql.Tx, runID string, doc PermissionDocument) (bool, error) {
-	var read bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM owner_run_documents WHERE run_id=$1 AND space_id=$2 AND page=$3 AND version=$4)`,
-		runID, doc.SpaceID, doc.Page, doc.Version).Scan(&read)
-	return read, err
 }
 
 // runAssignedTasksTx leaves a run only the tasks of Spaces whose Tasks it may read.

@@ -136,8 +136,8 @@ func summarizeRulesChange(before, after agentrules.Rules) string {
 	return joined
 }
 
-// recordPermissionDocumentHistoryTx appends a revision snapshot into the history.
-func recordPermissionDocumentHistoryTx(
+// recordPermitHistoryTx appends a revision snapshot into the history.
+func recordPermitHistoryTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	spaceID, page string,
@@ -306,7 +306,7 @@ func (db *Database) SaveSpaceTeamApprovalPolicy(
 		if changed == 0 {
 			return ErrOwnerSyncConflict
 		}
-		if _, err := recordPermissionDocumentHistoryTx(ctx, tx, spaceID, TeamPlainPolicyPage, current.Revision, json.RawMessage(`{}`), &normalized, cleanSum, userID); err != nil {
+		if _, err := recordPermitHistoryTx(ctx, tx, spaceID, TeamPlainPolicyPage, current.Revision, json.RawMessage(`{}`), &normalized, cleanSum, userID); err != nil {
 			return err
 		}
 		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, TeamEnvEvent, TeamPlainPolicyPage, map[string]any{

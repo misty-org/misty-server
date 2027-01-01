@@ -8,7 +8,7 @@ import (
 
 var choiceWords = map[Choice]string{Yes: "Yes", Ask: "Ask first", No: "No"}
 
-// Words is the document in plain words, for an agent to read before its first use of the page. The Space's rules are
+// Words is the permit in plain words, for an agent to read before its first use of the page. The Space's rules are
 // left out for a page that is only the owner's. nameOf answers "" for a place that isn't open to everyone.
 func (p Page) Words(spaceName string, space *Rules, own Rules, nameOf func(key string) string) []string {
 	lines := []string{PageIn(p.ID, spaceName)}

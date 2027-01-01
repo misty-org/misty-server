@@ -53,7 +53,7 @@ func TestTheDefaultsAreTheAgreedOnes(t *testing.T) {
 	page, _ := FindPage(Tasks)
 	page.Defaults(false).Change["create"] = No
 	if page.Defaults(false).Change["create"] != Ask {
-		t.Fatal("changing one document changed the defaults")
+		t.Fatal("changing one permit changed the defaults")
 	}
 }
 
@@ -70,7 +70,7 @@ func TestParseRefusesWhatItDoesntKnow(t *testing.T) {
 	}
 	rules, err := page.Parse(json.RawMessage(`{"read":"ask","places":{"channel:x":{"change":"no"}}}`), false)
 	if err != nil || rules.Read != Ask || rules.Change["organize"] != Ask || rules.ChangesPerHour != 60 {
-		t.Fatalf("a short document = %+v, %v", rules, err)
+		t.Fatalf("a short permit = %+v, %v", rules, err)
 	}
 	if rules.For("organize", []string{"channel:x"}) != No || rules.For("organize", []string{"channel:y"}) != Ask || rules.For("unknown", nil) != No {
 		t.Fatal("a place doesn't count for every change group")
@@ -131,11 +131,11 @@ func TestTheWordsNameNoPrivatePlace(t *testing.T) {
 	}), "\n")
 	for _, want := range []string{"Social in Acme", "Read: Yes", "Organize channels: Ask first", "launch (read ask first)", "some private places", "Notes: Keep it short.", "Limit: 60 changes an hour"} {
 		if !strings.Contains(text, want) {
-			t.Errorf("the document doesn't say %q:\n%s", want, text)
+			t.Errorf("the permit doesn't say %q:\n%s", want, text)
 		}
 	}
 	if strings.Contains(text, "secret") {
-		t.Fatalf("the document names a private channel:\n%s", text)
+		t.Fatalf("the permit names a private channel:\n%s", text)
 	}
 }
 

@@ -49,8 +49,6 @@ func TestPermissionDocumentsHold(t *testing.T) {
 	w.whoeverAsks(w.phone, "allowed_once")
 
 	w.work(b, func(turn *turn) {
-		refusedWith(t, add(turn, team, "Unread"), "Read the permissions for Tasks")
-		turn.reads(w.space, "tasks")
 		if said := add(turn, team, "Free"); !said.OK || asked() != 0 {
 			t.Errorf("both documents allow this: %s, %d questions", said, asked())
 		}

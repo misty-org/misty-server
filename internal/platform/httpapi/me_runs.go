@@ -184,21 +184,38 @@ func CheckRun(database *db.Database) http.HandlerFunc {
 	}
 }
 
-// RunDocument is how a run reads a page's permissions, which it has to do before it may use the page.
-func RunDocument(database *db.Database) http.HandlerFunc {
+// RunPagePermit is how a run reads a page's permit in plain words.
+func RunPagePermit(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rp, ok := requireRunPass(w, r)
 		if !ok {
 			return
 		}
 		query := r.URL.Query()
-		document, err := database.RunDocument(r.Context(), rp.Run, query.Get("space_id"), query.Get("page"))
+		permit, err := database.RunPagePermit(r.Context(), rp.Run, query.Get("space_id"), query.Get("page"))
 		if err != nil {
 			writeRunDecisionError(w, err)
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusOK, map[string]string{"page": document.Page, "space_id": document.SpaceID, "version": document.Version, "text": document.Text})
+		writeJSON(w, http.StatusOK, map[string]string{"page": permit.Page, "space_id": permit.SpaceID, "version": permit.Version, "text": permit.Text})
+	}
+}
+
+// RunPermit gives a run its permit again, after someone changed the rules while it was going.
+func RunPermit(database *db.Database) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		rp, ok := requireRunPass(w, r)
+		if !ok {
+			return
+		}
+		permit, err := database.RunPermit(r.Context(), rp.Run)
+		if err != nil {
+			writeRunDecisionError(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, permit)
 	}
 }
 

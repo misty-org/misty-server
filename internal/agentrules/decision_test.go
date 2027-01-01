@@ -12,7 +12,7 @@ func theStrictest(choices ...Choice) Choice {
 	return slices.MaxFunc(choices, func(a, b Choice) int { return strictness[a] - strictness[b] })
 }
 
-// saying is a page's document that says one thing about reading and one about everything else.
+// saying is a page's permit that says one thing about reading and one about everything else.
 func saying(page Page, own bool, read, change Choice) Rules {
 	rules := page.Defaults(own)
 	rules.Read, rules.ChangesPerHour = read, 0
@@ -66,7 +66,7 @@ func TestEveryToolAgainstEverySetting(t *testing.T) {
 							for _, audience := range audiences {
 								tried++
 								call := Call{Page: tool.Page, Rule: tool.Rule, SpaceID: "here", SpaceName: "Here", Audience: audience,
-									Speaks: tool.Speaks, StartsMore: tool.StartsMore, Read: true, Sources: read.sources}
+									Speaks: tool.Speaks, StartsMore: tool.StartsMore, Sources: read.sources}
 								want := own
 								ownRules := saying(page, true, Yes, own)
 								if tool.Rule == Read {
@@ -118,7 +118,7 @@ func TestNothingLiftsAPermanentLimit(t *testing.T) {
 	for _, name := range ToolNames() {
 		if tool, _ := FindTool(name); tool.Never {
 			seen++
-			if got := Decide(Call{Page: tool.Page, Rule: tool.Rule, Never: true, Read: true, Rules: []Rules{{Read: Yes}}}); got.Decision != DecidedNo {
+			if got := Decide(Call{Page: tool.Page, Rule: tool.Rule, Never: true, Rules: []Rules{{Read: Yes}}}); got.Decision != DecidedNo {
 				t.Errorf("%s = %q", name, got.Decision)
 			}
 		}
@@ -128,21 +128,9 @@ func TestNothingLiftsAPermanentLimit(t *testing.T) {
 	}
 }
 
-func TestADocumentIsReadFirst(t *testing.T) {
-	page, _ := FindPage(Tasks)
-	call := Call{Page: Tasks, Rule: "create", SpaceID: "here", Audience: Space, Rules: []Rules{saying(page, false, No, No)}}
-	if got := Decide(call); got.Decision != DecidedReadFirst {
-		t.Fatalf("before the document was read = %q", got.Decision)
-	}
-	call.Read = true
-	if got := Decide(call); got.Decision != DecidedNo {
-		t.Fatalf("after = %q", got.Decision)
-	}
-}
-
 func TestWhoeverMayNotReadMayNotChange(t *testing.T) {
 	page, _ := FindPage(Library)
-	call := Call{Page: Library, Rule: "edit", SpaceID: "here", Audience: Space, Read: true, Rules: []Rules{saying(page, false, No, Yes)}}
+	call := Call{Page: Library, Rule: "edit", SpaceID: "here", Audience: Space, Rules: []Rules{saying(page, false, No, Yes)}}
 	if got := Decide(call); got.Decision != DecidedNo {
 		t.Fatalf("changing a page an agent may not read = %q", got.Decision)
 	}
@@ -152,7 +140,7 @@ func TestTheHourlyLimit(t *testing.T) {
 	page, _ := FindPage(Tasks)
 	shared, own := saying(page, false, Yes, Yes), saying(page, true, Yes, Yes)
 	shared.ChangesPerHour, own.ChangesPerHour = 60, 5
-	call := Call{Page: Tasks, Rule: "create", SpaceID: "here", Audience: Space, Read: true, Rules: []Rules{shared, own}, Changes: 4}
+	call := Call{Page: Tasks, Rule: "create", SpaceID: "here", Audience: Space, Rules: []Rules{shared, own}, Changes: 4}
 	if got := Decide(call); got.Decision != DecidedYes {
 		t.Fatalf("under the limit = %q", got.Decision)
 	}
@@ -174,7 +162,7 @@ func TestStartingMoreAfterReadingWhatOthersWrote(t *testing.T) {
 	for _, name := range []string{"agents.start", "bots.delegate"} {
 		tool, _ := FindTool(name)
 		page, _ := FindPage(tool.Page)
-		call := Call{Page: tool.Page, Rule: tool.Rule, Audience: Owner, StartsMore: tool.StartsMore, Read: true, Rules: []Rules{saying(page, true, Yes, Yes)}}
+		call := Call{Page: tool.Page, Rule: tool.Rule, Audience: Owner, StartsMore: tool.StartsMore, Rules: []Rules{saying(page, true, Yes, Yes)}}
 		if got := Decide(call); got.Decision != DecidedYes {
 			t.Errorf("%s = %q", name, got.Decision)
 		}
@@ -187,7 +175,7 @@ func TestStartingMoreAfterReadingWhatOthersWrote(t *testing.T) {
 
 func TestFromNamesEveryPageOnceAndCoversTakesNoLess(t *testing.T) {
 	page, _ := FindPage(Social)
-	call := Call{Page: Social, Rule: Read, SpaceID: "here", Audience: Space, Speaks: true, Read: true, Rules: []Rules{saying(page, false, Yes, Yes)}, Sources: []Source{
+	call := Call{Page: Social, Rule: Read, SpaceID: "here", Audience: Space, Speaks: true, Rules: []Rules{saying(page, false, Yes, Yes)}, Sources: []Source{
 		{SpaceID: "there", SpaceName: "There", Page: Tasks, Share: Ask},
 		{SpaceID: "there", SpaceName: "There", Page: Tasks, Share: Ask, Private: true},
 		{SpaceID: "here", SpaceName: "Here", Page: Social, Share: Ask},

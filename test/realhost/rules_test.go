@@ -48,7 +48,7 @@ func (w *world) ownRules(page string, change func(*agentrules.Rules)) {
 	w.Helper()
 	revision := number(w.one(`SELECT revision FROM permissions WHERE owner_user_id=$1 AND page=$2`, w.person.ID, page))
 	raw := w.rules(page, true, change)
-	payload, err := db.OwnDocumentPayload(page, revision+1, raw)
+	payload, err := db.OwnPermitPayload(page, revision+1, raw)
 	if err != nil {
 		w.Fatal(err)
 	}

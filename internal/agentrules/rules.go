@@ -1,4 +1,4 @@
-// Package agentrules holds what a permission document says and the one decision it leads to. The tool server in the app
+// Package agentrules holds what a permit says and the one decision it leads to. The tool server in the app
 // answers the same questions the same way.
 package agentrules
 
@@ -46,11 +46,11 @@ const (
 
 var ErrInvalid = errors.New("permission rules are invalid")
 
-// Page is one page of the navbar and what a document can say about it.
+// Page is one page of the navbar and what a permit can say about it.
 type Page struct {
 	ID    string
 	Title string
-	// Space holds for the pages every Space has a document of its own for.
+	// Space holds for the pages every Space has a permit of its own for.
 	Space bool
 	// Places are the kinds of place that can be stricter than the page.
 	Places []string
@@ -200,7 +200,7 @@ func Strictest(choices ...Choice) Choice {
 	return most
 }
 
-// PlaceKey names a place the way documents do.
+// PlaceKey names a place the way permits do.
 func PlaceKey(kind, id string) string { return kind + ":" + id }
 
 // For is what these rules say about one rule in some of the page's places. Whoever may not read something may not

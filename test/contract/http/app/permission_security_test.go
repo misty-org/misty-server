@@ -87,7 +87,7 @@ func TestPhase2PermissionSecurityOverHTTP(t *testing.T) {
 		{agentrules.Library, `{"read":"yes","change":{"create":"no"}}`},
 		{agentrules.Work, `{"change":{"run":"yes","edit":"yes","push":"yes"},"places":{"workspace:` + ws.ID + `":{"change":"ask"}}}`},
 	} {
-		if _, err := server.Database.ChangePermissionDocument(ctx, ownerMe.ID, spaceA.ID, set.page, 0, json.RawMessage(set.rules)); err != nil {
+		if _, err := server.Database.ChangePagePermit(ctx, ownerMe.ID, spaceA.ID, set.page, 0, json.RawMessage(set.rules)); err != nil {
 			t.Fatalf("set %s rules: %v", set.page, err)
 		}
 	}
@@ -98,7 +98,7 @@ func TestPhase2PermissionSecurityOverHTTP(t *testing.T) {
 	}
 	ownRec := owner.do(http.MethodGet, "/v1/me/permission-documents?space_id="+spaceA.ID, nil, nil)
 	var ownList struct {
-		Documents []db.PermissionDocument `json:"documents"`
+		Documents []db.PagePermit `json:"documents"`
 	}
 	decodeBody(t, ownRec.Code, http.StatusOK, ownRec.Body.String(), &ownList)
 	foundWS := false
@@ -120,12 +120,7 @@ func TestPhase2PermissionSecurityOverHTTP(t *testing.T) {
 	}
 	pass := map[string]string{"Authorization": "Bearer " + started.Pass.Token}
 
-	// 1. memory.remember enforces read_document_first before reading memory doc.
-	if rec := owner.do(http.MethodPut, "/v1/me/memory-files", map[string]any{
-		"space_id": spaceB.ID, "path": "early.md", "content": "nope",
-	}, pass); rec.Code != http.StatusPreconditionRequired {
-		t.Fatalf("PUT /v1/me/memory-files before memory doc = %d %s, want 428", rec.Code, rec.Body.String())
-	}
+	// 1. The documents can be read, and nothing waits for it.
 	readAs(t, owner, pass, "", agentrules.Memory, agentrules.MyWork)
 	readAs(t, owner, pass, spaceA.ID, agentrules.Tasks, agentrules.Social, agentrules.Library, agentrules.Work)
 

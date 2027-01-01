@@ -429,13 +429,13 @@ func TestTheProgramsOwnWordsAreUnderstood(t *testing.T) {
 	delegate["id"], delegate["parent_run_id"] = "ex_words_2", "job_of_another"
 	f.ask(pass, http.MethodPost, "/me/bots/exchanges/delegate", delegate, http.StatusForbidden, "run_pass_forbidden")
 
-	docs, err := server.Database.PermissionDocuments(t.Context(), f.userID, f.space.ID)
+	docs, err := server.Database.PagePermits(t.Context(), f.userID, f.space.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, doc := range docs {
 		if doc.Page == "library" {
-			if _, err := server.Database.ChangePermissionDocument(t.Context(), f.userID, f.space.ID, doc.Page, doc.Revision, json.RawMessage(`{"change":{"create":"yes"}}`)); err != nil {
+			if _, err := server.Database.ChangePagePermit(t.Context(), f.userID, f.space.ID, doc.Page, doc.Revision, json.RawMessage(`{"change":{"create":"yes"}}`)); err != nil {
 				t.Fatal(err)
 			}
 		}

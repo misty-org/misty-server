@@ -16,15 +16,15 @@ import (
 	"github.com/misty-org/misty-server/internal/platform/security"
 )
 
-// AccountTopicPermissions says that one of the owner's own permission documents changed. Its ID is the page.
+// AccountTopicPermissions says that one of the owner's own permits changed. Its ID is the page.
 const AccountTopicPermissions = "permissions"
 
-// PermissionsEvent tells everyone in a Space that one of its documents changed. Its entity is the page.
+// PermissionsEvent tells everyone in a Space that one of its permits changed. Its entity is the page.
 const PermissionsEvent = "permissions"
 
-// PermissionDocument says what agents may do on one page and what they may remember from it. SpaceID is empty for the
+// PagePermit says what agents may do on one page and what they may remember from it. SpaceID is empty for the
 // owner's own, which their device signs.
-type PermissionDocument struct {
+type PagePermit struct {
 	Page             string          `json:"page"`
 	SpaceID          string          `json:"space_id"`
 	Version          string          `json:"version"`
@@ -39,7 +39,7 @@ type PermissionDocument struct {
 	Own              string          `json:"own"`
 	Never            string          `json:"never"`
 	Places           []MemoryPlace   `json:"places"`
-	// Text is the same document in plain words, for an agent to read first.
+	// Text is the same permit in plain words, for an agent to read first.
 	Text string `json:"text"`
 }
 
@@ -103,14 +103,14 @@ func ownRulesTx(ctx context.Context, tx *sql.Tx, userID string, page agentrules.
 	return saved, err
 }
 
-// documentSpace is what the documents of one Space have in common. It is empty for the owner's own.
-type documentSpace struct {
+// permitSpace is what the permits of one Space have in common. It is empty for the owner's own.
+type permitSpace struct {
 	id, name string
 	places   []MemoryPlace
 }
 
-func documentSpaceTx(ctx context.Context, tx *sql.Tx, spaceID string) (documentSpace, error) {
-	space := documentSpace{id: spaceID}
+func permitSpaceTx(ctx context.Context, tx *sql.Tx, spaceID string) (permitSpace, error) {
+	space := permitSpace{id: spaceID}
 	if spaceID == "" {
 		return space, nil
 	}
@@ -121,7 +121,7 @@ func documentSpaceTx(ctx context.Context, tx *sql.Tx, spaceID string) (documentS
 	return space, err
 }
 
-func (s documentSpace) nameOf(key string) string {
+func (s permitSpace) nameOf(key string) string {
 	for _, place := range s.places {
 		if agentrules.PlaceKey(place.Kind, place.ID) == key {
 			return place.Name
@@ -130,29 +130,29 @@ func (s documentSpace) nameOf(key string) string {
 	return ""
 }
 
-// readDocument is a document with the rules behind it: the Space's when it has one, then the owner's own.
-type readDocument struct {
-	PermissionDocument
+// readPermit is a permit with the rules behind it: the Space's when it has one, then the owner's own.
+type readPermit struct {
+	PagePermit
 	rules []agentrules.Rules
 }
 
-func permissionDocumentTx(ctx context.Context, tx *sql.Tx, userID string, space documentSpace, page agentrules.Page) (readDocument, error) {
+func pagePermitTx(ctx context.Context, tx *sql.Tx, userID string, space permitSpace, page agentrules.Page) (readPermit, error) {
 	own, err := ownRulesTx(ctx, tx, userID, page)
 	if err != nil {
-		return readDocument{}, err
+		return readPermit{}, err
 	}
 	shown, spaceRevision := own, int64(0)
 	var spaceRules *agentrules.Rules
 	rules := []agentrules.Rules{own.Rules}
 	if space.id != "" {
 		if shown, err = spaceRulesTx(ctx, tx, space.id, page); err != nil {
-			return readDocument{}, err
+			return readPermit{}, err
 		}
 		spaceRules, spaceRevision = &shown.Rules, shown.revision
 		rules = []agentrules.Rules{shown.Rules, own.Rules}
 	}
 	learn := learningFrom(page.ID)
-	doc := PermissionDocument{
+	doc := PagePermit{
 		Page: page.ID, SpaceID: space.id, Revision: shown.revision, Rules: shown.raw, UpdatedBy: shown.updatedBy, UpdatedAt: shown.updatedAt,
 		Signature: shown.signature, SignedByDeviceID: shown.signedBy, Shared: learn.shared, Own: learn.own, Never: learn.never,
 		Places: learn.switches(space.places),
@@ -161,18 +161,18 @@ func permissionDocumentTx(ctx context.Context, tx *sql.Tx, userID string, space 
 	doc.Text = strings.TrimSpace(strings.Join(append(lines, learn.words(space.places)...), "\n"))
 	sum := sha256.Sum256([]byte(doc.Text))
 	doc.Version = fmt.Sprintf("%d.%d.%s", spaceRevision, own.revision, hex.EncodeToString(sum[:4]))
-	return readDocument{PermissionDocument: doc, rules: rules}, nil
+	return readPermit{PagePermit: doc, rules: rules}, nil
 }
 
-// PermissionDocuments are a Space's documents, one for each page it has.
-func (db *Database) PermissionDocuments(ctx context.Context, userID, spaceID string) ([]PermissionDocument, error) {
-	docs := []PermissionDocument{}
+// PagePermits are a Space's permits, one for each page it has.
+func (db *Database) PagePermits(ctx context.Context, userID, spaceID string) ([]PagePermit, error) {
+	docs := []PagePermit{}
 	err := db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
 			return err
 		}
-		space, err := documentSpaceTx(ctx, tx, spaceID)
+		space, err := permitSpaceTx(ctx, tx, spaceID)
 		if err != nil {
 			return err
 		}
@@ -180,7 +180,7 @@ func (db *Database) PermissionDocuments(ctx context.Context, userID, spaceID str
 			if !page.Space {
 				continue
 			}
-			doc, err := shownDocumentTx(ctx, tx, access, space, page)
+			doc, err := shownPermitTx(ctx, tx, access, space, page)
 			if err != nil {
 				return err
 			}
@@ -191,9 +191,9 @@ func (db *Database) PermissionDocuments(ctx context.Context, userID, spaceID str
 	return docs, err
 }
 
-// shownDocumentTx is a Space's document the way one of its people sees it, with what they may change.
-func shownDocumentTx(ctx context.Context, tx *sql.Tx, access *memberAccess, space documentSpace, page agentrules.Page) (*PermissionDocument, error) {
-	doc, err := permissionDocumentTx(ctx, tx, access.userID, space, page)
+// shownPermitTx is a Space's permit the way one of its people sees it, with what they may change.
+func shownPermitTx(ctx context.Context, tx *sql.Tx, access *memberAccess, space permitSpace, page agentrules.Page) (*PagePermit, error) {
+	doc, err := pagePermitTx(ctx, tx, access.userID, space, page)
 	if err != nil {
 		return nil, err
 	}
@@ -204,12 +204,12 @@ func shownDocumentTx(ctx context.Context, tx *sql.Tx, access *memberAccess, spac
 			return nil, err
 		}
 	}
-	return &doc.PermissionDocument, nil
+	return &doc.PagePermit, nil
 }
 
-// ChangePermissionDocument saves what a Space's agents may do on a page. The document as it is now comes back with a
+// ChangePagePermit saves what a Space's agents may do on a page. The permit as it is now comes back with a
 // conflict.
-func (db *Database) ChangePermissionDocument(ctx context.Context, userID, spaceID, pageID string, revision int64, raw json.RawMessage) (*PermissionDocument, error) {
+func (db *Database) ChangePagePermit(ctx context.Context, userID, spaceID, pageID string, revision int64, raw json.RawMessage) (*PagePermit, error) {
 	page, known := agentrules.FindPage(pageID)
 	if !known || !page.Space || revision < 0 {
 		return nil, ErrOwnerSyncInvalid
@@ -221,7 +221,7 @@ func (db *Database) ChangePermissionDocument(ctx context.Context, userID, spaceI
 	if raw, err = json.Marshal(rules); err != nil {
 		return nil, err
 	}
-	var doc *PermissionDocument
+	var doc *PagePermit
 	err = db.SpaceTx(ctx, func(tx *sql.Tx) error {
 		access, err := memberAccessTx(ctx, tx, spaceID, userID)
 		if err != nil {
@@ -242,11 +242,11 @@ func (db *Database) ChangePermissionDocument(ctx context.Context, userID, spaceI
 		if err != nil {
 			return err
 		}
-		space, err := documentSpaceTx(ctx, tx, spaceID)
+		space, err := permitSpaceTx(ctx, tx, spaceID)
 		if err != nil {
 			return err
 		}
-		if doc, err = shownDocumentTx(ctx, tx, access, space, page); err != nil {
+		if doc, err = shownPermitTx(ctx, tx, access, space, page); err != nil {
 			return err
 		}
 		changed, err := saved.RowsAffected()
@@ -256,7 +256,7 @@ func (db *Database) ChangePermissionDocument(ctx context.Context, userID, spaceI
 		if changed == 0 {
 			return ErrOwnerSyncConflict
 		}
-		if _, err := recordPermissionDocumentHistoryTx(ctx, tx, spaceID, page.ID, doc.Revision, raw, nil, summarizeRulesChange(before.Rules, rules), userID); err != nil {
+		if _, err := recordPermitHistoryTx(ctx, tx, spaceID, page.ID, doc.Revision, raw, nil, summarizeRulesChange(before.Rules, rules), userID); err != nil {
 			return err
 		}
 		_, err = recordSpaceEventTx(ctx, tx, spaceID, userID, PermissionsEvent, page.ID, map[string]any{"page": page.ID, "revision": doc.Revision})
@@ -265,15 +265,15 @@ func (db *Database) ChangePermissionDocument(ctx context.Context, userID, spaceI
 	return doc, err
 }
 
-// OwnPermissionDocuments are the owner's own, one for every page.
-func (db *Database) OwnPermissionDocuments(ctx context.Context, userID string) ([]PermissionDocument, error) {
-	return db.OwnPermissionDocumentsForSpace(ctx, userID, "")
+// OwnPermits are the owner's own, one for every page.
+func (db *Database) OwnPermits(ctx context.Context, userID string) ([]PagePermit, error) {
+	return db.OwnPermitsForSpace(ctx, userID, "")
 }
 
-// OwnPermissionDocumentsForSpace returns the owner's own documents, populating Space places when spaceID is given.
-func (db *Database) OwnPermissionDocumentsForSpace(ctx context.Context, userID, spaceID string) ([]PermissionDocument, error) {
+// OwnPermitsForSpace returns the owner's own permits, populating Space places when spaceID is given.
+func (db *Database) OwnPermitsForSpace(ctx context.Context, userID, spaceID string) ([]PagePermit, error) {
 	spaceID = strings.TrimSpace(spaceID)
-	docs := []PermissionDocument{}
+	docs := []PagePermit{}
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		var places []MemoryPlace
 		if spaceID != "" {
@@ -286,7 +286,7 @@ func (db *Database) OwnPermissionDocumentsForSpace(ctx context.Context, userID, 
 			}
 		}
 		for _, page := range agentrules.Pages() {
-			doc, err := ownDocumentTx(ctx, tx, userID, page)
+			doc, err := ownPermitTx(ctx, tx, userID, page)
 			if err != nil {
 				return err
 			}
@@ -300,13 +300,13 @@ func (db *Database) OwnPermissionDocumentsForSpace(ctx context.Context, userID, 
 	return docs, err
 }
 
-func ownDocumentTx(ctx context.Context, tx *sql.Tx, userID string, page agentrules.Page) (*PermissionDocument, error) {
-	doc, err := permissionDocumentTx(ctx, tx, userID, documentSpace{}, page)
+func ownPermitTx(ctx context.Context, tx *sql.Tx, userID string, page agentrules.Page) (*PagePermit, error) {
+	doc, err := pagePermitTx(ctx, tx, userID, permitSpace{}, page)
 	doc.CanEdit = true
-	return &doc.PermissionDocument, err
+	return &doc.PagePermit, err
 }
 
-type OwnDocumentChange struct {
+type OwnPermitChange struct {
 	// Revision is the one the change was made from. The signature covers the next one.
 	Revision         int64
 	Rules            json.RawMessage
@@ -314,8 +314,8 @@ type OwnDocumentChange struct {
 	SignedByDeviceID string
 }
 
-// OwnDocumentPayload is the exact text the owner's device signs.
-func OwnDocumentPayload(page string, revision int64, rules json.RawMessage) ([]byte, error) {
+// OwnPermitPayload is the exact text the owner's device signs.
+func OwnPermitPayload(page string, revision int64, rules json.RawMessage) ([]byte, error) {
 	canonical, err := security.CanonicalJSON(rules)
 	if err != nil {
 		return nil, err
@@ -323,9 +323,9 @@ func OwnDocumentPayload(page string, revision int64, rules json.RawMessage) ([]b
 	return security.CanonicalJSONValue(map[string]any{"page": page, "revision": revision, "rules": json.RawMessage(canonical)})
 }
 
-// ChangeOwnDocument saves one of the owner's own documents. Their device signs it, so whoever breaks into the server
+// ChangeOwnPermit saves one of the owner's own permits. Their device signs it, so whoever breaks into the server
 // can't let agents do more on the owner's computers. A stricter one doesn't need their fingerprint.
-func (db *Database) ChangeOwnDocument(ctx context.Context, userID, pageID string, change OwnDocumentChange) (*PermissionDocument, error) {
+func (db *Database) ChangeOwnPermit(ctx context.Context, userID, pageID string, change OwnPermitChange) (*PagePermit, error) {
 	page, known := agentrules.FindPage(pageID)
 	if !known || change.Revision < 0 {
 		return nil, ErrOwnerSyncInvalid
@@ -347,12 +347,12 @@ func (db *Database) ChangeOwnDocument(ctx context.Context, userID, pageID string
 		return nil, ErrOwnerSyncInvalid
 	}
 	next := change.Revision + 1
-	payload, err := OwnDocumentPayload(page.ID, next, signed)
+	payload, err := OwnPermitPayload(page.ID, next, signed)
 	if err != nil {
 		return nil, err
 	}
 	deviceID, signature := strings.TrimSpace(change.SignedByDeviceID), strings.TrimSpace(change.Signature)
-	var doc *PermissionDocument
+	var doc *PagePermit
 	err = db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if err := lockTx(ctx, tx, "own-permissions:"+userID); err != nil {
 			return err
@@ -362,7 +362,7 @@ func (db *Database) ChangeOwnDocument(ctx context.Context, userID, pageID string
 			return err
 		}
 		if before.revision != change.Revision {
-			if doc, err = ownDocumentTx(ctx, tx, userID, page); err != nil {
+			if doc, err = ownPermitTx(ctx, tx, userID, page); err != nil {
 				return err
 			}
 			return ErrOwnerSyncConflict
@@ -377,7 +377,7 @@ func (db *Database) ChangeOwnDocument(ctx context.Context, userID, pageID string
 			userID, page.ID, next, string(signed), signature, deviceID); err != nil {
 			return err
 		}
-		if doc, err = ownDocumentTx(ctx, tx, userID, page); err != nil {
+		if doc, err = ownPermitTx(ctx, tx, userID, page); err != nil {
 			return err
 		}
 		return notifyAccountEventTx(ctx, tx, AccountEvent{UserID: userID, Topic: AccountTopicPermissions, ID: page.ID})

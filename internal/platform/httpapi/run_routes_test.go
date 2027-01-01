@@ -31,7 +31,7 @@ func TestEveryOpenRouteNamesARealTool(t *testing.T) {
 			t.Errorf("%s needs %q, which %s doesn't have", pattern, route.rule, tool.Page)
 		}
 		method, path, _ := strings.Cut(pattern, " ")
-		if hasPage && page.Space && !strings.HasPrefix(path, "/spaces/{spaceID}/") && route.tool != "pages.add_to_library" {
+		if hasPage && page.Space && !strings.HasPrefix(path, "/spaces/{spaceID}") && route.tool != "pages.add_to_library" {
 			t.Errorf("%s is on a Space's page but its path names no Space", pattern)
 		}
 		// Only what reads may be a GET, so nothing changes without counting as a change.
@@ -44,9 +44,7 @@ func TestEveryOpenRouteNamesARealTool(t *testing.T) {
 func TestEveryHostActionReachesARouteOrIsMarkedLocal(t *testing.T) {
 	routed := map[string]bool{}
 	for _, route := range runRoutes {
-		if route.tool != "" {
-			routed[route.tool] = true
-		}
+		routed[route.tool], routed[route.trashes] = true, true
 	}
 	checked := 0
 	for _, name := range agentrules.ToolNames() {
@@ -135,9 +133,21 @@ func TestARequestNamesEveryPlaceItIsAbout(t *testing.T) {
 }
 
 func TestWhatAnAgentMayNotSend(t *testing.T) {
-	for _, body := range []string{`{"shared":true}`, `{"name":"x","Shared":false}`, `{"trashed":true}`} {
+	for _, body := range []string{`{"shared":true}`, `{"name":"x","Shared":false}`} {
 		if _, _, err := askRunRoute(t, "/v1/spaces/{spaceID}/artifacts/{artifactID}", http.MethodPatch, "/v1/spaces/spc_1/artifacts/art_1", body); !errors.Is(err, errRunFieldRefused) {
 			t.Errorf("%s = %v, want it refused", body, err)
+		}
+	}
+	for path, body := range map[string]string{"": `{"trash_retention_days":1}`, "/bans": `{"user_id":"u","delete_message_hours":24}`} {
+		method := map[string]string{"": http.MethodPatch, "/bans": http.MethodPost}[path]
+		if _, _, err := askRunRoute(t, "/v1/spaces/{spaceID}"+path, method, "/v1/spaces/spc_1"+path, body); !errors.Is(err, errRunFieldRefused) {
+			t.Errorf("%s = %v, want it refused", body, err)
+		}
+	}
+	for body, tool := range map[string]string{`{"name":"x"}`: "library.rename", `{"name":"x","Trashed":true}`: "library.delete"} {
+		request, _, err := askRunRoute(t, "/v1/spaces/{spaceID}/artifacts/{artifactID}", http.MethodPatch, "/v1/spaces/spc_1/artifacts/art_1", body)
+		if err != nil || request.Tool != tool || !slices.Equal(request.Target, []string{"art_1"}) {
+			t.Errorf("%s = %+v, %v, want %s", body, request, err, tool)
 		}
 	}
 	for _, body := range []string{`[]`, `{"space_id":"spc_1","space_id":"spc_2"}`, `{"space_id":7}`, `{"title"`} {
@@ -153,7 +163,6 @@ func TestWhatAnAgentMayNotSend(t *testing.T) {
 
 func TestOnlyTheListedPatternIsOpen(t *testing.T) {
 	for _, test := range []struct{ pattern, method, target string }{
-		{"/v1/spaces/{spaceID}", http.MethodDelete, "/v1/spaces/spc_1"},
 		{"/v2/spaces/{spaceID}/tasks", http.MethodGet, "/v2/spaces/spc_1/tasks"},
 		{"/spaces/{spaceID}/tasks", http.MethodGet, "/spaces/spc_1/tasks"},
 		{"/v1/spaces/{spaceID}/tasks", http.MethodGet, "/v1/spaces/spc_1/tasks/"},
@@ -161,8 +170,12 @@ func TestOnlyTheListedPatternIsOpen(t *testing.T) {
 		{"/v1/me/permission-documents/{page}", http.MethodPut, "/v1/me/permission-documents/tasks"},
 		{"/v1/spaces/{spaceID}/permission-documents/{page}", http.MethodPatch, "/v1/spaces/spc_1/permission-documents/tasks"},
 		// People-only controls that must stay closed to run passes:
-		{"/v1/spaces/{spaceID}/categories/{categoryID}", http.MethodDelete, "/v1/spaces/spc_1/categories/cat_1"},
-		{"/v1/spaces/{spaceID}/task-comments/{commentID}", http.MethodDelete, "/v1/spaces/spc_1/task-comments/cmt_1"},
+		{"/v1/me/devices/confirmations/{confirmationID}/confirm", http.MethodPost, "/v1/me/devices/confirmations/dcf_1/confirm"},
+		{"/v1/me/password", http.MethodPut, "/v1/me/password"},
+		{"/v1/spaces/{spaceID}/transfer", http.MethodPost, "/v1/spaces/spc_1/transfer"},
+		{"/v1/spaces/{spaceID}/conversations/{conversationID}/members", http.MethodPost, "/v1/spaces/spc_1/conversations/con_1/members"},
+		{"/v1/spaces/{spaceID}/conversations/{conversationID}/overwrites", http.MethodPut, "/v1/spaces/spc_1/conversations/con_1/overwrites"},
+		{"/v1/spaces/{spaceID}/messages/bulk-delete", http.MethodPost, "/v1/spaces/spc_1/messages/bulk-delete"},
 		{"/v1/spaces/{spaceID}/tasks/{taskID}/attachments/{attachmentID}", http.MethodDelete, "/v1/spaces/spc_1/tasks/tsk_1/attachments/att_1"},
 		{"/v1/me/automations/{automationID}/approve-script", http.MethodPost, "/v1/me/automations/auto_1/approve-script"},
 		{"/v1/me/bots/{botID}/card-versions/{version}/restore", http.MethodPost, "/v1/me/bots/bot_1/card-versions/1/restore"},

@@ -202,7 +202,7 @@ func runReadsPageTx(ctx context.Context, tx *sql.Tx, spaceID, pageID string) (bo
 	for _, rules := range doc.rules {
 		choice = agentrules.Strictest(choice, rules.For(agentrules.Read, nil))
 	}
-	return choice == agentrules.Yes && access.run.says(agentrules.RightOf(pageID, agentrules.Read), pageID, spaceID).Answer == permit.Yes, nil
+	return choice == agentrules.Yes && access.run.says(agentrules.RightOf(pageID, agentrules.Read), pageID, spaceID, false).Answer == permit.Yes, nil
 }
 
 // runAssignedTasksTx leaves a run only the tasks of Spaces whose Tasks it may read.

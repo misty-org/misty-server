@@ -75,8 +75,8 @@ func (f *ownRuns) exec(query string, args ...any) {
 
 func (f *ownRuns) addBot(id string) {
 	f.Helper()
-	f.exec(`INSERT INTO owner_bots(id,server_id,owner_user_id,name,thread_id,default_device_id)
-		VALUES($1,'srv_test',$2,'Bot','thr_'||$1,$3)`, id, f.userID, runMacID)
+	f.exec(`INSERT INTO owner_bots(id,server_id,owner_user_id,name,thread_id,default_device_id,card_json)
+		VALUES($1,'srv_test',$2,'Bot','thr_'||$1,$3,'{"allowed_spaces":["*"]}')`, id, f.userID, runMacID)
 }
 
 // ask sends a request from a device, or with a run's pass. It fails when the answer is another one, and reads it.

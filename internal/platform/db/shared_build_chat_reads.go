@@ -29,8 +29,6 @@ func (db *Database) ListSharedBuildChats(ctx context.Context, viewerUserID, spac
 				&item.Status,
 				&item.UpdatedAt,
 				&item.SharedAt,
-				&item.Level,
-				&item.InMachine,
 				&item.HandedAt,
 			); err != nil {
 				return err
@@ -49,8 +47,6 @@ func (db *Database) ListSharedBuildChats(ctx context.Context, viewerUserID, spac
 			       oas.status,
 			       GREATEST(oas.updated_at, c.updated_at),
 			       v.created_at,
-			       v.level,
-			       c.in_machine,
 			       v.handed_at
 			FROM shared_build_chat_viewers v
 			JOIN shared_build_chats c ON c.session_id = v.session_id
@@ -103,8 +99,6 @@ func (db *Database) ListSharedBuildChatTurns(
 			       oas.status,
 			       GREATEST(oas.updated_at, c.updated_at),
 			       v.created_at,
-			       v.level,
-			       c.in_machine,
 			       v.handed_at
 			FROM shared_build_chat_viewers v
 			JOIN shared_build_chats c ON c.session_id = v.session_id
@@ -126,8 +120,6 @@ func (db *Database) ListSharedBuildChatTurns(
 			&page.Chat.Status,
 			&page.Chat.UpdatedAt,
 			&page.Chat.SharedAt,
-			&page.Chat.Level,
-			&page.Chat.InMachine,
 			&page.Chat.HandedAt,
 		)
 		if errors.Is(err, sql.ErrNoRows) {

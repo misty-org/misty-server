@@ -332,21 +332,3 @@ func loadExportAgentRules(
 		return nil
 	})
 }
-
-func loadExportSharedActions(
-	ctx context.Context, tx *sql.Tx, userID string, out *AccountPortableExport,
-) error {
-	return scanExportQuery(ctx, tx, `
-		SELECT id, session_id, kind, body, state, created_at
-		FROM shared_build_chat_actions WHERE user_id = $1 ORDER BY created_at, id
-	`, userID, func(rows *sql.Rows) error {
-		var action AccountExportSharedAction
-		var body []byte
-		if err := rows.Scan(&action.ID, &action.ChatID, &action.Kind, &body, &action.State, &action.CreatedAt); err != nil {
-			return err
-		}
-		action.Body = body
-		out.SharedActions = append(out.SharedActions, action)
-		return nil
-	})
-}

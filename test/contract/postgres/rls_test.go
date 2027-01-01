@@ -68,7 +68,6 @@ func TestTablesHaveRowLevelSecurityEnabled(t *testing.T) {
 		"permit_rules",
 		"owner_runs",
 		"owner_run_passes",
-		"owner_run_documents",
 		"owner_run_sources",
 		"owner_run_changes",
 		"owner_bot_conversations",

@@ -65,7 +65,8 @@ func TestEveryToolAgainstEverySetting(t *testing.T) {
 						for _, read := range readBefore {
 							for _, audience := range audiences {
 								tried++
-								call := Call{Page: tool.Page, Rule: tool.Rule, SpaceID: "here", SpaceName: "Here", Audience: audience,
+								ownChat := tried%2 == 0
+								call := Call{OwnChat: ownChat, Page: tool.Page, Rule: tool.Rule, SpaceID: "here", SpaceName: "Here", Audience: audience,
 									Speaks: tool.Speaks, StartsMore: tool.StartsMore, Sources: read.sources}
 								want := own
 								ownRules := saying(page, true, Yes, own)
@@ -88,14 +89,18 @@ func TestEveryToolAgainstEverySetting(t *testing.T) {
 										call.Places, want = []string{place}, theStrictest(want, inPlace)
 									}
 								}
-								if tool.Speaks {
+								if tool.Speaks && !ownChat {
 									want = theStrictest(want, Ask)
+								}
+								here, outside := read.here, read.outside
+								if ownChat && len(read.sources) > 0 && read.sources[0].SpaceID == "" {
+									here, outside = Yes, Yes
 								}
 								switch audience {
 								case Space:
-									want = theStrictest(want, read.here)
+									want = theStrictest(want, here)
 								case Outside:
-									want = theStrictest(want, read.outside)
+									want = theStrictest(want, outside)
 								}
 								if got := Decide(call); got.Decision != string(want) || got.Reason == "" || got.From == nil {
 									t.Fatalf("%s: Space %s, place %q %s, own %s, reached %s after reading %s = %q (%s), want %q",
@@ -159,7 +164,7 @@ func TestTheHourlyLimit(t *testing.T) {
 }
 
 func TestStartingMoreAfterReadingWhatOthersWrote(t *testing.T) {
-	for _, name := range []string{"agents.start", "bots.delegate"} {
+	for _, name := range []string{"agents.start", "bots.delegate", "automations.save"} {
 		tool, _ := FindTool(name)
 		page, _ := FindPage(tool.Page)
 		call := Call{Page: tool.Page, Rule: tool.Rule, Audience: Owner, StartsMore: tool.StartsMore, Rules: []Rules{saying(page, true, Yes, Yes)}}
@@ -169,6 +174,14 @@ func TestStartingMoreAfterReadingWhatOthersWrote(t *testing.T) {
 		call.OutsideText = true
 		if got := Decide(call); got.Decision != DecidedAsk {
 			t.Errorf("%s after reading what others wrote = %q", name, got.Decision)
+		}
+		call.OwnChat = true
+		want := DecidedYes
+		if tool.Rule == "schedules" { // It goes on by itself later.
+			want = DecidedAsk
+		}
+		if got := Decide(call); got.Decision != want {
+			t.Errorf("%s in the owner's own chat = %q, want %q", name, got.Decision, want)
 		}
 	}
 }

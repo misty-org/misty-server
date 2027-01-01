@@ -52,7 +52,7 @@ func run() error {
 	defer stopWorkers()
 
 	handler := http.Handler(server.Router)
-	beforeShutdown := func(context.Context) { server.Realtime.StopWaiting() }
+	var beforeShutdown func(context.Context)
 	if part.live() {
 		internalURL, err := api.InternalURLFromEnv()
 		if err != nil {
@@ -71,10 +71,7 @@ func run() error {
 			return err
 		}
 		handler = edgeHandler(server.Router, rooms.Router, liveKit)
-		beforeShutdown = func(ctx context.Context) {
-			server.Realtime.StopWaiting()
-			rooms.Stop(ctx)
-		}
+		beforeShutdown = rooms.Stop
 	}
 	if part == roleRequests {
 		if handler, err = withLiveElsewhere(server.Router); err != nil {

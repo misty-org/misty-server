@@ -39,6 +39,8 @@ type Call struct {
 	Audience   string
 	// Never holds for what no permit and no person can allow an agent.
 	Never bool
+	// OwnChat holds when nobody but the owner writes in the chat or asked for the run. Otherwise others may be asking.
+	OwnChat bool
 	// Speaks holds for words that reach other people.
 	Speaks bool
 	// StartsMore holds for starting an agent, or a Bot that can do more than the one asking.
@@ -86,8 +88,8 @@ func Decide(call Call) Answer {
 		said := rules.For(call.Rule, call.Places)
 		stricter(said, ruleWords(call, where, said))
 	}
-	if call.Speaks {
-		stricter(Ask, "Anything said to other people waits for its owner.")
+	if call.Speaks && !call.OwnChat {
+		stricter(Ask, "What a Bot or a run for others says to people waits for its owner.")
 	}
 
 	from := []Source{}
@@ -101,7 +103,8 @@ func Decide(call Call) Answer {
 			if source.SpaceID == call.SpaceID && source.SpaceID != "" && call.Audience != Outside {
 				share = Yes
 			}
-			if source.Private {
+			// The owner's own things only ask in their own chat when they said so.
+			if source.Private && !(call.OwnChat && source.SpaceID == "") {
 				share = Strictest(share, Ask)
 			}
 			if rank(share) == 0 {
@@ -111,7 +114,8 @@ func Decide(call Call) Answer {
 			stricter(share, shareWords(source, share))
 		}
 	}
-	if call.StartsMore && call.OutsideText {
+	// In the owner's own chat only what goes on by itself after it waits.
+	if call.StartsMore && call.OutsideText && (!call.OwnChat || call.Rule == "schedules") {
 		stricter(Ask, "This run has read words other people wrote, so starting this waits for its owner.")
 	}
 

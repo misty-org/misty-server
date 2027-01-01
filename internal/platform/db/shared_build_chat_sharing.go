@@ -147,12 +147,12 @@ func readBuildChatShareTx(ctx context.Context, tx *sql.Tx, ownerUserID, sessionI
 	var spaceID, spaceName string
 	var updatedAt time.Time
 	err := tx.QueryRowContext(ctx, `
-		SELECT c.space_id, s.name, c.updated_at, c.in_machine
+		SELECT c.space_id, s.name, c.updated_at
 		FROM shared_build_chats c
 		JOIN spaces s ON s.id = c.space_id AND s.lifecycle_state = 'active'
 		JOIN space_members sm ON sm.space_id = c.space_id AND sm.user_id = c.owner_user_id
 		WHERE c.session_id = $1 AND c.owner_user_id = $2
-	`, sessionID, ownerUserID).Scan(&spaceID, &spaceName, &updatedAt, &out.InMachine)
+	`, sessionID, ownerUserID).Scan(&spaceID, &spaceName, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
@@ -164,14 +164,14 @@ func readBuildChatShareTx(ctx context.Context, tx *sql.Tx, ownerUserID, sessionI
 	out.UpdatedAt = &updatedAt
 	if err := eachRowTx(ctx, tx, func(rows *sql.Rows) error {
 		var v SharedBuildChatViewer
-		if err := rows.Scan(&v.UserID, &v.Username, &v.AvatarVersion, &v.Level, &v.HandedAt); err != nil {
+		if err := rows.Scan(&v.UserID, &v.Username, &v.AvatarVersion, &v.HandedAt); err != nil {
 			return err
 		}
 		v.Name = v.Username
 		out.Viewers = append(out.Viewers, v)
 		return nil
 	}, `
-		SELECT v.user_id, u.username, u.avatar_version, v.level, v.handed_at
+		SELECT v.user_id, u.username, u.avatar_version, v.handed_at
 		FROM shared_build_chat_viewers v
 		JOIN space_members sm ON sm.space_id = v.space_id AND sm.user_id = v.user_id
 		JOIN users u ON u.id = v.user_id AND u.lifecycle_state = 'active'
@@ -205,14 +205,12 @@ func (db *Database) GetBuildChatShare(ctx context.Context, ownerUserID, sessionI
 	return out, err
 }
 
-// SetBuildChatShare sets the Space and the chosen people of a shared Build chat, and what each may do. Working in it is
-// only for a chat that runs on a computer of its own, which machineOn says: the owner's computer it runs on, when it is
-// that computer that asks. An empty list ends sharing immediately. Refuses Bot, helper, and page chats.
+// SetBuildChatShare sets the Space and the chosen people who may read a Build chat. An empty list ends sharing
+// immediately. Refuses Bot, helper, and page chats.
 func (db *Database) SetBuildChatShare(
 	ctx context.Context,
 	ownerUserID, sessionID, spaceID string,
-	people []SharedBuildChatPerson,
-	machineOn string,
+	people []string,
 ) (*BuildChatShareState, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	spaceID = strings.TrimSpace(spaceID)
@@ -220,19 +218,10 @@ func (db *Database) SetBuildChatShare(
 		return nil, ErrSharedBuildChatInvalid
 	}
 	cleanViewers := make([]string, 0, len(people))
-	levels := make(map[string]string, len(people))
 	for _, person := range people {
-		uid := strings.TrimSpace(person.UserID)
+		uid := strings.TrimSpace(person)
 		if uid == "" || uid == ownerUserID || slices.Contains(cleanViewers, uid) {
 			continue
-		}
-		switch person.Level {
-		case "", SharedBuildChatRead:
-			levels[uid] = SharedBuildChatRead
-		case SharedBuildChatWork:
-			levels[uid] = SharedBuildChatWork
-		default:
-			return nil, ErrSharedBuildChatInvalid
 		}
 		if len(cleanViewers) >= maxSharedBuildChatViewers {
 			return nil, ErrSharedBuildChatInvalid
@@ -316,39 +305,18 @@ func (db *Database) SetBuildChatShare(
 		`, sessionID, ownerUserID, spaceID, cleanTitle, cleanEngine); err != nil {
 			return err
 		}
-		if machineOn != "" {
-			if _, err := tx.ExecContext(ctx, `UPDATE shared_build_chats SET in_machine = true, host_device_id = $2 WHERE session_id = $1`,
-				sessionID, machineOn); err != nil {
-				return err
-			}
-		}
-		var inMachine bool
-		if err := tx.QueryRowContext(ctx, `SELECT in_machine FROM shared_build_chats WHERE session_id = $1 FOR UPDATE`, sessionID).Scan(&inMachine); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM shared_build_chat_viewers WHERE session_id = $1 AND (space_id <> $2 OR NOT (user_id = ANY($3)))`,
 			sessionID, spaceID, pq.Array(cleanViewers)); err != nil {
 			return err
 		}
 		for _, vid := range cleanViewers {
-			if levels[vid] == SharedBuildChatWork && !inMachine {
-				return ErrSharedBuildChatNoMachine
-			}
 			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO shared_build_chat_viewers (session_id, space_id, user_id, level)
-				VALUES ($1, $2, $3, $4)
-				ON CONFLICT (session_id, user_id) DO UPDATE SET level = EXCLUDED.level
-			`, sessionID, spaceID, vid, levels[vid]); err != nil {
+				INSERT INTO shared_build_chat_viewers (session_id, space_id, user_id) VALUES ($1, $2, $3)
+				ON CONFLICT (session_id, user_id) DO NOTHING
+			`, sessionID, spaceID, vid); err != nil {
 				return err
 			}
 		}
-		// What someone sent before they lost the right to work in the chat isn't carried out any more.
-		if _, err := tx.ExecContext(ctx, `UPDATE shared_build_chat_actions a SET state = 'refused', reason = 'You can only read this chat now.', updated_at = now()
-			WHERE a.session_id = $1 AND a.state = 'waiting' AND NOT EXISTS(
-			    SELECT 1 FROM shared_build_chat_viewers v WHERE v.session_id = $1 AND v.user_id = a.user_id AND v.level = 'work')`, sessionID); err != nil {
-			return err
-		}
-
 		toNotify := make([]string, 0, len(previousViewers)+len(cleanViewers)+1)
 		toNotify = append(toNotify, previousViewers...)
 		toNotify = append(toNotify, cleanViewers...)

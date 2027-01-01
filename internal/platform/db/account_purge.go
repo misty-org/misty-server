@@ -79,7 +79,6 @@ var accountPurgeTables = []struct{ Table, Column string }{
 	{"owner_queued_attachments", "owner_user_id"},
 	{"owner_queued_messages", "owner_user_id"},
 	{"owner_agent_turns", "owner_user_id"},
-	{"shared_build_chat_actions", "user_id"},
 	{"shared_build_chat_viewers", "user_id"},
 	{"shared_build_chats", "owner_user_id"},
 	{"owner_agent_sessions", "owner_user_id"},

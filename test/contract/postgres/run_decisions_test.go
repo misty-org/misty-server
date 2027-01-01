@@ -46,6 +46,9 @@ func (f rolesFixture) secondSpace(t *testing.T, name string) *Space {
 	return space
 }
 
+// What a Space says that wants to be asked.
+const asksAll = `{"change":{"create":"ask","edit":"ask","organize":"ask"}}`
+
 const allYes = `{"change":{"create":"yes","edit":"yes","organize":"yes"}}`
 
 func TestWhatOneAgentReadHoldsForItsWholeFamily(t *testing.T) {
@@ -104,6 +107,8 @@ func TestAYesIsForWhatWasAsked(t *testing.T) {
 	f := newRolesFixture(t, "run-yes")
 	device := f.signingDevice(t, f.crew, memoryDevice)
 	other := f.secondSpace(t, "Elsewhere")
+	f.setRules(t, f.space.ID, agentrules.Tasks, asksAll)
+	f.setRules(t, other.ID, agentrules.Tasks, asksAll)
 	run, stranger := f.run(t, f.crew, "run_1", ""), f.run(t, f.crew, "run_2", "")
 	for _, each := range []*OwnerRun{run, stranger} {
 		f.readRules(t, each, f.space.ID, agentrules.Tasks, agentrules.Social)
@@ -129,7 +134,6 @@ func TestAYesIsForWhatWasAsked(t *testing.T) {
 		"another family": {stranger, request},
 		"another rule":   {run, RunRequest{Tool: "teams.create", SpaceID: f.space.ID, Approval: question.ID}},
 		"another Space":  {run, RunRequest{Tool: "teams.task_create", SpaceID: other.ID, Approval: question.ID}},
-		"speaking":       {run, RunRequest{Tool: "spaces.message_send", SpaceID: f.space.ID, Approval: question.ID}},
 	} {
 		if got := f.decided(t, test.run, test.request); got.Decision != agentrules.DecidedAsk {
 			t.Errorf("the yes also covers %s: %q", name, got.Decision)
@@ -174,21 +178,59 @@ func TestAYesIsForWhatWasAsked(t *testing.T) {
 	}
 }
 
-func TestSpeakingAlwaysAsks(t *testing.T) {
+func TestSpeakingAsksWhenOthersHaveASay(t *testing.T) {
 	f := newRolesFixture(t, "run-speak")
 	device := f.signingDevice(t, f.crew, memoryDevice)
 	f.setRules(t, f.space.ID, agentrules.Social, `{"change":{"organize":"yes"},"share_outside":"yes","changes_per_hour":0}`)
 	run := f.run(t, f.crew, "run_1", "")
 	f.readRules(t, run, f.space.ID, agentrules.Social)
 	send := RunRequest{Tool: "spaces.message_send", SpaceID: f.space.ID}
+	if got := f.decided(t, run, send); got.Decision != agentrules.DecidedYes {
+		t.Fatalf("sending a message in the owner's own chat = %q", got.Decision)
+	}
+	run = f.runForOthers(t, f.crew, "run_2")
 	if got := f.decided(t, run, send); got.Decision != agentrules.DecidedAsk {
-		t.Fatalf("sending a message = %q", got.Decision)
+		t.Fatalf("sending a message for others = %q", got.Decision)
 	}
 	question := f.ask(t, f.crew, run, "spaces.react", f.space.ID)
 	f.answer(t, f.crew, device, question.ID, "allowed_run")
 	send.Approval = question.ID
 	if got := f.decided(t, run, send); got.Decision != agentrules.DecidedAsk {
 		t.Fatalf("a yes to react also sends messages: %q", got.Decision)
+	}
+}
+
+func TestWhatCantBeBroughtBackWaitsForItsOwner(t *testing.T) {
+	f := newRolesFixture(t, "run-wall")
+	device := f.signingDevice(t, f.crew, memoryDevice)
+	run := f.run(t, f.crew, "run_1", "")
+	remove := func(taskID, approval string) *RunDecision {
+		return f.decided(t, run, RunRequest{Tool: "teams.task_delete", SpaceID: f.space.ID, Target: []string{taskID}, Approval: approval})
+	}
+	if got := remove("tsk_1", ""); got.Decision != agentrules.DecidedAsk {
+		t.Fatalf("deleting a task in Full access = %q", got.Decision)
+	}
+	for _, yes := range []string{"allowed_once", "allowed_run", "allowed_always"} {
+		question, err := f.database.CreateBotQuestion(f.ctx, f.crew.ID, CreateBotQuestionInput{RunID: run.ID, Action: "teams.task_delete",
+			Summary: "May I?", SpaceID: f.space.ID, DetailsJSON: []byte(`{"spaceId":"` + f.space.ID + `","taskId":"tsk_1"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.answer(t, f.crew, device, question.ID, yes)
+		for name, got := range map[string]*RunDecision{
+			"another task": remove("tsk_2", question.ID),
+			"another tool": f.decided(t, run, RunRequest{Tool: "teams.delete", SpaceID: f.space.ID, Target: []string{"tsk_1"}, Approval: question.ID}),
+		} {
+			if got.Decision != agentrules.DecidedAsk {
+				t.Errorf("%s also counts for %s: %q", yes, name, got.Decision)
+			}
+		}
+		if got := remove("tsk_1", question.ID); got.Decision != agentrules.DecidedYes {
+			t.Fatalf("after %s = %q (%s)", yes, got.Decision, got.Reason)
+		}
+		if got := remove("tsk_1", question.ID); got.Decision != agentrules.DecidedAsk {
+			t.Errorf("%s works twice: %q", yes, got.Decision)
+		}
 	}
 }
 

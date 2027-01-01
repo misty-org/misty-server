@@ -82,9 +82,22 @@ func (s BotCardSnapshot) limits() botPowers {
 func (s BotCardSnapshot) powers() (botPowers, bool) {
 	powers := s.limits()
 	if len(bytes.TrimSpace(s.CardJSON)) == 0 {
+		powers.AllowedSpaces = []string{everySpace}
 		return powers, true
 	}
 	return powers, json.Unmarshal(s.CardJSON, &powers) == nil
+}
+
+// everySpace on a card's list is every Space its owner is in.
+const everySpace = "*"
+
+// spaces are those the card reaches. Cards signed before there was a word for every Space have an empty list instead. A
+// card that lost its list reaches none.
+func (p botPowers) spaces() permit.Only {
+	if p.AllowedSpaces != nil && len(p.AllowedSpaces) == 0 || slices.Contains(p.AllowedSpaces, everySpace) {
+		return permit.Only{Any: true}
+	}
+	return permit.Only{These: p.AllowedSpaces}
 }
 
 func (p botPowers) adds(before botPowers) bool {
@@ -97,10 +110,10 @@ func (p botPowers) adds(before botPowers) bool {
 		allowance(p.DailyMinutesLimit) > allowance(before.DailyMinutesLimit) || allowance(p.DailyUSDLimitCents) > allowance(before.DailyUSDLimitCents) {
 		return true
 	}
-	// A card without Spaces on it reaches every Space the permits allow, and one without teams every team.
-	if len(before.AllowedSpaces) > 0 && (len(p.AllowedSpaces) == 0 || addsTo(p.AllowedSpaces, before.AllowedSpaces)) {
+	if now, was := p.spaces(), before.spaces(); !was.Any && (now.Any || addsTo(now.These, was.These)) {
 		return true
 	}
+	// A card without teams on it reaches every team.
 	if namesTeams(before.AllowedProjects) && !namesTeams(p.AllowedProjects) {
 		return true
 	}

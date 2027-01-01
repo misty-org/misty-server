@@ -178,8 +178,10 @@ func TestACardCountsAsItIsNow(t *testing.T) {
 	job := f.passOf(t, StartRunInput{ID: "job_card", BotID: "bot_card", Given: permit.Open()})
 	helper := f.passOf(t, StartRunInput{ID: "run_helper", ParentRunID: "job_card", Given: permit.Open()})
 	for _, step := range []struct{ card, here, there string }{
-		{`{}`, agentrules.DecidedYes, agentrules.DecidedYes},
+		{`{"allowed_spaces":["*"]}`, agentrules.DecidedYes, agentrules.DecidedYes},
+		{`{"allowed_spaces":[]}`, agentrules.DecidedYes, agentrules.DecidedYes},
 		{`{"allowed_spaces":["` + f.space.ID + `"]}`, agentrules.DecidedYes, agentrules.DecidedNo},
+		{`{}`, agentrules.DecidedNo, agentrules.DecidedNo},
 		{`{"allowed_spaces":"all"}`, agentrules.DecidedNo, agentrules.DecidedNo},
 	} {
 		f.exec(t, `UPDATE owner_bots SET card_json=$2 WHERE id=$1`, "bot_card", step.card)

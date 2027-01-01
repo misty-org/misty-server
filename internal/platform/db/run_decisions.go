@@ -20,6 +20,8 @@ type RunRequest struct {
 	Audience string
 	// Places are the things it is about, by kind: channel, message, team, task, project, comment, page or workspace.
 	Places map[string][]string
+	// Target are the ids in its path. A yes to delete something for good counts for them alone.
+	Target []string
 	// Approval is the question its owner answered.
 	Approval string
 	// Shares holds when it opens what it makes to everyone in the Space.
@@ -73,6 +75,7 @@ type decidedRun struct {
 	docSpaceID string
 	places     []string
 	reqPageIDs []string
+	target     []string
 }
 
 // placesOf find the places things are in. A page counts with the notebook around it.
@@ -256,9 +259,9 @@ func decideRunTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, req RunRequest,
 			return nil, err
 		}
 	}
-	decided := &decidedRun{tool: tool, reqPageIDs: req.Places["page"], call: agentrules.Call{
+	decided := &decidedRun{tool: tool, reqPageIDs: req.Places["page"], target: req.Target, call: agentrules.Call{
 		Page: tool.Page, Rule: tool.Rule, SpaceID: req.SpaceID, Audience: req.Audience,
-		Never: tool.Never, Speaks: tool.Speaks, StartsMore: tool.StartsMore,
+		Never: tool.Never, Speaks: tool.Speaks, StartsMore: tool.StartsMore, OwnChat: run.isOwnChat(),
 	}}
 	call := &decided.call
 	decision := &RunDecision{Tool: req.Tool, Page: tool.Page, Rule: tool.Rule}
@@ -308,7 +311,11 @@ func decideRunTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, req RunRequest,
 	if right == "" {
 		right = agentrules.RightOf(tool.Page, tool.Rule)
 	}
-	decision.Answer = stricter(agentrules.Decide(*call), run.says(right, tool.Page, decided.docSpaceID))
+	decision.Answer = stricter(agentrules.Decide(*call), run.says(right, tool.Page, decided.docSpaceID, tool.Speaks))
+	// The guard's place on the server. It comes last, and only a person's answer to this very call gets past it.
+	if tool.Loses && (decision.Decision == agentrules.DecidedYes || decision.Decision == agentrules.DecidedAsk) {
+		decision.Decision, decision.Reason = agentrules.DecidedAsk, "This can't be brought back, so its owner looks at it first."
+	}
 	if kept := decided.keptPlaces(); len(kept) == 1 {
 		decision.Place = kept[0]
 	} else if len(decided.places) == 1 {
@@ -344,10 +351,8 @@ func (d *decidedRun) noteTx(ctx context.Context, tx *sql.Tx, run *OwnerRun) erro
 // CheckRun answers whether a run may do something, before it does.
 func (db *Database) CheckRun(ctx context.Context, run *OwnerRun, req RunRequest) (*RunDecision, error) {
 	var out *RunDecision
-	// The app does these by itself, so this is all the server ever hears of them.
-	local := []string{agentrules.MyWork, agentrules.Hub, agentrules.Settings}
 	tool, _ := agentrules.FindTool(req.Tool)
-	keeps := slices.Contains(append(local, agentrules.Work), cmp.Or(req.Page, tool.Page))
+	keeps := slices.Contains(append(onComputer, agentrules.Work), cmp.Or(req.Page, tool.Page))
 	err := db.serviceTx(ctx, func(tx *sql.Tx) error {
 		if req.OutsideText || len(req.OutsideSources) > 0 {
 			if err := noteRunOutsideTx(ctx, tx, run.RootRunID, req.OutsideSources, req.OutsideText); err != nil {
@@ -359,7 +364,7 @@ func (db *Database) CheckRun(ctx context.Context, run *OwnerRun, req RunRequest)
 			return err
 		}
 		out = decided.RunDecision
-		if (slices.Contains(local, out.Page) && (out.Decision == agentrules.DecidedYes || out.Decision == agentrules.DecidedAsk)) ||
+		if (slices.Contains(onComputer, out.Page) && (out.Decision == agentrules.DecidedYes || out.Decision == agentrules.DecidedAsk)) ||
 			(out.Page == agentrules.Work && out.Decision == agentrules.DecidedYes) {
 			return decided.noteTx(ctx, tx, run)
 		}
@@ -368,7 +373,7 @@ func (db *Database) CheckRun(ctx context.Context, run *OwnerRun, req RunRequest)
 	return out, err
 }
 
-// RunPagePermit gives a run the permit of a page to read, and remembers that it did.
+// RunPagePermit gives a run the permit of a page to read.
 func (db *Database) RunPagePermit(ctx context.Context, run *OwnerRun, spaceID, pageID string) (*PagePermit, error) {
 	page, known := agentrules.FindPage(pageID)
 	if !known || page.Space != (spaceID != "") {
@@ -393,9 +398,7 @@ func (db *Database) RunPagePermit(ctx context.Context, run *OwnerRun, spaceID, p
 			return err
 		}
 		out = &doc.PagePermit
-		_, err = tx.ExecContext(ctx, `INSERT INTO owner_run_documents(run_id,space_id,page,version) VALUES($1,$2,$3,$4)
-			ON CONFLICT(run_id,space_id,page) DO UPDATE SET version=EXCLUDED.version,read_at=now()`, run.ID, spaceID, page.ID, doc.Version)
-		return err
+		return nil
 	})
 	return out, err
 }

@@ -124,7 +124,6 @@ GET /v1/me/bots/{botID}/jobs
 GET /v1/me/bots/{botID}/jobs/{jobID}
 GET /v1/me/bots/{botID}/mentions
 GET /v1/me/bots/{botID}/usage
-GET /v1/me/build-chat-actions
 GET /v1/me/build-chats/{sessionID}/share
 GET /v1/me/build-threads
 GET /v1/me/calendar/availability
@@ -158,6 +157,7 @@ GET /v1/me/recovery
 GET /v1/me/reminders
 GET /v1/me/runs
 GET /v1/me/runs/document
+GET /v1/me/runs/permit
 GET /v1/me/runs/{runID}
 GET /v1/me/saved-messages
 GET /v1/me/scheduled-messages
@@ -371,7 +371,6 @@ POST /v1/me/bots/{botID}/jobs/{jobID}/complete
 POST /v1/me/bots/{botID}/jobs/{jobID}/heartbeat
 POST /v1/me/bots/{botID}/jobs/{jobID}/stop
 POST /v1/me/bots/{botID}/mentions/{mentionID}/publish
-POST /v1/me/build-chats/{sessionID}/actions/{actionID}/finish
 POST /v1/me/build-chats/{sessionID}/hand-over
 POST /v1/me/calendar/changes
 POST /v1/me/calendar/changes/{changeID}/accept
@@ -420,6 +419,7 @@ POST /v1/me/recovery/{recoveryID}/complete
 POST /v1/me/reminders
 POST /v1/me/runs
 POST /v1/me/runs/check
+POST /v1/me/runs/{runID}/narrow
 POST /v1/me/runs/{runID}/pass
 POST /v1/me/runs/{runID}/stop
 POST /v1/me/scheduled-messages
@@ -429,9 +429,7 @@ POST /v1/me/second-factor/backup-codes
 POST /v1/me/second-factor/confirm
 POST /v1/me/sessions/host
 POST /v1/me/sessions/sign-out-others
-POST /v1/me/shared-build-chats/{sessionID}/actions
 POST /v1/me/shared-build-chats/{sessionID}/here
-POST /v1/me/shared-build-chats/{sessionID}/preview
 POST /v1/me/shared-workspace-invites/{inviteID}/{action}
 POST /v1/me/waiting/{itemID}/seen
 POST /v1/me/web-handoff
@@ -546,8 +544,6 @@ PUT /v1/me/avatar/decoration
 PUT /v1/me/banner
 PUT /v1/me/bots
 PUT /v1/me/buddy-name
-PUT /v1/me/build-chats/{sessionID}/live
-PUT /v1/me/build-chats/{sessionID}/machine
 PUT /v1/me/build-chats/{sessionID}/share
 PUT /v1/me/build-threads
 PUT /v1/me/calendar/settings

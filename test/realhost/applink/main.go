@@ -13,6 +13,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/misty-org/misty-server/internal/platform/config"
 )
 
 type link struct {
@@ -119,7 +121,7 @@ func (l *link) listen() {
 }
 
 func main() {
-	shapes, err := readShapes(os.Getenv("MISTY_MESSAGES"))
+	shapes, err := readShapes(config.Getenv("MISTY_MESSAGES"))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

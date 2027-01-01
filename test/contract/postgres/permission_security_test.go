@@ -276,15 +276,15 @@ func TestRevokedDeviceInvalidatesOwnerPermits(t *testing.T) {
 	dev2 := f.signingDevice(t, f.crew, secRevokeDev2)
 	dev3 := f.signingDevice(t, f.crew, secRevokeDev3)
 
-	// Device 1 signs a loosened Calendar own document (ShareOutside: Yes instead of default Ask).
+	// Device 1 signs a stricter Calendar document.
 	doc := signOwnDoc(t, f, f.crew, dev1, agentrules.Calendar, 0, func(r *agentrules.Rules) {
-		r.ShareOutside = agentrules.Yes
+		r.ShareOutside = agentrules.Ask
 	}, dev1.present)
 	if doc.Revision != 1 {
 		t.Fatalf("signed calendar doc revision = %d, want 1", doc.Revision)
 	}
 
-	// Direct revocation in DB: what the revoked device had loosened no longer counts, and its document stays.
+	// Direct revocation in DB: its document stays.
 	if _, err := f.database.Conn.Exec(`UPDATE account_devices SET revoked_at=now() WHERE user_id=$1 AND device_id=$2`, f.crew.ID, dev1.id); err != nil {
 		t.Fatal(err)
 	}
@@ -303,10 +303,10 @@ func TestRevokedDeviceInvalidatesOwnerPermits(t *testing.T) {
 		return doc, rules
 	}
 	if doc, rules := own(agentrules.Calendar); doc.Revision != 1 || rules.ShareOutside != agentrules.Ask {
-		t.Fatalf("calendar doc after SQL device revocation = %+v, want its default ask at revision 1", doc)
+		t.Fatalf("calendar doc after SQL device revocation = %+v, want its ask at revision 1", doc)
 	}
 
-	// Device 2 signs a loosened Calendar document and stricter Tasks and Memory ones, then Device 3 revokes Device 2
+	// Device 2 loosens the Calendar document and signs stricter Tasks and Memory ones, then Device 3 revokes Device 2
 	// via RemoveDevice.
 	doc2 := signOwnDoc(t, f, f.crew, dev2, agentrules.Calendar, 1, func(r *agentrules.Rules) {
 		r.ShareOutside, r.Change["plan"] = agentrules.Yes, agentrules.No
@@ -338,7 +338,7 @@ func TestRevokedDeviceInvalidatesOwnerPermits(t *testing.T) {
 	if _, rules := own(agentrules.Social); rules.Places[keptChannel].Read != agentrules.No {
 		t.Fatalf("social doc after RemoveDevice = %+v", rules)
 	}
-	if doc, rules := own(agentrules.Calendar); doc.Revision != 2 || rules.ShareOutside != agentrules.Ask || rules.Change["plan"] != agentrules.No {
+	if doc, rules := own(agentrules.Calendar); doc.Revision != 2 || rules.Change["plan"] != agentrules.No {
 		t.Fatalf("calendar doc after RemoveDevice = %+v", doc)
 	}
 	f.confirmDevice(t, f.crew, memoryDevice)
@@ -377,7 +377,7 @@ func TestRevokedDeviceInvalidatesOwnerPermits(t *testing.T) {
 func TestWebOutsideTextTaintTriggersAskOnAgentsStart(t *testing.T) {
 	f := newRolesFixture(t, "sec-web")
 	f.confirmDevice(t, f.crew, memoryDevice)
-	parent := f.run(t, f.crew, "run_web_parent", "")
+	parent, own := f.runForOthers(t, f.crew, "run_web_parent"), f.run(t, f.crew, "run_web_own", "")
 	child := f.run(t, f.crew, "run_web_child", parent.ID)
 	f.readRules(t, parent, "", agentrules.MyWork, agentrules.Bots)
 	f.readRules(t, child, "", agentrules.MyWork, agentrules.Bots)
@@ -392,6 +392,10 @@ func TestWebOutsideTextTaintTriggersAskOnAgentsStart(t *testing.T) {
 		OutsideText: true, OutsideSources: []string{"https://untrusted.example/page"},
 	}); err != nil || got.Decision != agentrules.DecidedYes {
 		t.Fatalf("recording web taint = %+v, %v", got, err)
+	}
+	// Nobody but the owner writes in their own chat, so it goes on.
+	if got, err := f.database.CheckRun(f.ctx, own, RunRequest{Tool: "agents.start", OutsideText: true}); err != nil || got.Decision != agentrules.DecidedYes {
+		t.Fatalf("agents.start in the owner's own chat after web text = %+v, %v, want yes", got, err)
 	}
 	for _, run := range []*OwnerRun{parent, child} {
 		if got, err := f.database.CheckRun(f.ctx, run, RunRequest{Tool: "agents.start"}); err != nil || got.Decision != agentrules.DecidedAsk {

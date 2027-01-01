@@ -98,7 +98,7 @@ func checkBotPasses(t *testing.T, server *Server, owner *attackClient, mac testk
 		t.Fatalf("raw X-Misty-Run-Pass header = %d (%s), want 401", rawRec.Code, rawRec.Body.String())
 	}
 
-	// B7: editing a message, commenting and making a channel wait for the owner. The rest is never for a run.
+	// B7: a Bot's words wait for the owner. Joining a Space and its chat's settings are never for a run.
 	readAs(t, owner, authA, "", "bots")
 	readAs(t, owner, authA, spaceA.ID, "social", "tasks")
 	for _, tc := range []struct {
@@ -110,8 +110,7 @@ func checkBotPasses(t *testing.T, server *Server, owner *attackClient, mac testk
 		{http.MethodPost, "/v1/spaces/" + spaceA.ID + "/tasks/tsk_1/comments", map[string]any{"body": "comment"}},
 		{http.MethodPatch, "/v1/spaces/" + spaceA.ID + "/task-comments/cmt_1", map[string]any{"body": "edit"}},
 		{http.MethodPost, "/v1/space-invitations/tok_xyz", nil},
-		{http.MethodPatch, "/v1/spaces/" + spaceA.ID, map[string]any{"name": "Renamed"}},
-		{http.MethodPost, "/v1/spaces/" + spaceA.ID + "/conversations", map[string]any{"title": "New"}},
+		{http.MethodPatch, "/v1/spaces/" + spaceA.ID, map[string]any{"general_channel_name": "Renamed"}},
 	} {
 		if rec := owner.do(tc.method, tc.path, tc.body, authA); rec.Code != http.StatusForbidden {
 			t.Fatalf("run pass %s %s = %d (%s), want 403", tc.method, tc.path, rec.Code, rec.Body.String())

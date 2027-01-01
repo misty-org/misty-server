@@ -155,10 +155,6 @@ func (s *RealtimeService) Register(client *RealtimeClient) {
 func (c *RealtimeClient) end() { c.once.Do(func() { close(c.Done) }) }
 
 func (s *RealtimeService) Unregister(client *RealtimeClient) {
-	if client.asker {
-		client.end()
-		return
-	}
 	s.Mu.Lock()
 	if _, ok := s.clients[client]; ok {
 		delete(s.clients, client)

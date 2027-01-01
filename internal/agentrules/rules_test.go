@@ -9,50 +9,43 @@ import (
 
 func TestTheDefaultsAreTheAgreedOnes(t *testing.T) {
 	for _, want := range []struct {
-		page          string
-		groups        string
-		change, share Choice
-		perHour       int
-		space         bool
+		page   string
+		groups string
+		space  bool
 	}{
-		{Social, "organize", Ask, Ask, 60, true},
-		{Tasks, "create edit organize", Ask, Ask, 60, true},
-		{Library, "create edit organize", Ask, Ask, 60, true},
-		{Work, "run edit push", Ask, Ask, 60, true},
-		{MyWork, "start_agents edit_files commands worktrees push", Yes, Yes, 0, false},
-		{Bots, "ask_bots schedules notes", Yes, Yes, 0, false},
-		{Calendar, "plan", Yes, Ask, 0, false},
-		{Memory, "forget", Yes, Ask, 0, false},
-		{Hub, "extensions", Ask, Yes, 0, false},
-		{Settings, "appearance", Ask, Yes, 0, false},
+		{Social, "organize", true},
+		{Tasks, "create edit organize", true},
+		{Library, "create edit organize", true},
+		{Work, "run edit push", true},
+		{MyWork, "start_agents edit_files commands worktrees push", false},
+		{Bots, "ask_bots schedules notes", false},
+		{Calendar, "plan", false},
+		{Memory, "forget", false},
+		{Hub, "extensions", false},
+		{Settings, "appearance", false},
 	} {
 		page, ok := FindPage(want.page)
 		if !ok || page.Space != want.space || len(page.Groups) != len(strings.Fields(want.groups)) {
 			t.Fatalf("%s = %+v", want.page, page)
 		}
-		rules := page.Defaults(!want.space)
-		if rules.Read != Yes || rules.ShareOutside != want.share || rules.ChangesPerHour != want.perHour {
-			t.Errorf("%s starts as %+v", want.page, rules)
-		}
-		for _, group := range strings.Fields(want.groups) {
-			change := want.change
-			if want.page == MyWork && group == "push" {
-				change = Ask
+		for _, own := range []bool{true, false} {
+			rules, share := page.Defaults(own), Yes
+			if want.space && !own {
+				share = Ask // what was read in a Space isn't sent to another one without asking
 			}
-			if rules.Change[group] != change {
-				t.Errorf("%s %s starts as %q, want %q", want.page, group, rules.Change[group], change)
+			if rules.Read != Yes || rules.ShareOutside != share || rules.ChangesPerHour != 0 {
+				t.Errorf("%s starts as %+v", want.page, rules)
 			}
-		}
-		if want.space {
-			own := page.Defaults(true)
-			if own.ShareOutside != Yes || own.ChangesPerHour != 0 || slices.ContainsFunc(page.Groups, func(group Group) bool { return own.Change[group.ID] != Yes }) {
-				t.Errorf("the owner's own rules for %s start as %+v", want.page, own)
+			for _, group := range strings.Fields(want.groups) {
+				if rules.Change[group] != Yes {
+					t.Errorf("%s %s starts as %q", want.page, group, rules.Change[group])
+				}
 			}
 		}
 	}
 	page, _ := FindPage(Tasks)
 	page.Defaults(false).Change["create"] = No
-	if page.Defaults(false).Change["create"] != Ask {
+	if page.Defaults(false).Change["create"] != Yes {
 		t.Fatal("changing one permit changed the defaults")
 	}
 }
@@ -69,7 +62,7 @@ func TestParseRefusesWhatItDoesntKnow(t *testing.T) {
 		}
 	}
 	rules, err := page.Parse(json.RawMessage(`{"read":"ask","places":{"channel:x":{"change":"no"}}}`), false)
-	if err != nil || rules.Read != Ask || rules.Change["organize"] != Ask || rules.ChangesPerHour != 60 {
+	if err != nil || rules.Read != Ask || rules.Change["organize"] != Yes || rules.ChangesPerHour != 0 {
 		t.Fatalf("a short permit = %+v, %v", rules, err)
 	}
 	if rules.For("organize", []string{"channel:x"}) != No || rules.For("organize", []string{"channel:y"}) != Ask || rules.For("unknown", nil) != No {
@@ -86,6 +79,7 @@ func TestParseRefusesWhatItDoesntKnow(t *testing.T) {
 func TestOnlyLooserRulesLoosen(t *testing.T) {
 	page, _ := FindPage(Tasks)
 	base := page.Defaults(false)
+	base.Change["create"], base.ChangesPerHour = Ask, 60
 	base.Places = map[string]PlaceRules{"team:x": {Read: No}}
 	for name, test := range map[string]struct {
 		change func(*Rules)
@@ -121,6 +115,7 @@ func TestOnlyLooserRulesLoosen(t *testing.T) {
 func TestTheWordsNameNoPrivatePlace(t *testing.T) {
 	page, _ := FindPage(Social)
 	shared, own := page.Defaults(false), page.Defaults(true)
+	shared.Change["organize"], shared.ChangesPerHour = Ask, 60
 	shared.Places = map[string]PlaceRules{"channel:open": {Read: Ask}, "channel:secret": {Read: No}}
 	shared.Notes = "Keep it short."
 	text := strings.Join(page.Words("Acme", &shared, own, func(key string) string {

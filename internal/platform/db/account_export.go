@@ -139,16 +139,6 @@ type AccountExportRules struct {
 	UpdatedAt time.Time       `json:"updated_at"`
 }
 
-// AccountExportSharedAction is what the account did in a Build chat that someone let them work in.
-type AccountExportSharedAction struct {
-	ID        string          `json:"id"`
-	ChatID    string          `json:"chat_id"`
-	Kind      string          `json:"kind"`
-	Body      json.RawMessage `json:"body"`
-	State     string          `json:"state"`
-	CreatedAt time.Time       `json:"created_at"`
-}
-
 type AccountPortableExport struct {
 	FormatVersion int                    `json:"format_version"`
 	ExportedAt    time.Time              `json:"exported_at"`
@@ -166,7 +156,6 @@ type AccountPortableExport struct {
 	CalendarEvents []AccountExportCalendarEvent `json:"calendar_events"`
 	Pages          []AccountExportPage          `json:"pages"`
 	AgentRules     []AccountExportRules         `json:"agent_rules"`
-	SharedActions  []AccountExportSharedAction  `json:"shared_chat_actions"`
 }
 
 func (db *Database) AccountPortableExport(
@@ -186,7 +175,6 @@ func (db *Database) AccountPortableExport(
 		CalendarEvents: []AccountExportCalendarEvent{},
 		Pages:          []AccountExportPage{},
 		AgentRules:     []AccountExportRules{},
-		SharedActions:  []AccountExportSharedAction{},
 	}
 	err := db.WithRLSContext(ctx, ServiceRLSSettings(), func(tx *sql.Tx) error {
 		loaders := []func(context.Context, *sql.Tx, string, *AccountPortableExport) error{
@@ -203,7 +191,6 @@ func (db *Database) AccountPortableExport(
 			loadExportCalendarEvents,
 			loadExportPages,
 			loadExportAgentRules,
-			loadExportSharedActions,
 		}
 		for _, load := range loaders {
 			if err := load(ctx, tx, userID, out); err != nil {

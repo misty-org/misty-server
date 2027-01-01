@@ -135,8 +135,8 @@ func TestDeviceGatePasswordReauthAndBotMemoryRestrictions(t *testing.T) {
 
 	// Issue a valid Bot run pass and verify Bot restrictions on Memory HTTP endpoints.
 	if _, err := database.Conn.ExecContext(ctx, `
-		INSERT INTO owner_bots(id,server_id,owner_user_id,name,thread_id,signed_by_device_id)
-		VALUES('bot_mem_1','srv_test',$1,'MemBot','thr_mem',$2)
+		INSERT INTO owner_bots(id,server_id,owner_user_id,name,thread_id,signed_by_device_id,card_json)
+		VALUES('bot_mem_1','srv_test',$1,'MemBot','thr_mem',$2,'{"allowed_spaces":["*"]}')
 	`, user.ID, dev1ID); err != nil {
 		t.Fatal(err)
 	}

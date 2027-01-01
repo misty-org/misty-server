@@ -26,26 +26,6 @@ func writeSharedBuildChatError(w http.ResponseWriter, err error) {
 			"code":    "invalid_request",
 			"message": "Choose one Space and people who belong to it.",
 		})
-	case errors.Is(err, db.ErrSharedBuildChatReadOnly):
-		writeJSON(w, http.StatusForbidden, map[string]string{
-			"code":    "read_only",
-			"message": "You can only read this chat.",
-		})
-	case errors.Is(err, db.ErrSharedBuildChatNoMachine):
-		writeJSON(w, http.StatusConflict, map[string]string{
-			"code":    "no_machine",
-			"message": "People can work only in a chat that has its own computer.",
-		})
-	case errors.Is(err, db.ErrSharedBuildChatAnswered):
-		writeJSON(w, http.StatusConflict, map[string]string{
-			"code":    "already_answered",
-			"message": "Someone already answered this.",
-		})
-	case errors.Is(err, db.ErrSharedBuildChatBusy):
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{
-			"code":    "too_many_waiting",
-			"message": "A lot already waits in this chat. Try again when some of it is done.",
-		})
 	default:
 		writeSpaceError(w, err)
 	}
@@ -73,9 +53,8 @@ func GetBuildChatShare(database *db.Database) http.HandlerFunc {
 	}
 }
 
-// PutBuildChatShare updates who in one Space can read the owner's Build chat, and who can work in it while it runs on a
-// computer of its own. Only that computer can say that it does. Strictly human-owner only; refuses Bot, helper, and
-// page chats.
+// PutBuildChatShare updates who in one Space can read the owner's Build chat. Strictly human-owner only; refuses Bot,
+// helper, and page chats.
 func PutBuildChatShare(database *db.Database) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID, ok := requireHumanOwner(w, r, database)
@@ -87,27 +66,13 @@ func PutBuildChatShare(database *db.Database) http.HandlerFunc {
 			return
 		}
 		var body struct {
-			SpaceID       string                     `json:"space_id"`
-			ViewerUserIDs []string                   `json:"viewer_user_ids"`
-			People        []db.SharedBuildChatPerson `json:"people"`
-			InMachine     bool                       `json:"in_machine"`
+			SpaceID       string   `json:"space_id"`
+			ViewerUserIDs []string `json:"viewer_user_ids"`
 		}
 		if decodeJSONUpTo(w, r, &body, maxJSONBodyBytes) != nil {
 			return
 		}
-		people := body.People
-		for _, viewer := range body.ViewerUserIDs {
-			people = append(people, db.SharedBuildChatPerson{UserID: viewer})
-		}
-		machineOn := ""
-		if body.InMachine {
-			bound, ok := chatComputer(w, r, database, userID)
-			if !ok {
-				return
-			}
-			machineOn = bound
-		}
-		state, err := database.SetBuildChatShare(r.Context(), userID, sessionID, body.SpaceID, people, machineOn)
+		state, err := database.SetBuildChatShare(r.Context(), userID, sessionID, body.SpaceID, body.ViewerUserIDs)
 		if err != nil {
 			writeSharedBuildChatError(w, err)
 			return

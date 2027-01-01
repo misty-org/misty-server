@@ -14,7 +14,7 @@ import (
 )
 
 // grownTables are the ones that get longer with every run. What runs all day never reads one of them from end to end.
-var grownTables = []string{"owner_runs", "owner_run_passes", "owner_run_changes", "owner_run_sources", "owner_run_documents", "owner_run_requests",
+var grownTables = []string{"owner_runs", "owner_run_passes", "owner_run_changes", "owner_run_sources", "owner_run_requests",
 	"owner_bot_jobs", "owner_bot_questions", "owner_bot_exchanges", "history", "owner_queued_messages"}
 
 // grow gives each person 250 families of three runs, with what such runs leave behind.
@@ -36,7 +36,6 @@ func (f rolesFixture) grow(t *testing.T, owners []string) {
 		`+families+`, generate_series(0,2) part, LATERAL (SELECT 'r_'||n||'_'||owner root) r, LATERAL (SELECT root||'_'||part id) i`, list, memoryDevice, given)
 	f.exec(t, `UPDATE owner_runs SET root_run_id=root_run_id||'_0',parent_run_id=CASE WHEN parent_run_id<>'' THEN parent_run_id||'_0' ELSE '' END WHERE id LIKE 'r\_%'`)
 	f.exec(t, `INSERT INTO owner_run_passes(token_hash,owner_user_id,run_id,expires_at) SELECT 'hash_'||id,owner_user_id,id,started_at+interval '1 hour' FROM owner_runs`)
-	f.exec(t, `INSERT INTO owner_run_documents(run_id,space_id,page,version) SELECT id,'',page,'1.0' FROM owner_runs, unnest(ARRAY['tasks','social']) page`)
 	f.exec(t, `INSERT INTO owner_run_sources(root_run_id,space_id,page,place) SELECT DISTINCT root_run_id,'','tasks',place FROM owner_runs, unnest(ARRAY['a','b','c']) place`)
 	f.exec(t, `INSERT INTO owner_run_requests(root_run_id,key,owner_user_id,route,body_hash,state,busy_until,created_at)
 		SELECT root_run_id,id,owner_user_id,'POST /x','h','unknown',started_at,started_at FROM owner_runs`)

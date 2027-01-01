@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
+	"github.com/lib/pq"
 	"github.com/misty-org/misty-server/internal/agentrules"
 )
 
@@ -15,10 +17,11 @@ import (
 func (d *decidedRun) coveredTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, questionID string) (bool, error) {
 	var action, place string
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT action,place,sources FROM owner_bot_questions WHERE id=$1 AND owner_user_id=$2 AND kind='approval'
+	var named pq.StringArray
+	err := tx.QueryRowContext(ctx, `SELECT action,place,sources,ARRAY(SELECT value FROM jsonb_each_text(details_json)) FROM owner_bot_questions WHERE id=$1 AND owner_user_id=$2 AND kind='approval'
 		AND page=$3 AND rule=$4 AND space_id=$5 AND used_at IS NULL AND answer_signature<>'' AND state IN ('allowed_once','allowed_run','allowed_always')
 		AND run_id IN (SELECT id FROM owner_runs WHERE root_run_id=$6) FOR UPDATE`,
-		strings.TrimSpace(questionID), run.OwnerUserID, d.Page, d.Rule, d.SpaceID, run.RootRunID).Scan(&action, &place, &raw)
+		strings.TrimSpace(questionID), run.OwnerUserID, d.Page, d.Rule, d.SpaceID, run.RootRunID).Scan(&action, &place, &raw, &named)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -29,19 +32,23 @@ func (d *decidedRun) coveredTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, q
 	if err := json.Unmarshal(raw, &known); err != nil {
 		return false, err
 	}
-	if !agentrules.Covers(known, d.From) || !d.placeApproved(place) || (d.tool.Speaks && action != d.Tool) {
+	if !agentrules.Covers(known, d.From) || !d.placeApproved(place) || (d.tool.Speaks || d.tool.Loses) && action != d.Tool {
+		return false, nil
+	}
+	if d.tool.Loses && slices.ContainsFunc(d.target, func(id string) bool { return !slices.Contains(named, id) }) {
 		return false, nil
 	}
 	return true, nil
 }
 
-// approvedTx is coveredTx for the change itself, which uses up a yes for once.
+// approvedTx is coveredTx for the change itself, which uses up a yes for once. What can't be brought back uses up any.
 func (d *decidedRun) approvedTx(ctx context.Context, tx *sql.Tx, run *OwnerRun, questionID string) (bool, error) {
 	covered, err := d.coveredTx(ctx, tx, run, questionID)
 	if err != nil || !covered {
 		return false, err
 	}
-	used, err := tx.ExecContext(ctx, `UPDATE owner_bot_questions SET used_at=now() WHERE id=$1 AND state='allowed_once'`, strings.TrimSpace(questionID))
+	used, err := tx.ExecContext(ctx, `UPDATE owner_bot_questions SET used_at=now() WHERE id=$1 AND (state='allowed_once' OR $2)`,
+		strings.TrimSpace(questionID), d.tool.Loses)
 	if err != nil {
 		return false, err
 	}

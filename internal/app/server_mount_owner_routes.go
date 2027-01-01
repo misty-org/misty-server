@@ -39,16 +39,10 @@ func (s *Server) mountOwnerRoutes(prefix string) {
 	s.Router.Delete(prefix+"/me/build-chats/{sessionID}/share", api.DeleteBuildChatShare(s.Database))
 	s.Router.Get(prefix+"/me/shared-build-chats", api.ListSharedBuildChats(s.Database))
 	s.Router.Get(prefix+"/me/shared-build-chats/{sessionID}/turns", api.ListSharedBuildChatTurns(s.Database))
-	// Working in a chat that runs on a computer of its own: what the chosen people do, and the owner's computer's side.
+	// Who is here in a shared chat, and handing it over.
 	s.Router.Get(prefix+"/me/shared-build-chats/{sessionID}/together", api.SharedBuildChatTogether(s.Database))
 	s.Router.Post(prefix+"/me/shared-build-chats/{sessionID}/here", api.HereInSharedBuildChat(s.Database))
-	s.Router.Post(prefix+"/me/shared-build-chats/{sessionID}/actions", api.ActInSharedBuildChat(s.Database))
-	s.Router.Post(prefix+"/me/shared-build-chats/{sessionID}/preview", api.AskSharedBuildChatPreview(s.Database, s.Realtime))
 	s.Router.Post(prefix+"/me/build-chats/{sessionID}/hand-over", api.HandOverSharedBuildChat(s.Database))
-	s.Router.Put(prefix+"/me/build-chats/{sessionID}/machine", api.PutSharedBuildChatMachine(s.Database))
-	s.Router.Put(prefix+"/me/build-chats/{sessionID}/live", api.PutSharedBuildChatLive(s.Database))
-	s.Router.Get(prefix+"/me/build-chat-actions", api.ListSharedBuildChatActions(s.Database))
-	s.Router.Post(prefix+"/me/build-chats/{sessionID}/actions/{actionID}/finish", api.FinishSharedBuildChatAction(s.Database))
 
 	s.Router.Get(prefix+"/me/queued-messages", api.ListQueuedMessages(s.Database))
 	s.Router.Post(prefix+"/me/queued-messages", api.SendQueuedMessage(s.Database, s.Realtime))

@@ -46,13 +46,18 @@ func TestWhatWasReadElsewhereComesAlong(t *testing.T) {
 	f := newRolesFixture(t, "run-reads")
 	f.confirmDevice(t, f.crew, memoryDevice)
 	f.setRules(t, f.space.ID, agentrules.Tasks, allYes)
-	run := f.run(t, f.crew, "run_reads", "")
+	run, own := f.runForOthers(t, f.crew, "run_reads"), f.run(t, f.crew, "run_own", "")
 	create := RunRequest{Tool: "teams.task_create", SpaceID: f.space.ID}
 	if got := f.decided(t, run, create); got.Decision != agentrules.DecidedYes {
 		t.Fatalf("before anything was read = %q (%s)", got.Decision, got.Reason)
 	}
-	if err := f.database.NoteRunReads(f.ctx, run, RunReads{Pages: map[string]bool{agentrules.MyWork: true}}); err != nil {
-		t.Fatal(err)
+	for _, each := range []*OwnerRun{run, own} {
+		if err := f.database.NoteRunReads(f.ctx, each, RunReads{Pages: map[string]bool{agentrules.MyWork: true}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.decided(t, own, create); got.Decision != agentrules.DecidedYes {
+		t.Fatalf("after something private was read in the owner's own chat = %q (%s)", got.Decision, got.Reason)
 	}
 	if got := f.decided(t, run, create); got.Decision != agentrules.DecidedAsk {
 		t.Fatalf("after something private was read = %q (%s)", got.Decision, got.Reason)

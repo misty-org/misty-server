@@ -95,33 +95,39 @@ func cardPermit(botID string, raw []byte) (permit.Given, []permit.Rule) {
 		return permit.Given{}, nil
 	}
 	given := permit.Open()
-	// A card without Spaces on it reaches every one of its owner's. This is the one place that reads it so.
-	if len(card.AllowedSpaces) > 0 {
-		given.Reach[permit.Space] = permit.Only{These: card.AllowedSpaces}
-	}
+	given.Reach[permit.Space] = card.spaces()
 	return given, []permit.Rule{{Layer: permit.Card, For: "bot:" + botID, Rules: permit.Rules{
 		Groups: map[permit.Group]permit.Answer{permit.See: permit.Yes, permit.Make: permit.Yes, permit.Change: permit.Yes,
-			permit.Share: permit.Yes, permit.Run: permit.Yes},
-		// Of what manages or deletes, only what a Bot's tools do. git.push_main isn't there.
+			permit.Share: permit.Yes, permit.Run: permit.Yes, permit.Manage: permit.Ask, permit.Delete: permit.Ask},
+		// A Bot pushes only when told. The files it deletes are in its own copy.
 		Rights: map[string]permit.Answer{"channels.manage": permit.Yes, "tasks.manage": permit.Yes, "hub.change": permit.Yes,
-			"memory.forget": permit.Yes},
+			"files.delete": permit.Yes, "memory.forget": permit.Yes, "git.push": permit.Ask},
 	}}}
+}
+
+// isOwnChat holds when nobody but the owner writes in the chat or asked for the run, or for one above it. What was read
+// there is no reason to ask them about its next step.
+func (r *OwnerRun) isOwnChat() bool {
+	return r.permit.Bot == "" && !slices.ContainsFunc(r.permit.Runs, func(given permit.Given) bool { return given.AskedBy != "" })
 }
 
 // says is the permit's word on a right, in a Space or on the owner's own things. A Bot works in its own copy of a
 // project, so its steps there aren't the ones on a person's computer that a mode asks about.
-func (r *OwnerRun) says(right, page, spaceID string) permit.Verdict {
+func (r *OwnerRun) says(right, page, spaceID string, tells bool) permit.Verdict {
 	place := "account:" + r.OwnerUserID
 	switch {
 	case spaceID != "":
 		place = "space:" + spaceID
 	case r.permit.Bot != "":
 		place = "bot:" + r.permit.Bot
-	case page == agentrules.MyWork:
+	case slices.Contains(onComputer, page):
 		place = "computer:" + r.DeviceID
 	}
-	return permit.Agent(r.permit, r.cards, permit.Call{Right: right, Chain: []string{place}})
+	return permit.Agent(r.permit, r.cards, permit.Call{Right: right, Chain: []string{place}, Tells: tells})
 }
+
+// onComputer are the pages for what is on one computer. The app does these by itself, so the server only hears of them.
+var onComputer = []string{agentrules.MyWork, agentrules.Hub, agentrules.Settings}
 
 // permitWords say why the permit holds a call back.
 var permitWords = map[permit.Cause]string{

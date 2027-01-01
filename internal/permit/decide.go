@@ -132,7 +132,7 @@ func agent(p Permit, rules []Rule, c Call) Verdict {
 	forOthers := false
 	for _, run := range p.Runs {
 		stricter(run.Rules.about(c.Right), ByRun)
-		stricter(run.Mode.says(group, kindOf(c.Chain[0]) == "computer"), ByMode)
+		stricter(run.Mode.says(c), ByMode)
 		for _, use := range usesOf(c) {
 			if !run.Reach[use.Kind].allows(use) {
 				stricter(outside, ByReach)
@@ -177,14 +177,18 @@ func said(layer Layer, rules []Rule, chain []string, who [][]string, right strin
 	return layer.silence()
 }
 
-// says is what a mode adds. Apart from planning, it is only about work on the computer. An unknown mode allows nothing.
-func (m Mode) says(group Group, onComputer bool) Answer {
+// says is what a mode adds to work on the computer and in a Space. A person's own pages, such as their calendar, only
+// wait while planning. An edit is no message to other people, and an unknown mode allows nothing.
+func (m Mode) says(c Call) Answer {
+	group, place := rights[c.Right], kindOf(c.Chain[0])
 	switch {
 	case m == Full || m == Auto:
 		return Yes
 	case m == Plan && group != See, m != Plan && m != Asks && m != Edits:
 		return No
-	case group == See || !onComputer || m == Edits && (group == Make || group == Change):
+	case group == See || place != "computer" && place != "space":
+		return Yes
+	case m == Edits && (group == Make || group == Change) && !c.Tells:
 		return Yes
 	default:
 		return Ask

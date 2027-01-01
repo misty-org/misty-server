@@ -9,6 +9,7 @@ import (
 	"time"
 
 	. "github.com/misty-org/misty-server/internal/platform/db"
+	"github.com/misty-org/misty-server/test/testkit"
 )
 
 // found writes down that a run read a private channel of a Space.
@@ -87,7 +88,9 @@ func TestAChatThatReadAnotherSpaceStaysShut(t *testing.T) {
 		t.Errorf("a run of every Space carries %d places of the chat it opened", got)
 	}
 	// A run always sees its own work, whatever it was limited to since.
-	f.exec(t, `UPDATE owner_runs SET space_ids=ARRAY[$2] WHERE id=$1`, own.ID, f.space.ID)
+	if _, err := f.database.NarrowRun(f.ctx, f.crew.ID, own.ID, testkit.GivenIn([]string{f.space.ID})); err != nil {
+		t.Fatal(err)
+	}
 	if page, err := f.database.ListOwnerAgentTurns(f.inside(f.runNow(t, f.crew, own.ID)), f.crew.ID, "chat_there", ""); err != nil || len(page.Turns) != 1 {
 		t.Errorf("a run opens its own chat = %+v, %v", page, err)
 	}

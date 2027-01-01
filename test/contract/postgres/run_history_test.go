@@ -170,8 +170,8 @@ func TestLongListsHaveAnEnd(t *testing.T) {
 	if waiting, err := f.database.Waiting(f.ctx, f.crew.ID); err != nil || len(waiting) != 200 || waiting[0].ID != "q_0001" {
 		t.Fatalf("what waits = %d, %v", len(waiting), err)
 	}
-	f.exec(t, `INSERT INTO owner_runs(id,owner_user_id,device_id,kind,session_id,root_run_id,title,state,started_at,finished_at)
-		SELECT 'r_'||n,$1,$2,'agent','','r_'||n,'',CASE WHEN n<=150 THEN 'done' ELSE 'running' END,now()-make_interval(mins=>n),CASE WHEN n<=150 THEN now() END
+	f.exec(t, `INSERT INTO owner_runs(id,owner_user_id,device_id,kind,session_id,root_run_id,title,state,started_at,finished_at,given)
+		SELECT 'r_'||n,$1,$2,'agent','','r_'||n,'',CASE WHEN n<=150 THEN 'done' ELSE 'running' END,now()-make_interval(mins=>n),CASE WHEN n<=150 THEN now() END,'{}'
 		FROM generate_series(1,290) n`, f.crew.ID, memoryDevice)
 	if runs, err := f.database.OwnerRuns(f.ctx, f.crew.ID, false); err != nil || len(runs) != 100 || runs[0].ID != "r_1" {
 		t.Fatalf("the newest runs = %d, %v", len(runs), err)

@@ -62,8 +62,6 @@ type RealtimeClient struct {
 	// unconfirmed holds while the account's other devices have yet to confirm this one. It hears of the Spaces, and
 	// nothing of the person's computers.
 	unconfirmed atomic.Bool
-	// asker marks one HTTP request that asks a computer for something. Only its connection ID leads to it.
-	asker bool
 }
 
 type RealtimeService struct {
@@ -81,9 +79,6 @@ type RealtimeService struct {
 	instanceLock  *sql.Conn
 	connections   map[string]*RealtimeClient
 	hosts         *hostControl
-	askers        map[string]int
-	stopping      chan struct{}
-	stopOnce      sync.Once
 	remoteVoice   map[string]map[string]map[string][]string
 	fanoutMu      sync.Mutex
 	fanoutQueue   [][]byte
@@ -115,8 +110,6 @@ func NewRealtimeService(database *db.Database, dsn string) *RealtimeService {
 		instanceID:    newRealtimeInstanceID(),
 		connections:   map[string]*RealtimeClient{},
 		hosts:         newHostControl(database),
-		askers:        map[string]int{},
-		stopping:      make(chan struct{}),
 		remoteVoice:   map[string]map[string]map[string][]string{},
 		fanoutCtx:     fanoutCtx,
 		fanoutCancel:  fanoutCancel,
@@ -166,13 +159,7 @@ func (s *RealtimeService) joinOthers() error {
 	return shared.Listen(s.fanoutCtx, "hosts", s.receiveHostNotification)
 }
 
-// StopWaiting answers every request that waits for a device, so that the server can stop without waiting for them.
-func (s *RealtimeService) StopWaiting() {
-	s.stopOnce.Do(func() { close(s.stopping) })
-}
-
 func (s *RealtimeService) Close() error {
-	s.StopWaiting()
 	var err error
 	s.closeOnce.Do(func() {
 		s.fanoutMu.Lock()
@@ -313,13 +300,6 @@ func (s *RealtimeService) closeSession(sessionID string) {
 	for client := range s.clients {
 		if client.SessionID == sessionID {
 			clients = append(clients, client)
-		}
-	}
-	if s.askers[sessionID] > 0 {
-		for _, client := range s.connections {
-			if client.asker && client.SessionID == sessionID {
-				client.end()
-			}
 		}
 	}
 	s.Mu.RUnlock()

@@ -16,8 +16,8 @@ import (
 // bot makes a Bot that lives on the person's first computer, without the signed card these tests don't look at.
 func (f rolesFixture) bot(t *testing.T, of *User, id string) {
 	t.Helper()
-	if _, err := f.database.Conn.Exec(`INSERT INTO owner_bots(id,server_id,owner_user_id,name,thread_id,default_device_id)
-		VALUES($1,'srv_test',$2,'Harbor',$1||'_first',$3)`, id, of.ID, memoryDevice); err != nil {
+	if _, err := f.database.Conn.Exec(`INSERT INTO owner_bots(id,server_id,owner_user_id,name,thread_id,default_device_id,card_json)
+		VALUES($1,'srv_test',$2,'Harbor',$1||'_first',$3,'{"allowed_spaces":["*"]}')`, id, of.ID, memoryDevice); err != nil {
 		t.Fatal(err)
 	}
 }

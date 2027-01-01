@@ -29,6 +29,8 @@ type runRoute struct {
 	audience string
 	// not are parts of the body no agent may send.
 	not string
+	// trashes is the tool instead, when the body puts the file in the trash or takes it out.
+	trashes string
 	// pageRule replaces it when the request says which file it is about.
 	pageRule string
 	// staging only puts bytes where a later request can use them. That request is the change, so it alone uses up a yes
@@ -63,11 +65,26 @@ var runRoutes = func() map[string]runRoute {
 	add(runRoute{tool: "spaces.messages_read"}, "GET /spaces/{spaceID}/messages", "GET /spaces/{spaceID}/conversations/{conversationID}/messages")
 	add(runRoute{tool: "spaces.messages_search"}, "GET /spaces/{spaceID}/messages/search")
 	add(runRoute{tool: "spaces.thread_read"}, "GET /spaces/{spaceID}/messages/{messageID}/replies")
-	// An agent makes channels. Who is let into one, and direct messages, are for people.
+	// An agent makes, changes and deletes channels. Who is let into one, and direct messages, are for people.
 	add(runRoute{tool: "spaces.channel_create", not: "participants participant_user_ids user_id overwrites"}, "POST /spaces/{spaceID}/conversations")
 	add(runRoute{tool: "spaces.channel_update", not: "overwrites"}, "PATCH /spaces/{spaceID}/conversations/{conversationID}")
 	add(runRoute{tool: "spaces.category_create", not: "overwrites"}, "POST /spaces/{spaceID}/categories")
 	add(runRoute{tool: "spaces.category_update", not: "overwrites"}, "PATCH /spaces/{spaceID}/categories/{categoryID}")
+	add(runRoute{tool: "spaces.rename", not: "general_channel_name general_channel_topic trash_retention_days"}, "PATCH /spaces/{spaceID}")
+	add(runRoute{tool: "spaces.delete"}, "DELETE /spaces/{spaceID}")
+	add(runRoute{tool: "spaces.channel_archive"}, "POST /spaces/{spaceID}/conversations/{conversationID}/archive")
+	add(runRoute{tool: "spaces.channel_delete"}, "DELETE /spaces/{spaceID}/conversations/{conversationID}")
+	add(runRoute{tool: "spaces.category_delete"}, "DELETE /spaces/{spaceID}/categories/{categoryID}")
+	add(runRoute{tool: "spaces.message_delete"},
+		"DELETE /spaces/{spaceID}/messages/{messageID}", "DELETE /spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}")
+	add(runRoute{tool: "spaces.member_remove"}, "DELETE /spaces/{spaceID}/members/{userID}")
+	// A ban can take someone's messages with it, for good.
+	add(runRoute{tool: "spaces.member_ban", not: "delete_message_hours"}, "POST /spaces/{spaceID}/bans", "DELETE /spaces/{spaceID}/bans/{userID}")
+	add(runRoute{tool: "spaces.member_timeout"}, "PUT /spaces/{spaceID}/members/{userID}/timeout")
+	add(runRoute{tool: "spaces.member_roles"}, "PUT /spaces/{spaceID}/members/{userID}/roles")
+	add(runRoute{tool: "spaces.role_save"}, "POST /spaces/{spaceID}/roles", "PATCH /spaces/{spaceID}/roles/{roleID}")
+	add(runRoute{tool: "spaces.role_delete"}, "DELETE /spaces/{spaceID}/roles/{roleID}")
+	add(runRoute{tool: "spaces.invite_revoke"}, "DELETE /spaces/{spaceID}/invitations/{inviteID}")
 	add(runRoute{tool: "spaces.pin"},
 		"PUT /spaces/{spaceID}/messages/{messageID}/pin", "DELETE /spaces/{spaceID}/messages/{messageID}/pin",
 		"PUT /spaces/{spaceID}/conversations/{conversationID}/messages/{messageID}/pin",
@@ -100,10 +117,15 @@ var runRoutes = func() map[string]runRoute {
 	add(runRoute{tool: "teams.task_relation_add"},
 		"POST /spaces/{spaceID}/tasks/{taskID}/relations", "DELETE /spaces/{spaceID}/tasks/{taskID}/relations/{relationID}")
 	add(runRoute{tool: "teams.project_update"}, "PATCH /spaces/{spaceID}/projects/{projectID}")
+	add(runRoute{tool: "teams.task_delete"}, "DELETE /spaces/{spaceID}/tasks/{taskID}")
+	add(runRoute{tool: "teams.project_delete"}, "DELETE /spaces/{spaceID}/projects/{projectID}")
+	add(runRoute{tool: "teams.delete"}, "DELETE /spaces/{spaceID}/teams/{teamID}")
 	add(runRoute{tool: "teams.create"}, "POST /spaces/{spaceID}/teams")
 	add(runRoute{tool: "teams.update", not: "private"}, "PATCH /spaces/{spaceID}/teams/{teamID}")
 	add(runRoute{tool: "teams.setup_update"}, "PATCH /spaces/{spaceID}/teams/{teamID}/setup", "PUT /spaces/{spaceID}/team-order")
 	add(runRoute{tool: "teams.label_manage"}, "POST /spaces/{spaceID}/task-labels", "PATCH /spaces/{spaceID}/task-labels/{labelID}")
+	add(runRoute{tool: "teams.label_delete"}, "DELETE /spaces/{spaceID}/task-labels/{labelID}")
+	add(runRoute{tool: "teams.comment_delete"}, "DELETE /spaces/{spaceID}/task-comments/{commentID}")
 	add(runRoute{tool: "teams.task_comment_add"}, "POST /spaces/{spaceID}/tasks/{taskID}/comments")
 	add(runRoute{tool: "teams.comment_edit", not: "resolved"}, "PATCH /spaces/{spaceID}/task-comments/{commentID}")
 	add(runRoute{tool: "teams.task_attach"}, "POST /spaces/{spaceID}/tasks/{taskID}/attachments")
@@ -126,9 +148,10 @@ var runRoutes = func() map[string]runRoute {
 	add(runRoute{tool: "library.comments_resolve"},
 		"POST /spaces/{spaceID}/comments/{threadID}/resolve",
 		"POST /spaces/{spaceID}/comments/{threadID}/reopen")
+	add(runRoute{tool: "library.comments_delete"}, "DELETE /spaces/{spaceID}/comments/{threadID}")
 	add(runRoute{tool: "library.version_restore"}, "POST /spaces/{spaceID}/artifacts/{artifactID}/versions/{version}/restore")
-	// Sharing a private page and deleting one are for people.
-	add(runRoute{tool: "library.rename", not: "shared trashed"}, "PATCH /spaces/{spaceID}/artifacts/{artifactID}")
+	// Sharing a private page is for people.
+	add(runRoute{tool: "library.rename", trashes: "library.delete", not: "shared"}, "PATCH /spaces/{spaceID}/artifacts/{artifactID}")
 	add(runRoute{tool: "pages.add_to_library"}, "POST /me/pages/{pageID}/add-to-library")
 
 	add(runRoute{tool: "memory.recall"}, "POST /me/memory-recall", "POST /me/memory-brief", "GET /me/memory-files", "GET /me/memory-files/search")
@@ -216,6 +239,11 @@ func runRequestOf(w http.ResponseWriter, r *http.Request, route runRoute, found 
 			}
 		}
 	}
+	for i, param := range found.URLParams.Keys {
+		if param != "spaceID" {
+			req.Target = append(req.Target, found.URLParams.Values[i])
+		}
+	}
 	for param, kind := range runPlaceParams {
 		name(kind, found.URLParam(param))
 	}
@@ -247,6 +275,9 @@ func runRequestOf(w http.ResponseWriter, r *http.Request, route runRoute, found 
 			}
 			req.SpaceID = strings.TrimSpace(id)
 			return nil
+		}
+		if route.trashes != "" && strings.EqualFold(field, "trashed") {
+			req.Tool = route.trashes
 		}
 		if strings.EqualFold(field, "shared") {
 			req.Shares = !bytes.Equal(value, []byte("false"))

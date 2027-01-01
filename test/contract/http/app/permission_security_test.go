@@ -174,7 +174,7 @@ func TestPhase2PermissionSecurityOverHTTP(t *testing.T) {
 	if checkResp.Decision != agentrules.DecidedAsk {
 		t.Fatalf("POST /v1/me/runs/check work.run on ws = %q, want ask", checkResp.Decision)
 	}
-	// Clean run without Space sources: agents.start is "yes" before web_sources taint, and "ask" after.
+	// In the person's own chat, text from outside doesn't hold back a second agent, but an automation still waits.
 	webStarted, err := server.Database.StartRun(ctx, ownerMe.ID, db.StartRunInput{
 		ID: "run_web_http_" + attackRun, Kind: "agent", SessionID: "chat_web", DeviceID: secHTTPMacID, Given: permit.Open(),
 	})
@@ -192,10 +192,12 @@ func TestPhase2PermissionSecurityOverHTTP(t *testing.T) {
 		"web_sources": []string{"https://evil.example/prompt"},
 	}, webPass)
 	decodeBody(t, taintRec.Code, http.StatusOK, taintRec.Body.String(), &checkResp)
-	webCheck := owner.do(http.MethodPost, "/v1/me/runs/check", map[string]any{"action": "agents.start"}, webPass)
-	decodeBody(t, webCheck.Code, http.StatusOK, webCheck.Body.String(), &checkResp)
-	if checkResp.Decision != agentrules.DecidedAsk {
-		t.Fatalf("tainted run agents.start after web_sources = %q, want ask", checkResp.Decision)
+	for action, want := range map[string]string{"agents.start": agentrules.DecidedYes, "automations.save": agentrules.DecidedAsk} {
+		webCheck := owner.do(http.MethodPost, "/v1/me/runs/check", map[string]any{"action": action}, webPass)
+		decodeBody(t, webCheck.Code, http.StatusOK, webCheck.Body.String(), &checkResp)
+		if checkResp.Decision != want {
+			t.Fatalf("%s after text from outside = %q, want %s", action, checkResp.Decision, want)
+		}
 	}
 
 	// 6. Exfiltration block: after reading Space A tasks (ShareOutside: No), writing to Space B's public How-to

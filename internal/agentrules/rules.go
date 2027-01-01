@@ -55,7 +55,6 @@ type Page struct {
 	// Places are the kinds of place that can be stricter than the page.
 	Places []string
 	Groups []Group
-	start  Rules
 }
 
 type Group struct{ ID, Title string }
@@ -77,37 +76,27 @@ type Rules struct {
 	Places         map[string]PlaceRules `json:"places"`
 }
 
-func page(id, title string, space bool, places []string, change, share Choice, perHour int, groups ...Group) Page {
-	rules := Rules{Read: Yes, Change: map[string]Choice{}, ShareOutside: share, ChangesPerHour: perHour, Places: map[string]PlaceRules{}}
-	for _, group := range groups {
-		rules.Change[group.ID] = change
-	}
-	return Page{ID: id, Title: title, Space: space, Places: places, Groups: groups, start: rules}
+func page(id, title string, groups ...Group) Page { return Page{ID: id, Title: title, Groups: groups} }
+
+func spacePage(id, title, place string, groups ...Group) Page {
+	return Page{ID: id, Title: title, Space: true, Places: []string{place}, Groups: groups}
 }
 
-var pages = func() []Page {
-	create, edit, organize := Group{"create", "Create"}, Group{"edit", "Change"}, Group{"organize", "Organize"}
-	all := []Page{
-		page(Social, "Social", true, []string{"channel"}, Ask, Ask, 60, Group{"organize", "Organize channels"}),
-		page(Tasks, "Tasks", true, []string{"team"}, Ask, Ask, 60, create, edit, organize),
-		page(Library, "Library", true, []string{"page"}, Ask, Ask, 60, create, edit, organize),
-		page(Work, "Shared workspaces", true, []string{"workspace"}, Ask, Ask, 60,
-			Group{"run", "Start work"}, Group{"edit", "Change files"}, Group{"push", "Push"}),
-		page(MyWork, "Work", false, nil, Yes, Yes, 0, Group{"start_agents", "Start agents"}, Group{"edit_files", "Change files"},
-			Group{"commands", "Run commands"}, Group{"worktrees", "Make worktrees"}, Group{"push", "Push"}),
-		page(Bots, "Bots", false, nil, Yes, Yes, 0, Group{"ask_bots", "Ask Bots"}, Group{"schedules", "Set schedules"}, Group{"notes", "Write notes"}),
-		page(Calendar, "Calendar", false, nil, Yes, Ask, 0, Group{"plan", "Plan time"}),
-		page(Memory, "Memory", false, nil, Yes, Ask, 0, Group{"forget", "Forget"}),
-		page(Hub, "Hub", false, nil, Ask, Yes, 0, Group{"extensions", "Change extensions"}),
-		page(Settings, "Settings", false, nil, Ask, Yes, 0, Group{"appearance", "Change settings"}),
-	}
-	for _, found := range all {
-		if found.ID == MyWork {
-			found.start.Change["push"] = Ask
-		}
-	}
-	return all
-}()
+var create, edit, organize = Group{"create", "Create"}, Group{"edit", "Change"}, Group{"organize", "Organize"}
+
+var pages = []Page{
+	spacePage(Social, "Social", "channel", Group{"organize", "Organize channels"}),
+	spacePage(Tasks, "Tasks", "team", create, edit, organize),
+	spacePage(Library, "Library", "page", create, edit, organize),
+	spacePage(Work, "Shared workspaces", "workspace", Group{"run", "Start work"}, Group{"edit", "Change files"}, Group{"push", "Push"}),
+	page(MyWork, "Work", Group{"start_agents", "Start agents"}, Group{"edit_files", "Change files"},
+		Group{"commands", "Run commands"}, Group{"worktrees", "Make worktrees"}, Group{"push", "Push"}),
+	page(Bots, "Bots", Group{"ask_bots", "Ask Bots"}, Group{"schedules", "Set schedules"}, Group{"notes", "Write notes"}),
+	page(Calendar, "Calendar", Group{"plan", "Plan time"}),
+	page(Memory, "Memory", Group{"forget", "Forget"}),
+	page(Hub, "Hub", Group{"extensions", "Change extensions"}),
+	page(Settings, "Settings", Group{"appearance", "Change settings"}),
+}
 
 func Pages() []Page { return slices.Clone(pages) }
 
@@ -127,16 +116,15 @@ func (p Page) HasRule(rule string) bool {
 // RightOf is what internal/permit calls a page's rule. It is empty for one that isn't there.
 func RightOf(page, rule string) string { return ruleRights[[2]string{page, rule}] }
 
-// Defaults is what a page says until someone changes it. The owner's own rules for a Space page start out open, because
-// they only make a Space's stricter.
+// Defaults is what a page says until someone changes it: yes to everything, so that a run's mode decides. Only what is
+// read in a Space asks before it goes to another one. The owner's own rules leave that to the Space's.
 func (p Page) Defaults(own bool) Rules {
-	rules := p.start
-	rules.Change, rules.Places = maps.Clone(rules.Change), map[string]PlaceRules{}
-	if own && p.Space {
-		rules.ShareOutside, rules.ChangesPerHour = Yes, 0
-		for group := range rules.Change {
-			rules.Change[group] = Yes
-		}
+	rules := Rules{Read: Yes, Change: map[string]Choice{}, ShareOutside: Yes, Places: map[string]PlaceRules{}}
+	if p.Space && !own {
+		rules.ShareOutside = Ask
+	}
+	for _, group := range p.Groups {
+		rules.Change[group.ID] = Yes
 	}
 	return rules
 }

@@ -70,22 +70,23 @@ func TestWhatARunIsGivenOnlyEverHoldsItBack(t *testing.T) {
 			run.permit.Runs = append(run.permit.Runs, one)
 		}
 		if random.IntN(3) == 0 {
-			card := []string{`{}`, `{}`, `{"allowed_spaces":["s1"]}`, `{"allowed_spaces":["s2"]}`, `not a card`}[random.IntN(5)]
+			card := []string{`{"allowed_spaces":[]}`, `{"allowed_spaces":["*"]}`, `{}`, `{"allowed_spaces":["s1"]}`, `{"allowed_spaces":["s2"]}`, `not a card`}[random.IntN(6)]
 			reach, rules := cardPermit("b1", []byte(card))
 			run.permit.Bot, run.cards = "b1", rules
-			run.permit.Runs, open = append(run.permit.Runs, reach), open && card == `{}`
+			run.permit.Runs, open = append(run.permit.Runs, reach), open && (card == `{"allowed_spaces":[]}` || card == `{"allowed_spaces":["*"]}`)
 		}
 		space := ""
 		if page.Space {
 			space = "s1"
 		}
-		now := stricter(old, run.says(rightOf(tool), tool.Page, space))
+		now := stricter(old, run.says(rightOf(tool), tool.Page, space, tool.Speaks))
 		if strictness[now.Decision] < strictness[old.Decision] {
 			t.Fatalf("%+v got wider: %q, then %q with %+v", tool, old.Decision, now.Decision, run.permit)
 		}
-		// No Bot may merge, and its computer refuses that already.
-		merges := tool.Right == "git.push_main" && run.permit.Bot != ""
-		if open && !merges && now.Decision != old.Decision {
+		// A Bot asks before it pushes, or manages people.
+		group := permit.Rights()[rightOf(tool)]
+		waits := run.permit.Bot != "" && (rightOf(tool) == "git.push" || group == permit.Manage || group == permit.Delete)
+		if open && !waits && now.Decision != old.Decision {
 			t.Fatalf("%+v of a run that nothing holds back: %q, then %q (%s)", tool, old.Decision, now.Decision, now.Reason)
 		}
 		if now.Decision != old.Decision {

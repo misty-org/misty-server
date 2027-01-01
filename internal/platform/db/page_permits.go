@@ -79,28 +79,10 @@ func spaceRulesTx(ctx context.Context, tx *sql.Tx, spaceID string, page agentrul
 }
 
 // ownRulesTx reads the owner's own rules for a page as they last signed them. They hold on after the computer they were
-// signed on is removed, because giving agents more than they say takes a new signature. What a removed computer had
-// allowed beyond Misty's defaults doesn't count anymore, because that is the one someone may have lost.
+// signed on is removed: they can only hold agents back, and giving more than they say takes a new signature.
 func ownRulesTx(ctx context.Context, tx *sql.Tx, userID string, page agentrules.Page) (savedRules, error) {
-	saved, err := readRules(page, true, tx.QueryRowContext(ctx, `SELECT d.rules,d.revision,'',d.updated_at,d.signature,d.signed_by_device_id
+	return readRules(page, true, tx.QueryRowContext(ctx, `SELECT d.rules,d.revision,'',d.updated_at,d.signature,d.signed_by_device_id
 		FROM permit_rules d WHERE d.owner_user_id=$1 AND d.page=$2 AND d.signature<>''`, userID, page.ID))
-	if err != nil || saved.revision == 0 {
-		return saved, err
-	}
-	trusted, err := countedTx(ctx, tx, `SELECT count(*) FROM account_devices
-		WHERE user_id=$1 AND device_id=$2 AND confirmed_at IS NOT NULL AND revoked_at IS NULL`, userID, saved.signedBy)
-	if err != nil || trusted > 0 {
-		return saved, err
-	}
-	kept := agentrules.Stricter(saved.Rules, page.Defaults(true))
-	if !agentrules.Loosens(kept, saved.Rules) {
-		return saved, nil
-	}
-	saved.Rules = kept
-	if saved.raw, err = json.Marshal(kept); err == nil {
-		saved.raw, err = security.CanonicalJSON(saved.raw)
-	}
-	return saved, err
 }
 
 // permitSpace is what the permits of one Space have in common. It is empty for the owner's own.

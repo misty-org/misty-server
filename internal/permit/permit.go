@@ -118,7 +118,7 @@ func (o Only) allows(use Use) bool {
 	})
 }
 
-// Mode is how much an agent does on a computer before it asks.
+// Mode is how much an agent does before it asks.
 type Mode string
 
 const (
@@ -136,7 +136,8 @@ type Given struct {
 	Mode  Mode          `json:"mode"`
 	Rules Rules         `json:"rules"`
 	Reach map[Kind]Only `json:"reach,omitempty"` // a kind that isn't here allows nothing
-	// AskedBy is another person whose agent wanted this run. Empty when its own person did.
+	// AskedBy is who else this run works for: another person whose agent wanted it, or a shared workspace, where others
+	// write in the same chat. Empty for its own person alone.
 	AskedBy string `json:"asked_by,omitempty"`
 	// Engine is the CLI that works, and Model its model. Both are only told.
 	Engine    string    `json:"engine,omitempty"`

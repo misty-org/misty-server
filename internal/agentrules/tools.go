@@ -10,8 +10,11 @@ type Tool struct {
 	Page, Rule string
 	// Right is what a permit calls it (internal/permit), where that isn't the right of its page's rule.
 	Right string
-	// Speaks holds for words that reach other people, which always wait for the owner.
+	// Speaks holds for words that reach other people. A Bot and a run for others wait for the owner.
 	Speaks bool
+	// Loses holds when what it deletes can't be brought back, so a person looks at it first, whatever the
+	// permits say.
+	Loses bool
 	// Never holds for what no permit and no person can allow an agent.
 	Never bool
 	// StartsMore holds for starting something that may be able to do more than the one that starts it.
@@ -26,7 +29,7 @@ type Tool struct {
 }
 
 var tools = func() map[string]Tool {
-	all := make(map[string]Tool, 289)
+	all := make(map[string]Tool, 302)
 	all["account.security_change"] = Tool{Never: true}
 	all["agents.list"] = Tool{Right: "chats.read", Local: true}
 	all["agents.message"] = Tool{Right: "agents.start", Local: true}
@@ -68,7 +71,6 @@ var tools = func() map[string]Tool {
 	all["browser.search"] = Tool{Right: "sites.read", Local: true}
 	all["browser.sign_in"] = Tool{Right: "sites.use", Local: true}
 	all["browser.snapshot"] = Tool{Right: "sites.read", Local: true}
-	all["browser.submit_form"] = Tool{Right: "sites.use", Local: true}
 	all["browser.type"] = Tool{Right: "sites.use", Local: true}
 	all["browser.visual"] = Tool{Right: "sites.read", Local: true}
 	all["browser.wait"] = Tool{Right: "sites.read", Local: true}
@@ -132,7 +134,7 @@ var tools = func() map[string]Tool {
 	all["docs.render"] = Tool{Page: Library, Rule: Read, Local: true}
 	all["files.copy"] = Tool{Page: MyWork, Rule: "edit_files", Local: true}
 	all["files.create_folder"] = Tool{Page: MyWork, Rule: "edit_files", Local: true}
-	all["files.delete"] = Tool{Never: true}
+	all["files.delete"] = Tool{Page: MyWork, Rule: "edit_files", Right: "files.delete", Local: true}
 	all["files.edit"] = Tool{Page: MyWork, Rule: "edit_files", Local: true}
 	all["files.extract"] = Tool{Page: MyWork, Rule: "edit_files", Local: true}
 	all["files.glob"] = Tool{Page: MyWork, Rule: Read, Private: true, Local: true}
@@ -164,10 +166,11 @@ var tools = func() map[string]Tool {
 	all["forge.pr_list"] = Tool{Page: MyWork, Rule: Read, Local: true}
 	all["forge.pr_merge"] = Tool{Page: MyWork, Rule: "push", Right: "git.push_main", Local: true}
 	all["forge.pr_review"] = Tool{Page: MyWork, Rule: Read, Right: "forge.write", Speaks: true, Local: true}
+	all["library.comments_delete"] = Tool{Page: Library, Rule: "edit", Right: "comments.write", Loses: true}
 	all["library.comments_list"] = Tool{Page: Library, Rule: Read}
 	all["library.comments_reply"] = Tool{Page: Library, Rule: "edit", Right: "comments.write", Speaks: true}
 	all["library.comments_resolve"] = Tool{Page: Library, Rule: "edit"}
-	all["library.delete"] = Tool{Never: true}
+	all["library.delete"] = Tool{Page: Library, Rule: "organize"}
 	all["library.get"] = Tool{Page: Library, Rule: Read}
 	all["library.list"] = Tool{Page: Library, Rule: Read}
 	all["library.read"] = Tool{Page: Library, Rule: Read}
@@ -243,22 +246,34 @@ var tools = func() map[string]Tool {
 	all["slides.read"] = Tool{Page: Library, Rule: Read, Local: true}
 	all["slides.render"] = Tool{Page: Library, Rule: Read, Local: true}
 	all["spaces.category_create"] = Tool{Page: Social, Rule: "organize"}
+	all["spaces.category_delete"] = Tool{Page: Social, Rule: "organize"}
 	all["spaces.category_update"] = Tool{Page: Social, Rule: "organize"}
+	all["spaces.channel_archive"] = Tool{Page: Social, Rule: "organize", Right: "channels.archive"}
 	all["spaces.channel_create"] = Tool{Page: Social, Rule: "organize"}
+	all["spaces.channel_delete"] = Tool{Page: Social, Rule: "organize", Loses: true}
 	all["spaces.channel_update"] = Tool{Page: Social, Rule: "organize"}
 	all["spaces.channels_list"] = Tool{Page: Social, Rule: Read}
-	all["spaces.delete"] = Tool{Never: true}
+	all["spaces.delete"] = Tool{Page: Social, Rule: "organize", Right: "space.delete", Loses: true}
 	all["spaces.info"] = Tool{Right: "messages.read"}
 	all["spaces.invite_create"] = Tool{Page: Social, Rule: Read, Right: "space.invite", Speaks: true}
+	all["spaces.invite_revoke"] = Tool{Page: Social, Rule: "organize", Right: "space.invite"}
 	all["spaces.list"] = Tool{Right: "messages.read"}
 	all["spaces.mark_read"] = Tool{Page: Social, Rule: "organize", Right: "messages.read"}
+	all["spaces.member_ban"] = Tool{Page: Social, Rule: "organize", Right: "members.ban"}
+	all["spaces.member_remove"] = Tool{Page: Social, Rule: "organize", Right: "members.remove", Loses: true}
+	all["spaces.member_roles"] = Tool{Page: Social, Rule: "organize", Right: "roles.manage"}
+	all["spaces.member_timeout"] = Tool{Page: Social, Rule: "organize", Right: "members.timeout"}
 	all["spaces.members_list"] = Tool{Page: Social, Rule: Read}
+	all["spaces.message_delete"] = Tool{Page: Social, Rule: "organize", Right: "messages.manage", Loses: true}
 	all["spaces.message_edit"] = Tool{Page: Social, Rule: Read, Right: "messages.write", Speaks: true}
 	all["spaces.message_send"] = Tool{Page: Social, Rule: Read, Right: "messages.write", Speaks: true}
 	all["spaces.messages_read"] = Tool{Page: Social, Rule: Read}
 	all["spaces.messages_search"] = Tool{Page: Social, Rule: Read}
 	all["spaces.pin"] = Tool{Page: Social, Rule: "organize", Right: "messages.pin"}
 	all["spaces.react"] = Tool{Page: Social, Rule: Read, Right: "messages.react", Speaks: true}
+	all["spaces.rename"] = Tool{Page: Social, Rule: "organize", Right: "space.rename"}
+	all["spaces.role_delete"] = Tool{Page: Social, Rule: "organize", Right: "roles.manage", Loses: true}
+	all["spaces.role_save"] = Tool{Page: Social, Rule: "organize", Right: "roles.manage"}
 	all["spaces.roles_list"] = Tool{Page: Social, Rule: Read}
 	all["spaces.thread_read"] = Tool{Page: Social, Rule: Read}
 	all["swarm.answer"] = Tool{Right: "agents.start", Local: true}
@@ -271,14 +286,16 @@ var tools = func() map[string]Tool {
 	all["swarm.read"] = Tool{Right: "chats.read", Local: true}
 	all["swarm.report"] = Tool{Right: "agents.start", Local: true}
 	all["swarm.stop"] = Tool{Right: "agents.start", Local: true}
+	all["teams.comment_delete"] = Tool{Page: Tasks, Rule: "edit", Right: "comments.write", Loses: true}
 	all["teams.comment_edit"] = Tool{Page: Tasks, Rule: "edit", Right: "comments.write", Speaks: true}
 	all["teams.create"] = Tool{Page: Tasks, Rule: "organize", Right: "teams.create"}
-	all["teams.delete"] = Tool{Never: true}
+	all["teams.delete"] = Tool{Page: Tasks, Rule: "organize", Loses: true}
 	all["teams.get"] = Tool{Page: Tasks, Rule: Read}
+	all["teams.label_delete"] = Tool{Page: Tasks, Rule: "organize", Loses: true}
 	all["teams.label_manage"] = Tool{Page: Tasks, Rule: "organize"}
 	all["teams.list"] = Tool{Page: Tasks, Rule: Read}
 	all["teams.project_create"] = Tool{Page: Tasks, Rule: "create"}
-	all["teams.project_delete"] = Tool{Never: true}
+	all["teams.project_delete"] = Tool{Page: Tasks, Rule: "organize", Loses: true}
 	all["teams.project_get"] = Tool{Page: Tasks, Rule: Read}
 	all["teams.project_list"] = Tool{Page: Tasks, Rule: Read}
 	all["teams.project_update"] = Tool{Page: Tasks, Rule: "edit"}
@@ -288,7 +305,7 @@ var tools = func() map[string]Tool {
 	all["teams.task_attach"] = Tool{Page: Tasks, Rule: "edit"}
 	all["teams.task_comment_add"] = Tool{Page: Tasks, Rule: Read, Right: "comments.write", Speaks: true}
 	all["teams.task_create"] = Tool{Page: Tasks, Rule: "create"}
-	all["teams.task_delete"] = Tool{Never: true}
+	all["teams.task_delete"] = Tool{Page: Tasks, Rule: "organize", Loses: true}
 	all["teams.task_duplicate"] = Tool{Page: Tasks, Rule: "create"}
 	all["teams.task_get"] = Tool{Page: Tasks, Rule: Read}
 	all["teams.task_link_add"] = Tool{Page: Tasks, Rule: "edit"}
@@ -298,7 +315,6 @@ var tools = func() map[string]Tool {
 	all["teams.task_search"] = Tool{Page: Tasks, Rule: Read}
 	all["teams.task_update"] = Tool{Page: Tasks, Rule: "edit"}
 	all["teams.update"] = Tool{Page: Tasks, Rule: "organize"}
-	all["terminals.open"] = Tool{Right: "commands.run", Local: true}
 	all["theme.get"] = Tool{Page: Settings, Rule: Read, Local: true}
 	all["theme.set"] = Tool{Page: Settings, Rule: "appearance", Local: true}
 	all["wake.at"] = Tool{Right: "agents.start", Local: true}

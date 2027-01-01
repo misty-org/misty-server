@@ -17,6 +17,12 @@
       "want": {"mode": "edits", "rules": {"groups": {"share": "ask"}, "rights": {"git.push": "no"}}, "reach": {"space": {"these": ["a", "b"]}, "folder_write": {"these": ["/w"]}, "site": {"any": true}}, "engine": "codex", "model": "m", "started_by": "agent", "minutes": 30, "cents": 500}
     },
     {
+      "name": "What is for others stays for others below it",
+      "above": {"mode": "full", "reach": {}, "asked_by": "workspace:w1"},
+      "asked": {"mode": "full", "reach": {}},
+      "want": {"mode": "full", "reach": {}, "asked_by": "workspace:w1"}
+    },
+    {
       "name": "It asks for less",
       "above": {"mode": "full", "reach": {"space": {"any": true}, "folder_read": {"these": ["/w"]}}, "minutes": 30},
       "asked": {"mode": "plan", "rules": {"rights": {"messages.write": "no"}}, "reach": {"space": {"these": ["a"]}, "folder_read": {"these": ["/w/src", "/x"]}}, "minutes": 5},
@@ -616,6 +622,78 @@
       "rules": [{"layer": "place", "place": "space:s1", "for": "everyone", "rules": {"rights": {"messages.read": "yes", "messages.write": "yes"}}}, {"layer": "place", "place": "space:s1", "for": "role:mod", "rules": {"groups": {"manage": "yes"}}}],
       "call": {"right": "administrator", "chain": ["space:s1"]},
       "want": {"answer": "no", "by": "place"}
+    },
+    {
+      "n": 34,
+      "name": "Full access changes a task",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}}}]},
+      "facts": {"confirmed": true, "member": true, "owner": true},
+      "rules": [],
+      "call": {"right": "tasks.write", "chain": ["space:s1", "team:web"]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 34,
+      "name": "Ask changes a task",
+      "permit": {"person": "ana", "runs": [{"mode": "ask", "reach": {"space": {"any": true}}}]},
+      "facts": {"confirmed": true, "member": true, "owner": true},
+      "rules": [],
+      "call": {"right": "tasks.write", "chain": ["space:s1", "team:web"]},
+      "want": {"answer": "ask", "by": "mode"}
+    },
+    {
+      "n": 34,
+      "name": "Accept edits changes a task",
+      "permit": {"person": "ana", "runs": [{"mode": "edits", "reach": {"space": {"any": true}}}]},
+      "facts": {"confirmed": true, "member": true, "owner": true},
+      "rules": [],
+      "call": {"right": "tasks.write", "chain": ["space:s1", "team:web"]},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 34,
+      "name": "Plan changes a task",
+      "permit": {"person": "ana", "runs": [{"mode": "plan", "reach": {"space": {"any": true}}}]},
+      "facts": {"confirmed": true, "member": true, "owner": true},
+      "rules": [],
+      "call": {"right": "tasks.write", "chain": ["space:s1", "team:web"]},
+      "want": {"answer": "no", "by": "mode"}
+    },
+    {
+      "n": 34,
+      "name": "Full access writes to other people",
+      "permit": {"person": "ana", "runs": [{"mode": "full", "reach": {"space": {"any": true}}}]},
+      "facts": {"confirmed": true, "member": true, "owner": true},
+      "rules": [],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "yes"}
+    },
+    {
+      "n": 34,
+      "name": "Accept edits writes to other people",
+      "permit": {"person": "ana", "runs": [{"mode": "edits", "reach": {"space": {"any": true}}}]},
+      "facts": {"confirmed": true, "member": true, "owner": true},
+      "rules": [],
+      "call": {"right": "messages.write", "chain": ["space:s1", "channel:general"], "tells": true},
+      "want": {"answer": "ask", "by": "mode"}
+    },
+    {
+      "n": 34,
+      "name": "Accept edits deletes a Space",
+      "permit": {"person": "ana", "runs": [{"mode": "edits", "reach": {"space": {"any": true}}}]},
+      "facts": {"confirmed": true, "member": true, "owner": true},
+      "rules": [],
+      "call": {"right": "space.delete", "chain": ["space:s1"]},
+      "want": {"answer": "ask", "by": "mode"}
+    },
+    {
+      "n": 34,
+      "name": "Ask plans time in the person's own calendar",
+      "permit": {"person": "ana", "runs": [{"mode": "ask", "reach": {"space": {"any": true}}}]},
+      "facts": {"confirmed": true, "mine": true},
+      "rules": [],
+      "call": {"right": "calendar.change", "chain": ["account:ana"]},
+      "want": {"answer": "yes"}
     }
   ]
 }

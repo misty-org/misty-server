@@ -73,8 +73,6 @@ type SharedBuildChatViewer struct {
 	Name          string `json:"name"`
 	Username      string `json:"username"`
 	AvatarVersion int64  `json:"avatar_version"`
-	// "read", or "work" while the chat runs on a computer of its own.
-	Level string `json:"level,omitempty"`
 	// When the owner handed them the chat, to carry on with in a copy of their own.
 	HandedAt *time.Time `json:"handed_at,omitempty"`
 }
@@ -86,9 +84,7 @@ type BuildChatShareState struct {
 	SpaceID   string                  `json:"space_id,omitempty"`
 	SpaceName string                  `json:"space_name,omitempty"`
 	Viewers   []SharedBuildChatViewer `json:"viewers"`
-	// The chat runs on a computer of its own, so people can be let in to work.
-	InMachine bool       `json:"in_machine"`
-	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	UpdatedAt *time.Time              `json:"updated_at,omitempty"`
 }
 
 // SharedBuildChatSummary is viewer-facing metadata for a read-only Build chat shared with them.
@@ -105,9 +101,6 @@ type SharedBuildChatSummary struct {
 	Status             string    `json:"status"`
 	UpdatedAt          time.Time `json:"updated_at"`
 	SharedAt           time.Time `json:"shared_at"`
-	// What this person may do: "read" or "work".
-	Level     string `json:"level"`
-	InMachine bool   `json:"in_machine"`
 	// When its owner handed it to this person, to carry on with in a copy of their own.
 	HandedAt *time.Time `json:"handed_at,omitempty"`
 }

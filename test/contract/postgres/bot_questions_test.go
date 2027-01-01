@@ -25,6 +25,7 @@ func (f rolesFixture) question(t *testing.T, id string) *OwnerBotQuestion {
 func TestAQuestionWaitsForALateAnswer(t *testing.T) {
 	f := newRolesFixture(t, "ask-late")
 	device := f.signingDevice(t, f.crew, memoryDevice)
+	f.setRules(t, f.space.ID, agentrules.Tasks, asksAll)
 	run := f.run(t, f.crew, "run_1", "")
 	f.readRules(t, run, f.space.ID, agentrules.Tasks)
 	create := RunRequest{Tool: "teams.task_create", SpaceID: f.space.ID}
@@ -111,6 +112,7 @@ func TestAQuestionWaitsForALateAnswer(t *testing.T) {
 func TestAYesForOnceIsUsedOnceAtOnce(t *testing.T) {
 	f := newRolesFixture(t, "ask-once")
 	device := f.signingDevice(t, f.crew, memoryDevice)
+	f.setRules(t, f.space.ID, agentrules.Tasks, asksAll)
 	run := f.run(t, f.crew, "run_1", "")
 	f.readRules(t, run, f.space.ID, agentrules.Tasks)
 	question := f.ask(t, f.crew, run, "teams.task_create", f.space.ID)

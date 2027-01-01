@@ -71,15 +71,15 @@ func TestOwnPermitsAreSigned(t *testing.T) {
 		return f.database.ChangeOwnPermit(f.ctx, f.crew.ID, page.ID, OwnPermitChange{Revision: revision, Rules: raw, Signature: signature, SignedByDeviceID: device.id})
 	}
 	stricter := func(rules *agentrules.Rules) { rules.Change["plan"] = agentrules.No }
-	looser := func(rules *agentrules.Rules) { rules.ShareOutside = agentrules.Yes }
+	looser := func(rules *agentrules.Rules) { rules.Change["plan"] = agentrules.Ask }
 	if _, err := change(nil, 0, stricter); err == nil {
 		t.Fatal("an unsigned document was kept")
 	}
-	if _, err := change(device.background, 0, looser); err == nil {
-		t.Fatal("the computer let agents do more without its owner")
-	}
 	if doc, err := change(device.background, 0, stricter); err != nil || doc.Revision != 1 || doc.Signature == "" || doc.SignedByDeviceID != device.id {
 		t.Fatalf("a stricter document = %+v, %v", doc, err)
+	}
+	if _, err := change(device.background, 1, looser); err == nil {
+		t.Fatal("the computer let agents do more without its owner")
 	}
 	if doc, err := change(device.present, 0, looser); !errors.Is(err, ErrOwnerSyncConflict) || doc == nil || doc.Revision != 1 {
 		t.Fatalf("a change to an old one = %+v, %v", doc, err)

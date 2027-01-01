@@ -188,10 +188,10 @@ func (s *ArtifactCommentsService) ReopenArtifactComment() http.HandlerFunc {
 }
 
 // DeleteArtifactComment serves DELETE /v1/spaces/{spaceID}/comments/{threadID}.
-// Only human authors or Space admins/owners may delete a comment thread; run passes are rejected.
+// Only its author or a Space's admins and owner may delete a comment thread.
 func (s *ArtifactCommentsService) DeleteArtifactComment() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, ok := requireHumanOwner(w, r, s.database)
+		userID, ok := authenticatedUser(w, r, s.database)
 		if !ok {
 			return
 		}

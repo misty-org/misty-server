@@ -2,6 +2,7 @@ package permit
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -82,6 +83,7 @@ func (g Given) Valid() bool {
 func Narrow(above, asked Given) Given {
 	given := asked
 	given.Over = above.Over || asked.Over
+	given.AskedBy = cmp.Or(asked.AskedBy, above.AskedBy)
 	given.Mode = ""
 	if at := min(slices.Index(modes, above.Mode), slices.Index(modes, asked.Mode)); at >= 0 {
 		given.Mode = modes[at]

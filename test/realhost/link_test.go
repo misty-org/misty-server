@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +27,10 @@ type appLink struct {
 	asked  []map[string]any
 	// ended says how the last turn of each engine's session went.
 	ended map[string]string
+	// tickets says how each message in a thread stands.
+	tickets map[string]ticket
+	// steps is what an agent did in a thread, by the message it was for. Each is its newest state.
+	steps map[string][]step
 	open  bool
 }
 
@@ -38,7 +44,7 @@ type linkLine struct {
 
 func startLink(t *testing.T, program string, env []string) *appLink {
 	t.Helper()
-	command := exec.Command(program, "--ignored", "--exact", "app_link", "--nocapture")
+	command := exec.Command(program)
 	command.Stderr, command.Env = os.Stderr, env
 	in, err := command.StdinPipe()
 	if err != nil {
@@ -52,6 +58,7 @@ func startLink(t *testing.T, program string, env []string) *appLink {
 		t.Fatal(err)
 	}
 	l := &appLink{t: t, in: in, waits: map[int]chan linkLine{}, ready: make(chan struct{}), ended: map[string]string{},
+		tickets: map[string]ticket{}, steps: map[string][]step{},
 		answer: func(map[string]any) (any, error) { return nil, fmt.Errorf("the test didn't expect this") }}
 	go l.listen(out)
 	t.Cleanup(func() {
@@ -105,6 +112,9 @@ func (l *appLink) heard(raw json.RawMessage) {
 			Session string `json:"session"`
 			Output  string `json:"output"`
 		}
+		Thread *struct {
+			Event string `json:"event"`
+		}
 	}
 	if json.Unmarshal(raw, &event) != nil {
 		return
@@ -119,6 +129,9 @@ func (l *appLink) heard(raw json.RawMessage) {
 		l.mu.Lock()
 		l.ended[event.EngineOutput.Session] = output.Data.Outcome
 		l.mu.Unlock()
+	}
+	if event.Thread != nil {
+		l.heardThread([]byte(event.Thread.Event))
 	}
 	if event.AppCall == nil {
 		return
@@ -140,6 +153,116 @@ func (l *appLink) heard(raw json.RawMessage) {
 		}
 		_, _ = l.ask(map[string]any{"AppCallAnswer": map[string]any{"id": event.AppCall.ID, "result": out}})
 	}()
+}
+
+// step is one thing an agent did, as its thread shows it.
+type step struct {
+	ID   string
+	text string
+}
+
+func (s *step) UnmarshalJSON(raw []byte) error {
+	var item map[string]any
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return err
+	}
+	s.ID = str(item["id"])
+	s.text = fmt.Sprint(item["type"], " ", item["status"])
+	for _, key := range []string{"name", "command", "path", "text", "input", "output", "error", "message", "prompt", "reason", "action"} {
+		if said := item[key]; said != nil && said != "" {
+			s.text += fmt.Sprintf("\n    %s: %s", key, tail(str(said), 500))
+		}
+	}
+	return nil
+}
+
+func (s step) String() string { return s.text }
+
+func (l *appLink) heardThread(raw []byte) {
+	var told struct {
+		Type   string          `json:"type"`
+		Ticket json.RawMessage `json:"ticket"`
+		Output string          `json:"output"`
+		Ask    uint64          `json:"ask"`
+		Gate   string          `json:"gate"`
+	}
+	if json.Unmarshal(raw, &told) != nil {
+		return
+	}
+	var id string
+	_ = json.Unmarshal(told.Ticket, &id)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch told.Type {
+	case "gate":
+		go l.decide(id, told.Ask, told.Gate)
+	case "ticket":
+		var now struct {
+			ID string `json:"id"`
+			ticket
+		}
+		if json.Unmarshal(told.Ticket, &now) == nil {
+			l.tickets[now.ID] = now.ticket
+		}
+	case "output":
+		var output struct {
+			Type string `json:"type"`
+			Data step   `json:"data"`
+		}
+		if json.Unmarshal([]byte(told.Output), &output) != nil || output.Type != "item_upserted" {
+			return
+		}
+		steps := l.steps[id]
+		if at := slices.IndexFunc(steps, func(one step) bool { return one.ID == output.Data.ID }); at >= 0 {
+			steps[at] = output.Data
+		} else {
+			l.steps[id] = append(steps, output.Data)
+		}
+	}
+}
+
+// mistys finds the names of Misty's own tools, as the different agents write them.
+var mistys = regexp.MustCompile(`^mcp_(_misty__|misty_)\w+$`)
+
+// decide says whether an agent may take a step, as the app does for the person. Misty's own tools may go on, since the
+// background program and the server check each of them. The person is asked about the rest, which no job here needs.
+func (l *appLink) decide(ticket string, number uint64, raw string) {
+	var gate struct {
+		Tool  string `json:"tool"`
+		Input struct {
+			Title    string         `json:"title"`
+			RawInput map[string]any `json:"rawInput"`
+			Meta     struct {
+				Tool   string `json:"toolName"`
+				Name   string `json:"name"`
+				Server string `json:"serverName"`
+				MCP    string `json:"mcpServer"`
+			} `json:"_meta"`
+		} `json:"input"`
+	}
+	_ = json.Unmarshal([]byte(raw), &gate)
+	in, verdict := gate.Input, "ask"
+	named := slices.ContainsFunc([]string{gate.Tool, in.Title, in.Meta.Tool, in.Meta.Name}, mistys.MatchString)
+	if in.RawInput["command"] == nil && (named || in.Meta.Server == "misty" || in.Meta.MCP == "misty") {
+		verdict = "allow"
+	}
+	l.mu.Lock()
+	l.steps[ticket] = append(l.steps[ticket], step{text: fmt.Sprintf("the app said %q about %s: %s", verdict, gate.Tool, tail(raw, 500))})
+	l.mu.Unlock()
+	ask := map[string]any{"ask": "verdict", "id": ticket, "number": number, "verdict": map[string]any{"verdict": verdict}}
+	_, _ = l.ask(map[string]any{"Threads": map[string]any{"ask": str(ask)}})
+}
+
+func (l *appLink) did(id string) []step {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.steps[id])
+}
+
+func (l *appLink) ticket(id string) ticket {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.tickets[id]
 }
 
 func (l *appLink) order(order map[string]any) linkLine {

@@ -5,7 +5,13 @@
 #   scripts/test-real-host.sh                 every test
 #   scripts/test-real-host.sh -run Restart    some of them; anything here goes to `go test`
 #
-# Set MISTY_REAL_HOST and MISTY_REAL_APP_LINK to use programs that are built already.
+# Set MISTY_REAL_HOST to use a program that is built already. When it is older than the checkout, set MISTY_MESSAGES to a
+# folder with the messages.rs and wire.rs it was built from.
+#
+# Set MISTY_REAL_CLI to claude, codex or agy to have the real program do the jobs of TestProof. Each is a run on your own
+# allowance, with the cheapest model unless MISTY_REAL_CLI_MODEL names another. Nothing else uses it:
+#   MISTY_REAL_CLI=claude scripts/test-real-host.sh -v -run TestProof/file
+# A debug build of the program can run out of stack when an agent makes a Note. RUST_MIN_STACK=16777216 gets past that.
 #
 # Set TEST_DB_HOST, TEST_DB_PORT, TEST_DB_USER, TEST_DB_PASSWORD and TEST_DB_NAME to use a database that has every
 # migration already. Without them the script starts one in Docker and removes it at the end.
@@ -20,32 +26,29 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [ -z "${MISTY_REAL_HOST:-}" ] || [ -z "${MISTY_REAL_APP_LINK:-}" ]; then
-  (cd "$native" && cargo build --locked -p agents --bin misty-agents --message-format=json) >"$tmp/host.jsonl"
-  (cd "$native" && cargo test --locked -p agents --test app_link --no-run --message-format=json) >"$tmp/link.jsonl"
-  program() {
-    python3 - "$1" "$2" <<'PY'
+if [ -z "${MISTY_REAL_HOST:-}" ]; then
+  (cd "$native" && cargo build --locked -p misty-agents --bin misty-agents --message-format=json) >"$tmp/host.jsonl"
+  MISTY_REAL_HOST="$(python3 - "$tmp/host.jsonl" <<'PY'
 import json, sys
 found = ""
 for line in open(sys.argv[1]):
     event = json.loads(line)
-    if event.get("target", {}).get("name") == sys.argv[2] and event.get("executable"):
+    if event.get("target", {}).get("name") == "misty-agents" and event.get("executable"):
         found = event["executable"]
 print(found)
 PY
-  }
-  MISTY_REAL_HOST="$(program "$tmp/host.jsonl" misty-agents)"
-  MISTY_REAL_APP_LINK="$(program "$tmp/link.jsonl" app_link)"
+)"
 fi
-export MISTY_REAL_HOST MISTY_REAL_APP_LINK
+: "${MISTY_MESSAGES:=$native/crates/misty-core/src/protocol}"
+export MISTY_REAL_HOST MISTY_MESSAGES
 test -x "$MISTY_REAL_HOST"
-test -x "$MISTY_REAL_APP_LINK"
+test -f "$MISTY_MESSAGES/messages.rs"
 
 if [ -z "${TEST_DB_HOST:-}" ]; then
   export TEST_DB_HOST=127.0.0.1 TEST_DB_USER=misty TEST_DB_NAME=misty_real_test TEST_DB_SSLMODE=disable
   TEST_DB_PASSWORD="$(openssl rand -hex 24)"
   export TEST_DB_PASSWORD
-  docker run --rm -d --cidfile "$tmp/postgres.cid" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data:rw,size=900m \
+  docker run --rm -d --name "misty-goal-$$" --cidfile "$tmp/postgres.cid" -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data:rw,size=900m \
     -e POSTGRES_USER="$TEST_DB_USER" -e POSTGRES_PASSWORD="$TEST_DB_PASSWORD" -e POSTGRES_DB="$TEST_DB_NAME" \
     pgvector/pgvector:pg16 -c fsync=off >/dev/null
   TEST_DB_PORT="$(docker port "$(cat "$tmp/postgres.cid")" 5432/tcp | head -1 | cut -d: -f2)"

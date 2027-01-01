@@ -59,20 +59,19 @@ type world struct {
 }
 
 var programs = sync.OnceValues(func() (string, error) {
-	host, link := config.Getenv("MISTY_REAL_HOST"), config.Getenv("MISTY_REAL_APP_LINK")
 	dir, err := os.MkdirTemp("/tmp", "misty-real-bin-")
 	if err != nil {
 		return "", err
 	}
 	// The background program trusts only programs beside it, so all of them go into one folder.
-	for name, from := range map[string]string{"misty-agents": host, "app-link": link} {
-		if out, err := exec.Command("cp", from, filepath.Join(dir, name)).CombinedOutput(); err != nil {
+	for _, command := range [][]string{
+		{"cp", config.Getenv("MISTY_REAL_HOST"), filepath.Join(dir, "misty-agents")},
+		{"go", "build", "-o", filepath.Join(dir, "app-link"), "./applink"},
+		{"go", "build", "-o", filepath.Join(dir, "agents", "claude"), "./agentcli"},
+	} {
+		if out, err := exec.Command(command[0], command[1:]...).CombinedOutput(); err != nil {
 			return dir, fmt.Errorf("%s: %s", err, out)
 		}
-	}
-	agent := filepath.Join(dir, "agents", "claude")
-	if out, err := exec.Command("go", "build", "-o", agent, "./agentcli").CombinedOutput(); err != nil {
-		return dir, fmt.Errorf("%s: %s", err, out)
 	}
 	return dir, nil
 })
@@ -232,7 +231,7 @@ func (w *world) addDevice(name, platform string) *device {
 			ID string `json:"id"`
 		} `json:"confirmation"`
 	}
-	w.ask(d, http.MethodPost, "/me/devices/confirmations", map[string]any{
+	w.ask(d, http.MethodPost, "/me/device-confirmations/current", map[string]any{
 		"device_id": d.id, "name": name, "platform": platform,
 		"user_present_jkt": d.Key.Thumbprint(), "user_present_jwk": d.Key.PublicJWK(),
 		"background_jkt": d.background.Thumbprint(), "background_jwk": d.background.PublicJWK(),
@@ -310,7 +309,9 @@ func (w *world) ask(from *device, method, path string, body, into any) {
 func (w *world) env() []string {
 	return []string{"HOME=" + w.dir, "MISTY_DATA_ROOT=" + w.dir, "SHELL=/bin/sh", "TMPDIR=" + w.dir, "LANG=en_US.UTF-8",
 		"PATH=" + filepath.Join(w.dir, "agents") + ":/usr/bin:/bin:/usr/sbin:/sbin", "MISTY_HOST_DISABLE_NOTICES=1",
-		"MISTY_HOST_DISABLE_SOUND=1", "MISTY_HOST_LOG=host=debug,engine=info"}
+		"MISTY_HOST_DISABLE_SOUND=1", "MISTY_HOST_LOG=misty_agents::host=debug,misty_agents::engine=info",
+		"MISTY_MESSAGES=" + config.Getenv("MISTY_MESSAGES"),
+		"RUST_MIN_STACK=" + config.Getenv("RUST_MIN_STACK")}
 }
 
 func (w *world) startHost() {
